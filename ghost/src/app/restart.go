@@ -213,14 +213,17 @@ func waitForRestart(ctx context.Context, client *deployClient, since time.Time, 
 		}
 		// A connection from before the restart would only time out.
 		client.http.CloseIdleConnections()
+		// The node measures its uptime after the request is sent, so an uptime
+		// shorter than the time from since to sending means it started after
+		// since, however long the answer takes to arrive. It rounds its uptime
+		// down to the millisecond, so the uptime is rounded up here.
+		elapsed := time.Since(since)
 		var after deployStatus
 		last = client.request(ctx, http.MethodGet, "/v1/status", "", nil, &after)
 		if last != nil {
 			continue
 		}
-		// The node rounds its uptime down to the millisecond, so it has
-		// restarted only if its uptime is shorter even rounded up.
-		restarted := after.UptimeMS == nil || time.Duration(*after.UptimeMS+1)*time.Millisecond <= time.Since(since)
+		restarted := after.UptimeMS == nil || time.Duration(*after.UptimeMS+1)*time.Millisecond <= elapsed
 		if restarted && done(after) {
 			return after, nil
 		}
