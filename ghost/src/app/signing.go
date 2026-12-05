@@ -3,11 +3,12 @@ package app
 import (
 	"crypto/ed25519"
 	"crypto/rand"
-	"encoding/hex"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
 // deployKeyPath is the key that signs releases and identifies ghost to the
@@ -75,7 +76,7 @@ func generateDeployKey(secrets string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	encoded := hex.EncodeToString(public)
+	encoded := keys.Format(public)
 	err = writeNewFile(path+".pub", []byte(encoded+"\n"), 0644)
 	if err != nil {
 		os.Remove(path)

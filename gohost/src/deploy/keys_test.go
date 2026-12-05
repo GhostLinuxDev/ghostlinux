@@ -2,33 +2,12 @@ package deploy
 
 import (
 	"crypto/ed25519"
-	"encoding/hex"
 	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 )
-
-func TestParseKeys(t *testing.T) {
-	first := hex.EncodeToString(testKey.Public().(ed25519.PublicKey))
-	second := strings.Repeat("ab", ed25519.PublicKeySize)
-	for _, test := range []struct {
-		name, data string
-		want       int
-	}{
-		{"one key", first + "\n", 1},
-		{"two keys", first + "\n\n" + second + "\n", 2},
-		{"no key", "\n", 0},
-		{"short key", first[:10] + "\n", 0},
-		{"one bad key", first + "\nnot a key\n", 0},
-	} {
-		keys, err := ParseKeys([]byte(test.data))
-		if len(keys) != test.want || (err == nil) != (test.want > 0) {
-			t.Errorf("%s: %d keys, %v", test.name, len(keys), err)
-		}
-	}
-}
 
 // An image can carry the next deploy key beside the current one.
 func TestEitherKeySigns(t *testing.T) {

@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/server"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/identity"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
 // deployDir holds the deploy public keys the image carries.
@@ -56,7 +58,11 @@ func loadDeployKeys() ([]ed25519.PublicKey, error) {
 	if err != nil {
 		return nil, err
 	}
-	return deploy.ParseKeys(key)
+	list, err := keys.ParseList(key)
+	if err != nil {
+		return nil, fmt.Errorf("deploy public keys: %w", err)
+	}
+	return list, nil
 }
 
 // startDeployAPI serves the deploy API from store, for the node's app, which

@@ -3,12 +3,13 @@ package app
 import (
 	"bytes"
 	"crypto/ed25519"
-	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
 func init() {
@@ -104,7 +105,7 @@ func TestDeployKeyPassphrase(t *testing.T) {
 		t.Fatalf("generated key file: sealed %v, %v, %v, %v", isSealed(data), info, err, statErr)
 	}
 	matches := func(key ed25519.PrivateKey) bool {
-		return hex.EncodeToString(key.Public().(ed25519.PublicKey)) == public
+		return keys.Format(key.Public().(ed25519.PublicKey)) == public
 	}
 
 	// A wrong passphrase gets another try, and the key is then kept for the run.

@@ -2,7 +2,6 @@ package deploy
 
 import (
 	"crypto/ed25519"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -97,22 +96,6 @@ type Server struct {
 		path    string
 		timeout time.Duration
 	}
-}
-
-// ParseKeys reads deploy public keys, hex encoded, one to a line.
-func ParseKeys(data []byte) ([]ed25519.PublicKey, error) {
-	var keys []ed25519.PublicKey
-	for _, line := range strings.Fields(string(data)) {
-		key, err := hex.DecodeString(line)
-		if err != nil || len(key) != ed25519.PublicKeySize {
-			return nil, errors.New("invalid deploy public key")
-		}
-		keys = append(keys, key)
-	}
-	if len(keys) == 0 {
-		return nil, errors.New("no deploy public key")
-	}
-	return keys, nil
 }
 
 // signedBy reports whether one of the host's keys made signature over data.
