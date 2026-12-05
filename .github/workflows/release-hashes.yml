@@ -25,8 +25,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # The repository uses SHA-256 object IDs.
-          object-format: sha256
 
       # No module cache: a release builds from the proxy and the checksum
       # database alone, as a clean build on the Mac does.

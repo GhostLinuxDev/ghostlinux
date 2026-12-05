@@ -24,8 +24,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # The repository uses SHA-256 object IDs.
-          object-format: sha256
 
       # go.mod's toolchain line names the Go that builds a release. The go
       # command downloads it, checked against the Go checksum database.
