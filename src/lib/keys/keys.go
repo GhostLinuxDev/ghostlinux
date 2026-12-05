@@ -22,6 +22,9 @@ func Format(key ed25519.PublicKey) string {
 
 // Parse reads one key written by Format. A bare 64 hex digits, as ghost wrote
 // keys before they named their algorithm, is read as an Ed25519 key.
+//
+// Reading bare keys is to be removed once we have rolled our keys on every
+// node, so that each node carries only keys that name their algorithm.
 func Parse(text string) (ed25519.PublicKey, error) {
 	algorithm, encoded, named := strings.Cut(text, ":")
 	if !named {
