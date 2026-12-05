@@ -1,0 +1,128 @@
+package app
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestTagRelease(t *testing.T) {
+	// Keep the user's Git settings out of the test repository.
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	for _, name := range []string{"GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"} {
+		t.Setenv(name, "test")
+	}
+	for _, name := range []string{"GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"} {
+		t.Setenv(name, "test@example.com")
+	}
+	root := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = root
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, output)
+		}
+		return strings.TrimSpace(string(output))
+	}
+	commit := func(content string) string {
+		t.Helper()
+		err := os.WriteFile(filepath.Join(root, "file"), []byte(content), 0644)
+		if err != nil {
+			t.Fatal(err)
+		}
+		git("add", ".")
+		git("commit", "-qm", content)
+		return git("rev-parse", "HEAD")
+	}
+	git("init", "-q", "-b", "main")
+	first := commit("one")
+	second := commit("two")
+	git("checkout", "-q", "-b", "branch")
+	side := commit("three")
+
+	check := func(step, app, revision, want string, wantCreated bool) {
+		t.Helper()
+		tag, created, err := tagRelease(root, releaseManifest{App: app, SHA256: "abc", VCSRevision: revision})
+		if err != nil {
+			t.Fatalf("%s: %v", step, err)
+		}
+		if tag != want || created != wantCreated {
+			t.Fatalf("%s: tag %q, created %t; want %q, %t", step, tag, created, want, wantCreated)
+		}
+	}
+	check("first release", "demo", first, "demo_r1", true)
+	check("same release on another host", "demo", first, "demo_r1", false)
+	check("another app at the same commit", "other", first, "other_r1", true)
+	// Tags that are not release numbers are passed over.
+	git("tag", "demo_r9x", second)
+	git("tag", "demo_r07", second)
+	git("tag", "demo_r11", first)
+	check("next release", "demo", second, "demo_r12", true)
+	check("next release again", "demo", second, "demo_r12", false)
+
+	_, _, err := tagRelease(root, releaseManifest{App: "demo", VCSRevision: side})
+	if err == nil {
+		t.Fatal("tagged a commit that is not on main")
+	}
+	_, _, err = tagRelease(root, releaseManifest{App: "demo", VCSRevision: second, VCSDirty: true})
+	if err == nil {
+		t.Fatal("tagged a release built with uncommitted changes")
+	}
+	message := git("tag", "--list", "--format=%(contents:subject)", "demo_r12")
+	if message != "demo release abc" {
+		t.Fatalf("tag message %q", message)
+	}
+
+	// A copy of the app in an ignored folder, as the checks make, is not
+	// the code at that commit.
+	git("checkout", "-q", "main")
+	err = os.WriteFile(filepath.Join(root, ".gitignore"), []byte("/copy\n"), 0644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	git("add", ".gitignore")
+	git("commit", "-qm", "ignore")
+	copied := filepath.Join(root, "copy")
+	err = os.Mkdir(copied, 0755)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = os.WriteFile(filepath.Join(copied, "main.go"), []byte("package main\n"), 0644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = tagRelease(copied, releaseManifest{App: "copy", VCSRevision: git("rev-parse", "HEAD")})
+	if err == nil {
+		t.Fatal("tagged a release built from an untracked folder")
+	}
+}
+
+func TestOnThisMachine(t *testing.T) {
+	config := appConfig{Hosts: map[string]deployHost{
+		"qemu":      {Address: "127.0.0.1:44678"},
+		"qemu-ipv6": {Address: "[::1]:44678"},
+		"name":      {Address: "localhost:44678"},
+		"droplet":   {Address: "203.0.113.5:44678"},
+		"dns":       {Address: "node.example.com:44678"},
+	}}
+	for _, test := range []struct {
+		names []string
+		want  bool
+	}{
+		{[]string{"qemu"}, true},
+		{[]string{"qemu", "qemu-ipv6", "name"}, true},
+		{[]string{"droplet"}, false},
+		{[]string{"qemu", "droplet"}, false},
+		{[]string{"dns"}, false},
+	} {
+		got := onThisMachine(config, test.names)
+		if got != test.want {
+			t.Errorf("onThisMachine(%v) = %t, want %t", test.names, got, test.want)
+		}
+	}
+}

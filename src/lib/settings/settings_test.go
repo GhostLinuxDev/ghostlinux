@@ -1,0 +1,133 @@
+package settings
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/pem"
+	"errors"
+	"math/big"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+func testCA(t *testing.T) string {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: now, NotAfter: now.Add(time.Hour),
+		IsCA: true, BasicConstraintsValid: true}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+}
+
+func TestSettings(t *testing.T) {
+	ca := testCA(t)
+	for _, test := range []struct {
+		name string
+		node Node
+		want string
+	}{
+		{"an IP address", Node{App: "app", HTTPS: "203.0.113.10"}, ""},
+		{"a hostname", Node{App: "app", HTTPS: "www.example.com", Name: "ghost-a", Debug: true}, ""},
+		{"an app node", Node{App: "app", Ingress: true, IngressCA: ca}, ""},
+		{"a log URL", Node{App: "app", HTTPS: "10.0.0.1", LogURL: "https://10.0.2.110", LogKey: "key", LogCA: ca}, ""},
+		{"hostnames to redirect", Node{App: "app", HTTPS: "example.com", RedirectFrom: []string{"www.example.com", "example.org"}}, ""},
+		{"a redirect to an IP address", Node{App: "app", HTTPS: "10.0.0.1", RedirectFrom: []string{"www.example.com"}}, "is a hostname redirects"},
+		{"a redirect on an app node", Node{App: "app", Ingress: true, IngressCA: ca, RedirectFrom: []string{"www.example.com"}}, "is a hostname redirects"},
+		{"a redirect from an IP address", Node{App: "app", HTTPS: "example.com", RedirectFrom: []string{"10.0.0.1"}}, "is not a hostname"},
+		{"a redirect from a bare name", Node{App: "app", HTTPS: "example.com", RedirectFrom: []string{"www"}}, "is not a hostname"},
+		{"a redirect from the public address", Node{App: "app", HTTPS: "example.com", RedirectFrom: []string{"Example.com"}}, "listed twice"},
+		{"a redirect listed twice", Node{App: "app", HTTPS: "example.com", RedirectFrom: []string{"a.example.com", "a.example.com"}}, "listed twice"},
+		{"too many redirects", Node{App: "app", HTTPS: "example.com", RedirectFrom: []string{"a.test", "b.test", "c.test", "d.test", "e.test", "f.test", "g.test", "h.test", "i.test"}}, "at most"},
+		{"a private address", Node{App: "app", HTTPS: "www.example.com", Private: "10.131.0.7/16"}, ""},
+		{"a private address with no size", Node{App: "app", HTTPS: "10.0.0.1", Private: "10.131.0.7"}, "private address"},
+		{"a public address as private", Node{App: "app", HTTPS: "10.0.0.1", Private: "203.0.113.10/20"}, "private range"},
+		{"a private IPv6 address", Node{App: "app", HTTPS: "10.0.0.1", Private: "fd00::1/64"}, "private address"},
+		{"a private network's own address", Node{App: "app", HTTPS: "10.0.0.1", Private: "10.131.0.0/16"}, "not a host's"},
+		{"a private network's broadcast address", Node{App: "app", HTTPS: "10.0.0.1", Private: "10.131.255.255/16"}, "not a host's"},
+		{"a private network of one address", Node{App: "app", HTTPS: "10.0.0.1", Private: "10.131.0.7/32"}, "private address"},
+		{"no app", Node{HTTPS: "10.0.0.1"}, "app name"},
+		{"a bad app", Node{App: "../app", HTTPS: "10.0.0.1"}, "app name"},
+		{"no address", Node{App: "app"}, "not a hostname"},
+		{"a bare name", Node{App: "app", HTTPS: "localhost"}, "not a hostname"},
+		{"IPv6", Node{App: "app", HTTPS: "::1"}, "IPv4"},
+		{"an app node with an address", Node{App: "app", HTTPS: "10.0.0.1", Ingress: true, IngressCA: ca}, "no public address"},
+		{"an app node with no CA", Node{App: "app", Ingress: true}, "ingress CA"},
+		{"an app node with a bad CA", Node{App: "app", Ingress: true, IngressCA: "no certificate"}, "ingress CA"},
+		{"a stray ingress CA", Node{App: "app", HTTPS: "10.0.0.1", IngressCA: ca}, "only an app node"},
+		{"a bad node name", Node{App: "app", HTTPS: "10.0.0.1", Name: "a b"}, "node name"},
+		{"a bad log URL", Node{App: "app", HTTPS: "10.0.0.1", LogURL: "logs"}, "log URL"},
+		{"a log URL with a path", Node{App: "app", HTTPS: "10.0.0.1", LogURL: "http://logs/events"}, "log URL"},
+		{"an app named as GoHost's source", Node{App: "app.gohost", HTTPS: "10.0.0.1"}, "may not end"},
+		{"a key with no address", Node{App: "app", HTTPS: "10.0.0.1", LogKey: "key"}, "needs a log URL"},
+		{"a key of two lines", Node{App: "app", HTTPS: "10.0.0.1", LogURL: "http://logs", LogKey: "a\nb"}, "log key"},
+		{"a bad log CA", Node{App: "app", HTTPS: "10.0.0.1", LogURL: "http://logs", LogCA: "x"}, "log CA"},
+	} {
+		data, err := test.node.Encode()
+		if test.want != "" {
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Errorf("%s: %v, want %q", test.name, err, test.want)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: %v", test.name, err)
+			continue
+		}
+		parsed, err := Parse(data)
+		test.node.Schema = 1
+		if err != nil || !reflect.DeepEqual(parsed, test.node) {
+			t.Errorf("%s: parsed %+v, %v", test.name, parsed, err)
+		}
+	}
+}
+
+func TestParseRefusesWhatEncodeWould(t *testing.T) {
+	for _, data := range []string{
+		``, `{`, `{"schema":2,"app":"app","https":"10.0.0.1"}`, `{"schema":1,"https":"10.0.0.1"}`,
+		`{"schema":1,"app":"app"}`, `{"schema":1,"app":"app","https":"` + strings.Repeat("a", MaxSize) + `"}`,
+	} {
+		_, err := Parse([]byte(data))
+		if err == nil {
+			t.Errorf("parsed %.40q", data)
+		}
+	}
+}
+
+func TestLoad(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "node.json")
+	_, err := Load(path)
+	if !errors.Is(err, ErrNone) {
+		t.Fatalf("no file: %v", err)
+	}
+	data, err := Node{App: "app", HTTPS: "10.0.0.1"}.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = os.WriteFile(path, data, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node, err := Load(path)
+	if err != nil || node.App != "app" || node.HTTPS != "10.0.0.1" {
+		t.Fatalf("loaded %+v, %v", node, err)
+	}
+}
+
+func TestLogSource(t *testing.T) {
+	if got := (Node{App: "app"}).LogSource(); got != "app.gohost" {
+		t.Errorf("the source of GoHost's events is %q", got)
+	}
+}

@@ -1,0 +1,279 @@
+package deploy
+
+import (
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+const (
+	// maxUpload bounds the app's executable. The boot disk keeps three.
+	maxUpload = 16 << 20
+	// maxServiceUpload bounds a background service's executable, which is
+	// often a third party's and larger than the app.
+	maxServiceUpload = 32 << 20
+	// maxUploadFields is room in a request for the manifest, the signature
+	// and the multipart framing.
+	maxUploadFields = 128 << 10
+	stagingPrefix   = ".upload-"
+)
+
+// uploadTimeout is how long a client has to send an app release. A full
+// upload fits at about 1.1 Mbit/s. It replaces the server's shorter timeouts.
+// A service has twice as long for twice the size.
+var uploadTimeout = 2 * time.Minute
+
+// uploadWait is how long a client has to send a release to this store.
+func (s *Server) uploadWait() time.Duration {
+	if s.Kind == KindService {
+		return 2 * uploadTimeout
+	}
+	return uploadTimeout
+}
+
+func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("sha256")
+	if !digest.MatchString(id) {
+		fail(w, 400, "invalid_release", "expected a SHA-256 release ID")
+		return
+	}
+	app := s.appName()
+	if app == "" {
+		failNotSetUp(w)
+		return
+	}
+	if !uploading.TryLock() {
+		fail(w, 409, "upload_busy", "another release is being uploaded; try again when it has finished")
+		return
+	}
+	defer uploading.Unlock()
+	timeout := s.uploadWait()
+	extendUploadDeadlines(w, timeout)
+	r.Body = http.MaxBytesReader(w, r.Body, s.maxRelease()+maxUploadFields)
+	limits := map[string]int64{"app": s.maxRelease(), "manifest": 64 << 10, "signature": ed25519.SignatureSize}
+	files, ok := readFields(w, r, limits, timeout)
+	if !ok {
+		return
+	}
+	if len(files) != len(limits) || !s.signedBy(files["manifest"], files["signature"]) {
+		fail(w, 400, "signature", "release signature could not be verified")
+		return
+	}
+	var manifest struct {
+		Schema int    `json:"schema"`
+		App    string `json:"app"`
+		Kind   string `json:"kind"`
+		SHA256 string `json:"sha256"`
+		Size   int64  `json:"size"`
+	}
+	sum := sha256.Sum256(files["app"])
+	if err := json.Unmarshal(files["manifest"], &manifest); err != nil ||
+		manifest.Schema != 1 || manifest.App != app || manifest.Kind != s.Kind || manifest.SHA256 != id ||
+		manifest.Size <= 0 || manifest.Size != int64(len(files["app"])) || hex.EncodeToString(sum[:]) != id {
+		fail(w, 400, "manifest", "manifest does not match the binary, app, kind, or release ID")
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.checkRelease(id) == nil {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	if s.result.State == "activating" {
+		fail(w, 409, "activation_busy", "wait for the current activation before uploading another release")
+		return
+	}
+	if s.Kind == KindService {
+		err := s.makeRoom()
+		if err != nil {
+			log.Printf("GoHost deploy: make room for %s release %s: %v", s.App, id, err)
+			fail(w, 500, "storage", "could not remove the previous release")
+			return
+		}
+	}
+	if err := s.publishRelease(id, files); err != nil {
+		fail(w, 500, "storage", "could not stage release")
+		return
+	}
+	w.WriteHeader(http.StatusCreated)
+}
+
+// readFields reads the fields of a multipart upload, each up to its limit in
+// limits. It answers the request and returns false if the upload cannot be
+// read, or has a field that is unknown, repeated or too large. A caller
+// checks that every field arrived.
+func readFields(w http.ResponseWriter, r *http.Request, limits map[string]int64, timeout time.Duration) (map[string][]byte, bool) {
+	parts, err := r.MultipartReader()
+	if err != nil {
+		fail(w, 400, "multipart", "expected a multipart release")
+		return nil, false
+	}
+	files := map[string][]byte{}
+	for {
+		part, err := parts.NextPart()
+		if errors.Is(err, io.EOF) {
+			return files, true
+		}
+		if err != nil {
+			invalidUpload(w, err, timeout)
+			return nil, false
+		}
+		name := part.FormName()
+		limit, known := limits[name]
+		if !known || files[name] != nil {
+			fail(w, 400, "multipart", "unexpected or duplicate release field")
+			return nil, false
+		}
+		data, err := io.ReadAll(io.LimitReader(part, limit+1))
+		if err != nil {
+			invalidUpload(w, err, timeout)
+			return nil, false
+		}
+		if int64(len(data)) > limit {
+			fail(w, 413, "too_large", "release field exceeds the size limit")
+			return nil, false
+		}
+		files[name] = data
+	}
+}
+
+// makeRoom deletes every release of a background service but the one it
+// runs, before another is uploaded. A service keeps at most two releases on
+// the disk, its live one and one other, which is the new upload until it is
+// activated and the previous release after that. The caller holds mu.
+func (s *Server) makeRoom() error {
+	current, previous, err := s.selection()
+	if errors.Is(err, fs.ErrNotExist) {
+		current, previous, err = "", "", nil
+	}
+	if err != nil && s.running != "" {
+		return err
+	}
+	live := s.running
+	if live == "" {
+		live = current
+	}
+	if previous != "" && previous != live {
+		// The selection must not name a release that is gone.
+		_, err = s.saveSelection([2]string{current})
+		if err != nil {
+			return err
+		}
+	}
+	err = s.pruneReleases([2]string{live})
+	if errors.Is(err, fs.ErrNotExist) {
+		// The service's first release.
+		return nil
+	}
+	return err
+}
+
+// extendUploadDeadlines gives this request longer than the rest of the API,
+// leaving time to store the release and respond.
+func extendUploadDeadlines(w http.ResponseWriter, timeout time.Duration) {
+	control := http.NewResponseController(w)
+	deadline := time.Now().Add(timeout)
+	err := control.SetReadDeadline(deadline)
+	if err != nil {
+		log.Printf("GoHost deploy: extend upload read deadline: %v", err)
+	}
+	err = control.SetWriteDeadline(deadline.Add(15 * time.Second))
+	if err != nil {
+		log.Printf("GoHost deploy: extend upload write deadline: %v", err)
+	}
+}
+
+// removeAbandonedUploads deletes staging folders left by an upload that a
+// restart interrupted. Call it only before uploads are accepted.
+func (s *Server) removeAbandonedUploads() error {
+	releases := filepath.Join(s.Root, "releases")
+	entries, err := os.ReadDir(releases)
+	if err != nil {
+		return err
+	}
+	var failures []error
+	for _, entry := range entries {
+		if !strings.HasPrefix(entry.Name(), stagingPrefix) {
+			continue
+		}
+		log.Printf("GoHost deploy: removing abandoned upload %s", entry.Name())
+		failures = append(failures, os.RemoveAll(filepath.Join(releases, entry.Name())))
+	}
+	return errors.Join(failures...)
+}
+
+func invalidUpload(w http.ResponseWriter, err error, timeout time.Duration) {
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		fail(w, 413, "too_large", "upload exceeds the size limit")
+		return
+	}
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		fail(w, 408, "upload_timeout", fmt.Sprintf("upload did not finish within %s", timeout))
+		return
+	}
+	fail(w, 400, "multipart", "could not read release fields")
+}
+
+func (s *Server) publishRelease(id string, files map[string][]byte) error {
+	releases := filepath.Join(s.Root, "releases")
+	// A service's store is made with its first release.
+	err := os.MkdirAll(releases, 0755)
+	if err != nil {
+		return err
+	}
+	dir, err := os.MkdirTemp(releases, stagingPrefix+"*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	if err := os.Chmod(dir, 0755); err != nil {
+		return err
+	}
+	for field, name := range map[string]string{"app": "app", "manifest": "manifest.json", "signature": "manifest.sig"} {
+		mode := os.FileMode(0644)
+		if field == "app" {
+			mode = 0755
+		}
+		f, err := os.OpenFile(filepath.Join(dir, name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+		if err != nil {
+			return err
+		}
+		_, err = f.Write(files[field])
+		if err == nil {
+			err = f.Sync()
+		}
+		closeErr := f.Close()
+		if err != nil {
+			return err
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+	}
+	if err := syncDir(dir); err != nil {
+		return err
+	}
+	final := filepath.Join(releases, id)
+	// The caller found no usable release here. Remove any damaged copy, which
+	// would block the rename.
+	err = os.RemoveAll(final)
+	if err != nil {
+		return err
+	}
+	if err := os.Rename(dir, final); err != nil {
+		return err
+	}
+	return syncDir(releases)
+}

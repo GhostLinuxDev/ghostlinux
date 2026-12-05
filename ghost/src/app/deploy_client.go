@@ -1,0 +1,201 @@
+package app
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/identity"
+)
+
+// dialHost opens the connection to a host. Tests replace it.
+var dialHost = (&net.Dialer{Timeout: 10 * time.Second}).DialContext
+
+type deployClient struct {
+	baseURL string
+	http    *http.Client
+	verbose bool
+	// service is the background service this client deploys, or empty for
+	// the node's app.
+	service string
+	// peer is the certificate the host last presented.
+	peer *x509.Certificate
+}
+
+func newDeployClient(dir string, app appConfig, host, address string, verbose bool) (*deployClient, error) {
+	name, port, err := net.SplitHostPort(address)
+	parsed, urlErr := url.Parse("https://" + address)
+	if err != nil || urlErr != nil || name == "" || port == "" || parsed.Host != address || parsed.User != nil {
+		return nil, commandError{2, fmt.Errorf("host %q requires an address in host:port form", host)}
+	}
+	secrets, err := secretsDir(dir, app)
+	if err != nil {
+		return nil, commandError{3, err}
+	}
+	config, err := deployTLSConfig(secrets, host)
+	if err != nil {
+		return nil, commandError{3, err}
+	}
+	client := &deployClient{
+		baseURL: parsed.String(),
+		http: &http.Client{
+			Transport: &http.Transport{TLSClientConfig: config, TLSHandshakeTimeout: 10 * time.Second,
+				DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+					return dialHost(ctx, network, address)
+				}},
+			CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
+		},
+		verbose: verbose,
+	}
+	if app.Kind == kindService {
+		client.service = app.Name
+	}
+	// This runs after the certificate has been verified.
+	config.VerifyConnection = func(state tls.ConnectionState) error {
+		client.peer = state.PeerCertificates[0]
+		return nil
+	}
+	return client, nil
+}
+
+// pin makes the client accept only a host presenting the public key with
+// this fingerprint, whoever signed its certificate. It is for a node that has
+// no certificate from the host CA yet.
+func (client *deployClient) pin(fingerprint string) {
+	config := client.http.Transport.(*http.Transport).TLSClientConfig
+	config.InsecureSkipVerify = true
+	config.VerifyConnection = func(state tls.ConnectionState) error {
+		leaf := state.PeerCertificates[0]
+		if identity.Fingerprint(leaf.PublicKey) != fingerprint {
+			return fmt.Errorf("the host presented another key than %s", fingerprint)
+		}
+		client.peer = leaf
+		return nil
+	}
+}
+
+// trustFile returns the file of certificates ghost verifies host with.
+func trustFile(secrets, host string) string {
+	credentials := filepath.Join(secrets, "deploy")
+	override := filepath.Join(credentials, host)
+	info, err := os.Lstat(override)
+	if err == nil && info.IsDir() {
+		credentials = override
+	}
+	return filepath.Join(credentials, "host-ca.pem")
+}
+
+// warnBeforeExpiry tells the user when the host's certificate is close to
+// expiring. A deploy renews it long before, so this is for a dry run.
+func (client *deployClient) warnBeforeExpiry(host string) {
+	if client.peer == nil {
+		return
+	}
+	now := time.Now()
+	if daysLeft(client.peer, now) < 30 {
+		fmt.Fprintf(os.Stderr, "ghost: the certificate of %s expires in %d days. Renew it with: ghost enrol --host %s\n", host, daysLeft(client.peer, now), host)
+	}
+}
+
+func deployTLSConfig(secrets, host string) (*tls.Config, error) {
+	if err := privateDirectory(secrets); err != nil {
+		return nil, err
+	}
+	credentials := filepath.Join(secrets, "deploy")
+	if err := privateDirectory(credentials); err != nil {
+		return nil, err
+	}
+	override := filepath.Join(credentials, host)
+	if _, err := os.Lstat(override); err == nil {
+		if err := privateDirectory(override); err != nil {
+			return nil, err
+		}
+		credentials = override
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
+
+	key, err := loadDeployKey(secrets)
+	if err != nil {
+		return nil, fmt.Errorf("load the deploy key: %w", err)
+	}
+	cert, err := deploykey.ClientCertificate(key)
+	if err != nil {
+		return nil, err
+	}
+	warnClientExpiry(secrets)
+	pem, err := os.ReadFile(filepath.Join(credentials, "host-ca.pem"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("no host is trusted yet: run ghost enrol to create the host CA and enrol a host (%w)", err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(pem) {
+		return nil, fmt.Errorf("host-ca.pem contains no valid CA certificates")
+	}
+	return &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, Certificates: []tls.Certificate{cert}}, nil
+}
+
+// request calls the deploy API. A client for a background service calls the
+// service's own routes, which mirror the app's under /v1/services/{name}.
+func (client *deployClient) request(ctx context.Context, method, path, contentType string, body io.Reader, result any) error {
+	if client.service != "" && path != "/v1/identity" {
+		path = "/v1/services/" + client.service + strings.TrimPrefix(path, "/v1")
+	}
+	req, err := http.NewRequestWithContext(ctx, method, client.baseURL+path, body)
+	if err != nil {
+		return err
+	}
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	if client.verbose {
+		fmt.Fprintf(os.Stderr, "%s %s\n", method, path)
+	}
+	resp, err := client.http.Do(req)
+	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return commandError{5, fmt.Errorf("%s %s: %w", method, path, ctx.Err())}
+		}
+		return commandError{4, fmt.Errorf("%s %s: %w", method, path, err)}
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return commandError{5, fmt.Errorf("read %s response: %w", path, ctx.Err())}
+		}
+		return commandError{4, fmt.Errorf("read %s response: %w", path, err)}
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		var failure struct {
+			Error string `json:"error"`
+			Code  string `json:"code"`
+		}
+		if json.Unmarshal(data, &failure) == nil && failure.Error != "" {
+			return fmt.Errorf("%s %s: %s: %s", method, path, resp.Status, strings.TrimSpace(failure.Error))
+		}
+		return fmt.Errorf("%s %s: %s", method, path, resp.Status)
+	}
+	if result == nil {
+		return nil
+	}
+	if err := json.Unmarshal(data, result); err != nil {
+		return fmt.Errorf("decode %s response: %w", path, err)
+	}
+	return nil
+}

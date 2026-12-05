@@ -1,0 +1,219 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/terminal"
+)
+
+func showStatus(dir string, config appConfig, options deployOptions) error {
+	host, target, err := resolveDeployHost(config, options.host)
+	if err != nil {
+		return err
+	}
+	if options.timeout <= 0 {
+		return commandError{2, fmt.Errorf("--timeout must be positive")}
+	}
+	client, err := newDeployClient(dir, config, host, target.Address, options.verbose)
+	if err != nil {
+		return err
+	}
+	defer client.http.CloseIdleConnections()
+	ctx, cancel := context.WithTimeout(context.Background(), options.timeout)
+	defer cancel()
+
+	var status deployStatus
+	if err := client.request(ctx, http.MethodGet, "/v1/status", "", nil, &status); err != nil {
+		return err
+	}
+	err = servesApp(host, status.App, config.Name)
+	if err != nil {
+		return err
+	}
+	status.Nonce = ""
+	status.Releases, err = client.releaseIDs(ctx)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	if client.peer != nil {
+		status.CertificateExpires = &client.peer.NotAfter
+	}
+	if options.asJSON {
+		return json.NewEncoder(os.Stdout).Encode(status)
+	}
+	kind := ""
+	if status.Kind == kindService {
+		kind = "service "
+	}
+	fmt.Printf("%s%s on %s (%s)\n", kind, status.App, host, target.Address)
+	fmt.Printf("  Running:   %s\n", orNone(status.Current))
+	if status.StartupError != "" {
+		fmt.Printf("  Startup:   %s\n", terminal.Clean(status.StartupError))
+	}
+	if status.Selected != "" && status.Selected != status.Current {
+		if status.Activation.State == "pending_restart" {
+			fmt.Printf("  Pending reboot: %s\n", status.Selected)
+		} else {
+			fmt.Printf("  Selected:  %s\n", status.Selected)
+		}
+	}
+	fmt.Printf("  Previous:  %s\n", orNone(status.Previous))
+	others := otherReleases(status)
+	if len(others) != 0 {
+		fmt.Printf("  Kept:      %s\n", strings.Join(others, ", "))
+	}
+	fmt.Printf("  State:     %s\n", status.Activation.State)
+	if status.Restarts != nil {
+		fmt.Printf("  Restarts:  %d since activation or boot\n", *status.Restarts)
+	}
+	if status.Activation.StartedAt != nil {
+		fmt.Printf("  Attempt:   %s at %s\n", status.Activation.SHA256, status.Activation.StartedAt.Format(time.RFC3339))
+	}
+	if status.Activation.HealthPath != "" {
+		fmt.Printf("  Health:    %s\n", status.Activation.HealthPath)
+	}
+	if status.Current != "" {
+		fmt.Printf("  Outbound:  %s\n", outboundPorts(status.OutboundPorts))
+	}
+	if status.Activation.FinishedAt != nil {
+		fmt.Printf("  Finished:  %s\n", status.Activation.FinishedAt.Format(time.RFC3339))
+	}
+	if status.Activation.Error != "" {
+		fmt.Printf("  Detail:    %s\n", status.Activation.Error)
+	}
+	local, err := localBuild(dir)
+	if err != nil {
+		return err
+	}
+	if local != "" {
+		fmt.Printf("  Local:     %s (%s)\n", local, localPlace(local, status))
+	}
+	if client.peer != nil {
+		renewal := ""
+		if renewalDue(client.peer, now) {
+			renewal = "; the next ghost deploy renews it"
+		}
+		fmt.Printf("  Cert:      expires %s, in %d days%s\n", client.peer.NotAfter.Format("2 January 2006"), daysLeft(client.peer, now), renewal)
+	}
+	if status.GoHost != "" {
+		fmt.Printf("  GoHost:    %s\n", status.GoHost)
+	}
+	if status.Kernel != "" {
+		fmt.Printf("  Kernel:    %s\n", kernelName(status.KernelRelease, status.Kernel))
+	}
+	if status.Disk != nil {
+		fmt.Printf("  Disk:      %s free of %s\n", mebibytes(status.Disk.Free), mebibytes(status.Disk.Size))
+		if len(status.Disk.Used) != 0 {
+			fmt.Printf("  Used:      %s\n", diskUsed(*status.Disk))
+		}
+	}
+	names := make([]string, 0, len(status.Services))
+	for name := range status.Services {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		fmt.Printf("  Service:   %s %s\n", name, status.Services[name])
+	}
+	printLogs(os.Stdout, status.Logs, resultLogLines)
+	return nil
+}
+
+// releaseIDs returns the IDs of the releases the host keeps, sorted.
+func (client *deployClient) releaseIDs(ctx context.Context) ([]string, error) {
+	var list struct {
+		Releases []struct {
+			ID string `json:"id"`
+		} `json:"releases"`
+	}
+	err := client.request(ctx, http.MethodGet, "/v1/releases", "", nil, &list)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(list.Releases))
+	for _, release := range list.Releases {
+		ids = append(ids, release.ID)
+	}
+	sort.Strings(ids)
+	return ids, nil
+}
+
+// otherReleases returns the releases the host keeps that are not running,
+// selected or previous.
+func otherReleases(status deployStatus) []string {
+	var others []string
+	for _, id := range status.Releases {
+		if id != status.Current && id != status.Selected && id != status.Previous {
+			others = append(others, id)
+		}
+	}
+	return others
+}
+
+// localBuild returns the SHA-256 of the release in the app's bin folder, or
+// "" when there is none.
+func localBuild(dir string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(dir, "bin", "manifest.json"))
+	if os.IsNotExist(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	var manifest releaseManifest
+	err = json.Unmarshal(data, &manifest)
+	if err != nil {
+		return "", fmt.Errorf("read local release manifest: %w", err)
+	}
+	return manifest.SHA256, nil
+}
+
+// localPlace says where the local build is on the host.
+func localPlace(local string, status deployStatus) string {
+	switch local {
+	case status.Current:
+		return "running"
+	case status.Selected:
+		return "selected"
+	case status.Previous:
+		return "previous"
+	}
+	return "not on this host"
+}
+
+// outboundPorts describes the TCP ports a release may connect to.
+func outboundPorts(ports []int) string {
+	if len(ports) == 0 {
+		return "no TCP ports"
+	}
+	fields := make([]string, len(ports))
+	for i, port := range ports {
+		fields[i] = strconv.Itoa(port)
+	}
+	return "TCP ports " + strings.Join(fields, ", ")
+}
+
+// mebibytes gives a size in bytes as MiB, to one decimal place.
+func mebibytes(size int64) string {
+	return fmt.Sprintf("%.1f MiB", float64(size)/(1<<20))
+}
+
+// diskUsed says what each part of a node's boot disk uses, such as
+// "releases 29.2 MiB, services 14.6 MiB, boot 6.3 MiB".
+func diskUsed(disk diskSpace) string {
+	parts := make([]string, 0, len(disk.Used))
+	for _, part := range disk.Used {
+		parts = append(parts, part.Name+" "+mebibytes(part.Bytes))
+	}
+	return strings.Join(parts, ", ")
+}

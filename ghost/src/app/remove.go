@@ -1,0 +1,76 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
+)
+
+// removeService stops a background service on a host and deletes its
+// releases. The host needs a deploy intent, signed with the release signing
+// key, that names the service and asks for its removal.
+func removeService(dir string, config appConfig, options deployOptions) error {
+	if config.Kind != kindService {
+		return commandError{2, fmt.Errorf("ghost remove is for background services; %s is the node's app", config.Name)}
+	}
+	host, target, err := resolveDeployHost(config, options.host)
+	if err != nil {
+		return err
+	}
+	if options.timeout <= 0 {
+		return commandError{2, fmt.Errorf("--timeout must be positive")}
+	}
+	client, err := newDeployClient(dir, config, host, target.Address, options.verbose)
+	if err != nil {
+		return err
+	}
+	defer client.http.CloseIdleConnections()
+	ctx, cancel := context.WithTimeout(context.Background(), options.timeout)
+	defer cancel()
+
+	var status deployStatus
+	err = client.request(ctx, http.MethodGet, "/v1/status", "", nil, &status)
+	if err != nil {
+		return err
+	}
+	err = servesApp(host, status.App, config.Name)
+	if err != nil {
+		return err
+	}
+	if status.Nonce == "" {
+		return errOldImage
+	}
+	secrets, err := secretsDir(dir, config)
+	if err != nil {
+		return commandError{3, err}
+	}
+	key, err := loadDeployKey(secrets)
+	if err != nil {
+		return commandError{3, err}
+	}
+	signed, err := intent.Sign(key, intent.Intent{
+		App: config.Name, Kind: kindService, Remove: true, Config: intent.ConfigHash(nil), Nonce: status.Nonce,
+	})
+	if err != nil {
+		return err
+	}
+	body, err := json.Marshal(signed)
+	if err != nil {
+		return err
+	}
+	// The service's routes are /v1/services/{name}, so this is its root.
+	err = client.request(ctx, http.MethodDelete, "/v1", "application/json", bytes.NewReader(body), nil)
+	if err != nil {
+		return err
+	}
+	if options.asJSON {
+		return json.NewEncoder(os.Stdout).Encode(map[string]any{"host": host, "service": config.Name, "removed": true})
+	}
+	fmt.Printf("%s: stopped %s and deleted its releases\n", host, config.Name)
+	return nil
+}

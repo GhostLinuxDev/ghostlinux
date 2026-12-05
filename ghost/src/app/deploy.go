@@ -1,0 +1,483 @@
+package app
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/terminal"
+)
+
+type deployOptions struct {
+	host       string
+	noBuild    bool
+	allowDirty bool
+	dryRun     bool
+	asJSON     bool
+	verbose    bool
+	timeout    time.Duration
+}
+
+type deployStatus struct {
+	App string `json:"app"`
+	// Kind is "service" in a background service's status.
+	Kind     string  `json:"kind,omitempty"`
+	Current  string  `json:"current"`
+	Previous string  `json:"previous"`
+	Restarts *uint64 `json:"restarts,omitempty"`
+	Selected string  `json:"selected,omitempty"`
+	// StartupError explains why the host has no running release.
+	StartupError string `json:"startup_error,omitempty"`
+	Activation   struct {
+		SHA256     string     `json:"sha256"`
+		State      string     `json:"state"`
+		Error      string     `json:"error,omitempty"`
+		HealthPath string     `json:"health_path,omitempty"`
+		StartedAt  *time.Time `json:"started_at,omitempty"`
+		FinishedAt *time.Time `json:"finished_at,omitempty"`
+	} `json:"activation"`
+	Logs []string `json:"logs,omitempty"`
+	// OutboundPorts are the TCP ports the running release may connect to.
+	OutboundPorts []int `json:"outbound_ports"`
+	// Services are the node's background services and their running
+	// releases, in the app's status.
+	Services map[string]string `json:"services,omitempty"`
+	// GoHost is the SHA-256 of the GoHost executable the node runs,
+	// Initramfs of the boot file it started from, and Kernel of the kernel
+	// it booted. A background service's status has none of them.
+	GoHost    string `json:"gohost,omitempty"`
+	Initramfs string `json:"initramfs,omitempty"`
+	Kernel    string `json:"kernel,omitempty"`
+	// KernelRelease is the release the running kernel gives, such as 7.3.7.
+	KernelRelease string `json:"kernel_release,omitempty"`
+	// Boot says how long the node's last boot took, stage by stage, and
+	// UptimeMS how long its kernel has run. A GoHost from before ghost
+	// restart gives neither.
+	Boot     *bootTimes `json:"boot,omitempty"`
+	UptimeMS *int64     `json:"uptime_ms,omitempty"`
+	// Nonce is the host's one-time value for a deploy intent.
+	Nonce string `json:"nonce,omitempty"`
+	// CertificateExpires is when the host's certificate expires. ghost status
+	// adds it from the certificate the host presented.
+	CertificateExpires *time.Time `json:"certificate_expires,omitempty"`
+	// Disk is the space on the node's boot disk, in bytes. A GoHost from
+	// before it was reported gives none.
+	Disk *diskSpace `json:"disk,omitempty"`
+	// Releases are the IDs of the releases the host keeps, sorted. ghost
+	// status adds them from the host's list of releases.
+	Releases []string `json:"releases,omitempty"`
+}
+
+// diskSpace is the space on a node's boot disk, in bytes, and what each part
+// of it uses, largest first, where the node says.
+type diskSpace struct {
+	Size int64 `json:"size"`
+	Free int64 `json:"free"`
+	Used []struct {
+		Name  string `json:"name"`
+		Bytes int64  `json:"bytes"`
+	} `json:"used,omitempty"`
+}
+
+type releaseFiles struct {
+	binary, manifest, signature []byte
+}
+
+func resolveDeployHost(config appConfig, host string) (string, deployHost, error) {
+	if host == "" {
+		host = config.DefaultHost
+	}
+	target, ok := config.Hosts[host]
+	if !ok || host == "" || !filepath.IsLocal(host) || filepath.Base(host) != host || host == "." {
+		return "", deployHost{}, commandError{2, fmt.Errorf("select a named host in %s with --host or default_host", configName)}
+	}
+	return host, target, nil
+}
+
+func deployTargetNames(config appConfig, host string) []string {
+	if host != "" {
+		return []string{host}
+	}
+	var names []string
+	for name, target := range config.Hosts {
+		if !target.Manual {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+// firstHost is the first host in ghost.json, which a plain ghost deploy deploys
+// to.
+func firstHost(config appConfig) string {
+	if len(config.hostOrder) != 0 {
+		return config.hostOrder[0]
+	}
+	// A config not read from a file has no order.
+	if len(config.Hosts) == 1 {
+		for name := range config.Hosts {
+			return name
+		}
+	}
+	return ""
+}
+
+func deploy(dir string, config appConfig, options deployOptions) error {
+	host := options.host
+	if host == "" {
+		host = firstHost(config)
+	}
+	if host == "" {
+		return commandError{2, fmt.Errorf("no hosts in %s; add one or name one with ghost deploy <host>", configName)}
+	}
+	_, _, err := resolveDeployHost(config, host)
+	if err != nil {
+		return err
+	}
+	names := []string{host}
+	if options.timeout <= 0 {
+		return commandError{2, fmt.Errorf("--timeout must be positive")}
+	}
+	config, err = withHealth(config)
+	if err != nil {
+		return err
+	}
+	bin := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(bin, 0755); err != nil {
+		return err
+	}
+	lock, err := os.OpenFile(filepath.Join(bin, ".deploy.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return fmt.Errorf("lock deploy: %w", err)
+	}
+	if !options.noBuild {
+		if _, err := buildApp(dir, config, false, options.verbose); err != nil {
+			return err
+		}
+	}
+	files, manifest, err := readRelease(bin, config)
+	if err != nil {
+		return err
+	}
+	if manifest.VCSDirty && !options.allowDirty {
+		return fmt.Errorf("release was built with uncommitted changes in the app folder; commit them or use --allow-dirty")
+	}
+
+	type hostResult struct {
+		Host string `json:"host"`
+		deployStatus
+	}
+	var results []hostResult
+	var deployErr error
+	// A release is tagged once, when every host named is running it. A deploy
+	// only to nodes on this machine is a test, and is not tagged.
+	live := !options.dryRun && config.Kind != kindService && manifest.VCSRevision != "" && !onThisMachine(config, names)
+	for i, name := range names {
+		status, err := deployTo(dir, config, name, files, manifest, options)
+		if status.Current != manifest.SHA256 || status.Activation.State == "pending_restart" {
+			live = false
+		}
+		if status.App == config.Name {
+			results = append(results, hostResult{name, status})
+			if !options.asJSON {
+				if status.Activation.State == "pending_restart" {
+					fmt.Printf("%s: release %s staged. Restart GoHost to activate it.\n", name, manifest.SHA256)
+				}
+				if err := printDeployStatus(status, false); err != nil {
+					return err
+				}
+			}
+		}
+		if err != nil {
+			deployErr = fmt.Errorf("%s: %w", name, err)
+			break
+		}
+		if !options.dryRun && status.Activation.State == "pending_restart" && i+1 < len(names) {
+			deployErr = fmt.Errorf("%s: restart and verify this host before deploying to the remaining hosts", name)
+			break
+		}
+	}
+	if options.asJSON && len(results) != 0 {
+		var output any = results
+		if len(names) == 1 {
+			output = results[0].deployStatus
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(output); err != nil {
+			return err
+		}
+	}
+	if deployErr == nil && live {
+		// With --json, standard output holds only the JSON.
+		out := os.Stdout
+		if options.asJSON {
+			out = os.Stderr
+		}
+		tag, created, err := tagRelease(dir, manifest)
+		switch {
+		case err != nil:
+			// The release is live, so a missing tag does not fail the deploy.
+			fmt.Fprintf(os.Stderr, "Release not tagged: %v\n", err)
+		case created:
+			fmt.Fprintf(out, "Tagged %.12s as %s.\n", manifest.VCSRevision, tag)
+		default:
+			fmt.Fprintf(out, "Already tagged %s.\n", tag)
+		}
+	}
+	return deployErr
+}
+
+func deployTo(dir string, config appConfig, host string, files releaseFiles, manifest releaseManifest, options deployOptions) (deployStatus, error) {
+	var status deployStatus
+	client, err := newDeployClient(dir, config, host, config.Hosts[host].Address, options.verbose)
+	if err != nil {
+		return status, err
+	}
+	defer client.http.CloseIdleConnections()
+	ctx, cancel := context.WithTimeout(context.Background(), options.timeout)
+	defer cancel()
+	if err := client.request(ctx, http.MethodGet, "/v1/status", "", nil, &status); err != nil {
+		return status, err
+	}
+	err = servesApp(host, status.App, config.Name)
+	if err != nil {
+		return status, err
+	}
+	// A renewal sends the node's settings, which only the app's folder has.
+	if options.dryRun || config.Kind == kindService {
+		client.warnBeforeExpiry(host)
+	} else {
+		status, err = client.renew(ctx, dir, config, host, status, options.asJSON)
+		if err != nil {
+			return status, err
+		}
+	}
+	if !options.asJSON {
+		fmt.Printf("%s current release: %s\n", host, orNone(status.Current))
+		if status.StartupError != "" {
+			what := "app"
+			if config.Kind == kindService {
+				what = "service " + config.Name
+			}
+			fmt.Printf("%s has no running %s: %s\n", host, what, terminal.Clean(status.StartupError))
+		}
+	}
+	// The one-time value is for signing, not for output.
+	nonce := status.Nonce
+	status.Nonce = ""
+	configPending := false
+	var serviceConfig []byte
+	if !options.dryRun && config.Kind != kindService {
+		serviceConfig, configPending, err = client.sendConfig(ctx, dir)
+		if err != nil {
+			return status, err
+		}
+	}
+	running := status.Current == manifest.SHA256
+	portsChanged := !slices.Equal(status.OutboundPorts, config.OutboundPorts)
+	if running && !configPending && !portsChanged {
+		if !options.asJSON {
+			fmt.Printf("%s: release %s is already running. Nothing to deploy.\n", host, manifest.SHA256)
+		}
+		return status, nil
+	}
+	if options.dryRun {
+		return status, nil
+	}
+	if running && !options.asJSON {
+		changed := "config"
+		if !configPending {
+			changed = "outbound ports"
+		}
+		fmt.Printf("%s: %s changed. Restarting release %s to apply it.\n", host, changed, manifest.SHA256)
+	}
+
+	var releases struct {
+		Releases []struct {
+			SHA256 string `json:"sha256"`
+		} `json:"releases"`
+	}
+	if err := client.request(ctx, http.MethodGet, "/v1/releases", "", nil, &releases); err != nil {
+		return status, err
+	}
+	hasRelease := false
+	for _, release := range releases.Releases {
+		if release.SHA256 == manifest.SHA256 {
+			hasRelease = true
+			break
+		}
+	}
+	path := "/v1/releases/" + manifest.SHA256
+	if !hasRelease {
+		if err := client.upload(ctx, path, files); err != nil {
+			return status, err
+		}
+		if !options.asJSON {
+			fmt.Printf("%s: uploaded release %s\n", host, manifest.SHA256)
+		}
+	}
+	request, err := authorize(dir, config, nonce, manifest.SHA256, serviceConfig)
+	if err != nil {
+		return status, err
+	}
+	payload, err := json.Marshal(request)
+	if err != nil {
+		return status, err
+	}
+	if err := client.request(ctx, http.MethodPost, path+"/activate", "application/json", bytes.NewReader(payload), nil); err != nil {
+		return status, err
+	}
+	if !options.asJSON {
+		if config.Kind == kindService {
+			fmt.Printf("%s: waiting for service %s to stay up for %s\n", host, config.Name, config.Health.Timeout)
+		} else {
+			fmt.Printf("%s: waiting for %s to pass its health check at %s, for up to %s\n", host, config.Name, config.Health.Path, config.Health.Timeout)
+		}
+	}
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		status = deployStatus{}
+		if err := client.request(ctx, http.MethodGet, "/v1/status", "", nil, &status); err != nil {
+			return status, err
+		}
+		status.Nonce = ""
+		if status.Activation.SHA256 == manifest.SHA256 {
+			switch status.Activation.State {
+			case "active", "pending_restart":
+				return status, nil
+			case "rolled_back":
+				return status, fmt.Errorf("release %s rolled back: %s", manifest.SHA256, status.Activation.Error)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return status, commandError{5, fmt.Errorf("waiting for activation of %s: %w", manifest.SHA256, ctx.Err())}
+		case <-ticker.C:
+		}
+	}
+}
+
+// withHealth fills in the default health check and checks it. A background
+// service has no path, and its timeout is how long it must stay up after it
+// starts, 10s unless ghost.json says otherwise, up to a minute.
+func withHealth(config appConfig) (appConfig, error) {
+	if config.Kind == kindService {
+		config.Health.Timeout = cmp.Or(config.Health.Timeout, "10s")
+		timeout, err := time.ParseDuration(config.Health.Timeout)
+		if err != nil || timeout <= 0 || timeout > time.Minute {
+			return config, commandError{2, fmt.Errorf("a service's health timeout in %s must be at most 60s", configName)}
+		}
+		return config, nil
+	}
+	if config.Health.Path == "" {
+		config.Health.Path = "/health"
+	}
+	if config.Health.Timeout == "" {
+		config.Health.Timeout = "15s"
+	}
+	timeout, err := time.ParseDuration(config.Health.Timeout)
+	if err != nil || timeout <= 0 || !strings.HasPrefix(config.Health.Path, "/") {
+		return config, commandError{2, fmt.Errorf("invalid health path or timeout in %s", configName)}
+	}
+	return config, nil
+}
+
+func readRelease(bin string, config appConfig) (releaseFiles, releaseManifest, error) {
+	var files releaseFiles
+	var manifest releaseManifest
+	for _, file := range []struct {
+		name string
+		data *[]byte
+	}{{"app", &files.binary}, {"manifest.json", &files.manifest}, {"manifest.sig", &files.signature}} {
+		data, err := os.ReadFile(filepath.Join(bin, file.name))
+		if err != nil {
+			return files, manifest, fmt.Errorf("read signed artifact %s: %w", file.name, err)
+		}
+		*file.data = data
+	}
+	if err := json.Unmarshal(files.manifest, &manifest); err != nil {
+		return files, manifest, fmt.Errorf("decode release manifest: %w", err)
+	}
+	sum := sha256.Sum256(files.binary)
+	if manifest.Schema != 1 || manifest.App != config.Name || manifest.Kind != config.Kind || manifest.Size != int64(len(files.binary)) ||
+		manifest.SHA256 != hex.EncodeToString(sum[:]) || len(files.signature) != ed25519.SignatureSize {
+		return files, manifest, fmt.Errorf("signed artifacts do not match the app and manifest; run ghost build")
+	}
+	return files, manifest, nil
+}
+
+func (client *deployClient) upload(ctx context.Context, path string, files releaseFiles) error {
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	for _, file := range []struct {
+		field, name string
+		data        []byte
+	}{{"app", "app", files.binary}, {"manifest", "manifest.json", files.manifest}, {"signature", "manifest.sig", files.signature}} {
+		part, err := writer.CreateFormFile(file.field, file.name)
+		if err != nil {
+			return err
+		}
+		if _, err := part.Write(file.data); err != nil {
+			return err
+		}
+	}
+	if err := writer.Close(); err != nil {
+		return err
+	}
+	return client.request(ctx, http.MethodPut, path, writer.FormDataContentType(), &body, nil)
+}
+
+func printDeployStatus(status deployStatus, asJSON bool) error {
+	if asJSON {
+		return json.NewEncoder(os.Stdout).Encode(status)
+	}
+	fmt.Printf("Current: %s; previous: %s\n", orNone(status.Current), orNone(status.Previous))
+	printLogs(os.Stdout, status.Logs, resultLogLines)
+	return nil
+}
+
+// orNone names a release that a status leaves empty.
+func orNone(release string) string {
+	if release == "" {
+		return "none"
+	}
+	return release
+}
+
+// resultLogLines is how many log lines deploy, rollback and status show.
+const resultLogLines = 20
+
+// printLogs writes the last limit lines, or all of them when limit is zero.
+// App output is untrusted, so control characters are removed.
+func printLogs(w io.Writer, lines []string, limit int) {
+	if len(lines) == 0 {
+		return
+	}
+	if limit > 0 && len(lines) > limit {
+		lines = lines[len(lines)-limit:]
+	}
+	fmt.Fprintln(w, "Recent logs:")
+	for _, line := range lines {
+		fmt.Fprintf(w, "  %s\n", terminal.Clean(line))
+	}
+}

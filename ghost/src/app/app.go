@@ -1,0 +1,265 @@
+// Package app holds the commands of ghost, which sets up nodes and deploys
+// releases to them.
+package app
+
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+)
+
+const usage = `Usage: ghost <command> [options]
+
+Commands:
+  init        Create app configuration and optionally generate a deploy key.
+  passphrase  Set, change or remove the passphrase on the deploy key.
+  credentials Create the ingress certificates, if missing.
+  enrol       Sign a certificate for a host's own key, or renew it.
+  run         Run the app on this machine with go run, with its .env as its config file.
+              ghost run <arguments> gives the app those in place of "run" in ghost.json.
+  build       Build the Linux app and sign its release manifest.
+  deploy      Upload a signed release and activate it on GoHost.
+              ghost deploy deploys to the first host in ghost.json, ghost deploy <host> to that one.
+  rollback    Activate an earlier release on GoHost.
+  status      Show the running release, rollback history, activation state, and where
+              the local build is.
+  remove      Stop a background service on GoHost and delete its releases.
+  upgrade     ghost upgrade gohost replaces GoHost on each host with the one make image built,
+              and restarts the node. ghost upgrade kernel does the same for the kernel.
+              ghost upgrade replaces GoHost and then the kernel on each host, waiting for
+              the node to come back from each.
+  restart     Restart each host in turn, and say how long each took to come back.
+  version     Show the Ghost CLI version and build revision.
+  help        Show this help.
+
+Run ghost <command> --help for command options.`
+
+type commandError struct {
+	code int
+	err  error
+}
+
+func (e commandError) Error() string { return e.err.Error() }
+
+func (e commandError) Unwrap() error { return e.err }
+
+// Run runs the command in args and returns the process's exit code.
+func Run(args []string) int {
+	var log outputLog
+	err := run(args, &log)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "ghost:", err)
+	}
+	log.stop()
+	if err == nil {
+		return 0
+	}
+	var failure commandError
+	if errors.As(err, &failure) {
+		return failure.code
+	}
+	return 1
+}
+
+// run runs the command. It starts log for a command whose output is kept, and
+// leaves stopping it to the caller, so that the log holds an error too.
+func run(args []string, log *outputLog) error {
+	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
+		fmt.Println(usage)
+		return nil
+	}
+	command := args[0]
+	// Everything after ghost run is for the app, its options too.
+	if command == "run" {
+		dir, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		dir, config, err := findApp(dir)
+		if err != nil {
+			return commandError{2, err}
+		}
+		return runApp(dir, config, args[1:])
+	}
+	flags := flag.NewFlagSet(command, flag.ContinueOnError)
+	asJSON := flags.Bool("json", false, "print machine-readable output")
+	verbose := flags.Bool("v", false, "show diagnostic details")
+	var keys, noSign, removeProtection bool
+	var deployment deployOptions
+	var rollbackTarget, component, upgradeFile string
+	var enrolment enrolOptions
+	rest := args[1:]
+	// ghost upgrade gohost or kernel names what to upgrade before its options.
+	if command == "upgrade" && len(rest) != 0 && !strings.HasPrefix(rest[0], "-") {
+		component, rest = rest[0], rest[1:]
+	}
+	// ghost deploy may name its host before its options.
+	var deployTarget string
+	if command == "deploy" && len(rest) != 0 && !strings.HasPrefix(rest[0], "-") {
+		deployTarget, rest = rest[0], rest[1:]
+	}
+	switch command {
+	case "init":
+		flags.BoolVar(&keys, "keys", false, "generate a deploy key pair")
+	case "build":
+		flags.BoolVar(&noSign, "no-sign", false, "build without signing the release")
+	case "deploy", "rollback", "status", "enrol", "remove", "upgrade", "restart":
+		flags.StringVar(&deployment.host, "host", "", "deploy target from secrets/ghost.json")
+		timeout := time.Minute
+		if command == "deploy" || command == "upgrade" || command == "restart" {
+			// A deploy includes a slow upload and the health check, an
+			// upgrade a slow upload and a restart, and a restart the time a
+			// node takes to stop and boot.
+			timeout = 3 * time.Minute
+		}
+		flags.DurationVar(&deployment.timeout, "timeout", timeout, "timeout for remote operations")
+		if command == "deploy" {
+			flags.BoolVar(&deployment.noBuild, "no-build", false, "use the existing signed artifacts")
+			flags.BoolVar(&deployment.allowDirty, "allow-dirty", false, "allow uncommitted changes in the app folder")
+			flags.BoolVar(&deployment.dryRun, "dry-run", false, "check release and target without uploading")
+		} else if command == "rollback" {
+			flags.StringVar(&rollbackTarget, "to", "", "specific release ID or unique hash prefix")
+		} else if command == "upgrade" {
+			flags.StringVar(&upgradeFile, "file", "", "file to send, in place of output/initramfs-node.cpio.gz or output/bzImage")
+		} else if command == "enrol" {
+			flags.StringVar(&enrolment.names, "names", "", "more names or addresses for the certificate, separated by commas")
+			flags.StringVar(&enrolment.fingerprint, "fingerprint", "", "the node key fingerprint from the host's console, for a host not yet enrolled")
+		}
+	case "passphrase":
+		flags.BoolVar(&removeProtection, "remove", false, "store the key without a passphrase")
+	case "version", "credentials":
+	default:
+		return commandError{2, fmt.Errorf("unknown command %q", command)}
+	}
+	if err := flags.Parse(rest); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return commandError{2, err}
+	}
+	extra := flags.Args()
+	// ghost deploy may name its host after its options instead.
+	if command == "deploy" && deployTarget == "" && len(extra) == 1 {
+		deployTarget, extra = extra[0], nil
+	}
+	if len(extra) != 0 {
+		return commandError{2, fmt.Errorf("unexpected argument %q", extra[0])}
+	}
+	if deployTarget != "" {
+		if deployment.host != "" && deployment.host != deployTarget {
+			return commandError{2, fmt.Errorf("host named twice: %q and --host %q", deployTarget, deployment.host)}
+		}
+		deployment.host = deployTarget
+	}
+	if command == "version" {
+		return printVersion(*asJSON)
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	if command == "init" {
+		publicKey, err := initialize(dir, keys)
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			return json.NewEncoder(os.Stdout).Encode(map[string]string{"config": configName, "public_key": publicKey})
+		}
+		fmt.Println("Created", configName)
+		if keys {
+			fmt.Println("Deploy public key:", publicKey)
+		}
+		return nil
+	}
+
+	dir, config, err := findApp(dir)
+	if err != nil {
+		return commandError{2, err}
+	}
+	deployment.asJSON, deployment.verbose = *asJSON, *verbose
+	if logsOutput(command) {
+		log.start(dir, args)
+	}
+	if command == "passphrase" && removeProtection {
+		return unprotectDeployKey(dir, config)
+	}
+	if command == "passphrase" {
+		return protectDeployKey(dir, config)
+	}
+	if command == "credentials" {
+		return makeCredentials(dir, config)
+	}
+	if command == "enrol" {
+		return enrol(dir, config, deployment, enrolment)
+	}
+	switch command {
+	case "deploy":
+		return deploy(dir, config, deployment)
+	case "rollback":
+		return rollback(dir, config, deployment, rollbackTarget)
+	case "status":
+		return showStatus(dir, config, deployment)
+	case "remove":
+		return removeService(dir, config, deployment)
+	case "upgrade":
+		return upgrade(dir, config, deployment, component, upgradeFile)
+	case "restart":
+		return restart(dir, config, deployment)
+	}
+	manifest, err := buildApp(dir, config, noSign, *verbose)
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		return json.NewEncoder(os.Stdout).Encode(manifest)
+	}
+	verb := "Built"
+	if config.Kind == kindService {
+		verb = "Signed"
+	}
+	fmt.Printf("%s bin/app (%s, %d bytes)\n", verb, manifest.SHA256[:12], manifest.Size)
+	return nil
+}
+
+// protectDeployKey sets or changes the passphrase on the deploy key.
+func protectDeployKey(dir string, config appConfig) error {
+	secrets, err := secretsDir(dir, config)
+	if err != nil {
+		return commandError{3, err}
+	}
+	changed, err := setPassphrase(secrets)
+	if err != nil {
+		return commandError{3, err}
+	}
+	if changed {
+		fmt.Println("Changed the passphrase on the deploy key.")
+		return nil
+	}
+	fmt.Println("The deploy key now needs a passphrase. The public key is unchanged.")
+	fmt.Println("Copies of the old key file, such as in backups, still work without one.")
+	return nil
+}
+
+// unprotectDeployKey removes the passphrase from the deploy key.
+func unprotectDeployKey(dir string, config appConfig) error {
+	secrets, err := secretsDir(dir, config)
+	if err != nil {
+		return commandError{3, err}
+	}
+	removed, err := removePassphrase(secrets)
+	if err != nil {
+		return commandError{3, err}
+	}
+	if !removed {
+		fmt.Println("The deploy key has no passphrase.")
+		return nil
+	}
+	fmt.Println("The deploy key no longer needs a passphrase. The public key is unchanged.")
+	fmt.Println("Anyone with a copy of the key file can now deploy to your hosts.")
+	return nil
+}

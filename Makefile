@@ -1,0 +1,248 @@
+# GoHost's Makefile: the image, local nodes and the checks. It works from its
+# own folder, and when another Makefile includes it, as another project's may,
+# so every path here starts at GOHOST, the folder this file is in.
+GOHOST := $(abspath $(patsubst %/,%,$(dir $(lastword $(MAKEFILE_LIST)))))
+# The Makefile make was run with, for make to run again.
+GOHOST_TOP := $(firstword $(MAKEFILE_LIST))
+
+# Local overrides, such as LINUX_VERSION, as plain NAME=value lines. An image
+# takes no settings: ghost enrol gives each node its own. Git ignores .env.
+-include $(GOHOST)/.env
+
+# GHOST_PASSPHRASE in .env is the deploy key's passphrase, if it has one, passed to
+# ghost so that make check-deploy and make check-nodes never ask for it.
+ifdef GHOST_PASSPHRASE
+export GHOST_PASSPHRASE
+endif
+
+# Every Go build and go run uses the toolchain go.mod names, so the Mac and CI
+# build the same binaries. If the installed Go is another version, the go
+# command downloads that one, checked against the Go checksum database.
+GO_TOOLCHAIN := $(shell sed -n 's/^toolchain //p' "$(GOHOST)/go.mod")
+ifeq ($(GO_TOOLCHAIN),)
+$(error go.mod has no toolchain line)
+endif
+export GOTOOLCHAIN := $(GO_TOOLCHAIN)
+
+# The time given to every file in the image: the time of the commit being
+# built, so the same commit builds the same image, unless the environment sets
+# it. Outside Git it is 0.
+ifndef SOURCE_DATE_EPOCH
+SOURCE_DATE_EPOCH := $(or $(shell git -C "$(GOHOST)" log -1 --format=%ct 2>/dev/null),0)
+endif
+export SOURCE_DATE_EPOCH
+
+LINUX_VERSION ?= 7.3.7
+LINUX_SHA256 ?= c4cbb90c12f90d59e49320b9ab0b5e7b7de0c15dd56ede5bc0c81ba16b30e59d
+export LINUX_VERSION LINUX_SHA256
+export UPGRADE_MAKE = $(MAKE)
+
+.PHONY: build build-app ghost image image-build release-hashes check-reproducible start-image stop-image check check-dhcp check-deploy check-deploy-extended check-nodes upgrade-kernel
+
+# The demo app goes into the initramfs that make check and make check-dhcp boot with
+# no disk. An image carries no app.
+build-app:
+	mkdir -p "$(GOHOST)/output/tmp" "$(GOHOST)/apps/demo/bin"
+	cd "$(GOHOST)/apps/demo" && GOTMPDIR="$(GOHOST)/output/tmp" GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -mod=readonly -trimpath -buildvcs=false -ldflags='-s -w' -o bin/app .
+
+# Build ghost for this machine and install it where the shell finds it. The
+# Go output goes to its log, and only the result or the error is printed.
+GHOST_LOG = $(GOHOST)/output/log/ghost.log
+
+ghost:
+	@mkdir -p "$(GOHOST)/output/tmp" "$(GOHOST)/output/log"
+	@if cd "$(GOHOST)" && GOTMPDIR="$(GOHOST)/output/tmp" CGO_ENABLED=0 GOOS="$$(go env GOHOSTOS)" GOARCH="$$(go env GOHOSTARCH)" \
+		go install -trimpath -mod=readonly -ldflags='-s -w' ./ghost > "$(GHOST_LOG)" 2>&1; then \
+		bin="$$(go env GOBIN)"; \
+		printf 'Installed %s\n' "$${bin:-$$(go env GOPATH)/bin}/ghost"; \
+	else \
+		tail -n 20 "$(GHOST_LOG)"; \
+		printf 'ghost build failed. See %s\n' "$(GHOST_LOG)"; \
+		exit 1; \
+	fi
+
+# ghost keeps the operator's credentials here, outside the checkout.
+GHOST_CONFIG ?= $(or $(XDG_CONFIG_HOME),$(HOME)/.config)/ghost
+# The public keys a node image trusts. CI, which has no ~/.config/ghost, names
+# a copy of the same file, so that it builds the same image as the Mac.
+NODE_KEYS ?= $(GHOST_CONFIG)/deploy/key.pub
+
+# The build containers see only what they read, read-only, and output/, which
+# they write. No secret and no .env is in their view. Of the operator's
+# credentials only the deploy public key goes in, copied to output/keys.
+BUILD_MOUNTS = -v "$(GOHOST)/src/build:/gohost/src/build:ro" \
+	-v "$(GOHOST)/gohost/bin:/gohost/gohost/bin:ro" \
+	-v "$(GOHOST)/apps/demo/bin:/gohost/apps/demo/bin:ro" \
+	-v "$(GOHOST)/output:/gohost/output"
+
+build: build-app
+	mkdir -p "$(GOHOST)/output/tmp" "$(GOHOST)/output/log" "$(GOHOST)/output/keys" "$(GOHOST)/gohost/bin"
+	cd "$(GOHOST)" && GOTMPDIR="$(GOHOST)/output/tmp" GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-s -w' -o gohost/bin/app ./gohost
+	rm -f "$(GOHOST)/output/keys/deploy.pub"
+	@if [ -s "$(NODE_KEYS)" ]; then cp "$(NODE_KEYS)" "$(GOHOST)/output/keys/deploy.pub"; fi
+	# GRUB's modules come from the image builder, which has the PC GRUB.
+	docker build --platform linux/amd64 --target bios-image -t gohost-bios-builder "$(GOHOST)/src/build"
+	docker run --rm --platform linux/amd64 -e LINUX_VERSION $(BUILD_MOUNTS) gohost-bios-builder sh /gohost/src/build/build-kernel.sh grub
+	docker build --platform linux/amd64 -t gohost-kernel-builder "$(GOHOST)/src/build"
+	docker run --rm --platform linux/amd64 -e LINUX_VERSION -e LINUX_SHA256 $(BUILD_MOUNTS) gohost-kernel-builder sh /gohost/src/build/build-kernel.sh
+	chmod 600 "$(GOHOST)/output/initramfs.cpio.gz"
+	@if [ -f "$(GOHOST)/output/initramfs-node.cpio.gz" ]; then chmod 600 "$(GOHOST)/output/initramfs-node.cpio.gz"; fi
+
+IMAGE_LOG = $(GOHOST)/output/log/gohost-image.log
+
+image:
+	@mkdir -p "$(GOHOST)/output/log"
+	@printf 'Building image (log: %s)\n' "$(IMAGE_LOG)"
+	@if $(MAKE) --no-print-directory -f "$(GOHOST_TOP)" image-build > "$(IMAGE_LOG)" 2>&1; then \
+		grep '^Built output/' "$(IMAGE_LOG)"; \
+	else \
+		tail -n 20 "$(IMAGE_LOG)"; \
+		printf 'Image build failed. See %s\n' "$(IMAGE_LOG)"; \
+		exit 1; \
+	fi
+
+image-build: build
+	docker build --platform linux/amd64 --target bios-image -t gohost-bios-builder "$(GOHOST)/src/build"
+	docker run --rm --platform linux/amd64 -e LINUX_VERSION -e SOURCE_DATE_EPOCH $(BUILD_MOUNTS) gohost-bios-builder sh /gohost/src/build/build-kernel.sh image
+	chmod 600 "$(GOHOST)/output/gohost-linux-$(LINUX_VERSION).img"
+
+# release-hashes builds the image and ghost for each platform it is released
+# for, and prints the SHA-256 of each file a release would hold. The same
+# commit and NODE_KEYS give the same hashes on the Mac and in CI.
+RELEASE_DIR = $(GOHOST)/output/release
+RELEASE_HASHES = $(GOHOST)/output/log/release-hashes.log
+RELEASE_GHOST = darwin/arm64 linux/amd64
+
+release-hashes: image
+	@mkdir -p "$(RELEASE_DIR)" "$(GOHOST)/output/tmp"
+	@for target in $(RELEASE_GHOST); do \
+		os=$${target%/*}; arch=$${target#*/}; \
+		(cd "$(GOHOST)" && GOTMPDIR="$(GOHOST)/output/tmp" GOOS=$$os GOARCH=$$arch CGO_ENABLED=0 \
+			go build -trimpath -mod=readonly -ldflags='-s -w' -o "$(RELEASE_DIR)/ghost-$$os-$$arch" ./ghost) || exit 1; \
+	done
+	@cp "$(GOHOST)/output/bzImage" "$(GOHOST)/output/initramfs-node.cpio.gz" "$(GOHOST)/output/gohost-linux-$(LINUX_VERSION).img" "$(RELEASE_DIR)/"
+	@cd "$(RELEASE_DIR)" && shasum -a 256 bzImage initramfs-node.cpio.gz gohost-linux-$(LINUX_VERSION).img $(foreach t,$(RELEASE_GHOST),ghost-$(subst /,-,$(t))) | tee "$(RELEASE_HASHES)"
+
+# check-reproducible builds the release twice, the second time with no cached
+# kernel, GRUB modules, initramfs, image or Go build, and fails if any hash
+# differs. The second kernel build is the slow part. Its log is
+# output/log/check-reproducible.log.
+REPRO_LOG = $(GOHOST)/output/log/check-reproducible.log
+
+check-reproducible:
+	@mkdir -p "$(GOHOST)/output/log" "$(GOHOST)/output/tmp"
+	@printf 'Building the release twice (log: %s)\n' "$(REPRO_LOG)"
+	@{ \
+		$(MAKE) --no-print-directory -f "$(GOHOST_TOP)" release-hashes && \
+		cp "$(RELEASE_HASHES)" "$(GOHOST)/output/log/release-hashes-first.log" && \
+		rm -f "$(GOHOST)/output/bzImage" "$(GOHOST)/output/gen_init_cpio" "$(GOHOST)/output/kernel.key" \
+			"$(GOHOST)/output/initramfs.cpio.gz" "$(GOHOST)/output/initramfs-node.cpio.gz" \
+			"$(GOHOST)/output/gohost-linux-$(LINUX_VERSION).img" "$(GOHOST)/output/grub/i386-pc/"*.mod \
+			"$(RELEASE_DIR)/"* "$(GOHOST)/gohost/bin/app" "$(GOHOST)/apps/demo/bin/app" && \
+		GOCACHE="$(GOHOST)/output/tmp/go-cache-check" \
+			$(MAKE) --no-print-directory -f "$(GOHOST_TOP)" release-hashes; \
+	} > "$(REPRO_LOG)" 2>&1 || { tail -n 20 "$(REPRO_LOG)"; printf 'Build failed. See %s\n' "$(REPRO_LOG)"; exit 1; }
+	@if diff "$(GOHOST)/output/log/release-hashes-first.log" "$(RELEASE_HASHES)" >> "$(REPRO_LOG)"; then \
+		cat "$(RELEASE_HASHES)"; \
+		echo "Both builds gave the same hashes."; \
+	else \
+		diff "$(GOHOST)/output/log/release-hashes-first.log" "$(RELEASE_HASHES)"; \
+		echo "The builds differ. See $(REPRO_LOG)"; \
+		exit 1; \
+	fi
+
+# make upgrade-kernel DRY_RUN=1 only shows the pinned and latest versions.
+upgrade-kernel:
+	cd "$(GOHOST)" && go run ./src/build/upgrade-kernel/main.go $(if $(DRY_RUN),-dry-run)
+
+CHECK_HTTP_PORT ?= 18081
+QEMU_NETWORK = user,restrict=on,ipv6=off
+# The random device seeds the kernel's generator. Without one, under QEMU's
+# emulated CPU, the app waits for random bytes and never answers.
+QEMU_BOOT = qemu-system-x86_64 -accel tcg -m 256M -nographic -no-reboot \
+	-kernel "$(GOHOST)/output/bzImage" -initrd "$(GOHOST)/output/initramfs.cpio.gz" -device virtio-rng-pci
+QEMU_STATIC_ARGS = console=ttyS0 panic=1 ip=10.0.2.15:::255.255.255.0::eth0:off
+QEMU_STATIC = -append "$(QEMU_STATIC_ARGS)" -nic $(QEMU_NETWORK),model=virtio-net-pci
+QEMU_DHCP = -append "console=ttyS0 panic=1 ip=dhcp" -nic $(QEMU_NETWORK),model=virtio-net-pci
+CHECK_BOOT = cd "$(GOHOST)" && go run ./src/tests/check-boot/main.go
+
+# Boot the disk image from make image with HTTPS and the deploy listener
+# forwarded to the Mac. The serial console goes to output/log/qemu-image.log.
+# start-image runs QEMU in the background; stop-image shuts it down cleanly.
+# Both run a copy, output/node-<name>.img, so the image to upload never holds a
+# node's key, settings or releases. The copy is made again, as a new node,
+# whenever make image has built a newer image.
+# To run a second node beside the first, give it its own name and ports:
+# IMAGE_NAME=image-b IMAGE_HTTPS_PORT=8444 IMAGE_HTTP_PORT=8481
+# IMAGE_DEPLOY_PORT=44679.
+IMAGE_HTTPS_PORT ?= 8443
+IMAGE_HTTP_PORT ?= 8480
+IMAGE_DEPLOY_PORT ?= 44678
+IMAGE_NAME ?= image
+IMAGE_BUILT = $(GOHOST)/output/gohost-linux-$(LINUX_VERSION).img
+IMAGE_FILE ?= $(GOHOST)/output/node-$(IMAGE_NAME).img
+COPY_IMAGE = if [ ! -f "$(IMAGE_FILE)" ] || [ "$(IMAGE_BUILT)" -nt "$(IMAGE_FILE)" ]; then \
+		cp "$(IMAGE_BUILT)" "$(IMAGE_FILE)" && chmod 600 "$(IMAGE_FILE)" && \
+		printf 'Copied %s to %s: this is a new node.\n' "$(IMAGE_BUILT)" "$(IMAGE_FILE)"; \
+	fi
+QEMU_IMAGE_LOG = $(GOHOST)/output/log/qemu-$(IMAGE_NAME).log
+QEMU_IMAGE_PID = $(GOHOST)/output/qemu-$(IMAGE_NAME).pid
+QEMU_IMAGE_MONITOR = $(GOHOST)/output/qemu-$(IMAGE_NAME).sock
+# The guest network is restricted. QEMU_FORWARDS lets a node reach services
+# on the Mac, as QEMU guestfwd rules separated by commas, such as
+# guestfwd=tcp:10.0.2.100:8081-cmd:nc 127.0.0.1 8081.
+QEMU_FORWARDS ?=
+comma := ,
+# start-image boots two CPUs, so a node is tried with more than one.
+QEMU_CPUS ?= 2
+# No -no-reboot here: ghost upgrade restarts the node, which must boot again.
+QEMU_IMAGE = qemu-system-x86_64 -accel tcg -smp $(QEMU_CPUS) -m 512M -display none \
+	-drive file=$(IMAGE_FILE),format=raw,if=virtio \
+	-device virtio-rng-pci \
+	-nic "user,restrict=on,ipv6=off,model=virtio-net-pci,$(if $(QEMU_FORWARDS),$(QEMU_FORWARDS)$(comma))hostfwd=tcp:127.0.0.1:$(IMAGE_HTTPS_PORT)-:443,hostfwd=tcp:127.0.0.1:$(IMAGE_HTTP_PORT)-:80,hostfwd=tcp:127.0.0.1:$(IMAGE_DEPLOY_PORT)-:44678"
+
+start-image:
+	@mkdir -p "$(GOHOST)/output/log"
+	@if [ -f "$(QEMU_IMAGE_PID)" ] && kill -0 "$$(cat "$(QEMU_IMAGE_PID)")" 2>/dev/null; then \
+		printf 'GoHost image is already running (PID %s). Run make stop-image first.\n' "$$(cat "$(QEMU_IMAGE_PID)")"; \
+		exit 1; \
+	fi
+	@rm -f "$(QEMU_IMAGE_PID)" "$(QEMU_IMAGE_MONITOR)"
+	@$(COPY_IMAGE)
+	@$(QEMU_IMAGE) -daemonize -pidfile "$(QEMU_IMAGE_PID)" \
+		-serial file:$(QEMU_IMAGE_LOG) -monitor unix:$(QEMU_IMAGE_MONITOR),server,nowait
+	@printf 'GoHost image running in the background: https://127.0.0.1:%s/ and deploys on 127.0.0.1:%s.\n' "$(IMAGE_HTTPS_PORT)" "$(IMAGE_DEPLOY_PORT)"
+	@printf 'Console log: %s. Stop it with make stop-image.\n' "$(QEMU_IMAGE_LOG)"
+
+stop-image:
+	@if [ ! -f "$(QEMU_IMAGE_PID)" ] || ! kill -0 "$$(cat "$(QEMU_IMAGE_PID)")" 2>/dev/null; then \
+		rm -f "$(QEMU_IMAGE_PID)" "$(QEMU_IMAGE_MONITOR)"; \
+		echo "GoHost image is not running."; \
+		exit 0; \
+	fi; \
+	pid=$$(cat "$(QEMU_IMAGE_PID)"); \
+	printf 'system_powerdown\n' | nc -w 1 -U "$(QEMU_IMAGE_MONITOR)" >/dev/null 2>&1; \
+	for i in $$(seq 1 30); do kill -0 $$pid 2>/dev/null || break; sleep 0.5; done; \
+	if kill -0 $$pid 2>/dev/null; then kill $$pid; echo "GoHost did not power off within 15s; stopped QEMU."; \
+	else echo "GoHost image shut down."; fi; \
+	rm -f "$(QEMU_IMAGE_PID)" "$(QEMU_IMAGE_MONITOR)"
+
+# Exercise releases on a copy of the disk image from make image.
+# check-deploy shows each feature working once. check-deploy-extended adds
+# GoHost and kernel upgrades, failures, recovery, interrupted uploads and
+# races, for a large change.
+check-deploy:
+	cd "$(GOHOST)" && go run ./src/tests/check-deploy "output/gohost-linux-$(LINUX_VERSION).img"
+
+check-deploy-extended:
+	cd "$(GOHOST)" && go run ./src/tests/check-deploy -extended "output/gohost-linux-$(LINUX_VERSION).img"
+
+# check-nodes boots two copies of the image as app nodes.
+check-nodes:
+	cd "$(GOHOST)" && go run ./src/tests/check-nodes "output/gohost-linux-$(LINUX_VERSION).img"
+
+check:
+	$(CHECK_BOOT) $(CHECK_HTTP_PORT) $(QEMU_BOOT) $(QEMU_STATIC),hostfwd=tcp:127.0.0.1:$(CHECK_HTTP_PORT)-10.0.2.15:8080
+
+check-dhcp:
+	$(CHECK_BOOT) -require-dhcp $(CHECK_HTTP_PORT) $(QEMU_BOOT) $(QEMU_DHCP),hostfwd=tcp:127.0.0.1:$(CHECK_HTTP_PORT)-10.0.2.15:8080

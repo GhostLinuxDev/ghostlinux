@@ -1,0 +1,16 @@
+.DS_Store
+.vscode
+.env
+
+/output
+/*/build
+!/src/build
+/*/bin
+/*/secrets
+/apps/*/build
+/apps/*/bin
+/apps/*/secrets
+/services/*/build
+/services/*/bin
+/services/*/secrets
+/.claude/

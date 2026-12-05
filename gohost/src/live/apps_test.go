@@ -1,0 +1,246 @@
+package live
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// fakeApp stands in for a release process. It fails health checks until it is
+// marked healthy.
+type fakeApp struct {
+	id      string
+	done    chan struct{}
+	stopped chan struct{}
+	healthy atomic.Bool
+	checks  atomic.Int32
+	exit    func()
+}
+
+func (f *fakeApp) RoundTrip(*http.Request) (*http.Response, error) {
+	f.checks.Add(1)
+	status := http.StatusServiceUnavailable
+	if f.healthy.Load() {
+		status = http.StatusOK
+	}
+	return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(""))}, nil
+}
+
+// launcher records the processes that Apps starts.
+type launcher struct {
+	started chan *fakeApp
+}
+
+func (l *launcher) start(id string, _ bool) (*Process, error) {
+	f := &fakeApp{id: id, done: make(chan struct{}), stopped: make(chan struct{})}
+	f.exit = sync.OnceFunc(func() { close(f.done) })
+	stop := sync.OnceFunc(func() {
+		f.exit()
+		close(f.stopped)
+	})
+	l.started <- f
+	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, f.id) })
+	return &Process{Handler: handler, Transport: f, Done: f.done, Stop: stop}, nil
+}
+
+func (l *launcher) next(t *testing.T) *fakeApp {
+	t.Helper()
+	select {
+	case f := <-l.started:
+		return f
+	case <-time.After(5 * time.Second):
+		t.Fatal("no process was started")
+		return nil
+	}
+}
+
+// booted returns Apps serving release v1.
+func booted(t *testing.T) (*Apps, *launcher, *fakeApp, context.CancelFunc) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	l := &launcher{started: make(chan *fakeApp, 10)}
+	apps := New(ctx, l.start)
+	t.Cleanup(func() {
+		cancel()
+		apps.Shutdown()
+	})
+	err := apps.Boot("v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return apps, l, l.next(t), cancel
+}
+
+// activate starts an activation and returns its result.
+func activate(apps *Apps, id string, persist func() error) chan error {
+	result := make(chan error, 1)
+	go func() { result <- apps.Activate(id, "/health", 20*time.Second, persist) }()
+	return result
+}
+
+func wait[T any](t *testing.T, channel <-chan T, what string) T {
+	t.Helper()
+	select {
+	case value := <-channel:
+		return value
+	case <-time.After(5 * time.Second):
+		t.Fatalf("timed out waiting for %s", what)
+		var zero T
+		return zero
+	}
+}
+
+func closed(channel <-chan struct{}) bool {
+	select {
+	case <-channel:
+		return true
+	default:
+		return false
+	}
+}
+
+func serving(apps *Apps) string {
+	w := httptest.NewRecorder()
+	apps.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
+	return strings.TrimSpace(w.Body.String())
+}
+
+func TestActiveAppRestartsDuringHealthCheck(t *testing.T) {
+	apps, l, first, _ := booted(t)
+	var saved atomic.Int32
+	result := activate(apps, "v2", func() error {
+		saved.Add(1)
+		return nil
+	})
+	candidate := l.next(t)
+
+	// The restart happens while the candidate is still failing its check.
+	first.exit()
+	restarted := l.next(t)
+	if restarted.id != "v1" {
+		t.Fatalf("started %s in place of the crashed app", restarted.id)
+	}
+	wait(t, first.stopped, "the crashed process to be cleaned up")
+	if serving(apps) != "v1" || saved.Load() != 0 || len(result) != 0 || apps.Restarts() != 1 {
+		t.Fatalf("serving %q, saved %d, restarts %d", serving(apps), saved.Load(), apps.Restarts())
+	}
+
+	candidate.healthy.Store(true)
+	err := wait(t, result, "the activation")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if serving(apps) != "v2" || saved.Load() != 1 || apps.Restarts() != 0 {
+		t.Fatalf("serving %q, saved %d, restarts %d", serving(apps), saved.Load(), apps.Restarts())
+	}
+	wait(t, restarted.stopped, "the replaced app to stop")
+}
+
+// A candidate that passes while the active app is waiting to restart takes
+// over, and the pending restart is dropped.
+func TestSwitchWhileRestartIsPending(t *testing.T) {
+	apps, l, first, _ := booted(t)
+	result := activate(apps, "v2", func() error { return nil })
+	candidate := l.next(t)
+	first.exit()
+	candidate.healthy.Store(true)
+	err := wait(t, result, "the activation")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wait(t, first.stopped, "the crashed app to be cleaned up")
+	select {
+	case f := <-l.started:
+		t.Fatalf("restarted %s after it was replaced", f.id)
+	case <-time.After(2500 * time.Millisecond):
+	}
+	if serving(apps) != "v2" {
+		t.Fatalf("serving %q", serving(apps))
+	}
+}
+
+func TestFailedActivationKeepsActiveApp(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		run     func(apps *Apps, candidate *fakeApp)
+		persist error
+		want    string
+	}{
+		{
+			name: "candidate exits",
+			run:  func(_ *Apps, candidate *fakeApp) { candidate.exit() },
+			want: "exited before passing",
+		},
+		{
+			name: "candidate exits after passing",
+			run: func(apps *Apps, candidate *fakeApp) {
+				// Hold back the switch until the candidate has exited.
+				apps.mu.Lock()
+				defer apps.mu.Unlock()
+				checked := candidate.checks.Load()
+				candidate.healthy.Store(true)
+				for candidate.checks.Load() == checked {
+					time.Sleep(time.Millisecond)
+				}
+				time.Sleep(20 * time.Millisecond)
+				candidate.exit()
+			},
+			want: "candidate exited",
+		},
+		{
+			name:    "selection cannot be saved",
+			run:     func(_ *Apps, candidate *fakeApp) { candidate.healthy.Store(true) },
+			persist: errors.New("disk full"),
+			want:    "disk full",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			apps, l, first, _ := booted(t)
+			var saved atomic.Int32
+			result := activate(apps, "v2", func() error {
+				saved.Add(1)
+				return test.persist
+			})
+			candidate := l.next(t)
+			test.run(apps, candidate)
+			err := wait(t, result, "the activation")
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("got error %v, want %q", err, test.want)
+			}
+			wait(t, candidate.stopped, "the candidate to stop")
+			if test.persist == nil && saved.Load() != 0 {
+				t.Fatal("saved a failed candidate")
+			}
+			if serving(apps) != "v1" || closed(first.stopped) {
+				t.Fatalf("active app changed: serving %q", serving(apps))
+			}
+		})
+	}
+}
+
+func TestShutdownDuringHealthCheck(t *testing.T) {
+	apps, l, first, cancel := booted(t)
+	result := activate(apps, "v2", func() error {
+		t.Error("saved a release during shutdown")
+		return nil
+	})
+	candidate := l.next(t)
+	cancel()
+	apps.Shutdown()
+	err := wait(t, result, "the activation")
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("activation: %v", err)
+	}
+	wait(t, first.stopped, "the active app to stop")
+	wait(t, candidate.stopped, "the candidate to stop")
+	if serving(apps) != "app unavailable" {
+		t.Fatalf("still serving %q", serving(apps))
+	}
+}

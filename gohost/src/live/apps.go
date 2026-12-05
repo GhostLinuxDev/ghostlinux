@@ -1,0 +1,368 @@
+// Package live keeps one app release serving requests. It restarts the release
+// when it exits and switches to another once that passes a health check.
+package live
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/ghostlinuxdev/ghostlinux/gohost/src/crashloop"
+	"github.com/ghostlinuxdev/ghostlinux/gohost/src/deploy"
+	"github.com/ghostlinuxdev/ghostlinux/gohost/src/events"
+)
+
+// drainWait is how long a replaced app has to finish its requests.
+const drainWait = 4 * time.Second
+
+// Process is a started release. The caller of New fills in every field.
+type Process struct {
+	// Handler forwards a request to the process.
+	Handler http.Handler
+	// Transport reaches the process for health checks.
+	Transport http.RoundTripper
+	// Done is closed when the process has exited.
+	Done <-chan struct{}
+	// Output returns the last lines the process printed. It may be nil.
+	Output func() []string
+	// Stop ends the process, releases its resources and returns once it has
+	// exited.
+	Stop func()
+}
+
+// Apps routes requests to the active release.
+type Apps struct {
+	// Revert replaces a release that keeps crashing. Set it before the first
+	// call to Activate.
+	Revert func(failed, reason string) error
+
+	ctx   context.Context
+	start func(id string, candidate bool) (*Process, error)
+	// activation allows one switch at a time. Take it before mu.
+	activation sync.Mutex
+	// mu serialises changes of the active app. Never hold it while waiting for
+	// a health check, or a crashed app could not restart.
+	mu       sync.Mutex
+	route    sync.RWMutex
+	active   *app
+	restarts atomic.Uint64
+}
+
+type app struct {
+	*Process
+	id       string
+	requests sync.WaitGroup
+	started  time.Time
+	// crashes is shared by every restart of a release. Only the watcher of
+	// the active process uses it.
+	crashes *crashloop.Crashes
+}
+
+// New returns an Apps which launches releases with start. candidate is true
+// for a release being checked before activation, and false at boot and for a
+// restart. Cancelling ctx stops health checks and restarts.
+func New(ctx context.Context, start func(id string, candidate bool) (*Process, error)) *Apps {
+	return &Apps{ctx: ctx, start: start}
+}
+
+// Boot starts the selected release without a health check.
+func (m *Apps) Boot(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	initial, err := m.launch(id, false)
+	if err != nil {
+		return err
+	}
+	initial.crashes = crashloop.Booted()
+	m.swap(initial)
+	return nil
+}
+
+// Restarts counts restarts of the active release since boot or activation.
+func (m *Apps) Restarts() uint64 {
+	return m.restarts.Load()
+}
+
+func (m *Apps) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	m.route.RLock()
+	active := m.active
+	if active != nil {
+		active.requests.Add(1)
+	}
+	m.route.RUnlock()
+	if active == nil {
+		http.Error(w, "app unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	defer active.requests.Done()
+	active.Handler.ServeHTTP(w, r)
+}
+
+// Activate starts a release and switches requests to it once it passes the
+// health check and persist has saved the selection. The active release keeps
+// serving, and restarting if it exits, until then.
+func (m *Apps) Activate(id, healthPath string, timeout time.Duration, persist func() error) error {
+	m.activation.Lock()
+	defer m.activation.Unlock()
+	ctx, cancel := context.WithTimeout(m.ctx, timeout)
+	defer cancel()
+	err := ctx.Err()
+	if err != nil {
+		return err
+	}
+	events.Send(events.Event{Level: events.LevelInfo, Event: "deploy.started", Message: "Checking release", Release: id})
+	candidate, err := m.launch(id, true)
+	if err != nil {
+		reportFailedActivation(id, 0, err, nil)
+		return err
+	}
+	err = candidate.checkHealth(ctx, healthPath)
+	if err != nil {
+		output := candidate.reportOutput()
+		go candidate.Stop()
+		reportFailedActivation(id, events.StatusCandidateHealthFailed, err, output)
+		return err
+	}
+	old, err := m.promote(candidate, persist)
+	if err != nil {
+		output := candidate.reportOutput()
+		go candidate.Stop()
+		reportFailedActivation(id, 0, err, output)
+		return err
+	}
+	if old != nil {
+		old.drain()
+	}
+	log.Printf("GoHost deploy: activated release %s", id)
+	events.Send(events.Event{Level: events.LevelInfo, Event: "deploy.activated", Message: "Release activated",
+		Release: id, Status: events.StatusDeploymentActivated})
+	return nil
+}
+
+// promote saves the selection and moves requests to a checked candidate. It
+// returns the app it replaced.
+func (m *Apps) promote(candidate *app, persist func() error) (*app, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	err := m.ctx.Err()
+	if err != nil {
+		return nil, err
+	}
+	if candidate.exited() {
+		return nil, errors.New("candidate exited after its health check")
+	}
+	err = persist()
+	if err != nil {
+		return nil, err
+	}
+	m.restarts.Store(0)
+	candidate.crashes = crashloop.Activated(time.Now())
+	return m.swap(candidate), nil
+}
+
+// Shutdown stops routing requests and stops the active app. It waits for any
+// activation to finish, so cancel the context first.
+func (m *Apps) Shutdown() {
+	m.activation.Lock()
+	defer m.activation.Unlock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.route.Lock()
+	active := m.active
+	m.active = nil
+	m.route.Unlock()
+	if active != nil {
+		active.drain()
+	}
+}
+
+func reportFailedActivation(id string, status int, err error, output []string) {
+	events.Send(events.Event{Level: events.LevelError, Event: "deploy.failed", Message: "Release was not activated",
+		Release: id, Status: status, Attributes: withOutput(events.ErrorAttributes(err), output)})
+}
+
+// reportOutput writes the last lines the app printed to GoHost's own log, and
+// returns them for an event. Routine app output is not kept, so this is how a
+// crash or a rejected release explains itself.
+func (a *app) reportOutput() []string {
+	if a.Output == nil {
+		return nil
+	}
+	lines := a.Output()
+	short := a.id[:min(len(a.id), 12)]
+	for _, line := range lines {
+		log.Printf("[%s] %s", short, line)
+	}
+	return lines
+}
+
+func (m *Apps) launch(id string, candidate bool) (*app, error) {
+	process, err := m.start(id, candidate)
+	if err != nil {
+		return nil, err
+	}
+	return &app{Process: process, id: id, started: time.Now()}, nil
+}
+
+// swap makes next the active app and returns the one it replaced. The caller
+// holds mu.
+func (m *Apps) swap(next *app) *app {
+	m.route.Lock()
+	old := m.active
+	m.active = next
+	m.route.Unlock()
+	go m.watch(next)
+	return old
+}
+
+// watch restarts the active app when it exits, waiting longer each time it
+// keeps exiting. A newly activated release that keeps exiting is replaced by
+// the previous release.
+func (m *Apps) watch(watched *app) {
+	select {
+	case <-m.ctx.Done():
+		return
+	case <-watched.Done:
+	}
+	uptime := time.Since(watched.started)
+	if m.isActive(watched) {
+		events.Send(events.Event{Level: events.LevelWarn, Event: "supervisor.app_exited",
+			Message: "App exited", Release: watched.id, Attributes: withOutput(nil, watched.reportOutput())})
+	}
+	// Apps stopped on purpose are no longer active by the time they exit.
+	for m.isActive(watched) {
+		delay, revert := watched.crashes.Record(time.Now(), uptime)
+		if revert {
+			m.revert(watched)
+		}
+		log.Printf("GoHost app %s: restarting in %s", watched.id, delay)
+		select {
+		case <-m.ctx.Done():
+			return
+		case <-time.After(delay):
+		}
+		restarted, err := m.restart(watched)
+		if err != nil {
+			log.Printf("GoHost app %s: restart failed: %v", watched.id, err)
+			events.Send(events.Event{Level: events.LevelError, Event: "supervisor.app_restart_failed",
+				Message: "App did not restart", Release: watched.id, Attributes: events.ErrorAttributes(err)})
+			uptime = 0
+			continue
+		}
+		if restarted {
+			events.Send(events.Event{Level: events.LevelInfo, Event: "supervisor.app_restarted",
+				Message: "App restarted", Release: watched.id})
+		}
+		return
+	}
+}
+
+// revert asks for the previous release in place of one that keeps crashing.
+// While another activation is running, it tries again after the next exit.
+func (m *Apps) revert(crashing *app) {
+	reason := fmt.Sprintf("crashed %d times within %s of activation", crashloop.Limit, crashloop.Window)
+	log.Printf("GoHost app %s: %s, switching to the previous release", crashing.id, reason)
+	events.Send(events.Event{Level: events.LevelError, Event: "supervisor.crash_loop",
+		Message: "App keeps crashing, switching to the previous release", Release: crashing.id})
+	// Must not hold mu here: the switch calls Activate.
+	err := m.Revert(crashing.id, reason)
+	if errors.Is(err, deploy.ErrBusy) {
+		log.Printf("GoHost app %s: switch to previous release: %v", crashing.id, err)
+		return
+	}
+	if err != nil {
+		log.Printf("GoHost app %s: switch to previous release: %v", crashing.id, err)
+		events.Send(events.Event{Level: events.LevelError, Event: "supervisor.revert_failed",
+			Message: "Could not switch to the previous release", Release: crashing.id, Attributes: events.ErrorAttributes(err)})
+	}
+	crashing.crashes.Settle()
+}
+
+// restart replaces an exited app with a new process of the same release. It
+// does nothing if another app has become active.
+func (m *Apps) restart(exited *app) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.isActive(exited) || m.ctx.Err() != nil {
+		return false, nil
+	}
+	next, err := m.launch(exited.id, false)
+	if err != nil {
+		return false, err
+	}
+	next.crashes = exited.crashes
+	m.restarts.Add(1)
+	m.swap(next)
+	go exited.Stop()
+	return true, nil
+}
+
+func (m *Apps) isActive(candidate *app) bool {
+	m.route.RLock()
+	defer m.route.RUnlock()
+	return m.active == candidate
+}
+
+func (a *app) exited() bool {
+	select {
+	case <-a.Done:
+		return true
+	default:
+		return false
+	}
+}
+
+func (a *app) drain() {
+	drained := make(chan struct{})
+	go func() {
+		a.requests.Wait()
+		close(drained)
+	}()
+	select {
+	case <-drained:
+	case <-time.After(drainWait):
+	}
+	a.Stop()
+}
+
+func (a *app) checkHealth(ctx context.Context, path string) error {
+	client := &http.Client{
+		Transport:     a.Transport,
+		Timeout:       time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	defer client.CloseIdleConnections()
+	lastStatus := 0
+	for {
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://app"+path, nil)
+		if err != nil {
+			return err
+		}
+		response, err := client.Do(request)
+		if err == nil {
+			lastStatus = response.StatusCode
+			response.Body.Close()
+			if response.StatusCode >= 200 && response.StatusCode < 300 {
+				if a.exited() {
+					return errors.New("candidate exited during health check")
+				}
+				return nil
+			}
+		}
+		select {
+		case <-a.Done:
+			return errors.New("candidate exited before passing health check")
+		case <-ctx.Done():
+			if lastStatus != 0 {
+				return fmt.Errorf("health check %s last returned HTTP %d: %w", path, lastStatus, ctx.Err())
+			}
+			return fmt.Errorf("candidate did not pass health check: %w", ctx.Err())
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+}

@@ -1,0 +1,144 @@
+package main
+
+import (
+	"bytes"
+	"compress/gzip"
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestConfigureUsesOnlyLocalDeployHost(t *testing.T) {
+	c := checker{appDir: t.TempDir(), deployPort: 12345, nodeName: "check-node"}
+	secrets := filepath.Join(c.appDir, "secrets")
+	err := os.Mkdir(secrets, 0700)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = c.configure("", "/missing")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	data, err := os.ReadFile(filepath.Join(secrets, "ghost.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config struct {
+		Name        string                    `json:"name"`
+		Hosts       map[string]map[string]any `json:"hosts"`
+		DefaultHost string                    `json:"default_host"`
+		Health      map[string]string         `json:"health"`
+	}
+	err = json.Unmarshal(data, &config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(config.Hosts) != 1 || config.DefaultHost != hostName ||
+		config.Hosts[hostName]["address"] != "127.0.0.1:12345" {
+		t.Fatalf("expected only the loopback deploy host, got %+v", config)
+	}
+	if config.Name != appName || config.Health["path"] != "/missing" {
+		t.Fatalf("expected the check's app and the requested health path, got %+v", config)
+	}
+	if config.Hosts[hostName]["name"] != "check-node" || config.Hosts[hostName]["debug"] != true {
+		t.Fatalf("expected the node's settings, got %+v", config.Hosts[hostName])
+	}
+}
+
+func TestDamageSelection(t *testing.T) {
+	image := filepath.Join(t.TempDir(), "disk.img")
+	err := os.WriteFile(image, []byte("before new\nold\n after"), 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = damageSelection(image, "new", "old")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(image)
+	if err != nil || string(data) != "before !ew\nold\n after" {
+		t.Fatalf("image: %q, %v", data, err)
+	}
+	err = damageSelection(image, "new", "old")
+	if err == nil {
+		t.Fatal("expected an error when the selection is missing")
+	}
+}
+
+func TestListening(t *testing.T) {
+	vm := &machine{console: filepath.Join(t.TempDir(), "console.log")}
+	err := vm.listening()
+	if err == nil {
+		t.Fatal("expected an error before the console exists")
+	}
+	for _, test := range []struct {
+		console string
+		ready   bool
+	}{
+		{console: "GoHost booted (PID 1)\n"},
+		{console: "GoHost deploy: setup failed: no key\n"},
+		{console: "2026/11/30 22:06:23 GoHost deploy: serving mTLS on port 44678\n", ready: true},
+	} {
+		err = os.WriteFile(vm.console, []byte(test.console), 0600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = vm.listening()
+		if (err == nil) != test.ready {
+			t.Fatalf("console %q: %v", test.console, err)
+		}
+	}
+}
+
+func TestSelectMissingRelease(t *testing.T) {
+	for _, test := range []struct{ current, want string }{
+		{current: "abc", want: "0bc"},
+		{current: "0bc", want: "1bc"},
+	} {
+		image := filepath.Join(t.TempDir(), "disk.img")
+		err := os.WriteFile(image, []byte("before "+test.current+"\nold\n after"), 0600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = selectMissingRelease(image, test.current, "old")
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(image)
+		if err != nil || string(data) != "before "+test.want+"\nold\n after" {
+			t.Fatalf("image: %q, %v", data, err)
+		}
+	}
+}
+
+// The archive must be one the kernel unpacks: a newc header for /init, the
+// executable, and a trailer, each on a 4-byte boundary.
+func TestInitArchive(t *testing.T) {
+	compressed, err := initArchive([]byte("gohost"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, err := gzip.NewReader(bytes.NewReader(compressed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 110 bytes of header and "init" with its terminator make 115, padded to 116.
+	const header = "070701" + "00000000" + "000081ED" + "00000000" + "00000000" + "00000001" + "00000000" +
+		"00000006" + "00000000" + "00000000" + "00000000" + "00000000" + "00000005" + "00000000"
+	want := header + "init\x00\x00" + "gohost\x00\x00"
+	if len(archive)%4 != 0 || !strings.HasPrefix(string(archive), want) {
+		t.Fatalf("archive starts %q, want %q", archive[:min(len(archive), len(want))], want)
+	}
+	trailer := string(archive[len(want):])
+	if !strings.HasPrefix(trailer, "070701") || !strings.HasSuffix(trailer, "0000000B"+"00000000"+"TRAILER!!!\x00\x00\x00\x00") {
+		t.Fatalf("archive ends %q", trailer)
+	}
+}

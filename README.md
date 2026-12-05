@@ -1,0 +1,200 @@
+# Ghost Linux
+
+_Reducing Linux to a well-debugged set of device drivers._
+
+Ghost Linux is a Linux distribution designed for running Go servers with a minimal footprint.
+
+## Description
+
+There is one small PID 1 supervisor process written in Go (GoHost) which handles logging, networking and an update listener. This supervises an unprivileged app and one or more services (like the DigitalOcean metrics agent included here). The host updates itself and the distribution with releases it is sent, and will soon fetch them in the background from a distribution update server, hosted on GitHub, on a weekly schedule.
+
+The usual processes like sshd and systemd are removed and replaced with a much smaller footprint which only does what is necessary for updates and deploys using off-device keys.
+
+The distribution image is 64MB. Idle on a 512MB DigitalOcean Droplet with a small Go app and the metrics agent, CPU usage is under 1% and memory usage is around 50MB, about a quarter of the 200MB a stock Ubuntu Droplet uses.
+
+You can see the kernel options which Ghost enables, with the reason for each, in [`src/build/kernel.config`](src/build/kernel.config).
+
+## Ghost command line app
+
+The ghost command allows builds of simple apps, and deploys to multiple hosts, with version rollback and health checks. The supervisor on the host, GoHost, takes care of receiving signed updates and launching the new Go app instances. It provides the following commands:
+
+- `init`: Create app configuration and optionally generate a deploy key.
+- `passphrase`: Set, change or remove the passphrase on the deploy key.
+- `credentials`: Create the ingress certificates, if missing.
+- `enrol`: Sign a certificate for a host's own key, or renew it.
+- `run`: Run an app locally for testing with a local config file.
+- `build`: Build the Linux app and sign its release manifest.
+- `deploy`: Upload a signed release and activate it on GoHost.
+- `rollback`: Activate an earlier release on GoHost.
+- `status`: Show the running release, rollback history, activation state, and where the local build is.
+- `remove`: Stop a background service on GoHost and delete its releases.
+- `upgrade`: Replace GoHost and then the kernel on each host in turn, which restarts after each. `ghost upgrade gohost` or `ghost upgrade kernel` replaces just one.
+- `restart`: Restart each host in turn, and say how long each took to come back.
+
+## AI Usage
+
+This project uses LLMs for code generation. AI contributions are welcome, as long as the contributor fully understands and is willing to explain the changes proposed and make fixes to them. Long sections of generated LLM prose are unecessary and should be avoided.
+
+## Updates
+
+A node takes a new kernel or GoHost without a new image, so it keeps its key, settings and releases. `ghost upgrade gohost` and `ghost upgrade kernel`, run from the app's folder, send the file `make image` built, signed with the deploy key, to each host in turn. The node boots the new file once, through GRUB, and keeps it only if GoHost comes up and its deploy API starts; otherwise the next boot runs the files it had. `ghost upgrade` with neither sends GoHost and then the kernel, and waits for the node to come back from each before it sends the next. `ghost upgrade` stops at the first file or host that fails, and `ghost restart` restarts each host in turn. A new image is only needed for a change to GRUB's boot code or the disk layout.
+
+Soon nodes will instead fetch signed releases of the kernel and GoHost from an update server on GitHub, on a weekly schedule, and install them in a window of their own. A release holds both, and a node boots them together, so it restarts once a release and falls back to both old files if the release does not come up. Nodes made from a release image will take only whole releases. Pushes of one file at a time stay for local nodes, made with `make image`, so a change to GoHost or the kernel can be tried in minutes.
+
+## Deploys
+
+`ghost build` builds an app for Linux and signs its release manifest with the deploy key. `ghost deploy` uploads it to each host in turn, where GoHost checks the signature, starts the release beside the running one, and switches traffic to it only once it answers `GET /health`, with no reboot. A node keeps the active release and the previous one: `ghost rollback` switches back, and GoHost does so itself if a new release exits three times in its first minute. A background service, with `"kind": "service"` in its `ghost.json`, deploys the same way, and `ghost remove` deletes it. `ghost deploy` tags the commit it built from as `<app>_r<n>`. See [Nodes](#nodes) to enrol a new node first.
+
+## Building
+
+The build and test tools are written in Go, apart from the kernel and image build script `src/build/build-kernel.sh`, which runs in Docker.
+
+### Requirements
+
+- Go 1.21 or newer. The build fetches the version `go.mod` names, currently 1.27.4.
+- Docker, able to run linux/amd64 containers. On an Apple Silicon Mac, turn on Rosetta in Docker Desktop's settings to speed up the kernel build.
+- QEMU, for `qemu-system-x86_64`, to run the image and the checks.
+- git, make, nc and shasum.
+- A deploy key, from `ghost init --keys`, before `make image`.
+
+Start Docker, then run `make build` from the project root.
+
+## Make commands
+
+The make targets available are as follows:
+
+- `make ghost` builds the `ghost` command line tool for this machine and installs it in Go's bin folder.
+- `make build` builds GoHost, the demo app, the kernel and both initramfs files.
+- `make image` does `make build`, then packs everything into the disk image every node boots, `output/gohost-linux-<version>.img`.
+- `make start-image` boots a copy of the disk image in QEMU in the background, as a node you can enrol and deploy to, for testing.
+- `make stop-image` shuts down the test node from `make start-image`.
+- `make release-hashes` builds the image and `ghost` for each platform, and prints the SHA-256 of each release file.
+- `make upgrade-kernel` moves the pinned Linux release to the latest stable one once it builds and boots. `DRY_RUN=1` only shows the versions.
+
+For more on each command, see [Make commands in detail](#make-commands-in-detail) below.
+
+## GoHost
+
+GoHost is the node's PID 1, and the only process the image starts. It brings up the network by DHCP, serves HTTPS and passes requests to the app on a loopback port, runs the app and any services, and prints their events on the console. Everything else it does arrives over its deploy API, on port 44678, which accepts only requests signed with a deploy key the image trusts:
+
+- Reboot - `ghost restart` restarts the node, and GoHost stops the app and unmounts the disk first.
+- App deploys - `ghost deploy` and `ghost rollback` change the app or a service without a reboot.
+- Kernel upgrades - `ghost upgrade kernel` boots a new kernel once, and falls back if it does not come up.
+- Its own upgrades - `ghost upgrade gohost` does the same for GoHost itself.
+
+This allows the distribution to drop SSH and other ways into the Droplet, and run the app in a read-only filesystem of its own.
+
+## Authentication and Keys
+
+Operator keys live in `~/.config/ghost/`, outside the checkout. Images carry public keys only.
+
+- **Deploy key** (`deploy/key`): one Ed25519 key that signs releases, deploys, upgrades and restarts, and identifies `ghost` to a node. An image trusts the public keys in `NODE_KEYS`, by default `deploy/key.pub`, so a copy of the deploy key controls every node built with it. `ghost init --keys` makes it, and `ghost passphrase` seals it; `GHOST_PASSPHRASE` gives the passphrase to unattended runs.
+- **Node key:** each node makes its own at first boot and keeps it on its disk. It never leaves the node.
+- **Host CA** (`host-ca/`): `ghost enrol` uses it to sign a node's certificate for its key, after you check the key's fingerprint against the node's console. The certificate lasts 365 days, and `ghost deploy` renews it. `ghost` checks nodes against the CA, and a node serves HTTPS for an IP address with its certificate.
+- **Ingress certificates** (`ingress/` and `host/`): `ghost credentials` makes an ingress CA and a client certificate for the ingress proxy, which app nodes require. They last 730 days.
+- **Log keys** (`host/log-keys/<app>`): bearer keys a node uses to post its events to its `log_url`.
+- **Let's Encrypt** keys are made on the node and stay in its certificate cache.
+
+Releases of the kernel and GoHost will be signed by maintainer keys under a project root, kept apart from operators' deploy keys.
+
+## Nodes
+
+A node keeps its key, its settings and its app's releases on the boot disk, and a new node has none of them. Give it a host entry in the app's `secrets/ghost.json`:
+
+```json
+"hosts": {
+  "test": {"address": "203.0.113.10:44678", "name": "ghost-test", "debug": true}
+}
+```
+
+Then, from the app's folder, run `ghost enrol`, which checks the node's key against its console, signs its certificate and sends the settings, and `ghost deploy`. A node answers nothing on port 443 until it is enrolled, then `503` until the first deploy. GoHost checks each new release on `GET /health` before switching to it without a reboot, and keeps the previous one for `ghost rollback`. The app runs as UID and GID 65534, sees its release read-only at `/app`, and listens on the loopback port GoHost passes in `PORT`. Rebuilding a Droplet replaces its disk, so enrol and deploy again.
+
+```text
+boot disk (ext4, label GOHOST)
+  boot/              kernel, initramfs, GRUB
+  identity/          the node's key and certificate
+  node.json          the node's settings, from ghost enrol
+  selection          current release, then the previous release
+  releases/
+    <sha256>/app, manifest.json, manifest.sig
+  gohost/tls/        Let's Encrypt cache, on a node that serves a hostname
+```
+
+Attached volumes are kept for app data and never hold releases. A node with `"debug": true` prints the ext4 UUIDs and labels it finds.
+
+GoHost prints its events, for boots, app starts and exits, crash loops and deploys, on the console. With `"log_url": "https://logs.example.com"` in a host entry, it also posts them as JSON to `<log_url>/events`, with a bearer key from `~/.config/ghost/host/log-keys/<app>` and, for a private CA, `~/.config/ghost/host/log-ca.pem`. Their source is the app's name followed by `.gohost`.
+
+When the VM's power button is pressed, GoHost stops restarting the app, sends it SIGTERM, waits up to five seconds, kills it if it must, syncs the disk and powers off.
+
+## DigitalOcean
+
+Upload the image as a custom image with **Other** as its distribution. The distribution will run comfortably on the smallest size of Droplet with plenty of headroom.
+
+A single node can serve public HTTPS for its app. In a fleet, each node runs one app: an ingress node runs an ingress proxy, which shares requests between app nodes over mTLS with the client certificate from `ghost credentials`, and each app node checks it with its own certificate.
+
+A node serves HTTPS for the address in its host entry, with a certificate `ghost enrol` signs with the host CA. Test it with `curl --cacert ~/.config/ghost/host-ca/ca-cert.pem https://203.0.113.10/`. For a hostname, set `"https": "www.example.com"` in the host entry and run `ghost enrol`, point the hostname's A record at the Droplet, remove any stale AAAA record, and open the site: Let's Encrypt issues the certificate over port 443, and GoHost caches it on the boot disk. Port 80 only redirects to HTTPS. GoHost filters no inbound traffic, so an app must listen on loopback only.
+
+To debug, set `"debug": true` in the host entry before `ghost enrol`: the node prints its address, the app's output, and its certificate and HTTPS activity on the console. DigitalOcean's Recovery Console shows GRUB, the kernel, DHCP and GoHost. `nc -4 -vz -G 5 www.example.com 443` tests whether port 443 is reachable.
+
+To try a change to GoHost on the test Droplet, run `make image` and [`make check-deploy`](#make-check-deploy), then `ghost upgrade gohost --host test` and `ghost restart --host test` from `apps/demo/`. A GoHost that does not come up falls back to the one the Droplet had. Rebuild the Droplet from the image only for a change to GRUB's boot code or the disk layout.
+
+
+## Make Commands in detail
+
+### make ghost
+
+Builds `ghost` for this machine and installs it in Go's bin folder, with Go's output in `output/log/ghost.log`. From an app's folder, `ghost init` creates `secrets/ghost.json`, and `ghost init --keys` also makes the deploy key in `~/.config/ghost/deploy/`. `ghost build` writes the app's Linux binary and signed manifest under `bin/`, or an unsigned one with `--no-sign`.
+
+### make build
+
+Go cross-compiles GoHost from `gohost/` and the demo app from `apps/demo/` as static Linux x86-64 binaries; `make build-app` builds just the app. A Docker builder downloads the Linux release pinned in the Makefile, checks its SHA-256, and compiles the kernel. The build gives `src/build/kernel.config` to Linux's `allnoconfig`, so only the options named there, each with its reason, are turned on. The kernel works out the rest, and the build stops before compiling if the result differs from `src/build/kernel.expected`, printing the difference and the command that accepts it. The kernel is reused until the release, the compiler or those files change, so later builds only repack the initramfs. `output/log/kernel-option-lines.log` estimates how many source lines each option builds.
+
+It produces `output/bzImage` and two initramfs files: `initramfs.cpio.gz`, with the demo app, for `make check`, and `initramfs-node.cpio.gz`, for the image, with no app and the public keys in `NODE_KEYS`, by default `~/.config/ghost/deploy/key.pub`. Both carry Debian's CA bundle for outbound TLS. The build files are in `src/build/`, the checks in `src/tests/`, `ghost` in `ghost/` and the shared libraries in `src/lib/`. Outputs go in `output/` and logs in `output/log/`, which Git ignores.
+
+### make image
+
+Runs `make build`, then packs the kernel, the node initramfs and GRUB into a 64 MiB raw disk, `output/gohost-linux-<version>.img`, with a `.sha256` file beside it. The disk has an MBR partition table, one ext4 partition labelled `GOHOST`, and GRUB for legacy BIOS. It holds the boot files and up to three app releases of up to 16 MiB each: the active one, the previous one and a candidate during a deploy. Background services keep two releases each in the room left. A node takes its IPv4 address by DHCP. The image holds no app and no settings, so one image serves every node and can be replaced at any time: `ghost enrol` and `ghost deploy` make it a [node](#nodes). The full output goes to `output/log/gohost-image.log`, and the command prints only the result, or the end of the log if it fails.
+
+### make start-image
+
+Boots a copy of the image, `output/node-image.img`, in QEMU in the background, with two CPUs (`QEMU_CPUS`). The copy is made again, as a new node, whenever `make image` has built a newer image. It forwards HTTPS to https://127.0.0.1:8443/ and the deploy API to 127.0.0.1:44678, and writes the console to `output/log/qemu-image.log`. Enrol it and deploy to it as to any [node](#nodes). `QEMU_FORWARDS` takes QEMU `guestfwd` rules, separated by commas, to let the node reach services on the Mac, and `IMAGE_NAME` with the `IMAGE_*_PORT` settings runs a second node beside the first.
+
+### make stop-image
+
+Presses the node's power button through QEMU's monitor. GoHost stops the app and powers off, and if it has not within 15 seconds, the command stops QEMU.
+
+### make release-hashes
+
+Builds the image, and `ghost` for darwin/arm64 and linux/amd64, into `output/release/`, and prints the SHA-256 of each file a release holds, also saved in `output/log/release-hashes.log`. The same commit and `NODE_KEYS` give the same hashes on any machine. Go builds use the toolchain in `go.mod`, the build containers come from a Debian image pinned by digest with packages from one day's snapshot of the archive, and every file in the image takes the time of the last commit. Move `DEBIAN_SNAPSHOT` in `src/build/Dockerfile` forward to take package updates, such as a new CA bundle.
+
+### make upgrade-kernel
+
+Finds the latest stable Linux release on kernel.org, checks it against kernel.org's SHA-256, builds it and runs `make check` and `make check-dhcp`. Only when both pass does it move the pins in the Makefile and remove the old tarball. `DRY_RUN=1` only shows the pinned and latest versions. To try a release without moving the pins, set `LINUX_VERSION` and `LINUX_SHA256` on `make build`, then run the two checks. The checksum for `linux-<version>.tar.xz` is in the [kernel.org release directory](https://cdn.kernel.org/pub/linux/kernel/).
+
+## Make Tests
+
+- `make check` and `make check-dhcp` boot the demo app with a fixed address and with DHCP, and check that it answers over HTTP.
+- `make check-deploy` runs a copy of the image through enrolment, deploys, a background service, a restart and a clean power off.
+- `make check-deploy-extended` adds rejected releases, rollback, GoHost and kernel upgrades, failures and recovery, for a large change.
+- `make check-nodes` boots two copies of the image as app nodes, to check node settings.
+- `make check-reproducible` builds everything twice, the second time from nothing, and fails if any hash differs.
+
+### make check and make check-dhcp
+
+Boot the kernel with `output/initramfs.cpio.gz` and no disk, so GoHost runs the demo app built into it, as UID and GID 65534, and starts it again two seconds after any exit. `make check` gives the guest a fixed address, and `make check-dhcp` checks that DHCP gave it `10.0.2.15/24`. Each waits up to 30 seconds for the app to start, checks the UID and GID it logs, requests `/` over HTTP on 127.0.0.1:18081 for the app's identity JSON, and fails if the app exits in the next five seconds. Run them one at a time, since they share `CHECK_HTTP_PORT`.
+
+### make check-deploy
+
+Boots a copy of the image in QEMU on free ports, so the image is unchanged and a node from `make start-image` can keep running. It builds `ghost` and releases from a copy of `apps/demo/`, makes its own host CA, and checks each feature once, requesting the app over HTTPS after each step: a new node with no settings until `ghost enrol`, and `503` until the first deploy; deploys, keeping the active and previous releases; the private address; a background service; changed settings; `ghost restart`, keeping everything; and a clean power off. It takes a minute or two. Output goes to `output/log/check-deploy.log`, and each boot's console to `output/log/check-deploy-boot1.log` onwards. If the deploy key has a passphrase, put it in `GHOST_PASSPHRASE` in `.env`.
+
+### make check-deploy-extended
+
+Adds what goes wrong, for a large change such as to activation, uploads or boot: a rejected release and service release, rollback and pruning, GoHost and kernel upgrades each with a restart, a crashing release, recovery from a bad boot by rollback and by deploy, interrupted uploads, a power cut, and a crash during a slow health check. The upload cases need a deploy key with no passphrase, and the crash and slow cases use `crashAfter` and `startDelay` in `apps/demo/main.go`.
+
+### make check-nodes
+
+Boots two copies of the image and makes them app nodes behind an ingress proxy, with `"ingress": true` and `ghost enrol` alone. It checks that they refuse a client with no certificate and answer `503` to the ingress certificate until the first deploy, that one `ghost deploy` reaches both, each answering under its own name, and that one keeps serving while the other restarts with its settings and release. It needs the ingress certificates from `ghost credentials`, which it presents as a proxy would, and uses a host CA of its own, so `~/.config/ghost/host-ca/` is untouched. Output goes to `output/log/check-nodes.log`, and each node's console to `output/log/check-nodes-<name>-boot<n>.log`. It does not cover Let's Encrypt.
+
+### make check-reproducible
+
+Runs `make release-hashes`, removes every cached output, the kernel included, runs it again with an empty Go cache, and fails if any hash differs. The second kernel build makes it slow. Its log is `output/log/check-reproducible.log`. Don't commit while it runs: `ghost` records the commit it was built from.

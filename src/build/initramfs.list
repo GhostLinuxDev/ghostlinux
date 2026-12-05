@@ -1,0 +1,22 @@
+dir /dev 0755 0 0
+nod /dev/console 0600 0 0 c 5 1
+nod /dev/tty0 0600 0 0 c 4 0
+nod /dev/null 0666 0 0 c 1 3
+dir /etc 0755 0 0
+dir /etc/ssl 0755 0 0
+dir /etc/ssl/certs 0755 0 0
+file /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt 0644 0 0
+dir /run 0755 0 0
+dir /run/config 0755 0 0
+dir /run/dev 0700 0 0
+dir /run/disk 0700 0 0
+dir /run/private 0700 0 0
+dir /run/private/releases 0700 0 0
+dir /run/private/tls 0700 0 0
+dir /proc 0555 0 0
+# Nothing is mounted on /sys, but DigitalOcean's metrics agent exits at once
+# if the folder does not exist.
+dir /sys 0555 0 0
+file /init /gohost/gohost/bin/app 0755 0 0
+dir /app 0755 0 0
+file /app/app /gohost/apps/demo/bin/app 0755 0 0

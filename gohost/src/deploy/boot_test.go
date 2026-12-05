@@ -1,0 +1,214 @@
+package deploy
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+var (
+	goodRelease   = strings.Repeat("a", 64)
+	brokenRelease = strings.Repeat("b", 64)
+	newRelease    = strings.Repeat("c", 64)
+)
+
+// brokenStore holds a good release, a new one, and one that has lost its app.
+func brokenStore(t *testing.T, selection string) string {
+	t.Helper()
+	root := t.TempDir()
+	for _, id := range []string{goodRelease, brokenRelease, newRelease} {
+		dir := filepath.Join(root, "releases", id)
+		err := os.MkdirAll(dir, 0755)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if id == brokenRelease {
+			continue
+		}
+		err = os.WriteFile(filepath.Join(dir, "app"), []byte("app"), 0755)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := os.WriteFile(filepath.Join(root, "selection"), []byte(selection), 0644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+type reply struct {
+	Current      string     `json:"current"`
+	Previous     string     `json:"previous"`
+	StartupError string     `json:"startup_error"`
+	Activation   activation `json:"activation"`
+}
+
+func call(t *testing.T, handler http.Handler, method, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(body)))
+	return w
+}
+
+func readStatus(t *testing.T, handler http.Handler) reply {
+	t.Helper()
+	w := call(t, handler, http.MethodGet, "/v1/status", "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("status: %d %s", w.Code, w.Body)
+	}
+	var status reply
+	err := json.Unmarshal(w.Body.Bytes(), &status)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return status
+}
+
+// settled waits for an activation to finish and returns the status.
+func settled(t *testing.T, handler http.Handler) reply {
+	t.Helper()
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		status := readStatus(t, handler)
+		if status.Activation.State != "activating" {
+			return status
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("activation did not finish")
+	return reply{}
+}
+
+func succeed(_, _ string, _ time.Duration, persist func() error) error {
+	return persist()
+}
+
+func TestDeployRecoversBadSelection(t *testing.T) {
+	for _, test := range []struct {
+		name, selection, want string
+		bootError             error
+	}{
+		{name: "new node", want: "no release has been deployed"},
+		{name: "corrupt selection", selection: "!!\n", want: "invalid release selection"},
+		{name: "missing app", selection: brokenRelease + "\n\n", want: "executable is unavailable"},
+		{name: "app did not start", selection: goodRelease + "\n\n", bootError: errors.New("no memory"), want: "no memory"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root := brokenStore(t, test.selection)
+			if test.selection == "" {
+				err := os.Remove(filepath.Join(root, "selection"))
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			s := &Server{Root: root, App: "demo", Keys: []ed25519.PublicKey{testKey.Public().(ed25519.PublicKey)}, BootError: test.bootError, Activate: succeed}
+			handler := s.Handler()
+			// Staging for an upload that arrives after startup.
+			staging := filepath.Join(root, "releases", stagingPrefix+"1")
+			err := os.Mkdir(staging, 0755)
+			if err != nil {
+				t.Fatal(err)
+			}
+			status := readStatus(t, handler)
+			if status.Current != "" || status.Activation.State != "unavailable" || !strings.Contains(status.StartupError, test.want) {
+				t.Fatalf("status on bad boot: %+v", status)
+			}
+
+			w := call(t, handler, http.MethodPost, "/v1/releases/"+newRelease+"/activate", signedIntent(t, s, newRelease))
+			if w.Code != http.StatusAccepted {
+				t.Fatalf("activate: %d %s", w.Code, w.Body)
+			}
+			status = settled(t, handler)
+			if status.Current != newRelease || status.Activation.State != "active" || status.StartupError != "" {
+				t.Fatalf("status after recovery: %+v", status)
+			}
+			// The damaged release goes, and upload staging is left alone.
+			_, err = os.Stat(filepath.Join(root, "releases", brokenRelease))
+			if !os.IsNotExist(err) {
+				t.Fatalf("damaged release remains: %v", err)
+			}
+			_, err = os.Stat(staging)
+			if err != nil {
+				t.Fatalf("staging was pruned: %v", err)
+			}
+		})
+	}
+}
+
+func TestRollbackRecoversBadRelease(t *testing.T) {
+	root := brokenStore(t, brokenRelease+"\n"+goodRelease+"\n")
+	var checked string
+	s := &Server{Root: root, App: "demo", Keys: []ed25519.PublicKey{testKey.Public().(ed25519.PublicKey)}, Activate: func(id, path string, _ time.Duration, persist func() error) error {
+		checked = id + path
+		return persist()
+	}}
+	handler := s.Handler()
+	w := call(t, handler, http.MethodPost, "/v1/rollback", signedIntent(t, s, goodRelease))
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("rollback: %d %s", w.Code, w.Body)
+	}
+	status := settled(t, handler)
+	if status.Current != goodRelease || status.Previous != "" || status.StartupError != "" || checked != goodRelease+"/health" {
+		t.Fatalf("status after rollback: %+v, checked %q", status, checked)
+	}
+}
+
+func TestFailedRecoveryKeepsStartupError(t *testing.T) {
+	root := brokenStore(t, brokenRelease+"\n"+goodRelease+"\n")
+	s := &Server{Root: root, App: "demo", Keys: []ed25519.PublicKey{testKey.Public().(ed25519.PublicKey)}, Activate: func(string, string, time.Duration, func() error) error {
+		return errors.New("health check failed")
+	}}
+	handler := s.Handler()
+	call(t, handler, http.MethodPost, "/v1/releases/"+newRelease+"/activate", signedIntent(t, s, newRelease))
+	status := settled(t, handler)
+	if status.Current != "" || status.Activation.State != "rolled_back" || status.StartupError == "" || status.Previous != goodRelease {
+		t.Fatalf("status after failed recovery: %+v", status)
+	}
+}
+
+// A running host still reports a selection it can no longer read.
+func TestRunningHostReportsUnreadableSelection(t *testing.T) {
+	root := brokenStore(t, goodRelease+"\n\n")
+	handler := (&Server{Root: root, App: "demo"}).Handler()
+	err := os.WriteFile(filepath.Join(root, "selection"), []byte("!!\n"), 0644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := call(t, handler, http.MethodGet, "/v1/status", "")
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("status: %d %s", w.Code, w.Body)
+	}
+}
+
+// Uploading a release again repairs a damaged copy of it.
+func TestPublishReplacesDamagedRelease(t *testing.T) {
+	root := brokenStore(t, brokenRelease+"\n\n")
+	partial := filepath.Join(root, "releases", brokenRelease, "manifest.json")
+	err := os.WriteFile(partial, []byte("damaged"), 0644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{Root: root, App: "demo", Keys: []ed25519.PublicKey{public}}
+	files := map[string][]byte{"app": []byte("app"), "manifest": []byte("{}"), "signature": ed25519.Sign(private, []byte("{}"))}
+	err = s.publishRelease(brokenRelease, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.checkRelease(brokenRelease)
+	if err != nil {
+		t.Fatal(err)
+	}
+}

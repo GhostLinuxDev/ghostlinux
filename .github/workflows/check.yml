@@ -1,0 +1,62 @@
+# check runs on every push to main and every pull request, from a fork too.
+# It holds no secret and can only read the repository, so a pull request's code
+# has nothing to steal and nothing it can change. The boot and deploy checks
+# need QEMU and stay on the operator's machine: make check-deploy.
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The repository uses SHA-256 object IDs.
+          object-format: sha256
+
+      # go.mod's toolchain line names the Go that builds a release. The go
+      # command downloads it, checked against the Go checksum database.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Go version
+        run: go version
+
+      - name: Formatting
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "Run gofmt -w on these files:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Modules
+        run: go mod verify
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        run: go test ./...
+
+      # ghost is released for the Mac as well, so check that it builds there.
+      - name: Build ghost for each platform
+        run: |
+          for target in darwin/arm64 linux/amd64; do
+            GOOS=${target%/*} GOARCH=${target#*/} CGO_ENABLED=0 go build -trimpath -mod=readonly -o /dev/null ./ghost
+          done

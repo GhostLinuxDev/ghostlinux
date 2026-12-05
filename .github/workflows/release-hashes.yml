@@ -1,0 +1,79 @@
+# release-hashes builds a tag's release files in CI and prints their SHA-256,
+# which must match what make release-hashes prints on the Mac for the same
+# commit: that is what shows the build is reproducible. Nothing is signed or
+# published here; the files are kept as a workflow artifact for comparison.
+#
+# The image's initramfs carries the public keys in the NODE_KEYS repository
+# variable: the contents of the key.pub the Mac builds with. A public key, so a
+# variable, not a secret. Until the project root key exists that is the deploy
+# key, so these images are local ones, for checking hashes, not for nodes.
+name: release-hashes
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The repository uses SHA-256 object IDs.
+          object-format: sha256
+
+      # No module cache: a release builds from the proxy and the checksum
+      # database alone, as a clean build on the Mac does.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Node keys
+        env:
+          NODE_KEYS_CONTENT: ${{ vars.NODE_KEYS }}
+        run: |
+          if [ -z "$NODE_KEYS_CONTENT" ]; then
+            echo "Set the NODE_KEYS repository variable to the public key the Mac builds with."
+            exit 1
+          fi
+          printf '%s\n' "$NODE_KEYS_CONTENT" > "$RUNNER_TEMP/node-keys.pub"
+
+      # The build containers run as root and write output/ as root, as Docker
+      # does on Linux, so make runs as root too. Git refuses a checkout owned by
+      # another user, so the commit time is read here and passed on.
+      - name: Build
+        run: |
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          export NODE_KEYS="$RUNNER_TEMP/node-keys.pub"
+          sudo --preserve-env=SOURCE_DATE_EPOCH,NODE_KEYS,GOTOOLCHAIN,GOPROXY,GOFLAGS env "PATH=$PATH" make release-hashes
+          sudo chown -R "$(id -u):$(id -g)" output
+
+      - name: Hashes
+        if: always()
+        run: |
+          {
+            echo '### Release hashes'
+            echo
+            echo '```'
+            cat output/log/release-hashes.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Logs on failure
+        if: failure()
+        run: sudo tail -n 50 output/log/*.log
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ github.ref_name }}
+          path: |
+            output/release/
+            output/log/release-hashes.log
+          if-no-files-found: error
