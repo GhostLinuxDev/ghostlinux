@@ -41,7 +41,11 @@ jobs:
             echo "Set the NODE_KEYS repository variable to the public key the Mac builds with."
             exit 1
           fi
-          printf '%s\n' "$NODE_KEYS_CONTENT" > "$RUNNER_TEMP/node-keys.pub"
+          # The Mac's key.pub is one line ending in a newline. A pasted variable
+          # may have lost that newline, gained another or carry a CR, so the
+          # file is written as the Mac has it: command substitution drops any
+          # trailing newlines, and printf adds one.
+          printf '%s\n' "$(printf '%s' "$NODE_KEYS_CONTENT" | tr -d '\r')" > "$RUNNER_TEMP/node-keys.pub"
 
       # The build containers run as root and write output/ as root, as Docker
       # does on Linux, so make runs as root too. Git refuses a checkout owned by
@@ -61,6 +65,12 @@ jobs:
             echo
             echo '```'
             cat output/log/release-hashes.log
+            echo '```'
+            echo
+            echo 'What went into the initramfs, to compare with the Mac when a hash differs:'
+            echo
+            echo '```'
+            sha256sum output/keys/deploy.pub gohost/bin/app
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
