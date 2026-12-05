@@ -181,8 +181,11 @@ IMAGE_DEPLOY_PORT ?= 44678
 IMAGE_NAME ?= image
 IMAGE_BUILT = $(GOHOST)/output/gohost-linux-$(LINUX_VERSION).img
 IMAGE_FILE ?= $(GOHOST)/output/node-$(IMAGE_NAME).img
+# A new node's disk is the image extended to a sparse 128 MiB, which GoHost
+# grows into at its first boot, as on a droplet.
 COPY_IMAGE = if [ ! -f "$(IMAGE_FILE)" ] || [ "$(IMAGE_BUILT)" -nt "$(IMAGE_FILE)" ]; then \
 		cp "$(IMAGE_BUILT)" "$(IMAGE_FILE)" && chmod 600 "$(IMAGE_FILE)" && \
+		dd if=/dev/null of="$(IMAGE_FILE)" bs=1048576 seek=128 count=0 status=none && \
 		printf 'Copied %s to %s: this is a new node.\n' "$(IMAGE_BUILT)" "$(IMAGE_FILE)"; \
 	fi
 QEMU_IMAGE_LOG = $(GOHOST)/output/log/qemu-$(IMAGE_NAME).log

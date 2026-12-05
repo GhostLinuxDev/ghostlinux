@@ -47,11 +47,11 @@ if [ "${1:-}" = image ]; then
 	cp -R /gohost/output/grub/i386-pc root/boot/grub/
 	# GRUB's environment block: 1024 bytes, with no value set.
 	{ printf '# GRUB Environment Block\n'; printf '%999s' '' | tr ' ' '#'; } > root/boot/grub/grubenv
-	# The boot disk holds the boot files, the node's key and settings, and its
-	# releases: the active one, one previous one and one candidate, each up to
-	# 16 MiB. It starts with none of them. Background services share the same
-	# disk.
-	disk_mib=64
+	# The boot disk holds the boot files and room for one release. At its first
+	# boot a node grows the partition and filesystem to fill its disk, up to
+	# 2 GiB, for its key and settings, its releases and background services, so
+	# the image is kept small.
+	disk_mib=32
 
 	# Leave a 1 MiB gap for GRUB before the ext4 partition.
 	filesystem_mib=$((disk_mib - 1))

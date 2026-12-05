@@ -10,7 +10,7 @@ There is one small PID 1 supervisor process written in Go (GoHost) which handles
 
 The usual processes like sshd and systemd are removed and replaced with a much smaller footprint which only does what is necessary for updates and deploys using off-device keys.
 
-The distribution image is 64MB. Idle on a 512MB DigitalOcean Droplet with a small Go app and the metrics agent, CPU usage is under 1% and memory usage is around 50MB, about a quarter of the 200MB a stock Ubuntu Droplet uses.
+The distribution image is 32MB. Idle on a 512MB DigitalOcean Droplet with a small Go app and the metrics agent, CPU usage is under 1% and memory usage is around 50MB, about a quarter of the 200MB a stock Ubuntu Droplet uses.
 
 You can see the kernel options which Ghost enables, with the reason for each, in [`src/build/kernel.config`](src/build/kernel.config).
 
@@ -162,7 +162,7 @@ It produces `output/bzImage` and two initramfs files: `initramfs.cpio.gz`, with 
 
 ### make image
 
-Runs `make build`, then packs the kernel, the node initramfs and GRUB into a 64 MiB raw disk, `output/gohost-linux-<version>.img`, with a `.sha256` file beside it. The disk has an MBR partition table, one ext4 partition labelled `GOHOST`, and GRUB for legacy BIOS. It holds the boot files and up to three app releases of up to 16 MiB each: the active one, the previous one and a candidate during a deploy. Background services keep two releases each in the room left. A node takes its IPv4 address by DHCP. The image holds no app and no settings, so one image serves every node and can be replaced at any time: `ghost enrol` and `ghost deploy` make it a [node](#nodes). The full output goes to `output/log/gohost-image.log`, and the command prints only the result, or the end of the log if it fails.
+Runs `make build`, then packs the kernel, the node initramfs and GRUB into a 32 MiB raw disk, `output/gohost-linux-<version>.img`, with a `.sha256` file beside it. The disk has an MBR partition table, one ext4 partition labelled `GOHOST`, and GRUB for legacy BIOS. It holds the boot files and room for one app release. At its first boot a node grows the disk to fill its own, up to 2 GiB, for up to three app releases: the active one, the previous one and a candidate during a deploy. Background services keep two releases each in the room left. A node takes its IPv4 address by DHCP. The image holds no app and no settings, so one image serves every node and can be replaced at any time: `ghost enrol` and `ghost deploy` make it a [node](#nodes). The full output goes to `output/log/gohost-image.log`, and the command prints only the result, or the end of the log if it fails.
 
 ### make start-image
 

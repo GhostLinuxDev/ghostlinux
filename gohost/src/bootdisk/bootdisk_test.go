@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-// imageSectors is the size of the image's partition: 63 MiB.
-const imageSectors = 63 * 2048
+// imageSectors is the size of the image's partition: 31 MiB.
+const imageSectors = 31 * 2048
 
 // imageMBR returns sector 0 as the image's build writes it, with a boot code
 // byte that must survive.
@@ -55,8 +55,8 @@ func TestGrow(t *testing.T) {
 	if err != nil || !changed || sectors != small-PartitionStart {
 		t.Fatalf("grow on a 256 MiB disk: %v, changed %v, %d sectors", err, changed, sectors)
 	}
-	// The image's own 64 MiB disk has no room to grow.
-	_, _, changed, err = Grow(imageMBR(), imageSectors, 64<<20/SectorSize)
+	// The image's own 32 MiB disk has no room to grow.
+	_, _, changed, err = Grow(imageMBR(), imageSectors, 32<<20/SectorSize)
 	if err != nil || changed {
 		t.Fatalf("grow on the image's disk: %v, changed %v", err, changed)
 	}

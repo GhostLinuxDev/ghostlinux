@@ -53,6 +53,11 @@ func (c *checker) prepare(temp, image string) error {
 		if err != nil {
 			return err
 		}
+		// A node grows its boot disk into a larger disk, as on a droplet.
+		err = os.Truncate(n.image, nodeDiskSize)
+		if err != nil {
+			return err
+		}
 	}
 	// ghost enrol needs the config before the first deploy.
 	return c.configure(&c.app)
@@ -215,6 +220,10 @@ func (c *checker) deployBuilt(s *service) error {
 	}
 	return nil
 }
+
+// nodeDiskSize is the size of each test node's disk, with room for the
+// releases the checks deploy.
+const nodeDiskSize = 128 << 20
 
 func copyFile(to, from string) error {
 	source, err := os.Open(from)

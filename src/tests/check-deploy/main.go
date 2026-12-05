@@ -783,11 +783,11 @@ func (c *checker) status() (status, error) {
 }
 
 // diskSize is the size of the test node's disk, larger than the image's
-// 64 MiB, and small enough that the checks that rewrite the image stay quick.
+// 32 MiB, and small enough that the checks that rewrite the image stay quick.
 const diskSize = 128 << 20
 
 // expectGrownDisk checks that GoHost grew the boot disk's filesystem past
-// the image's 63 MiB partition into the larger test disk.
+// the image's 31 MiB partition into the larger test disk.
 func (c *checker) expectGrownDisk() error {
 	state, err := c.status()
 	if err != nil {
