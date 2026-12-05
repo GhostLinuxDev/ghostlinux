@@ -31,6 +31,14 @@ The ghost command allows builds of simple apps, and deploys to multiple hosts, w
 - `upgrade`: Replace GoHost and then the kernel on each host in turn, which restarts after each. `ghost upgrade gohost` or `ghost upgrade kernel` replaces just one.
 - `restart`: Restart each host in turn, and say how long each took to come back.
 
+Install it with Go, using the module path in lowercase, as `go.mod` has it:
+
+```sh
+go install github.com/ghostlinuxdev/ghostlinux/ghost@latest
+```
+
+From a checkout, `make ghost` builds it with the pinned toolchain.
+
 ## AI Usage
 
 This project uses LLMs for code generation. AI contributions are welcome, as long as the contributor fully understands and is willing to explain the changes proposed and make fixes to them. Long sections of generated LLM prose are unecessary and should be avoided.
@@ -79,8 +87,7 @@ GoHost is the node's PID 1, and the only process the image starts. It brings up 
 
 - Reboot - `ghost restart` restarts the node, and GoHost stops the app and unmounts the disk first.
 - App deploys - `ghost deploy` and `ghost rollback` change the app or a service without a reboot.
-- Kernel upgrades - `ghost upgrade kernel` boots a new kernel once, and falls back if it does not come up.
-- Its own upgrades - `ghost upgrade gohost` does the same for GoHost itself.
+- Upgrades - `ghost upgrade` boots a new GoHost and then a new kernel, each once, and keeps each only if it comes up. `ghost upgrade gohost` or `ghost upgrade kernel` sends just one.
 
 This allows the distribution to drop SSH and other ways into the Droplet, and run the app in a read-only filesystem of its own.
 
@@ -120,6 +127,8 @@ boot disk (ext4, label GOHOST)
   gohost/tls/        Let's Encrypt cache, on a node that serves a hostname
 ```
 
+At its first boot, a node grows the boot disk's partition and filesystem into the rest of its disk, up to 2 GiB, so that a Droplet's disk has room for releases and services. `ghost status` shows the space free and what each part uses.
+
 Attached volumes are kept for app data and never hold releases. A node with `"debug": true` prints the ext4 UUIDs and labels it finds.
 
 GoHost prints its events, for boots, app starts and exits, crash loops and deploys, on the console. With `"log_url": "https://logs.example.com"` in a host entry, it also posts them as JSON to `<log_url>/events`, with a bearer key from `~/.config/ghost/host/log-keys/<app>` and, for a private CA, `~/.config/ghost/host/log-ca.pem`. Their source is the app's name followed by `.gohost`.
@@ -136,7 +145,7 @@ A node serves HTTPS for the address in its host entry, with a certificate `ghost
 
 To debug, set `"debug": true` in the host entry before `ghost enrol`: the node prints its address, the app's output, and its certificate and HTTPS activity on the console. DigitalOcean's Recovery Console shows GRUB, the kernel, DHCP and GoHost. `nc -4 -vz -G 5 www.example.com 443` tests whether port 443 is reachable.
 
-To try a change to GoHost on the test Droplet, run `make image` and [`make check-deploy`](#make-check-deploy), then `ghost upgrade gohost --host test` and `ghost restart --host test` from `apps/demo/`. A GoHost that does not come up falls back to the one the Droplet had. Rebuild the Droplet from the image only for a change to GRUB's boot code or the disk layout.
+To try a change to GoHost on the test Droplet, run `make image` and [`make check-deploy`](#make-check-deploy), then `ghost upgrade --host test` from `apps/demo/`, which sends GoHost and then the kernel and waits for the node to come back from each. A GoHost or kernel that does not come up falls back to the one the Droplet had. Rebuild the Droplet from the image only for a change to GRUB's boot code or the disk layout.
 
 
 ## Make Commands in detail
