@@ -49,7 +49,8 @@ func limit(server *http.Server) *http.Server {
 // the node's own certificate, which certificate returns for each connection:
 // the one ghost enrol signed, or a self-signed one until then. Requests for
 // one of redirects, which are hostnames too, are sent to host and never reach
-// handler.
+// handler. Every request first passes the guard, which refuses scanners and
+// floods.
 func Setup(host string, redirects []string, certificate func(*tls.ClientHelloInfo) (*tls.Certificate, error), handler http.Handler) (*http.Server, error) {
 	var config *tls.Config
 	if net.ParseIP(host) != nil {
@@ -65,7 +66,7 @@ func Setup(host string, redirects []string, certificate func(*tls.ClientHelloInf
 		}
 	}
 
-	return limit(&http.Server{Handler: handler, TLSConfig: config}), nil
+	return limit(&http.Server{Handler: guard(handler), TLSConfig: config}), nil
 }
 
 // forwardedHeaders are the headers ingress sets to describe the client.

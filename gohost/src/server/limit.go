@@ -63,13 +63,21 @@ func (l *limitListener) Accept() (net.Conn, error) {
 	}
 }
 
-// admit counts a connection from address if it is within the limits.
+// admit counts a connection from address if it is within the limits and the
+// address is not banned.
 func (l *limitListener) admit(address string) bool {
+	banned := bans.has(address, time.Now())
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	full := l.open >= l.total
-	if full || (l.perAddress > 0 && l.byAddress[address] >= l.perAddress) {
-		l.refuse(address, full)
+	switch {
+	case banned:
+		l.refuse(address, "it is banned for probing")
+		return false
+	case l.open >= l.total:
+		l.refuse(address, "the node holds the most it may")
+		return false
+	case l.perAddress > 0 && l.byAddress[address] >= l.perAddress:
+		l.refuse(address, "its address holds the most one address may")
 		return false
 	}
 	l.open++
@@ -79,15 +87,11 @@ func (l *limitListener) admit(address string) bool {
 
 // refuse notes a refused connection, and logs at most once in each
 // refusalLogInterval. The caller holds mu.
-func (l *limitListener) refuse(address string, full bool) {
+func (l *limitListener) refuse(address, reason string) {
 	l.refused++
 	now := time.Now()
 	if now.Sub(l.logged) < refusalLogInterval {
 		return
-	}
-	reason := "its address holds the most one address may"
-	if full {
-		reason = "the node holds the most it may"
 	}
 	log.Printf("GoHost HTTPS: refused %d connections, the last from %s because %s (%d open)", l.refused, address, reason, l.open)
 	l.refused, l.logged = 0, now
