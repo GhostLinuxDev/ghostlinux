@@ -100,6 +100,22 @@ func TestTagRelease(t *testing.T) {
 	if err == nil {
 		t.Fatal("tagged a release built from an untracked folder")
 	}
+
+	// ghost's own repository, whose demo app is deployed only to test,
+	// tags no releases.
+	err = os.WriteFile(filepath.Join(root, "go.mod"), []byte("module "+ghostModule+"\n\ngo 1.27.0\n"), 0644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	git("add", "go.mod")
+	git("commit", "-qm", "ghost")
+	tag, created, err := tagRelease(root, releaseManifest{App: "app", VCSRevision: git("rev-parse", "HEAD")})
+	if err != nil || tag != "" || created {
+		t.Fatalf("ghost's repository: tag %q, created %t, error %v", tag, created, err)
+	}
+	if tags := git("tag", "--list", "app_r*"); tags != "" {
+		t.Fatalf("ghost's repository has tags %q", tags)
+	}
 }
 
 func TestOnThisMachine(t *testing.T) {

@@ -234,6 +234,8 @@ func deploy(dir string, config appConfig, options deployOptions) error {
 		case err != nil:
 			// The release is live, so a missing tag does not fail the deploy.
 			fmt.Fprintf(os.Stderr, "Release not tagged: %v\n", err)
+		case tag == "":
+			// ghost's own repository tags no releases.
 		case created:
 			fmt.Fprintf(out, "Tagged %.12s as %s.\n", manifest.VCSRevision, tag)
 		default:

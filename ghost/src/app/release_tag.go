@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -12,10 +14,15 @@ import (
 // releaseBranch is the branch whose commits are tagged as releases.
 const releaseBranch = "main"
 
+// ghostModule is the module of ghost's own repository, whose demo app is
+// deployed only to test GoHost, so its releases are not tagged.
+const ghostModule = "github.com/ghostlinuxdev/ghostlinux"
+
 // tagRelease tags the commit a release was built from as <app>_r<n>, where n
 // is one more than the app's highest tag. It returns the tag and whether it
 // was made now. A commit that already has one of the app's tags keeps it, so
-// deploying a release again, or to another host, makes no second tag.
+// deploying a release again, or to another host, makes no second tag. A
+// release from ghost's own repository is not tagged, and gets no tag.
 func tagRelease(dir string, manifest releaseManifest) (string, bool, error) {
 	revision := manifest.VCSRevision
 	if manifest.VCSDirty {
@@ -29,6 +36,13 @@ func tagRelease(dir string, manifest releaseManifest) (string, bool, error) {
 	}
 	if strings.TrimSpace(tracked) == "" {
 		return "", false, errors.New("the app's folder is not tracked by Git")
+	}
+	top, err := gitOutput(dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", false, err
+	}
+	if moduleOf(strings.TrimSpace(top)) == ghostModule {
+		return "", false, nil
 	}
 	_, err = gitOutput(dir, "merge-base", "--is-ancestor", revision, "refs/heads/"+releaseBranch)
 	if err != nil {
@@ -59,6 +73,22 @@ func tagRelease(dir string, manifest releaseManifest) (string, bool, error) {
 		return "", false, err
 	}
 	return tag, true, nil
+}
+
+// moduleOf returns the module that the go.mod in dir declares, or "" when
+// there is none.
+func moduleOf(dir string) string {
+	data, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		module, ok := strings.CutPrefix(strings.TrimSpace(line), "module ")
+		if ok {
+			return strings.Trim(strings.TrimSpace(module), `"`)
+		}
+	}
+	return ""
 }
 
 // onThisMachine reports whether every named host is on this machine, as a
