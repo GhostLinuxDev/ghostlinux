@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/operator"
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/outbound"
 )
 
 // kindService marks a background service in ghost.json, in its release
@@ -35,14 +34,10 @@ type appConfig struct {
 	Build  buildConfig `json:"build"`
 	// Run holds the arguments ghost run gives the app on this machine when it
 	// is given none, such as ["-reload", "."].
-	Run    []string `json:"run,omitempty"`
-	Health health   `json:"health"`
-	// OutboundPorts are the TCP ports the release may connect to, such as 443
-	// for HTTPS and 5432 for PostgreSQL. It may connect to no others, and to
-	// none when this is left out. Deploy intents carry the list.
-	OutboundPorts []int                 `json:"outbound_ports,omitempty"`
-	Hosts         map[string]deployHost `json:"hosts,omitempty"`
-	DefaultHost   string                `json:"default_host,omitempty"`
+	Run         []string              `json:"run,omitempty"`
+	Health      health                `json:"health"`
+	Hosts       map[string]deployHost `json:"hosts,omitempty"`
+	DefaultHost string                `json:"default_host,omitempty"`
 	// Secrets is the folder holding ghost's credentials, relative to the app
 	// folder or absolute. It defaults to the operator's config folder,
 	// ~/.config/ghost.
@@ -108,8 +103,6 @@ func initialize(dir string, keys bool) (string, error) {
 		Name:   filepath.Base(dir),
 		Build:  buildConfig{Package: ".", GOOS: "linux", GOARCH: "amd64", LDFlags: "-s -w"},
 		Health: health{Path: "/health", Timeout: "15s"},
-		// HTTPS and PostgreSQL, which is what most apps connect to.
-		OutboundPorts: []int{443, 5432},
 	}
 	encoder := json.NewEncoder(f)
 	encoder.SetIndent("", "  ")
@@ -152,13 +145,6 @@ func findApp(dir string) (string, appConfig, error) {
 			}
 			if config.Schema != 1 || strings.TrimSpace(config.Name) == "" {
 				return "", config, fmt.Errorf("%s requires schema 1 and a nonempty app name", configName)
-			}
-			// One order, as the host expects.
-			slices.Sort(config.OutboundPorts)
-			config.OutboundPorts = slices.Compact(config.OutboundPorts)
-			err = outbound.Check(config.OutboundPorts)
-			if err != nil {
-				return "", config, fmt.Errorf("%s: %w", configName, err)
 			}
 			if config.Kind != "" {
 				err := checkService(dir, config)

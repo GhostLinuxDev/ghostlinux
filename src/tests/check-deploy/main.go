@@ -64,8 +64,7 @@ const (
 	healthTimeout = "3s"
 	// rejectHealthTimeout is shorter because that check is meant to fail. The
 	// release must still start and answer once in that time, so that the
-	// failure names its 404, and 1s was too short for that on the kernel
-	// with Landlock.
+	// failure names its 404, and 1s was too short for that.
 	rejectHealthTimeout = "2s"
 	// crashAfter is how long the crashing release runs. It must pass its health
 	// check first, which GoHost polls every 200ms. The app takes about 200ms

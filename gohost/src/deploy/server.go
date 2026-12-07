@@ -292,12 +292,6 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	if s.configPending() {
 		result["config_pending"] = true
 	}
-	// What the running release may connect to. ghost compares it with its
-	// own list to see whether a deploy has anything to change.
-	ports, err := OutboundPorts(s.Root, false)
-	if err == nil {
-		result["outbound_ports"] = append([]int{}, ports...)
-	}
 	if s.Restarts != nil {
 		result["restarts"] = s.Restarts()
 	}

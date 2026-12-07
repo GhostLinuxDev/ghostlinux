@@ -11,8 +11,6 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
-
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/outbound"
 )
 
 // prepareSystem mounts /proc and, when dns is set, writes the resolvers DHCP
@@ -116,10 +114,9 @@ func isGoHostPartition(path string) bool {
 	return ok && label == "GOHOST"
 }
 
-// execApp replaces this process with the release at /app/app, which may
-// connect to the TCP ports in ports and no others. An app listens on the
-// port GoHost passed it in PORT.
-func execApp(ports []int) error {
+// execApp replaces this process with the release at /app/app. An app
+// listens on the port GoHost passed it in PORT.
+func execApp() error {
 	// The app can never gain privileges, for example through a setuid file.
 	// The setting belongs to the thread that asks for it, so this goroutine
 	// stays on one thread until that thread becomes the app.
@@ -128,12 +125,6 @@ func execApp(ports []int) error {
 	_, _, errno := syscall.Syscall6(syscall.SYS_PRCTL, prSetNoNewPrivs, 1, 0, 0, 0, 0)
 	if errno != 0 {
 		return fmt.Errorf("set no_new_privs: %w", errno)
-	}
-	// Landlock limits this thread, which is the one that becomes the app, and
-	// needs no_new_privs first. A release never starts without the limit.
-	err := outbound.Restrict(ports)
-	if err != nil {
-		return fmt.Errorf("limit outbound ports: %w", err)
 	}
 	return syscall.Exec("/app/app", []string{"/app/app"}, os.Environ())
 }

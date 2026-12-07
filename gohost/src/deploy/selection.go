@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/outbound"
 )
 
 func (s *Server) activate(w http.ResponseWriter, r *http.Request) {
@@ -82,11 +81,6 @@ func (s *Server) readIntent(w http.ResponseWriter, r *http.Request) (intent.Inte
 func (s *Server) checkActivation(w http.ResponseWriter, signed intent.Intent) bool {
 	if signed.Remove {
 		fail(w, 403, "intent", "deploy intent asks for a removal")
-		return false
-	}
-	portsErr := outbound.Check(signed.OutboundPorts)
-	if portsErr != nil {
-		fail(w, 400, "invalid_ports", portsErr.Error())
 		return false
 	}
 	duration, err := time.ParseDuration(signed.HealthTimeout)
@@ -197,14 +191,8 @@ func (s *Server) beginActivation(w http.ResponseWriter, signed intent.Intent) {
 		fail(w, 404, "release_missing", err.Error())
 		return
 	}
-	err = s.stagePorts(signed.OutboundPorts)
-	if err != nil {
-		fail(w, 500, "storage", "could not store outbound ports")
-		return
-	}
-	// A staged config or a new list of ports restarts the running release
-	// to apply it.
-	if s.running == id && !s.configPending() && !s.portsPending() {
+	// A staged config restarts the running release to apply it.
+	if s.running == id && !s.configPending() {
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
@@ -224,22 +212,13 @@ func (s *Server) beginActivation(w http.ResponseWriter, signed intent.Intent) {
 			if saveErr != nil {
 				return saveErr
 			}
-			saveErr = s.keepStagedConfig()
-			if saveErr != nil {
-				return saveErr
-			}
-			return s.keepStagedPorts()
+			return s.keepStagedConfig()
 		})
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		finished := time.Now().UTC()
 		result.FinishedAt = &finished
 		if err != nil {
-			// The running release keeps the ports it has.
-			dropErr := s.dropStagedPorts()
-			if dropErr != nil {
-				log.Printf("GoHost deploy: drop staged outbound ports: %v", dropErr)
-			}
 			result.State, result.Error = "rolled_back", err.Error()
 			s.result = result
 			return
@@ -270,7 +249,7 @@ var ErrBusy = errors.New("another release is being activated")
 //
 // No intent signs this switch, so it never applies a staged config, which a
 // client may send without one. The previous release starts with the
-// stored config and the stored outbound ports, and staged ones are deleted.
+// stored config, and a staged one is deleted.
 func (s *Server) Revert(failed, reason string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -289,9 +268,6 @@ func (s *Server) Revert(failed, reason string) error {
 	}
 	if err == nil {
 		err = s.dropStagedConfig()
-	}
-	if err == nil {
-		err = s.dropStagedPorts()
 	}
 	if err != nil {
 		s.result = activation{SHA256: failed, State: "active", HealthPath: s.health.path,

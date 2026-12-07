@@ -26,7 +26,6 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/logbuffer"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/server"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/uids"
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/outbound"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
 )
 
@@ -70,11 +69,7 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 		if err != nil {
 			return nil, fmt.Errorf("verify release %s: %w", id, err)
 		}
-		ports, err := deploy.OutboundPorts(releaseMount, candidate)
-		if err != nil {
-			return nil, fmt.Errorf("start release %s: %w", id, err)
-		}
-		return launchApp(id, deploy.ConfigPath(releaseMount, candidate), ports, output)
+		return launchApp(id, deploy.ConfigPath(releaseMount, candidate), output)
 	})
 	defer apps.Shutdown()
 	services := &deploy.Services{Root: servicesDir, Keys: keys, New: func(name string) deploy.Service {
@@ -320,25 +315,20 @@ func bootRelease(apps *live.Apps) error {
 // exits unexpectedly or is rejected.
 const exitOutputLines = 12
 
-func execVolumeApp(id, allowed, config string) error {
+func execVolumeApp(id, config string) error {
 	if !releaseID.MatchString(id) {
 		return fmt.Errorf("invalid release ID")
 	}
-	ports, err := outbound.Parse(allowed)
-	if err != nil {
-		return fmt.Errorf("start release %s: %w", id, err)
-	}
-	return execRelease(filepath.Join(releaseMount, "releases", id), config, uids.App, ports)
+	return execRelease(filepath.Join(releaseMount, "releases", id), config, uids.App)
 }
 
 // execRelease runs as root in a new mount namespace and becomes the release
 // in src, as the user and group uid, in a root of its own with the release
 // read-only at /app and the config folder config, when that is not empty, at
-// /run/config, able to connect to the TCP ports in ports and no others. It
-// returns an error, and the release does not start, unless uid is the app's
+// /run/config. It returns an error, and the release does not start, unless uid is the app's
 // user or one for a service, and the process has become that user and no
 // other, in a root that holds nothing it should not.
-func execRelease(src, config string, uid int, ports []int) error {
+func execRelease(src, config string, uid int) error {
 	service := uid != uids.App
 	if service {
 		err := uids.CheckService(uid)
@@ -380,16 +370,16 @@ func execRelease(src, config string, uid int, ports []int) error {
 	if err != nil {
 		return err
 	}
-	return execApp(ports)
+	return execApp()
 }
 
 // launchApp starts a release, with a copy of the config file at config when
 // that is not empty, which the release may read for configLife after it
-// starts, and which may connect to the TCP ports in ports. The app listens on a loopback port of its own, passed in PORT, so it
+// starts. The app listens on a loopback port of its own, passed in PORT, so it
 // needs no code for GoHost and a candidate can start beside the running
 // release.
-func launchApp(id, config string, ports []int, console io.Writer) (*live.Process, error) {
-	args := []string{"--release-app", id, outbound.Format(ports)}
+func launchApp(id, config string, console io.Writer) (*live.Process, error) {
+	args := []string{"--release-app", id}
 	staged := ""
 	if config != "" {
 		var err error

@@ -19,7 +19,6 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/logbuffer"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/uids"
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/outbound"
 )
 
 // servicesDir holds one release store per background service, beside the
@@ -131,10 +130,8 @@ func (s *service) Restarts() uint64 { return s.restarts.Load() }
 
 func (s *service) Logs() []string { return s.tail.Lines() }
 
-// run starts release id under a supervisor. A candidate, which an activation
-// is trying, gets the outbound ports its deploy intent named, and any other
-// start the ports the service was last activated with. The caller holds mu,
-// and nothing is running.
+// run starts release id under a supervisor. The caller holds mu, and nothing
+// is running.
 func (s *service) run(id string, candidate bool) {
 	ctx, cancel := context.WithCancel(s.ctx)
 	done := make(chan struct{})
@@ -155,13 +152,7 @@ func (s *service) run(id string, candidate bool) {
 			if err != nil {
 				return nil, fmt.Errorf("start %s: %w", s.name, err)
 			}
-			// Once an activation succeeds its list is the stored one, so a
-			// candidate's later restarts read the same ports.
-			ports, err := deploy.OutboundPorts(s.root(), candidate)
-			if err != nil {
-				return nil, fmt.Errorf("start %s: %w", s.name, err)
-			}
-			cmd := exec.Command("/init", "--release-service", s.name, id, strconv.Itoa(uid), outbound.Format(ports))
+			cmd := exec.Command("/init", "--release-service", s.name, id, strconv.Itoa(uid))
 			cmd.Env = []string{}
 			cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWNS}
 			return cmd, nil
@@ -197,9 +188,8 @@ func (s *service) stop() {
 
 // execServiceRelease runs in the child that a service's supervisor starts,
 // as root in a new mount namespace, and becomes the service as the user its
-// supervisor chose, able to connect to the TCP ports in allowed. A user that
-// is not one for a service stops it here.
-func execServiceRelease(name, id, user, allowed string) error {
+// supervisor chose. A user that is not one for a service stops it here.
+func execServiceRelease(name, id, user string) error {
 	if !releaseID.MatchString(name) || !releaseID.MatchString(id) {
 		return fmt.Errorf("invalid service or release ID")
 	}
@@ -207,9 +197,5 @@ func execServiceRelease(name, id, user, allowed string) error {
 	if err != nil {
 		return fmt.Errorf("start service %s: %w", name, err)
 	}
-	ports, err := outbound.Parse(allowed)
-	if err != nil {
-		return fmt.Errorf("start service %s: %w", name, err)
-	}
-	return execRelease(filepath.Join(servicesDir, name, "releases", id), "", uid, ports)
+	return execRelease(filepath.Join(servicesDir, name, "releases", id), "", uid)
 }

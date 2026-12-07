@@ -25,25 +25,18 @@ const serviceSettle = "1s"
 // boot, which here is the only one.
 const serviceUID = 20000
 
-// servicePort is the one TCP port the sleeper may connect to: the deploy
-// API's, which listens on every node.
-const servicePort = 44678
-
 // sleeperSource is the background service: it reports how it was started,
 // then runs until it is stopped, or exits after exitAfter. A service runs as
 // a user of its own with an empty environment, and sees the host's /proc,
 // where PID 1 is GoHost. It also reports what it can do to the app, which
 // runs as another user: "app=denied" when it can neither read the app's
-// environment or files nor signal it. And it reports the TCP connections it
-// can make: "tcp=limited" when it reaches the deploy API's port, which its
-// ghost.json allows, and is refused permission for port 443.
+// environment or files nor signal it.
 const sleeperSource = `package main
 
 import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -103,34 +96,6 @@ func appAccess() string {
 	return "denied"
 }
 
-// tcpAccess connects to the deploy API's port and to the frontend's. Both
-// listen, so only a limit on outbound ports refuses the second. At boot a
-// service starts before the deploy API listens, so a refused connection is
-// tried again for a moment.
-func tcpAccess() string {
-	conn, err := net.DialTimeout("tcp4", "127.0.0.1:44678", time.Second)
-	for range 100 {
-		if !errors.Is(err, syscall.ECONNREFUSED) {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-		conn, err = net.DialTimeout("tcp4", "127.0.0.1:44678", time.Second)
-	}
-	if err != nil {
-		return fmt.Sprintf("allowed(%v)", err)
-	}
-	conn.Close()
-	conn, err = net.DialTimeout("tcp4", "127.0.0.1:443", time.Second)
-	if err == nil {
-		conn.Close()
-		return "open"
-	}
-	if !errors.Is(err, fs.ErrPermission) {
-		return fmt.Sprintf("other(%v)", err)
-	}
-	return "limited"
-}
-
 func main() {
 	comm, err := os.ReadFile("/proc/1/comm")
 	proc := strings.TrimSpace(string(comm))
@@ -146,7 +111,7 @@ func main() {
 		time.Sleep(20 * time.Millisecond)
 		access = appAccess()
 	}
-	fmt.Printf("sleeper %s uid=%d env=%d pid1=%s app=%s tcp=%s\n", build, os.Getuid(), len(os.Environ()), proc, access, tcpAccess())
+	fmt.Printf("sleeper %s uid=%d env=%d pid1=%s app=%s\n", build, os.Getuid(), len(os.Environ()), proc, access)
 	if exitAfter != "" {
 		delay, _ := time.ParseDuration(exitAfter)
 		time.Sleep(delay)
@@ -181,9 +146,6 @@ func (c *checker) prepareService() error {
 		"hosts": map[string]any{hostName: node}, "default_host": hostName, "secrets": c.secrets,
 		// How long a release must stay up to be kept.
 		"health": map[string]string{"timeout": serviceSettle},
-		// The deploy API's port, which the sleeper connects to. It tries
-		// port 443 as well, which it must be refused.
-		"outbound_ports": []int{servicePort},
 	}, "", "  ")
 	if err != nil {
 		return err
@@ -280,7 +242,7 @@ func (c *checker) expectService(current, previous, activation, label string) err
 		return fmt.Errorf("service current %q, previous %q, state %q; want %q, %q, %q",
 			state.Current, state.Previous, state.Activation.State, current, previous, activation)
 	}
-	want := fmt.Sprintf("sleeper %s uid=%d env=0 pid1=init app=denied tcp=limited", label, serviceUID)
+	want := fmt.Sprintf("sleeper %s uid=%d env=0 pid1=init app=denied", label, serviceUID)
 	if !slicesContain(state.Logs, want) {
 		return fmt.Errorf("the service's lines do not include %q: %q", want, state.Logs)
 	}
@@ -320,7 +282,7 @@ func (c *checker) checkService() error {
 		return fmt.Errorf("first service deploy: %w", err)
 	}
 	c.serviceLabel, c.serviceRelease, c.servicePrevious = firstLabel, first, ""
-	c.step("ok  background service deployed, as a user of its own that cannot read or signal the app, with no environment, the host's /proc and only the outbound port it was given")
+	c.step("ok  background service deployed, as a user of its own that cannot read or signal the app, with no environment and the host's /proc")
 	return nil
 }
 

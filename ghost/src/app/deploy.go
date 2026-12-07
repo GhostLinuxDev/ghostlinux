@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -52,8 +51,6 @@ type deployStatus struct {
 		FinishedAt *time.Time `json:"finished_at,omitempty"`
 	} `json:"activation"`
 	Logs []string `json:"logs,omitempty"`
-	// OutboundPorts are the TCP ports the running release may connect to.
-	OutboundPorts []int `json:"outbound_ports"`
 	// Services are the node's background services and their running
 	// releases, in the app's status.
 	Services map[string]string `json:"services,omitempty"`
@@ -293,8 +290,7 @@ func deployTo(dir string, config appConfig, host string, files releaseFiles, man
 		}
 	}
 	running := status.Current == manifest.SHA256
-	portsChanged := !slices.Equal(status.OutboundPorts, config.OutboundPorts)
-	if running && !configPending && !portsChanged {
+	if running && !configPending {
 		if !options.asJSON {
 			fmt.Printf("%s: release %s is already running. Nothing to deploy.\n", host, manifest.SHA256)
 		}
@@ -304,11 +300,7 @@ func deployTo(dir string, config appConfig, host string, files releaseFiles, man
 		return status, nil
 	}
 	if running && !options.asJSON {
-		changed := "config"
-		if !configPending {
-			changed = "outbound ports"
-		}
-		fmt.Printf("%s: %s changed. Restarting release %s to apply it.\n", host, changed, manifest.SHA256)
+		fmt.Printf("%s: config changed. Restarting release %s to apply it.\n", host, manifest.SHA256)
 	}
 
 	var releases struct {

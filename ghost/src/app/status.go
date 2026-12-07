@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -81,9 +80,6 @@ func showStatus(dir string, config appConfig, options deployOptions) error {
 	}
 	if status.Activation.HealthPath != "" {
 		fmt.Printf("  Health:    %s\n", status.Activation.HealthPath)
-	}
-	if status.Current != "" {
-		fmt.Printf("  Outbound:  %s\n", outboundPorts(status.OutboundPorts))
 	}
 	if status.Activation.FinishedAt != nil {
 		fmt.Printf("  Finished:  %s\n", status.Activation.FinishedAt.Format(time.RFC3339))
@@ -189,18 +185,6 @@ func localPlace(local string, status deployStatus) string {
 		return "previous"
 	}
 	return "not on this host"
-}
-
-// outboundPorts describes the TCP ports a release may connect to.
-func outboundPorts(ports []int) string {
-	if len(ports) == 0 {
-		return "no TCP ports"
-	}
-	fields := make([]string, len(ports))
-	for i, port := range ports {
-		fields[i] = strconv.Itoa(port)
-	}
-	return "TCP ports " + strings.Join(fields, ", ")
 }
 
 // mebibytes gives a size in bytes as MiB, to one decimal place.

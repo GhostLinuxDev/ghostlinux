@@ -93,6 +93,5 @@ func authorize(dir string, config appConfig, nonce, release string, serviceConfi
 	return intent.Sign(key, intent.Intent{
 		App: config.Name, Kind: config.Kind, Release: release, Config: intent.ConfigHash(serviceConfig), Nonce: nonce,
 		HealthPath: config.Health.Path, HealthTimeout: config.Health.Timeout,
-		OutboundPorts: config.OutboundPorts,
 	})
 }

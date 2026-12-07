@@ -11,7 +11,7 @@ func TestSignAndVerify(t *testing.T) {
 	key := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
 	public := key.Public().(ed25519.PublicKey)
 	want := Intent{Schema: 1, App: "demo", Release: strings.Repeat("a", 64), Config: ConfigHash(nil), Nonce: "n",
-		HealthPath: "/health", HealthTimeout: "15s", OutboundPorts: []int{443, 5432}}
+		HealthPath: "/health", HealthTimeout: "15s"}
 	signed, err := Sign(key, want)
 	if err != nil {
 		t.Fatal(err)

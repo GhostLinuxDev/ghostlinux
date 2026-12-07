@@ -53,9 +53,6 @@ type Intent struct {
 	// time.
 	HealthPath    string `json:"health_path"`
 	HealthTimeout string `json:"health_timeout"`
-	// OutboundPorts are the TCP ports the release may connect to, in rising
-	// order. It may connect to no others, and to none when this is empty.
-	OutboundPorts []int `json:"outbound_ports,omitempty"`
 }
 
 // Signed is an intent as sent to the host. The signature covers the exact
