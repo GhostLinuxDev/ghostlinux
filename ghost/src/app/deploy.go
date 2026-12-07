@@ -75,6 +75,9 @@ type deployStatus struct {
 	// Disk is the space on the node's boot disk, in bytes. A GoHost from
 	// before it was reported gives none.
 	Disk *diskSpace `json:"disk,omitempty"`
+	// FailedHandshakes counts the TLS handshakes from clients that failed
+	// on each of the node's ports since boot, by port: https or deploy.
+	FailedHandshakes map[string]failedHandshakes `json:"failed_handshakes,omitempty"`
 	// Releases are the IDs of the releases the host keeps, sorted. ghost
 	// status adds them from the host's list of releases.
 	Releases []string `json:"releases,omitempty"`

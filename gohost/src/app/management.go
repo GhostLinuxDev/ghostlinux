@@ -17,6 +17,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/events"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/live"
+	"github.com/ghostlinuxdev/ghostlinux/gohost/src/server"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/identity"
 )
@@ -69,7 +70,7 @@ func startDeployAPI(ctx context.Context, store *deploy.Server, apps *live.Apps, 
 		return errors.New("the image has no deploy public key")
 	}
 	store.Identity = node
-	server := &http.Server{
+	api := &http.Server{
 		Handler: store.Handler(),
 		TLSConfig: &tls.Config{
 			MinVersion: tls.VersionTLS13, GetCertificate: node.GetCertificate,
@@ -77,8 +78,9 @@ func startDeployAPI(ctx context.Context, store *deploy.Server, apps *live.Apps, 
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       45 * time.Second, WriteTimeout: 55 * time.Second,
 		IdleTimeout: 30 * time.Second,
+		ErrorLog:    server.ErrorLog("deploy"),
 	}
-	deploykey.RequireClient(server.TLSConfig, store.Keys)
+	deploykey.RequireClient(api.TLSConfig, store.Keys)
 	listener, err := net.Listen("tcp4", ":44678")
 	if err != nil {
 		return err
@@ -88,13 +90,13 @@ func startDeployAPI(ctx context.Context, store *deploy.Server, apps *live.Apps, 
 	apps.Revert = store.Revert
 	listening()
 	go func() {
-		if err := server.ServeTLS(listener, "", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := api.ServeTLS(listener, "", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Printf("GoHost deploy: %v", err)
 		}
 	}()
 	go func() {
 		<-ctx.Done()
-		server.Close()
+		api.Close()
 	}()
 	return nil
 }

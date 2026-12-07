@@ -75,6 +75,10 @@ type Server struct {
 	// long the node was away.
 	Boot   *BootTimes
 	Uptime func() time.Duration
+	// Handshakes counts the TLS handshakes from clients that failed on each
+	// of the node's ports since boot, which are not logged. Status reports
+	// them.
+	Handshakes func() any
 
 	mu sync.Mutex
 	// running is empty when no release has started.
@@ -318,6 +322,9 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.Uptime != nil {
 		result["uptime_ms"] = s.Uptime().Milliseconds()
+	}
+	if s.Handshakes != nil {
+		result["failed_handshakes"] = s.Handshakes()
 	}
 	if s.Services != nil {
 		result["services"] = s.Services.current()

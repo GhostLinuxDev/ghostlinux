@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestLocalBuild(t *testing.T) {
@@ -80,5 +82,17 @@ func TestDiskUsed(t *testing.T) {
 	want := "releases 29.2 MiB, services 14.6 MiB, boot 6.3 MiB"
 	if got != want {
 		t.Errorf("diskUsed = %q, want %q", got, want)
+	}
+}
+
+func TestHandshakeLine(t *testing.T) {
+	at := time.Date(2026, 12, 7, 23, 40, 0, 0, time.UTC)
+	got := handshakeLine("https", failedHandshakes{Failed: 37, Last: "192.0.2.4:51234: EOF\x1b[2J", LastAt: at})
+	want := "37 failed client handshakes on HTTPS since boot, the last at 2026-12-07T23:40:00Z from 192.0.2.4:51234: EOF"
+	if !strings.HasPrefix(got, want) || strings.Contains(got, "\x1b") {
+		t.Fatalf("got %q", got)
+	}
+	if got := handshakeLine("deploy", failedHandshakes{Failed: 1, LastAt: at}); !strings.Contains(got, "on the deploy API") {
+		t.Fatalf("got %q", got)
 	}
 }

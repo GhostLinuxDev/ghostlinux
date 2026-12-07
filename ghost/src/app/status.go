@@ -113,6 +113,12 @@ func showStatus(dir string, config appConfig, options deployOptions) error {
 			fmt.Printf("  Used:      %s\n", diskUsed(*status.Disk))
 		}
 	}
+	for _, port := range []string{"https", "deploy"} {
+		failed, ok := status.FailedHandshakes[port]
+		if ok {
+			fmt.Printf("  TLS:       %s\n", handshakeLine(port, failed))
+		}
+	}
 	names := make([]string, 0, len(status.Services))
 	for name := range status.Services {
 		names = append(names, name)
@@ -123,6 +129,24 @@ func showStatus(dir string, config appConfig, options deployOptions) error {
 	}
 	printLogs(os.Stdout, status.Logs, resultLogLines)
 	return nil
+}
+
+// failedHandshakes counts the TLS handshakes from clients that failed on one
+// port of a node since it booted, and keeps the last.
+type failedHandshakes struct {
+	Failed uint64    `json:"failed"`
+	Last   string    `json:"last"`
+	LastAt time.Time `json:"last_at"`
+}
+
+// handshakeLine describes the failed handshakes on port for ghost status.
+func handshakeLine(port string, failed failedHandshakes) string {
+	name := "HTTPS"
+	if port == "deploy" {
+		name = "the deploy API"
+	}
+	return fmt.Sprintf("%d failed client handshakes on %s since boot, the last at %s from %s",
+		failed.Failed, name, failed.LastAt.Format(time.RFC3339), terminal.Clean(failed.Last))
 }
 
 // releaseIDs returns the IDs of the releases the host keeps, sorted.

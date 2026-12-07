@@ -127,6 +127,7 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 	clock.times.API = clock.stage()
 	clock.log()
 	store.Boot, store.Uptime = &clock.times, uptime
+	store.Handshakes = func() any { return server.FailedHandshakes() }
 	// A node that reaches its deploy API on a new file keeps it, before the
 	// API takes an upload that could replace that file. One that does not
 	// runs its current files at the next boot.

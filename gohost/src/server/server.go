@@ -41,6 +41,7 @@ func limit(server *http.Server) *http.Server {
 	server.WriteTimeout = WriteTimeout
 	server.IdleTimeout = idleTimeout
 	server.MaxHeaderBytes = maxHeaderBytes
+	server.ErrorLog = ErrorLog("https")
 	return server
 }
 
