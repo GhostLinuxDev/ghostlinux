@@ -5,7 +5,9 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
 )
 
@@ -13,6 +15,11 @@ type appInfo struct {
 	Hostname   string `json:"hostname"`
 	IP         string `json:"ip"`
 	AppVersion string `json:"app_version"`
+	// Config is CHECK_CONFIG, from the config the app read when it started.
+	// GoHost's checks set it.
+	Config string `json:"config,omitempty"`
+	// Root says what the app's root holds now, for GoHost's checks.
+	Root string `json:"root"`
 }
 
 var homeInfo appInfo
@@ -20,7 +27,29 @@ var homeInfo appInfo
 func homeHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	json.NewEncoder(w).Encode(homeInfo)
+	info := homeInfo
+	info.Root = describeRoot()
+	json.NewEncoder(w).Encode(info)
+}
+
+// describeRoot says whether the app's config file, /proc and GoHost's own
+// files are there, such as "config=absent proc=absent private=absent".
+func describeRoot() string {
+	paths := []struct{ name, path string }{
+		{"config", os.Getenv(config.FileVariable)},
+		{"proc", "/proc"},
+		{"private", "/run/private"},
+	}
+	var fields []string
+	for _, p := range paths {
+		state := "absent"
+		_, err := os.Stat(p.path)
+		if p.path != "" && err == nil {
+			state = "present"
+		}
+		fields = append(fields, p.name+"="+state)
+	}
+	return strings.Join(fields, " ")
 }
 
 func describeApp() (appInfo, error) {
@@ -32,7 +61,7 @@ func describeApp() (appInfo, error) {
 	if err != nil {
 		return appInfo{}, err
 	}
-	return appInfo{Hostname: hostname, IP: appIPv4(), AppVersion: version}, nil
+	return appInfo{Hostname: hostname, IP: appIPv4(), AppVersion: version, Config: config.Get("CHECK_CONFIG")}, nil
 }
 
 func appIPv4() string {

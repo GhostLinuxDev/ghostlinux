@@ -27,6 +27,8 @@ func TestRoutes(t *testing.T) {
 	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
 	var got appInfo
 	err := json.NewDecoder(w.Body).Decode(&got)
+	// The root is described afresh for each request.
+	info.Root = describeRoot()
 	if err != nil || w.Code != http.StatusOK || got != info {
 		t.Errorf("GET / = %d %+v (%v), want 200 %+v", w.Code, got, err, info)
 	}

@@ -249,7 +249,12 @@ func (c *checker) prepare(image string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Join(c.appDir, "secrets"), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Join(c.appDir, "secrets"), 0700); err != nil {
+		return err
+	}
+	// ghost sends the app's config with every deploy.
+	err = os.WriteFile(filepath.Join(c.appDir, "secrets", "env"), []byte("CHECK_CONFIG="+checkConfig+"\n"), 0600)
+	if err != nil {
 		return err
 	}
 	sources, err := filepath.Glob("apps/demo/*.go")
@@ -339,6 +344,12 @@ func (c *checker) scenario() (err error) {
 			return err
 		}
 	}
+
+	err = c.expectReleaseRoot()
+	if err != nil {
+		return err
+	}
+	c.step("ok  app read its config at startup, the config was then removed, and its root has no /proc or GoHost files")
 
 	// A running node keeps the settings it started with.
 	c.nodeName = "check-node"
@@ -945,41 +956,81 @@ func (c *checker) expectOnPrivate(release string) error {
 	return nil
 }
 
+// checkConfig is the value of CHECK_CONFIG in the app's config.
+const checkConfig = "sent-with-deploy"
+
+// expectReleaseRoot checks what the running app read and can reach: it read
+// its config when it started, GoHost removed the config soon after, and its
+// root holds neither /proc nor GoHost's own files.
+func (c *checker) expectReleaseRoot() error {
+	const want = "config=absent proc=absent private=absent"
+	// The config is removed ten seconds after the app starts.
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		home, err := c.appHomeOn(c.httpsPort)
+		if err != nil {
+			return fmt.Errorf("release root: %w", err)
+		}
+		if home.Config != checkConfig {
+			return fmt.Errorf("release root: the app read CHECK_CONFIG %q at startup, want %q", home.Config, checkConfig)
+		}
+		if home.Root == want {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("release root: the app has %q, want %q", home.Root, want)
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+}
+
+// appHome is what the app's home page reports.
+type appHome struct {
+	AppVersion string `json:"app_version"`
+	Config     string `json:"config"`
+	Root       string `json:"root"`
+}
+
 // appVersionOn asks for it through the local port that QEMU forwards to one of
 // the node's addresses.
 func (c *checker) appVersionOn(port int) (string, error) {
+	home, err := c.appHomeOn(port)
+	return home.AppVersion, err
+}
+
+// appHomeOn asks for the app's home page through the local port that QEMU
+// forwards to one of the node's addresses.
+func (c *checker) appHomeOn(port int) (appHome, error) {
+	var home appHome
 	// The node serves the certificate ghost enrol signed for it, so the
 	// check's host CA must vouch for it.
 	ca, err := os.ReadFile(filepath.Join(c.secrets, "host-ca", "ca-cert.pem"))
 	if err != nil {
-		return "", fmt.Errorf("read the host CA's certificate: %w", err)
+		return home, fmt.Errorf("read the host CA's certificate: %w", err)
 	}
 	trusted := x509.NewCertPool()
 	if !trusted.AppendCertsFromPEM(ca) {
-		return "", errors.New("the host CA's certificate is not valid")
+		return home, errors.New("the host CA's certificate is not valid")
 	}
 	transport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: trusted}}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Timeout: 3 * time.Second, Transport: transport}
 	request, err := http.NewRequestWithContext(c.ctx, http.MethodGet, fmt.Sprintf("https://127.0.0.1:%d/", port), nil)
 	if err != nil {
-		return "", err
+		return home, err
 	}
 	response, err := client.Do(request)
 	if err != nil {
-		return "", fmt.Errorf("request the app: %w", err)
+		return home, fmt.Errorf("request the app: %w", err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("app returned HTTP %d", response.StatusCode)
+		return home, fmt.Errorf("app returned HTTP %d", response.StatusCode)
 	}
-	var info struct {
-		AppVersion string `json:"app_version"`
+	if err := json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&home); err != nil {
+		return home, fmt.Errorf("decode app response: %w", err)
 	}
-	if err := json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&info); err != nil {
-		return "", fmt.Errorf("decode app response: %w", err)
-	}
-	return info.AppVersion, nil
+	return home, nil
 }
 
 type machine struct {

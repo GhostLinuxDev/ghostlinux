@@ -320,40 +320,6 @@ func bootRelease(apps *live.Apps) error {
 // exits unexpectedly or is rejected.
 const exitOutputLines = 12
 
-// appConfigDir is where a service finds its config, in memory and read-only.
-const appConfigDir = "/run/config"
-
-// mountAppConfig gives the service a private, read-only copy of its config.
-// The copy is held in memory, and the service's user, uid, owns it. The
-// caller is root in the service's own mount namespace.
-func mountAppConfig(source string, uid int) error {
-	data, err := os.ReadFile(source)
-	if err != nil {
-		return err
-	}
-	const flags = syscall.MS_NODEV | syscall.MS_NOSUID | syscall.MS_NOEXEC
-	err = syscall.Mount("ramfs", appConfigDir, "ramfs", flags, "mode=0500")
-	if err != nil {
-		return fmt.Errorf("mount: %w", err)
-	}
-	file := filepath.Join(appConfigDir, "env")
-	err = os.WriteFile(file, data, 0400)
-	if err != nil {
-		return err
-	}
-	for _, path := range []string{file, appConfigDir} {
-		err = os.Chown(path, uid, uid)
-		if err != nil {
-			return err
-		}
-	}
-	err = syscall.Mount("", appConfigDir, "", flags|syscall.MS_REMOUNT|syscall.MS_RDONLY, "")
-	if err != nil {
-		return fmt.Errorf("protect: %w", err)
-	}
-	return os.Setenv("GOHOST_CONFIG_FILE", file)
-}
-
 func execVolumeApp(id, allowed, config string) error {
 	if !releaseID.MatchString(id) {
 		return fmt.Errorf("invalid release ID")
@@ -366,68 +332,76 @@ func execVolumeApp(id, allowed, config string) error {
 }
 
 // execRelease runs as root in a new mount namespace and becomes the release
-// in src, as the user and group uid, with the release read-only at /app and
-// the config file at config when that is not empty, able to connect to the
-// TCP ports in ports and no others. It returns an error, and
-// the release does not start, unless uid is the app's user or one for a
-// service, and the process has become that user and no other.
+// in src, as the user and group uid, in a root of its own with the release
+// read-only at /app and the config folder config, when that is not empty, at
+// /run/config, able to connect to the TCP ports in ports and no others. It
+// returns an error, and the release does not start, unless uid is the app's
+// user or one for a service, and the process has become that user and no
+// other, in a root that holds nothing it should not.
 func execRelease(src, config string, uid int, ports []int) error {
-	if uid != uids.App {
+	service := uid != uids.App
+	if service {
 		err := uids.CheckService(uid)
 		if err != nil {
 			return err
 		}
 	}
-	if err := syscall.Mount("", "/", "", syscall.MS_PRIVATE|syscall.MS_REC, ""); err != nil {
-		return fmt.Errorf("make child mount namespace private: %w", err)
-	}
-	// Drop any release mounted at /app before this namespace was created.
-	// Mounting onto a pruned release's deleted directory would fail.
-	if err := syscall.Unmount("/app", syscall.MNT_DETACH); err != nil && err != syscall.EINVAL {
-		return fmt.Errorf("clear app mount: %w", err)
-	}
-	if err := syscall.Mount(src, "/app", "", syscall.MS_BIND, ""); err != nil {
-		return fmt.Errorf("mount app release: %w", err)
-	}
-	if err := syscall.Mount("", "/app", "", syscall.MS_BIND|syscall.MS_REMOUNT|syscall.MS_RDONLY|syscall.MS_NODEV|syscall.MS_NOSUID, ""); err != nil {
-		return fmt.Errorf("protect app release: %w", err)
-	}
 	if config != "" {
-		err := mountAppConfig(config, uid)
+		err := checkConfigDir(config)
 		if err != nil {
-			return fmt.Errorf("provide app config: %w", err)
+			return err
 		}
 	}
-	if err := os.Chdir("/app"); err != nil {
+	err := syscall.Mount("", "/", "", syscall.MS_PRIVATE|syscall.MS_REC, "")
+	if err != nil {
+		return fmt.Errorf("make child mount namespace private: %w", err)
+	}
+	err = enterReleaseRoot(src, config, service)
+	if err != nil {
 		return err
 	}
-	if err := syscall.Setgroups(nil); err != nil {
+	err = syscall.Setgroups(nil)
+	if err != nil {
 		return err
 	}
-	if err := syscall.Setgid(uid); err != nil {
+	err = syscall.Setgid(uid)
+	if err != nil {
 		return err
 	}
-	if err := syscall.Setuid(uid); err != nil {
+	err = syscall.Setuid(uid)
+	if err != nil {
 		return err
 	}
 	// Nothing below may run as root, or as any user but the one asked for.
 	if syscall.Getuid() != uid || syscall.Geteuid() != uid || syscall.Getgid() != uid || syscall.Getegid() != uid {
 		return fmt.Errorf("could not become user %d: running as user %d, group %d", uid, syscall.Geteuid(), syscall.Getegid())
 	}
+	err = checkReleaseRoot(service)
+	if err != nil {
+		return err
+	}
 	return execApp(ports)
 }
 
-// launchApp starts a release, with the config file at config when that is not
-// empty, which may connect to the TCP ports in ports. The app listens on a loopback port of its own, passed in PORT, so it
+// launchApp starts a release, with a copy of the config file at config when
+// that is not empty, which the release may read for configLife after it
+// starts, and which may connect to the TCP ports in ports. The app listens on a loopback port of its own, passed in PORT, so it
 // needs no code for GoHost and a candidate can start beside the running
 // release.
 func launchApp(id, config string, ports []int, console io.Writer) (*live.Process, error) {
 	args := []string{"--release-app", id, outbound.Format(ports)}
+	staged := ""
 	if config != "" {
-		args = append(args, config)
+		var err error
+		staged, err = stageConfig(config, uids.App)
+		if err != nil {
+			return nil, fmt.Errorf("provide app config: %w", err)
+		}
+		args = append(args, staged)
 	}
 	port, err := freeLoopbackPort()
 	if err != nil {
+		os.RemoveAll(staged)
 		return nil, err
 	}
 	address := loopback(port)
@@ -443,6 +417,7 @@ func launchApp(id, config string, ports []int, console io.Writer) (*live.Process
 	cmd.Stdout, cmd.Stderr = output, output
 	err = cmd.Start()
 	if err != nil {
+		os.RemoveAll(staged)
 		return nil, err
 	}
 	done := make(chan struct{})
@@ -454,6 +429,9 @@ func launchApp(id, config string, ports []int, console io.Writer) (*live.Process
 		}
 		close(done)
 	}()
+	if staged != "" {
+		go expireConfig(staged, done)
+	}
 	proxy := server.Proxy(address, ingressOnly)
 	stop := func() {
 		_ = cmd.Process.Signal(syscall.SIGTERM)
