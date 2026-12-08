@@ -11,19 +11,17 @@ import (
 	"io"
 	"log"
 	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
 	"strconv"
-	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/events"
+	"github.com/ghostlinuxdev/ghostlinux/gohost/src/frontend"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/logbuffer"
-	"github.com/ghostlinuxdev/ghostlinux/gohost/src/server"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/identity"
 )
 
@@ -48,6 +46,13 @@ func Run() {
 		if err != nil {
 			log.Fatal(err)
 		}
+	}
+	if len(os.Args) == 2 && os.Args[1] == frontendArg {
+		err := serveFrontend()
+		if err != nil {
+			log.Fatalf("GoHost HTTPS: the frontend stopped: %v", err)
+		}
+		os.Exit(0)
 	}
 	if len(os.Args) == 5 && os.Args[1] == "--release-service" {
 		err := execServiceRelease(os.Args[2], os.Args[3], os.Args[4])
@@ -115,7 +120,7 @@ func runApp(ctx context.Context, stop context.CancelFunc, output io.Writer) {
 	// GOHOST_HTTPS on the kernel command line asks for HTTPS. Nothing sets it
 	// since make run went.
 	if host := os.Getenv("GOHOST_HTTPS"); host != "" {
-		port, err := startHTTPS(ctx, host, stop)
+		port, err := startHTTPS(ctx, host)
 		if err != nil {
 			log.Printf("GoHost init: HTTPS setup failed: %v", err)
 			<-ctx.Done()
@@ -147,7 +152,7 @@ func halt(what string, command int) {
 // startHTTPS serves public HTTPS for the app built into an image with no
 // disk, and returns the loopback port the app must listen on. With nowhere
 // to keep a key, it makes one for this boot.
-func startHTTPS(ctx context.Context, host string, stop context.CancelFunc) (string, error) {
+func startHTTPS(ctx context.Context, host string) (string, error) {
 	if net.ParseIP(host) == nil {
 		return "", errors.New("an image with no disk serves HTTPS on an IP address only")
 	}
@@ -163,10 +168,11 @@ func startHTTPS(ctx context.Context, host string, stop context.CancelFunc) (stri
 	if err != nil {
 		return "", err
 	}
-	err = startFrontend(ctx, host, nil, nil, stop, server.Proxy(loopback(port), false))
+	routes, err := startFrontend(ctx, frontend.Config{Host: host}, node.GetCertificate)
 	if err != nil {
 		return "", err
 	}
+	routes.Route(loopback(port))
 	return port, nil
 }
 
@@ -183,94 +189,6 @@ func freeLoopbackPort() (string, error) {
 
 func loopback(port string) string {
 	return net.JoinHostPort("127.0.0.1", port)
-}
-
-// ingressOnly is set on an app node, where GoHost accepts requests from
-// ingress over mTLS in place of public HTTPS. It is set once, from the node's
-// settings, before any app starts.
-var ingressOnly bool
-
-// forwardLocal is set on a node whose log URL is http://127.0.0.1, where
-// port 80 passes GoHost's own requests to the app.
-var forwardLocal bool
-
-// startFrontend serves port 443. On an app node it accepts only clients with
-// a certificate signed by ingressCA. Otherwise it serves host to the public.
-func startFrontend(ctx context.Context, host string, redirects []string, ingressCA []byte, stop context.CancelFunc, handler http.Handler) error {
-	var proxy *http.Server
-	var err error
-	// The node's certificate is the one its deploy API serves. An app node
-	// always serves it, and so does a public node reached by IP address.
-	if ingressOnly {
-		if node == nil {
-			return errors.New("the node has no identity to serve")
-		}
-		proxy, err = server.SetupMutual(node.GetCertificate, ingressCA, handler)
-	} else if node == nil {
-		proxy, err = server.Setup(host, redirects, nil, handler)
-	} else {
-		proxy, err = server.Setup(host, redirects, node.GetCertificate, handler)
-	}
-	if err != nil {
-		return err
-	}
-	public, err := net.Listen("tcp4", ":443")
-	if err != nil {
-		return err
-	}
-	if ingressOnly {
-		// Every connection comes from a few ingress nodes, so only the total
-		// is limited.
-		public = server.LimitConnections(public, server.MaxConnections, 0)
-		log.Print("GoHost HTTPS: serving ingress over mTLS on port 443")
-	} else {
-		public = server.LimitConnections(public, server.MaxConnections, server.MaxConnectionsPerAddress)
-		log.Printf("GoHost HTTPS: serving %s on port 443", host)
-		if len(redirects) != 0 {
-			log.Printf("GoHost HTTPS: redirecting %s to %s", strings.Join(redirects, ", "), host)
-		}
-		var local http.Handler
-		if forwardLocal {
-			local = handler
-		}
-		startRedirect(ctx, host, redirects, local)
-	}
-	go func() {
-		if err := proxy.ServeTLS(public, "", ""); err != nil && err != http.ErrServerClosed {
-			log.Printf("GoHost HTTPS: %v", err)
-			stop()
-		}
-	}()
-	go func() {
-		<-ctx.Done()
-		drain, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-		defer cancel()
-		if err := proxy.Shutdown(drain); err != nil {
-			proxy.Close()
-		}
-	}()
-	return nil
-}
-
-// startRedirect sends plain HTTP on port 80 to HTTPS, and with local passes
-// requests from this machine to local. Without it the node still serves HTTPS.
-func startRedirect(ctx context.Context, host string, redirects []string, local http.Handler) {
-	plain, err := net.Listen("tcp4", ":80")
-	if err != nil {
-		log.Printf("GoHost HTTP: no redirect to HTTPS: %v", err)
-		return
-	}
-	redirect := server.SetupRedirect(host, redirects, local)
-	go func() {
-		err := redirect.Serve(plain)
-		if err != nil && err != http.ErrServerClosed {
-			log.Printf("GoHost HTTP: %v", err)
-		}
-	}()
-	go func() {
-		<-ctx.Done()
-		redirect.Close()
-	}()
 }
 
 // supervise runs the app built into the image. With appPort, the app listens

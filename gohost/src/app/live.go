@@ -5,13 +5,13 @@ package app
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,6 +22,7 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/events"
+	"github.com/ghostlinuxdev/ghostlinux/gohost/src/frontend"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/live"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/logbuffer"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/server"
@@ -127,7 +128,7 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 	clock.times.API = clock.stage()
 	clock.log()
 	store.Boot, store.Uptime = &clock.times, uptime
-	store.Handshakes = func() any { return server.FailedHandshakes() }
+	store.Handshakes = failedHandshakes
 	// A node that reaches its deploy API on a new file keeps it, before the
 	// API takes an upload that could replace that file. One that does not
 	// runs its current files at the next boot.
@@ -275,18 +276,25 @@ func applySettings(ctx context.Context, stop context.CancelFunc, output io.Write
 	if ip := guestIPv4(); ip != "" {
 		os.Setenv("GOHOST_APP_IPV4", ip)
 	}
-	ingressOnly = node.Ingress
-	forwardLocal = events.Local(node.LogURL)
-	if !node.Ingress && net.ParseIP(node.HTTPS) == nil {
+	// The node's certificate is the one its deploy API serves. An app node
+	// always serves it, and so does a public node reached by IP address.
+	// Every other gets Let's Encrypt's.
+	var certificate func(*tls.ClientHelloInfo) (*tls.Certificate, error)
+	if node.Ingress || net.ParseIP(node.HTTPS) != nil {
+		certificate = nodeCertificate()
+	} else {
 		err := useTLSCache()
 		if err != nil {
 			return fmt.Errorf("HTTPS setup failed: %w", err)
 		}
+		certificate = server.Certificates(node.HTTPS, node.RedirectFrom)
 	}
-	err = startFrontend(ctx, node.HTTPS, node.RedirectFrom, []byte(node.IngressCA), stop, apps)
+	config := frontend.Config{Host: node.HTTPS, Redirects: node.RedirectFrom, Ingress: node.Ingress, IngressCA: node.IngressCA, Local: events.Local(node.LogURL)}
+	routes, err := startFrontend(ctx, config, certificate)
 	if err != nil {
 		return fmt.Errorf("start HTTPS frontend: %w", err)
 	}
+	apps.SetRouter(routes)
 	return nil
 }
 
@@ -352,7 +360,21 @@ func execRelease(src, config string, uid int) error {
 	if err != nil {
 		return err
 	}
-	err = syscall.Setgroups(nil)
+	err = becomeUser(uid)
+	if err != nil {
+		return err
+	}
+	err = checkReleaseRoot(service)
+	if err != nil {
+		return err
+	}
+	return execApp()
+}
+
+// becomeUser gives up root for the user and group uid, with no other group.
+// It returns an error unless the process is then that user and no other.
+func becomeUser(uid int) error {
+	err := syscall.Setgroups(nil)
 	if err != nil {
 		return err
 	}
@@ -364,15 +386,11 @@ func execRelease(src, config string, uid int) error {
 	if err != nil {
 		return err
 	}
-	// Nothing below may run as root, or as any user but the one asked for.
+	// Nothing after this may run as root, or as any user but the one asked for.
 	if syscall.Getuid() != uid || syscall.Geteuid() != uid || syscall.Getgid() != uid || syscall.Getegid() != uid {
 		return fmt.Errorf("could not become user %d: running as user %d, group %d", uid, syscall.Geteuid(), syscall.Getegid())
 	}
-	err = checkReleaseRoot(service)
-	if err != nil {
-		return err
-	}
-	return execApp()
+	return nil
 }
 
 // launchApp starts a release, with a copy of the config file at config when
@@ -424,7 +442,6 @@ func launchApp(id, config string, console io.Writer) (*live.Process, error) {
 	if staged != "" {
 		go expireConfig(staged, done)
 	}
-	proxy := server.Proxy(address, ingressOnly)
 	stop := func() {
 		_ = cmd.Process.Signal(syscall.SIGTERM)
 		select {
@@ -433,7 +450,6 @@ func launchApp(id, config string, console io.Writer) (*live.Process, error) {
 			_ = cmd.Process.Kill()
 			<-done
 		}
-		proxy.Transport.(*http.Transport).CloseIdleConnections()
 	}
-	return &live.Process{Handler: proxy, Transport: server.Transport(address), Done: done, Stop: stop, Output: tail.Lines}, nil
+	return &live.Process{Address: address, Transport: server.Transport(address), Done: done, Stop: stop, Output: tail.Lines}, nil
 }

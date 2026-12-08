@@ -10,17 +10,17 @@ import (
 
 const tlsDir = "/run/private/tls"
 
-// configureTLS gets a Let's Encrypt certificate for host and for each of
-// names, when a client first asks for it.
-func configureTLS(host string, names []string) *tls.Config {
+// Certificates returns the Let's Encrypt certificate for host and for each
+// of names, getting one when a client first asks for it. It runs in GoHost
+// itself, which keeps the keys: the frontend asks it for each connection.
+func Certificates(host string, names []string) func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 	manager := &autocert.Manager{
 		Prompt:     autocert.AcceptTOS,
 		HostPolicy: autocert.HostWhitelist(append([]string{host}, names...)...),
 		Cache:      autocert.DirCache(tlsDir),
 	}
-	config := manager.TLSConfig()
 	if os.Getenv("GOHOST_APP_DEBUG") != "1" {
-		return config
+		return manager.GetCertificate
 	}
 	probe, err := os.CreateTemp(tlsDir, ".write-check-")
 	if err != nil {
@@ -33,7 +33,7 @@ func configureTLS(host string, names []string) *tls.Config {
 			log.Print("GoHost HTTPS: certificate cache is writable")
 		}
 	}
-	config.GetCertificate = func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+	return func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
 		log.Printf("GoHost HTTPS: looking up certificate for %q", hello.ServerName)
 		cert, err := manager.GetCertificate(hello)
 		if err != nil {
@@ -43,5 +43,4 @@ func configureTLS(host string, names []string) *tls.Config {
 		}
 		return cert, err
 	}
-	return config
 }

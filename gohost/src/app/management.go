@@ -30,6 +30,15 @@ const deployDir = "/run/private/deploy/"
 // node is this node's TLS identity, or nil when it could not be loaded.
 var node *identity.Node
 
+// nodeCertificate returns the node's own certificate for each connection,
+// or nil when the node has no identity.
+func nodeCertificate() func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+	if node == nil {
+		return nil
+	}
+	return node.GetCertificate
+}
+
 // loadNodeIdentity reads the node's key from the boot disk, making it at
 // first boot, and prints its fingerprint for ghost enrol to be checked
 // against. The image carries no key. A node not yet enrolled serves a

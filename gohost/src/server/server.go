@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"os"
 	"time"
+
+	"golang.org/x/crypto/acme"
 )
 
 // The limits on one request to port 443, whatever app the node runs. They
@@ -45,23 +47,23 @@ func limit(server *http.Server) *http.Server {
 	return server
 }
 
-// Setup returns the public HTTPS server for host. A hostname gets a Let's
-// Encrypt certificate. An IP address cannot have one, so the server presents
-// the node's own certificate, which certificate returns for each connection:
-// the one ghost enrol signed, or a self-signed one until then. Requests for
-// one of redirects, which are hostnames too, are sent to host and never reach
-// handler. Every request first passes the guard, which refuses scanners and
-// floods.
+// Setup returns the public HTTPS server for host, which serves the
+// certificates that certificate returns for each connection: for a hostname,
+// GoHost's Let's Encrypt certificates, and for an IP address, which cannot
+// have one, the node's own. Requests for one of redirects, which are
+// hostnames too, are sent to host and never reach handler. Every request
+// first passes the guard, which refuses scanners and floods.
 func Setup(host string, redirects []string, certificate func(*tls.ClientHelloInfo) (*tls.Certificate, error), handler http.Handler) (*http.Server, error) {
-	var config *tls.Config
+	if certificate == nil {
+		return nil, errors.New("the node has no certificate to serve")
+	}
+	config := &tls.Config{GetCertificate: certificate}
 	if net.ParseIP(host) != nil {
-		if certificate == nil {
-			return nil, errors.New("the node has no certificate to serve")
-		}
-		config = &tls.Config{GetCertificate: certificate}
 		log.Printf("GoHost HTTPS: using the node's own certificate for %s", host)
 	} else {
-		config = configureTLS(host, redirects)
+		// Let's Encrypt checks that the node holds the name with a
+		// tls-alpn-01 challenge on this port.
+		config.NextProtos = []string{"h2", "http/1.1", acme.ALPNProto}
 		if len(redirects) != 0 {
 			handler = redirectNames(host, redirects, handler)
 		}

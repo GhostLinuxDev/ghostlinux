@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -46,8 +45,7 @@ func (l *launcher) start(id string, _ bool) (*Process, error) {
 		close(f.stopped)
 	})
 	l.started <- f
-	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, f.id) })
-	return &Process{Handler: handler, Transport: f, Done: f.done, Stop: stop}, nil
+	return &Process{Address: f.id, Transport: f, Done: f.done, Stop: stop}, nil
 }
 
 func (l *launcher) next(t *testing.T) *fakeApp {
@@ -67,6 +65,7 @@ func booted(t *testing.T) (*Apps, *launcher, *fakeApp, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(context.Background())
 	l := &launcher{started: make(chan *fakeApp, 10)}
 	apps := New(ctx, l.start)
+	apps.SetRouter(&fakeRouter{})
 	t.Cleanup(func() {
 		cancel()
 		apps.Shutdown()
@@ -106,10 +105,35 @@ func closed(channel <-chan struct{}) bool {
 	}
 }
 
+// fakeRouter stands in for the frontend. Each release's address is its ID,
+// and it holds no requests, so every address is drained at once.
+type fakeRouter struct {
+	mu      sync.Mutex
+	address string
+}
+
+func (r *fakeRouter) Route(address string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.address = address
+}
+
+func (r *fakeRouter) Drained(string) <-chan struct{} {
+	done := make(chan struct{})
+	close(done)
+	return done
+}
+
+// serving returns the release that requests are sent to, or "app
+// unavailable" when there is none.
 func serving(apps *Apps) string {
-	w := httptest.NewRecorder()
-	apps.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
-	return strings.TrimSpace(w.Body.String())
+	router := apps.currentRouter().(*fakeRouter)
+	router.mu.Lock()
+	defer router.mu.Unlock()
+	if router.address == "" {
+		return "app unavailable"
+	}
+	return router.address
 }
 
 func TestActiveAppRestartsDuringHealthCheck(t *testing.T) {

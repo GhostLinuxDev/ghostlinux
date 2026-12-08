@@ -96,8 +96,6 @@ func checkConfigDir(dir string) error {
 // appConfigDir. A service also gets /proc and an empty /sys. The caller is
 // root, in a mount namespace of its own whose mounts are private.
 //
-// GoHost runs from the initramfs, whose root pivot_root cannot replace, so
-// the new root is moved over / and entered with chroot, as switch_root does.
 // The release cannot leave it: it keeps no capabilities.
 func enterReleaseRoot(src, config string, service bool) error {
 	err := os.MkdirAll(releaseRoot, 0700)
@@ -162,7 +160,43 @@ func enterReleaseRoot(src, config string, service bool) error {
 		return fmt.Errorf("protect root: %w", err)
 	}
 
-	err = os.Chdir(releaseRoot)
+	err = switchRoot()
+	if err != nil {
+		return err
+	}
+	return os.Chdir("/app")
+}
+
+// enterEmptyRoot makes an empty, read-only root, for the frontend, which
+// needs no file once it is running. The caller is root, in a mount namespace
+// of its own whose mounts are private.
+func enterEmptyRoot() error {
+	err := os.MkdirAll(releaseRoot, 0700)
+	if err != nil {
+		return err
+	}
+	const protect = syscall.MS_NOSUID | syscall.MS_NODEV | syscall.MS_NOEXEC
+	err = syscall.Mount("ramfs", releaseRoot, "ramfs", protect, "mode=0555")
+	if err != nil {
+		return fmt.Errorf("mount root: %w", err)
+	}
+	err = syscall.Mount("", releaseRoot, "", syscall.MS_REMOUNT|syscall.MS_RDONLY|protect, "")
+	if err != nil {
+		return fmt.Errorf("protect root: %w", err)
+	}
+	err = switchRoot()
+	if err != nil {
+		return err
+	}
+	return os.Chdir("/")
+}
+
+// switchRoot makes releaseRoot /. GoHost runs from the initramfs, whose root
+// pivot_root cannot replace, so the new root is moved over / and entered
+// with chroot, as switch_root does. A process that then gives up root
+// cannot leave it: it keeps no capabilities.
+func switchRoot() error {
+	err := os.Chdir(releaseRoot)
 	if err != nil {
 		return err
 	}
@@ -174,7 +208,7 @@ func enterReleaseRoot(src, config string, service bool) error {
 	if err != nil {
 		return fmt.Errorf("enter root: %w", err)
 	}
-	return os.Chdir("/app")
+	return nil
 }
 
 // bindReadOnly mounts source at target, a path in releaseRoot, with flags,

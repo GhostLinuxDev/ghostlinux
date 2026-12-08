@@ -14,7 +14,7 @@ func TestFrontendTimeouts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	named, err := Setup("app.test", []string{"www.app.test"}, nil, http.NotFoundHandler())
+	named, err := Setup("app.test", []string{"www.app.test"}, certificate, http.NotFoundHandler())
 	if err != nil {
 		t.Fatal(err)
 	}

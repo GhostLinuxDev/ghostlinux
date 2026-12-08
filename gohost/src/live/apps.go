@@ -1,5 +1,7 @@
 // Package live keeps one app release serving requests. It restarts the release
-// when it exits and switches to another once that passes a health check.
+// when it exits and switches to another once that passes a health check. A
+// Router, the frontend, carries the requests: Apps tells it which release's
+// address to send them to.
 package live
 
 import (
@@ -22,8 +24,8 @@ const drainWait = 4 * time.Second
 
 // Process is a started release. The caller of New fills in every field.
 type Process struct {
-	// Handler forwards a request to the process.
-	Handler http.Handler
+	// Address is the loopback address the process listens on.
+	Address string
 	// Transport reaches the process for health checks.
 	Transport http.RoundTripper
 	// Done is closed when the process has exited.
@@ -35,7 +37,17 @@ type Process struct {
 	Stop func()
 }
 
-// Apps routes requests to the active release.
+// Router sends requests to the active release.
+type Router interface {
+	// Route sends new requests to address, or answers them with 503 when
+	// address is "".
+	Route(address string)
+	// Drained returns a channel that is closed once no request that was sent
+	// to address is left. Call it after a Route that moved requests away.
+	Drained(address string) <-chan struct{}
+}
+
+// Apps keeps the active release, and tells its Router where it is.
 type Apps struct {
 	// Revert replaces a release that keeps crashing. Set it before the first
 	// call to Activate.
@@ -51,13 +63,15 @@ type Apps struct {
 	route    sync.RWMutex
 	active   *app
 	restarts atomic.Uint64
+	// routerMu guards router, which SetRouter sets once.
+	routerMu sync.Mutex
+	router   Router
 }
 
 type app struct {
 	*Process
-	id       string
-	requests sync.WaitGroup
-	started  time.Time
+	id      string
+	started time.Time
 	// crashes is shared by every restart of a release. Only the watcher of
 	// the active process uses it.
 	crashes *crashloop.Crashes
@@ -88,19 +102,34 @@ func (m *Apps) Restarts() uint64 {
 	return m.restarts.Load()
 }
 
-func (m *Apps) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+// SetRouter makes router carry the requests from now on, and sends it to the
+// active release, if there is one. Until it is called, no request reaches a
+// release.
+func (m *Apps) SetRouter(router Router) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.routerMu.Lock()
+	m.router = router
+	m.routerMu.Unlock()
+	router.Route(m.activeAddress())
+}
+
+// currentRouter returns the router, or nil before SetRouter.
+func (m *Apps) currentRouter() Router {
+	m.routerMu.Lock()
+	defer m.routerMu.Unlock()
+	return m.router
+}
+
+// activeAddress is the active release's address, or "" when none is
+// active. The caller holds mu.
+func (m *Apps) activeAddress() string {
 	m.route.RLock()
-	active := m.active
-	if active != nil {
-		active.requests.Add(1)
+	defer m.route.RUnlock()
+	if m.active == nil {
+		return ""
 	}
-	m.route.RUnlock()
-	if active == nil {
-		http.Error(w, "app unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	defer active.requests.Done()
-	active.Handler.ServeHTTP(w, r)
+	return m.active.Address
 }
 
 // Activate starts a release and switches requests to it once it passes the
@@ -136,7 +165,7 @@ func (m *Apps) Activate(id, healthPath string, timeout time.Duration, persist fu
 		return err
 	}
 	if old != nil {
-		old.drain()
+		m.drain(old)
 	}
 	log.Printf("GoHost deploy: activated release %s", id)
 	events.Send(events.Event{Level: events.LevelInfo, Event: "deploy.activated", Message: "Release activated",
@@ -176,8 +205,12 @@ func (m *Apps) Shutdown() {
 	active := m.active
 	m.active = nil
 	m.route.Unlock()
+	router := m.currentRouter()
+	if router != nil {
+		router.Route("")
+	}
 	if active != nil {
-		active.drain()
+		m.drain(active)
 	}
 }
 
@@ -216,6 +249,10 @@ func (m *Apps) swap(next *app) *app {
 	old := m.active
 	m.active = next
 	m.route.Unlock()
+	router := m.currentRouter()
+	if router != nil {
+		router.Route(next.Address)
+	}
 	go m.watch(next)
 	return old
 }
@@ -317,15 +354,16 @@ func (a *app) exited() bool {
 	}
 }
 
-func (a *app) drain() {
-	drained := make(chan struct{})
-	go func() {
-		a.requests.Wait()
-		close(drained)
-	}()
-	select {
-	case <-drained:
-	case <-time.After(drainWait):
+// drain stops a replaced app once the router has finished its requests, or
+// after drainWait. Requests reach an app only through the router, so with
+// none there is nothing to wait for.
+func (m *Apps) drain(a *app) {
+	router := m.currentRouter()
+	if router != nil {
+		select {
+		case <-router.Drained(a.Address):
+		case <-time.After(drainWait):
+		}
 	}
 	a.Stop()
 }

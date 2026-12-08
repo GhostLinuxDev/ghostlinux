@@ -96,6 +96,20 @@ var (
 	sleep = time.Sleep
 )
 
+// forwarding is set in a process that passes its events to GoHost.
+var forwarding atomic.Pointer[func(Event)]
+
+// Forward hands every event sent from now on to forward, in place of
+// printing and posting it, for a process that GoHost runs, such as the
+// frontend, which passes them to GoHost to send. A nil forward stops it.
+func Forward(forward func(Event)) {
+	if forward == nil {
+		forwarding.Store(nil)
+		return
+	}
+	forwarding.Store(&forward)
+}
+
 // Setup sets where events go. Call it again when the settings change.
 func Setup(options Options) error {
 	s := &sender{source: options.Source, node: options.Node}
@@ -131,6 +145,11 @@ func Setup(options Options) error {
 // Send prints an event on the console and, with a log URL set, queues it to
 // be posted there. It never waits for the network.
 func Send(event Event) {
+	forward := forwarding.Load()
+	if forward != nil {
+		(*forward)(event)
+		return
+	}
 	s := current.Load()
 	if s == nil {
 		s = &sender{}
