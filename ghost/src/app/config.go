@@ -237,8 +237,10 @@ func checkService(dir string, config appConfig) error {
 	if config.Health.Path != "" {
 		return fmt.Errorf("%s: a service has no health path; its health timeout is how long it must stay up", configName)
 	}
-	if exists(filepath.Join(dir, serviceConfigName)) {
-		return fmt.Errorf("a service takes no config, so remove %s", filepath.Join(dir, serviceConfigName))
+	for _, name := range []string{serviceConfigName, oldServiceConfigName} {
+		if exists(filepath.Join(dir, name)) {
+			return fmt.Errorf("a service takes no config, so remove %s", filepath.Join(dir, name))
+		}
 	}
 	return nil
 }

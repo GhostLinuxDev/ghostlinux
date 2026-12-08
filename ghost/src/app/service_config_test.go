@@ -56,6 +56,32 @@ func TestReadServiceConfig(t *testing.T) {
 	}
 }
 
+// A config under its old name stops a deploy, with or without one under the
+// new name, rather than the app being sent an empty config.
+func TestReadServiceConfigRefusesTheOldName(t *testing.T) {
+	dir := t.TempDir()
+	err := os.Mkdir(filepath.Join(dir, "secrets"), 0700)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = os.WriteFile(filepath.Join(dir, oldServiceConfigName), []byte("API_KEY=secret\n"), 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = readServiceConfig(dir)
+	if exitCode(err) != 3 {
+		t.Fatalf("a config under its old name: %v", err)
+	}
+	err = os.WriteFile(filepath.Join(dir, serviceConfigName), []byte("API_KEY=secret\n"), 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = readServiceConfig(dir)
+	if exitCode(err) != 3 {
+		t.Fatalf("a config under both names: %v", err)
+	}
+}
+
 // exitCode returns the exit code a command error carries, or 0.
 func exitCode(err error) int {
 	failure, ok := err.(commandError)

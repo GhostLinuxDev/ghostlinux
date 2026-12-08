@@ -13,9 +13,14 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 )
 
-// serviceConfigName is the service's settings and secrets, relative to its
-// folder. ghost sends it with every deploy.
-const serviceConfigName = "secrets/env"
+// serviceConfigName is the app's settings and secrets, relative to its
+// folder. ghost sends it with every deploy, and only the app reads it.
+const serviceConfigName = "secrets/app.env"
+
+// oldServiceConfigName is what serviceConfigName was called before. ghost
+// refuses to deploy while it is there, so that an app is never sent an empty
+// config because its file was not renamed.
+const oldServiceConfigName = "secrets/env"
 
 // maxServiceConfig matches the limit the host enforces.
 const maxServiceConfig = 64 << 10
@@ -24,7 +29,21 @@ const maxServiceConfig = 64 << 10
 // The file holds secrets, so it and its folder must be private, and Git must
 // ignore it.
 func readServiceConfig(dir string) ([]byte, bool, error) {
+	err := refuseOldServiceConfig(dir)
+	if err != nil {
+		return nil, false, err
+	}
 	return readPrivateFile(dir, serviceConfigName)
+}
+
+// refuseOldServiceConfig refuses a folder that still has a config under its
+// old name.
+func refuseOldServiceConfig(dir string) error {
+	old := filepath.Join(dir, oldServiceConfigName)
+	if !exists(old) {
+		return nil
+	}
+	return commandError{3, fmt.Errorf("%s is now %s; run: mv %s %s", oldServiceConfigName, serviceConfigName, old, filepath.Join(dir, serviceConfigName))}
 }
 
 // readPrivateFile returns a file of secrets in the app's folder, or false when

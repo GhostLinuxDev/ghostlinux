@@ -131,7 +131,7 @@ At its first boot, a node grows the boot disk's partition and filesystem into th
 
 Attached volumes are kept for app data and never hold releases. A node with `"debug": true` prints the ext4 UUIDs and labels it finds.
 
-GoHost prints its events, for boots, app starts and exits, crash loops and deploys, on the console. GoHost's own settings for an app's nodes go in `secrets/gohost.env` in the app's folder, as `NAME=value` lines with mode `0600`. `ghost enrol` sends them to each node, and `ghost deploy` never sends them, so the app cannot read them:
+GoHost prints its events, for boots, app starts and exits, crash loops and deploys, on the console. GoHost's own settings for an app's nodes go in `secrets/gohost.env` in the app's folder, beside the app's own settings and secrets in `secrets/app.env`, both as `NAME=value` lines with mode `0600`. `ghost deploy` sends `app.env` to the app. `ghost enrol` sends `gohost.env` to each node, and `ghost deploy` never sends it, so the app cannot read it:
 
 ```text
 LOGD_URL=https://logs.example.com

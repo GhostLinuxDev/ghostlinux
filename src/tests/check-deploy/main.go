@@ -252,7 +252,7 @@ func (c *checker) prepare(image string) error {
 		return err
 	}
 	// ghost sends the app's config with every deploy.
-	err = os.WriteFile(filepath.Join(c.appDir, "secrets", "env"), []byte("CHECK_CONFIG="+checkConfig+"\n"), 0600)
+	err = os.WriteFile(filepath.Join(c.appDir, "secrets", "app.env"), []byte("CHECK_CONFIG="+checkConfig+"\n"), 0600)
 	if err != nil {
 		return err
 	}
