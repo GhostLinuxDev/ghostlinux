@@ -24,7 +24,7 @@ func collectRefused(t *testing.T) *[]events.Event {
 
 func TestRedirect(t *testing.T) {
 	collectRefused(t)
-	server := SetupRedirect("app.test", []string{"www.app.test"})
+	server := SetupRedirect("app.test", []string{"www.app.test"}, nil)
 	for _, test := range []struct {
 		method, url string
 		status      int
@@ -52,7 +52,7 @@ func TestRedirect(t *testing.T) {
 // minute without its query, headers or body.
 func TestRedirectReportsRefused(t *testing.T) {
 	sent := collectRefused(t)
-	server := SetupRedirect("app.test", nil)
+	server := SetupRedirect("app.test", nil, nil)
 	for range 3 {
 		r := httptest.NewRequest(http.MethodPost, "http://APP.test/events?token=secret", strings.NewReader("secret body"))
 		r.Header.Set("Authorization", "Bearer secret")
@@ -111,5 +111,54 @@ func TestRedirectNames(t *testing.T) {
 	}
 	if reached != 2 {
 		t.Errorf("the app got %d requests, want 2", reached)
+	}
+}
+
+// With the app given, a request from this machine reaches it, whatever its
+// method or host, and every other request is still only redirected.
+func TestRedirectForwardsLocalRequests(t *testing.T) {
+	collectRefused(t)
+	var reached []string
+	app := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached = append(reached, r.Method+" "+r.URL.Path)
+		w.WriteHeader(http.StatusOK)
+	})
+	server := SetupRedirect("ingest.test", nil, app)
+	t.Cleanup(func() { SetupRedirect("", nil, nil) })
+	for _, test := range []struct {
+		remote string
+		status int
+	}{
+		{"127.0.0.1:50000", http.StatusOK},
+		{"127.0.0.2:50000", http.StatusOK},
+		{"203.0.113.5:50000", http.StatusMethodNotAllowed},
+		{"10.131.17.245:50000", http.StatusMethodNotAllowed},
+	} {
+		r := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/events", strings.NewReader("[]"))
+		if test.status != http.StatusOK {
+			r = httptest.NewRequest(http.MethodPost, "http://ingest.test/events", strings.NewReader("[]"))
+		}
+		r.RemoteAddr = test.remote
+		w := httptest.NewRecorder()
+		server.Handler.ServeHTTP(w, r)
+		if w.Code != test.status {
+			t.Errorf("POST from %s: %d, want %d", test.remote, w.Code, test.status)
+		}
+	}
+	if len(reached) != 2 || reached[0] != "POST /events" {
+		t.Errorf("the app received %q, want two POST /events", reached)
+	}
+}
+
+// Without the app, a request from this machine is redirected as any other.
+func TestRedirectKeepsLocalRequestsWithoutTheApp(t *testing.T) {
+	collectRefused(t)
+	server := SetupRedirect("ingest.test", nil, nil)
+	r := httptest.NewRequest(http.MethodGet, "http://ingest.test/", nil)
+	r.RemoteAddr = "127.0.0.1:50000"
+	w := httptest.NewRecorder()
+	server.Handler.ServeHTTP(w, r)
+	if w.Code != http.StatusPermanentRedirect {
+		t.Errorf("GET from 127.0.0.1: %d, want %d", w.Code, http.StatusPermanentRedirect)
 	}
 }

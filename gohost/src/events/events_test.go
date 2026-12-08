@@ -101,3 +101,19 @@ func TestCheckURL(t *testing.T) {
 		}
 	}
 }
+
+func TestLocal(t *testing.T) {
+	for raw, want := range map[string]bool{
+		"http://127.0.0.1":              true,
+		"http://127.0.0.1:80/":          true,
+		"https://127.0.0.1":             false,
+		"http://localhost":              false,
+		"https://ingest.louderlogs.com": false,
+		"http://logs.test":              false,
+		"":                              false,
+	} {
+		if got := Local(raw); got != want {
+			t.Errorf("Local(%q) = %v, want %v", raw, got, want)
+		}
+	}
+}

@@ -18,10 +18,16 @@ var redirectHost string
 // sent to redirectHost.
 var redirectFrom []string
 
-// SetupRedirect returns the plain HTTP server for port 80. It only redirects
-// requests for host, or for one of redirects, to host over HTTPS.
-func SetupRedirect(host string, redirects []string) *http.Server {
-	redirectHost, redirectFrom = host, redirects
+// redirectLocal, if set, serves requests from this machine in place of a
+// redirect.
+var redirectLocal http.Handler
+
+// SetupRedirect returns the plain HTTP server for port 80. It redirects
+// requests for host, or for one of redirects, to host over HTTPS. With local,
+// it passes requests from this machine to local instead, so that GoHost can
+// post its events to the app on its own node at http://127.0.0.1.
+func SetupRedirect(host string, redirects []string, local http.Handler) *http.Server {
+	redirectHost, redirectFrom, redirectLocal = host, redirects, local
 	// No mux: it would answer some paths with a redirect of its own.
 	return &http.Server{
 		Handler:           http.HandlerFunc(HandleRedirect),
@@ -34,10 +40,15 @@ func SetupRedirect(host string, redirects []string) *http.Server {
 
 // HandleRedirect answers plain HTTP. It sends GET and HEAD requests for the
 // configured host, or for a hostname redirected to it, to the same path and
-// query on that host over HTTPS, and never forwards a request to the app. The
+// query on that host over HTTPS. It forwards a request to the app only from
+// this machine, and only when SetupRedirect was given the app. The
 // destination is built from the configured host, not from what the client
 // sent, and uses port 443.
 func HandleRedirect(w http.ResponseWriter, r *http.Request) {
+	if redirectLocal != nil && fromLoopback(r) {
+		redirectLocal.ServeHTTP(w, r)
+		return
+	}
 	host := requestHost(r)
 	if !strings.EqualFold(host, redirectHost) && !named(redirectFrom, host) {
 		http.NotFound(w, r)
@@ -99,6 +110,18 @@ func redirectNames(host string, names []string, next http.Handler) http.Handler 
 		}
 		http.Redirect(w, r, onHost(host, r), http.StatusPermanentRedirect)
 	})
+}
+
+// fromLoopback reports whether a request came from this machine. Port 80
+// listens on IPv4, where the kernel drops packets from outside that claim a
+// loopback address.
+func fromLoopback(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // requestHost returns the host a request names, without any port.

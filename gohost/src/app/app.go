@@ -190,6 +190,10 @@ func loopback(port string) string {
 // settings, before any app starts.
 var ingressOnly bool
 
+// forwardLocal is set on a node whose log URL is http://127.0.0.1, where
+// port 80 passes GoHost's own requests to the app.
+var forwardLocal bool
+
 // startFrontend serves port 443. On an app node it accepts only clients with
 // a certificate signed by ingressCA. Otherwise it serves host to the public.
 func startFrontend(ctx context.Context, host string, redirects []string, ingressCA []byte, stop context.CancelFunc, handler http.Handler) error {
@@ -225,7 +229,11 @@ func startFrontend(ctx context.Context, host string, redirects []string, ingress
 		if len(redirects) != 0 {
 			log.Printf("GoHost HTTPS: redirecting %s to %s", strings.Join(redirects, ", "), host)
 		}
-		startRedirect(ctx, host, redirects)
+		var local http.Handler
+		if forwardLocal {
+			local = handler
+		}
+		startRedirect(ctx, host, redirects, local)
 	}
 	go func() {
 		if err := proxy.ServeTLS(public, "", ""); err != nil && err != http.ErrServerClosed {
@@ -244,15 +252,15 @@ func startFrontend(ctx context.Context, host string, redirects []string, ingress
 	return nil
 }
 
-// startRedirect sends plain HTTP on port 80 to HTTPS. Without it the node
-// still serves HTTPS.
-func startRedirect(ctx context.Context, host string, redirects []string) {
+// startRedirect sends plain HTTP on port 80 to HTTPS, and with local passes
+// requests from this machine to local. Without it the node still serves HTTPS.
+func startRedirect(ctx context.Context, host string, redirects []string, local http.Handler) {
 	plain, err := net.Listen("tcp4", ":80")
 	if err != nil {
 		log.Printf("GoHost HTTP: no redirect to HTTPS: %v", err)
 		return
 	}
-	redirect := server.SetupRedirect(host, redirects)
+	redirect := server.SetupRedirect(host, redirects, local)
 	go func() {
 		err := redirect.Serve(plain)
 		if err != nil && err != http.ErrServerClosed {

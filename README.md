@@ -138,7 +138,7 @@ LOGD_URL=https://logs.example.com
 LOGD_KEY=...
 ```
 
-With them, GoHost also posts its events as JSON to `<LOGD_URL>/events`, with `LOGD_KEY` as a bearer key, a send key for the source `<app>.gohost`, and for a private CA `~/.config/ghost/host/log-ca.pem`. A host entry's `log_url` replaces `LOGD_URL` for that host, and a `manual` host takes no URL from the file. A node takes new settings when it next restarts.
+With them, GoHost also posts its events as JSON to `<LOGD_URL>/events`, with `LOGD_KEY` as a bearer key, a send key for the source `<app>.gohost`, and for a private CA `~/.config/ghost/host/log-ca.pem`. A host entry's `log_url` replaces `LOGD_URL` for that host, and a `manual` host takes no URL from the file. A node cannot always reach its own public address, so on the node that runs the log app set its host entry's `log_url` to `http://127.0.0.1`: GoHost then passes requests from the node itself on port 80 to the app, and still redirects every other request. A node takes new settings when it next restarts.
 
 When the VM's power button is pressed, GoHost stops restarting the app, sends it SIGTERM, waits up to five seconds, kills it if it must, syncs the disk and powers off.
 

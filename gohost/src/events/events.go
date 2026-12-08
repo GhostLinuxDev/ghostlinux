@@ -267,6 +267,17 @@ func post(s *sender, batch []Event) error {
 	return nil
 }
 
+// Local reports whether a log URL is plain HTTP to this machine's loopback
+// address, such as http://127.0.0.1 on the node that runs the log app.
+func Local(raw string) bool {
+	address, err := url.Parse(raw)
+	if err != nil || address.Scheme != "http" {
+		return false
+	}
+	ip := net.ParseIP(address.Hostname())
+	return ip != nil && ip.IsLoopback()
+}
+
 // checkURL refuses a log URL that would send the key unencrypted: plain HTTP
 // is allowed only to this machine, and to names ending in .test.
 func checkURL(raw string) error {

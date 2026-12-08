@@ -276,6 +276,7 @@ func applySettings(ctx context.Context, stop context.CancelFunc, output io.Write
 		os.Setenv("GOHOST_APP_IPV4", ip)
 	}
 	ingressOnly = node.Ingress
+	forwardLocal = events.Local(node.LogURL)
 	if !node.Ingress && net.ParseIP(node.HTTPS) == nil {
 		err := useTLSCache()
 		if err != nil {
