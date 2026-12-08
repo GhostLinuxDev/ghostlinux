@@ -24,7 +24,13 @@ const maxServiceConfig = 64 << 10
 // The file holds secrets, so it and its folder must be private, and Git must
 // ignore it.
 func readServiceConfig(dir string) ([]byte, bool, error) {
-	path := filepath.Join(dir, serviceConfigName)
+	return readPrivateFile(dir, serviceConfigName)
+}
+
+// readPrivateFile returns a file of secrets in the app's folder, or false when
+// there is none. It and its folder must be private, and Git must ignore it.
+func readPrivateFile(dir, name string) ([]byte, bool, error) {
+	path := filepath.Join(dir, name)
 	info, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, false, nil

@@ -99,7 +99,7 @@ Operator keys live in `~/.config/ghost/`, outside the checkout. Images carry pub
 - **Node key:** each node makes its own at first boot and keeps it on its disk. It never leaves the node.
 - **Host CA** (`host-ca/`): `ghost enrol` uses it to sign a node's certificate for its key, after you check the key's fingerprint against the node's console. The certificate lasts 365 days, and `ghost deploy` renews it. `ghost` checks nodes against the CA, and a node serves HTTPS for an IP address with its certificate.
 - **Ingress certificates** (`ingress/` and `host/`): `ghost credentials` makes an ingress CA and a client certificate for the ingress proxy, which app nodes require. They last 730 days.
-- **Log keys** (`host/log-keys/<app>`): bearer keys a node uses to post its events to its `log_url`.
+- **Log keys** are kept with each app, as `LOGD_KEY` in its `secrets/gohost.env`. [Below](#nodes).
 - **Let's Encrypt** keys are made on the node and stay in its certificate cache.
 
 Releases of the kernel and GoHost will be signed by maintainer keys under a project root, kept apart from operators' deploy keys.
@@ -131,7 +131,14 @@ At its first boot, a node grows the boot disk's partition and filesystem into th
 
 Attached volumes are kept for app data and never hold releases. A node with `"debug": true` prints the ext4 UUIDs and labels it finds.
 
-GoHost prints its events, for boots, app starts and exits, crash loops and deploys, on the console. With `"log_url": "https://logs.example.com"` in a host entry, it also posts them as JSON to `<log_url>/events`, with a bearer key from `~/.config/ghost/host/log-keys/<app>` and, for a private CA, `~/.config/ghost/host/log-ca.pem`. Their source is the app's name followed by `.gohost`.
+GoHost prints its events, for boots, app starts and exits, crash loops and deploys, on the console. GoHost's own settings for an app's nodes go in `secrets/gohost.env` in the app's folder, as `NAME=value` lines with mode `0600`. `ghost enrol` sends them to each node, and `ghost deploy` never sends them, so the app cannot read them:
+
+```text
+LOGD_URL=https://logs.example.com
+LOGD_KEY=...
+```
+
+With them, GoHost also posts its events as JSON to `<LOGD_URL>/events`, with `LOGD_KEY` as a bearer key, a send key for the source `<app>.gohost`, and for a private CA `~/.config/ghost/host/log-ca.pem`. A host entry's `log_url` replaces `LOGD_URL` for that host, and a `manual` host takes no URL from the file. A node takes new settings when it next restarts.
 
 When the VM's power button is pressed, GoHost stops restarting the app, sends it SIGTERM, waits up to five seconds, kills it if it must, syncs the disk and powers off.
 

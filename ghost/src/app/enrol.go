@@ -93,7 +93,11 @@ func enrol(dir string, config appConfig, options deployOptions, enrolment enrolO
 		return fmt.Errorf("%s runs an image from before node identities; it needs a newer GoHost image", host)
 	}
 
-	node, err := nodeSettings(secrets, config, target)
+	gohost, err := readGohostConfig(dir)
+	if err != nil {
+		return err
+	}
+	node, err := nodeSettings(secrets, config, target, gohost)
 	if err != nil {
 		return commandError{2, err}
 	}
@@ -133,10 +137,14 @@ func enrol(dir string, config appConfig, options deployOptions, enrolment enrolO
 }
 
 // nodeSettings returns the encoded settings for a host: what ghost.json says
-// about it, and the CA certificates and the app's log key it needs from the
-// secrets folder.
-func nodeSettings(secrets string, config appConfig, target deployHost) ([]byte, error) {
-	node := settings.Node{App: config.Name, Name: target.Name, LogURL: target.LogURL, Private: target.Private, Debug: target.Debug}
+// about it, where GoHost sends its events and with what key, from the app's
+// gohost.env, and the CA certificates it needs from the secrets folder.
+func nodeSettings(secrets string, config appConfig, target deployHost, gohost map[string]string) ([]byte, error) {
+	logURL := target.LogURL
+	if logURL == "" && !target.Manual {
+		logURL = gohost["LOGD_URL"]
+	}
+	node := settings.Node{App: config.Name, Name: target.Name, LogURL: logURL, Private: target.Private, Debug: target.Debug}
 	if target.Ingress {
 		if target.HTTPS != "" || len(target.RedirectFrom) != 0 {
 			return nil, errors.New("a host takes \"ingress\", or \"https\" and \"redirect_from\", not both")
@@ -156,18 +164,14 @@ func nodeSettings(secrets string, config appConfig, target deployHost) ([]byte, 
 			node.HTTPS = host
 		}
 	}
-	if target.LogURL != "" {
+	if logURL != "" {
 		// Both are optional: a log URL may check no key, and one with a
 		// publicly trusted certificate needs no CA.
-		key, err := os.ReadFile(filepath.Join(secrets, "host", "log-keys", config.Name))
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return nil, err
-		}
 		ca, err := os.ReadFile(filepath.Join(secrets, "host", "log-ca.pem"))
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, err
 		}
-		node.LogKey, node.LogCA = strings.TrimSpace(string(key)), string(ca)
+		node.LogKey, node.LogCA = gohost["LOGD_KEY"], string(ca)
 	}
 	return node.Encode()
 }

@@ -8,25 +8,28 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
 )
 
-// Each node gets the log key of its own app, and one with none has no key.
-func TestNodeSettingsHoldTheAppsLogKey(t *testing.T) {
+// A node sends its events where gohost.env says, with its key, unless its
+// host entry names another log URL. A manual host, such as a local one, takes
+// no log URL from gohost.env.
+func TestNodeSettingsTakeTheLogFromGohostEnv(t *testing.T) {
 	secrets := t.TempDir()
-	keys := filepath.Join(secrets, "host", "log-keys")
-	err := os.MkdirAll(keys, 0700)
-	if err != nil {
-		t.Fatal(err)
+	gohost := map[string]string{"LOGD_URL": "https://logs.example.com", "LOGD_KEY": "shop-key"}
+	tests := []struct {
+		name     string
+		target   deployHost
+		gohost   map[string]string
+		url, key string
+	}{
+		{"from gohost.env", deployHost{Address: "10.0.0.1:44678"}, gohost, "https://logs.example.com", "shop-key"},
+		{"the host's own URL", deployHost{Address: "10.0.0.1:44678", LogURL: "https://10.0.2.110"}, gohost, "https://10.0.2.110", "shop-key"},
+		{"a manual host", deployHost{Address: "127.0.0.1:44678", Manual: true}, gohost, "", ""},
+		{"no gohost.env", deployHost{Address: "10.0.0.1:44678"}, nil, "", ""},
+		{"a URL and no key", deployHost{Address: "10.0.0.1:44678", LogURL: "https://10.0.2.110"}, nil, "https://10.0.2.110", ""},
 	}
-	for name, key := range map[string]string{"shop": "shop-key\n", "blog": "blog-key\n"} {
-		err = os.WriteFile(filepath.Join(keys, name), []byte(key), 0600)
+	for _, test := range tests {
+		data, err := nodeSettings(secrets, appConfig{Name: "shop"}, test.target, test.gohost)
 		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	target := deployHost{Address: "10.0.0.1:44678", LogURL: "https://10.0.2.110"}
-	for name, want := range map[string]string{"shop": "shop-key", "blog": "blog-key", "other": ""} {
-		data, err := nodeSettings(secrets, appConfig{Name: name}, target)
-		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("%s: %v", test.name, err)
 		}
 		path := filepath.Join(t.TempDir(), "node.json")
 		err = os.WriteFile(path, data, 0600)
@@ -35,11 +38,57 @@ func TestNodeSettingsHoldTheAppsLogKey(t *testing.T) {
 		}
 		node, err := settings.Load(path)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("%s: %v", test.name, err)
 		}
-		if node.App != name || node.LogKey != want {
-			t.Errorf("%s has key %q, want %q", node.App, node.LogKey, want)
+		if node.LogURL != test.url || node.LogKey != test.key {
+			t.Errorf("%s: the node sends to %q with key %q, want %q with %q", test.name, node.LogURL, node.LogKey, test.url, test.key)
 		}
+	}
+}
+
+// gohost.env is read only when private, and a name it does not know is
+// refused. An app with none has no values.
+func TestReadGohostConfig(t *testing.T) {
+	dir := t.TempDir()
+	values, err := readGohostConfig(dir)
+	if err != nil || len(values) != 0 {
+		t.Fatalf("an app with no gohost.env gave %v, %v", values, err)
+	}
+	err = os.Mkdir(filepath.Join(dir, "secrets"), 0700)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, gohostConfigName)
+	err = os.WriteFile(path, []byte("LOGD_URL=https://logs.example.com\nLOGD_KEY=key\n"), 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	values, err = readGohostConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if values["LOGD_URL"] != "https://logs.example.com" || values["LOGD_KEY"] != "key" {
+		t.Errorf("read %v", values)
+	}
+	err = os.Chmod(path, 0644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = readGohostConfig(dir)
+	if err == nil {
+		t.Error("a gohost.env others can read was accepted")
+	}
+	err = os.WriteFile(path, []byte("LOG_KEY=key\n"), 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = os.Chmod(path, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = readGohostConfig(dir)
+	if err == nil {
+		t.Error("an unknown name in gohost.env was accepted")
 	}
 }
 
@@ -48,7 +97,7 @@ func TestNodeSettingsHoldTheAppsLogKey(t *testing.T) {
 func TestNodeSettingsHoldThePrivateAddress(t *testing.T) {
 	secrets := t.TempDir()
 	target := deployHost{Address: "203.0.113.10:44678", Private: "10.131.0.7/16"}
-	data, err := nodeSettings(secrets, appConfig{Name: "shop"}, target)
+	data, err := nodeSettings(secrets, appConfig{Name: "shop"}, target, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +109,7 @@ func TestNodeSettingsHoldThePrivateAddress(t *testing.T) {
 		t.Errorf("the node's private address is %q, want %q", node.Private, target.Private)
 	}
 	target.Private = "10.131.0.7"
-	_, err = nodeSettings(secrets, appConfig{Name: "shop"}, target)
+	_, err = nodeSettings(secrets, appConfig{Name: "shop"}, target, nil)
 	if err == nil {
 		t.Error("a private address with no network size was accepted")
 	}
@@ -70,7 +119,7 @@ func TestNodeSettingsHoldThePrivateAddress(t *testing.T) {
 func TestNodeSettingsHoldTheRedirects(t *testing.T) {
 	secrets := t.TempDir()
 	target := deployHost{Address: "203.0.113.10:44678", HTTPS: "example.com", RedirectFrom: []string{"www.example.com"}}
-	data, err := nodeSettings(secrets, appConfig{Name: "demo"}, target)
+	data, err := nodeSettings(secrets, appConfig{Name: "demo"}, target, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +131,7 @@ func TestNodeSettingsHoldTheRedirects(t *testing.T) {
 		t.Errorf("the node redirects %q", node.RedirectFrom)
 	}
 	target = deployHost{Address: "10.0.0.1:44678", Ingress: true, RedirectFrom: []string{"www.example.com"}}
-	_, err = nodeSettings(secrets, appConfig{Name: "demo"}, target)
+	_, err = nodeSettings(secrets, appConfig{Name: "demo"}, target, nil)
 	if err == nil {
 		t.Error("an app node took hostnames to redirect")
 	}
