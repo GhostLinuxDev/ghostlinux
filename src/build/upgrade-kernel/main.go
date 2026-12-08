@@ -24,6 +24,14 @@ import (
 // repository's root, which is where this runs.
 const pinsFile = "Makefile"
 
+// expectedFile holds the kernel's resolved options, which an upgrade may
+// change. It is committed with the pins.
+const expectedFile = "src/build/kernel.expected"
+
+// tagPrefix starts the tag on each commit that pins a kernel, such as
+// kernel_7.3.8.
+const tagPrefix = "kernel_"
+
 var (
 	versionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+(\.[0-9]+)?$`)
 	hashPattern    = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -95,7 +103,7 @@ func upgrade(ctx context.Context, dryRun bool) error {
 		if pinned == version && string(hashes[0][1]) == checksum {
 			fmt.Println("Nothing to upgrade.")
 		} else {
-			fmt.Printf("make upgrade-kernel would build Linux %s, run make check and make check-dhcp, and pin it.\n", version)
+			fmt.Printf("make upgrade-kernel would build Linux %s, run make check and make check-dhcp, pin it, and commit and tag it as %s.\n", version, tagPrefix+version)
 		}
 		return nil
 	}
@@ -115,12 +123,21 @@ func upgrade(ctx context.Context, dryRun bool) error {
 		fmt.Printf("Linux %s is already pinned. Cached archive verified.\n", version)
 		return nil
 	}
+	err = checkCommittable(ctx, version)
+	if err != nil {
+		return err
+	}
 	pinned := versionPin.ReplaceAll(source, []byte("LINUX_VERSION ?= "+version))
 	pinned = checksumPin.ReplaceAll(pinned, []byte("LINUX_SHA256 ?= "+checksum))
 	if err := testAndPin(ctx, work, version, checksum, source, pinned); err != nil {
 		return err
 	}
 	fmt.Printf("Linux %s passed the static and DHCP checks and is now pinned.\n", version)
+	tag, err := commitAndTag(ctx, version, checksum)
+	if err != nil {
+		return fmt.Errorf("Linux %s is pinned but not committed: %w", version, err)
+	}
+	fmt.Printf("Committed the pins and tagged the commit %s. Run make image and make check-deploy before deploying it.\n", tag)
 	if oldVersion != version {
 		old := filepath.Join("output", "linux-"+oldVersion+".tar.xz")
 		if err := os.Remove(old); err == nil {
@@ -250,6 +267,54 @@ func testAndPin(ctx context.Context, work, version, checksum string, source, pin
 		return errors.New(pinsFile + " changed during the upgrade. The pins were kept")
 	}
 	return os.Rename(staged, pinsFile)
+}
+
+// checkCommittable makes sure the upgrade's commit can hold the pins alone,
+// and that its tag is free, before anything is built. The kernel's expected
+// options may already be changed: that is how a difference the build reports
+// is accepted.
+func checkCommittable(ctx context.Context, version string) error {
+	_, err := runGit(ctx, "diff", "--quiet", "HEAD", "--", pinsFile)
+	if err != nil {
+		return fmt.Errorf("%s has uncommitted changes, which the upgrade's commit would take in: commit or undo them first", pinsFile)
+	}
+	tag := tagPrefix + version
+	existing, err := runGit(ctx, "tag", "--list", tag)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(existing) != "" {
+		return fmt.Errorf("tag %s already exists", tag)
+	}
+	return nil
+}
+
+// commitAndTag commits the pins and the kernel's expected options, and
+// nothing else that is staged, and tags the commit with the kernel's version.
+func commitAndTag(ctx context.Context, version, checksum string) (string, error) {
+	message := "Upgrade the kernel to Linux " + version
+	_, err := runGit(ctx, "commit", "--quiet", "--message", message, "--", pinsFile, expectedFile)
+	if err != nil {
+		return "", err
+	}
+	tag := tagPrefix + version
+	note := fmt.Sprintf("Linux %s, sha256 %s", version, checksum)
+	_, err = runGit(ctx, "tag", "--annotate", "--message", note, tag, "HEAD")
+	if err != nil {
+		return "", err
+	}
+	return tag, nil
+}
+
+func runGit(ctx context.Context, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", args...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	output, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
+	}
+	return string(output), nil
 }
 
 func runMake(ctx context.Context, args ...string) error {
