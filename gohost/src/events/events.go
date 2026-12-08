@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	mathrand "math/rand/v2"
 	"net"
 	"net/http"
 	"net/url"
@@ -74,6 +75,11 @@ const (
 	batchSize = 100
 	// maxError keeps an event within a receiver's size limit.
 	maxError = 500
+	// A batch that fails as if the log app were restarting is sent once more,
+	// after a random delay between these, so that a fleet does not retry at
+	// once. The receiver drops events it already has by their EventID.
+	retryMin = 2 * time.Second
+	retryMax = 5 * time.Second
 )
 
 type sender struct {
@@ -86,6 +92,8 @@ var (
 	queue   = make(chan Event, queueSize)
 	pending sync.WaitGroup
 	start   sync.Once
+	// sleep waits before a retry, and is replaced in tests.
+	sleep = time.Sleep
 )
 
 // Setup sets where events go. Call it again when the settings change.
@@ -229,6 +237,11 @@ func send() {
 			}
 		}
 		err := post(current.Load(), batch)
+		var retry retryError
+		if errors.As(err, &retry) {
+			sleep(retryMin + mathrand.N(retryMax-retryMin))
+			err = post(current.Load(), batch)
+		}
 		if err != nil {
 			log.Printf("GoHost events: %d not sent: %v", len(batch), err)
 		}
@@ -258,14 +271,27 @@ func post(s *sender, batch []Event) error {
 	}
 	res, err := s.client.Do(req)
 	if err != nil {
-		return err
+		return retryError{err}
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("the log URL answered %s", res.Status)
+		err := fmt.Errorf("the log URL answered %s", res.Status)
+		switch res.StatusCode {
+		case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+			return retryError{err}
+		}
+		return err
 	}
 	return nil
 }
+
+// retryError is a failure worth one more try: the log URL could not be
+// reached, or answered as if its app were starting, restarting or busy.
+type retryError struct{ err error }
+
+func (e retryError) Error() string { return e.err.Error() }
+
+func (e retryError) Unwrap() error { return e.err }
 
 // Local reports whether a log URL is plain HTTP to this machine's loopback
 // address, such as http://127.0.0.1 on the node that runs the log app.

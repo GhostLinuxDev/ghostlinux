@@ -117,3 +117,70 @@ func TestLocal(t *testing.T) {
 		}
 	}
 }
+
+// answers is a fake log URL that gives each request the next status in turn,
+// and fails to connect for a status of 0.
+type answers struct {
+	mu       sync.Mutex
+	statuses []int
+	posts    int
+}
+
+func (a *answers) RoundTrip(req *http.Request) (*http.Response, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	status := http.StatusOK
+	if a.posts < len(a.statuses) {
+		status = a.statuses[a.posts]
+	}
+	a.posts++
+	if status == 0 {
+		return nil, errors.New("connection refused")
+	}
+	return &http.Response{StatusCode: status, Status: http.StatusText(status), Body: io.NopCloser(strings.NewReader("")), Header: http.Header{}}, nil
+}
+
+func TestSendRetriesOnceAfterARandomDelay(t *testing.T) {
+	previous := sleep
+	t.Cleanup(func() { sleep = previous })
+	for _, test := range []struct {
+		name     string
+		statuses []int
+		posts    int
+		retried  bool
+	}{
+		{"unreachable then sent", []int{0}, 2, true},
+		{"restarting then sent", []int{http.StatusBadGateway}, 2, true},
+		{"unavailable twice", []int{http.StatusServiceUnavailable, http.StatusServiceUnavailable}, 2, true},
+		{"busy then sent", []int{http.StatusTooManyRequests}, 2, true},
+		{"wrong key", []int{http.StatusUnauthorized}, 1, false},
+		{"refused", []int{http.StatusBadRequest}, 1, false},
+		{"sent", nil, 1, false},
+	} {
+		var waits []time.Duration
+		sleep = func(d time.Duration) { waits = append(waits, d) }
+		err := Setup(Options{URL: "https://logs.example.com", Key: "k"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := &answers{statuses: test.statuses}
+		current.Load().client.Transport = a
+		Send(Event{Event: "gohost.started", Message: "GoHost started"})
+		Flush(2 * time.Second)
+		a.mu.Lock()
+		posts := a.posts
+		a.mu.Unlock()
+		if posts != test.posts {
+			t.Errorf("%s: %d posts, want %d", test.name, posts, test.posts)
+		}
+		if test.retried != (len(waits) == 1) || len(waits) > 1 {
+			t.Errorf("%s: waited %v, retried should be %v", test.name, waits, test.retried)
+		}
+		for _, wait := range waits {
+			if wait < retryMin || wait >= retryMax {
+				t.Errorf("%s: waited %v, want from %v to %v", test.name, wait, retryMin, retryMax)
+			}
+		}
+	}
+	current.Store(nil)
+}
