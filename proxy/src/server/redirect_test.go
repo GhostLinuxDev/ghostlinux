@@ -7,16 +7,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ghostlinuxdev/ghostlinux/gohost/src/events"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/contact"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/ratelimit"
 )
 
 // collectRefused returns the events sent for refused requests, with a new
 // limit of one a minute.
-func collectRefused(t *testing.T) *[]events.Event {
-	var sent []events.Event
+func collectRefused(t *testing.T) *[]contact.Event {
+	var sent []contact.Event
 	send, limit := sendEvent, refusedEvents
-	sendEvent = func(event events.Event) { sent = append(sent, event) }
+	sendEvent = func(event contact.Event) { sent = append(sent, event) }
 	refusedEvents = ratelimit.New(1, time.Minute)
 	t.Cleanup(func() { sendEvent, refusedEvents = send, limit })
 	return &sent
@@ -74,7 +74,7 @@ func TestRedirectReportsRefused(t *testing.T) {
 		t.Fatalf("sent %d events, want 1", len(*sent))
 	}
 	event := (*sent)[0]
-	if event.Event != "gohost.plain_http_refused" || event.Level != events.LevelWarn || event.Status != http.StatusMethodNotAllowed || event.URL != "http://app.test/events" {
+	if event.Event != "gohost.plain_http_refused" || event.Level != contact.LevelWarn || event.Status != http.StatusMethodNotAllowed || event.URL != "http://app.test/events" {
 		t.Errorf("unexpected event: %+v", event)
 	}
 	if string(event.Attributes["method"]) != `"POST"` || string(event.Attributes["remote"]) != `"203.0.113.5"` {

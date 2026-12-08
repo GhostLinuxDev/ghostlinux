@@ -10,23 +10,23 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ghostlinuxdev/ghostlinux/gohost/src/events"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/contact"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/ratelimit"
 )
 
 // freshGuard starts every count again and collects the events the guard
 // sends.
-func freshGuard(t *testing.T) *[]events.Event {
+func freshGuard(t *testing.T) *[]contact.Event {
 	t.Helper()
 	requests = ratelimit.New(requestLimit, requestWindow)
 	probes = ratelimit.New(allowedProbes, probeWindow)
 	bans = &banList{until: map[string]time.Time{}}
 	banEvents = ratelimit.New(1, time.Minute)
 	unreportedBans.Store(0)
-	var sent []events.Event
-	sendEvent = func(event events.Event) { sent = append(sent, event) }
+	var sent []contact.Event
+	sendEvent = func(event contact.Event) { sent = append(sent, event) }
 	t.Cleanup(func() {
-		sendEvent = events.Send
+		sendEvent = func(contact.Event) {}
 		bans = &banList{until: map[string]time.Time{}}
 	})
 	return &sent
@@ -118,7 +118,7 @@ func TestGuardBansAProbingAddress(t *testing.T) {
 	if status != http.StatusOK || !reached {
 		t.Fatalf("other address: got %d, reached %v", status, reached)
 	}
-	if len(*sent) != 1 || (*sent)[0].Event != "gohost.address_banned" || (*sent)[0].Level != events.LevelWarn {
+	if len(*sent) != 1 || (*sent)[0].Event != "gohost.address_banned" || (*sent)[0].Level != contact.LevelWarn {
 		t.Fatalf("events: %+v", *sent)
 	}
 }

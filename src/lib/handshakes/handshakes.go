@@ -1,4 +1,7 @@
-package server
+// Package handshakes counts the TLS handshakes that fail on a server's port,
+// in place of logging each, for the node's status. GoHost's deploy API and
+// the proxy both use it.
+package handshakes
 
 import (
 	"log"
@@ -15,9 +18,9 @@ const handshakePrefix = "http: TLS handshake error from "
 // partly choose, such as the server name it asked for.
 const maxHandshakeDetail = 200
 
-// Handshakes counts the TLS handshakes from clients that failed on one port
-// since boot, and keeps the last.
-type Handshakes struct {
+// Count counts the TLS handshakes from clients that failed on one port
+// since the process started, and keeps the last.
+type Count struct {
 	Failed uint64 `json:"failed"`
 	// Last is the client's address and the reason, as Go's server gives them.
 	Last   string    `json:"last"`
@@ -26,18 +29,18 @@ type Handshakes struct {
 
 var (
 	handshakesMu sync.Mutex
-	handshakes   = map[string]Handshakes{}
+	handshakes   = map[string]Count{}
 )
 
-// FailedHandshakes returns the failed handshakes on each port, named as
-// ErrorLog was given them, for the node's status.
-func FailedHandshakes() map[string]Handshakes {
+// Failed returns the failed handshakes on each port, named as ErrorLog was
+// given them, for the node's status.
+func Failed() map[string]Count {
 	handshakesMu.Lock()
 	defer handshakesMu.Unlock()
 	return maps.Clone(handshakes)
 }
 
-// ErrorLog returns the error log for a GoHost server on the port name, such
+// ErrorLog returns the error log for a server on the port name, such
 // as "https". Go's server writes a line for every TLS handshake that fails,
 // which on a public port is mostly scanners and clients that gave up. Those
 // are counted for the node's status and not logged. Every other line is
@@ -61,6 +64,6 @@ func (name handshakeCounter) Write(p []byte) (int, error) {
 	handshakesMu.Lock()
 	defer handshakesMu.Unlock()
 	counted := handshakes[string(name)]
-	handshakes[string(name)] = Handshakes{Failed: counted.Failed + 1, Last: detail, LastAt: time.Now().UTC()}
+	handshakes[string(name)] = Count{Failed: counted.Failed + 1, Last: detail, LastAt: time.Now().UTC()}
 	return len(p), nil
 }

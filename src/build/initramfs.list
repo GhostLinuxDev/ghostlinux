@@ -18,5 +18,6 @@ dir /proc 0555 0 0
 # if the folder does not exist.
 dir /sys 0555 0 0
 file /init /gohost/gohost/bin/app 0755 0 0
+file /proxy /gohost/gohost/bin/proxy 0755 0 0
 dir /app 0755 0 0
 file /app/app /gohost/apps/demo/bin/app 0755 0 0

@@ -1,3 +1,5 @@
+// Package server holds the proxy's servers for ports 443 and 80: their
+// limits, the guard every request passes and the proxy to the app.
 package server
 
 import (
@@ -12,6 +14,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/handshakes"
 	"golang.org/x/crypto/acme"
 )
 
@@ -43,7 +46,7 @@ func limit(server *http.Server) *http.Server {
 	server.WriteTimeout = WriteTimeout
 	server.IdleTimeout = idleTimeout
 	server.MaxHeaderBytes = maxHeaderBytes
-	server.ErrorLog = ErrorLog("https")
+	server.ErrorLog = handshakes.ErrorLog("https")
 	return server
 }
 
@@ -59,7 +62,7 @@ func Setup(host string, redirects []string, certificate func(*tls.ClientHelloInf
 	}
 	config := &tls.Config{GetCertificate: certificate}
 	if net.ParseIP(host) != nil {
-		log.Printf("GoHost HTTPS: using the node's own certificate for %s", host)
+		log.Printf("Proxy HTTPS: using the node's own certificate for %s", host)
 	} else {
 		// Let's Encrypt checks that the node holds the name with a
 		// tls-alpn-01 challenge on this port.
@@ -78,7 +81,7 @@ var forwardedHeaders = []string{"X-Forwarded-For", "X-Forwarded-Host", "X-Forwar
 // Proxy forwards requests to the app listening at address, on a loopback
 // port. With fromIngress, every
 // client is a verified ingress, so the app receives the forwarding headers
-// ingress sent, which describe the original client. Otherwise GoHost faces
+// ingress sent, which describe the original client. Otherwise the proxy faces
 // the client itself and sets them.
 func Proxy(address string, fromIngress bool) *httputil.ReverseProxy {
 	upstream := &url.URL{Scheme: "http", Host: "app"}
@@ -86,7 +89,7 @@ func Proxy(address string, fromIngress bool) *httputil.ReverseProxy {
 	return &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
 			if debug {
-				log.Printf("GoHost HTTPS: forwarding %q request over %s", r.In.Method, r.In.Proto)
+				log.Printf("Proxy HTTPS: forwarding %q request over %s", r.In.Method, r.In.Proto)
 			}
 			r.SetURL(upstream)
 			r.Out.Host = r.In.Host
@@ -105,7 +108,7 @@ func Proxy(address string, fromIngress bool) *httputil.ReverseProxy {
 	}
 }
 
-// MaxAppConnections is how many connections GoHost opens to one app process.
+// MaxAppConnections is how many connections the proxy opens to one app process.
 // A client can send many requests at once on one HTTP/2 connection, so the
 // limit on clients does not bound these. A request past the limit waits for
 // a connection to come free.

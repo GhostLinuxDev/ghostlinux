@@ -1,6 +1,6 @@
 // Package live keeps one app release serving requests. It restarts the release
 // when it exits and switches to another once that passes a health check. A
-// Router, the frontend, carries the requests: Apps tells it which release's
+// Router, the proxy, carries the requests: Apps tells it which release's
 // address to send them to.
 package live
 

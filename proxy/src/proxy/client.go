@@ -1,4 +1,4 @@
-package frontend
+package proxy
 
 import (
 	"context"
@@ -10,9 +10,11 @@ import (
 	"io"
 	"sync"
 	"time"
+
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/contact"
 )
 
-// The longest the frontend waits for GoHost. A certificate GoHost already
+// The longest the proxy waits for GoHost. A certificate GoHost already
 // has comes back at once, and one from Let's Encrypt takes longer than a
 // handshake may anyway.
 const (
@@ -20,48 +22,48 @@ const (
 	signTimeout        = 5 * time.Second
 )
 
-// client asks GoHost for certificates and signatures, so the frontend serves
+// client asks GoHost for certificates and signatures, so the proxy serves
 // TLS without holding a private key.
 type client struct {
-	pipe *pipe
+	pipe *contact.Pipe
 
 	mu      sync.Mutex
 	next    uint64
-	waiting map[uint64]chan message
+	waiting map[uint64]chan contact.Message
 	closed  bool
 }
 
-func newClient(p *pipe) *client {
-	return &client{pipe: p, waiting: map[uint64]chan message{}}
+func newClient(p *contact.Pipe) *client {
+	return &client{pipe: p, waiting: map[uint64]chan contact.Message{}}
 }
 
 // call sends request and waits for GoHost's answer.
-func (c *client) call(ctx context.Context, request message) (message, error) {
-	answer := make(chan message, 1)
+func (c *client) call(ctx context.Context, request contact.Message) (contact.Message, error) {
+	answer := make(chan contact.Message, 1)
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
-		return message{}, errClosed
+		return contact.Message{}, contact.ErrClosed
 	}
 	c.next++
 	request.ID = c.next
 	c.waiting[request.ID] = answer
 	c.mu.Unlock()
 
-	err := c.pipe.send(request)
+	err := c.pipe.Send(request)
 	if err != nil {
 		c.forget(request.ID)
-		return message{}, err
+		return contact.Message{}, err
 	}
 	select {
 	case reply := <-answer:
 		if reply.Error != "" {
-			return message{}, errors.New(reply.Error)
+			return contact.Message{}, errors.New(reply.Error)
 		}
 		return reply, nil
 	case <-ctx.Done():
 		c.forget(request.ID)
-		return message{}, ctx.Err()
+		return contact.Message{}, ctx.Err()
 	}
 }
 
@@ -72,7 +74,7 @@ func (c *client) forget(id uint64) {
 }
 
 // answer passes GoHost's answer to the call waiting for it, if one still is.
-func (c *client) answer(reply message) {
+func (c *client) answer(reply contact.Message) {
 	c.mu.Lock()
 	waiting := c.waiting[reply.ID]
 	delete(c.waiting, reply.ID)
@@ -88,7 +90,7 @@ func (c *client) close() {
 	defer c.mu.Unlock()
 	c.closed = true
 	for id, waiting := range c.waiting {
-		waiting <- message{ID: id, Error: errClosed.Error()}
+		waiting <- contact.Message{ID: id, Error: contact.ErrClosed.Error()}
 		delete(c.waiting, id)
 	}
 }
@@ -102,7 +104,7 @@ func (c *client) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, e
 	}
 	ctx, cancel := context.WithTimeout(ctx, certificateTimeout)
 	defer cancel()
-	reply, err := c.call(ctx, message{Op: opGetCertificate, Hello: helloOf(hello)})
+	reply, err := c.call(ctx, contact.Message{Op: contact.OpGetCertificate, Hello: contact.HelloOf(hello)})
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +132,7 @@ func (k *remoteKey) Public() crypto.PublicKey {
 
 // Sign asks GoHost to sign digest. GoHost uses its own source of randomness.
 func (k *remoteKey) Sign(_ io.Reader, digest []byte, opts crypto.SignerOpts) ([]byte, error) {
-	request := message{Op: opSign, Key: k.id, Digest: digest, Hash: opts.HashFunc()}
+	request := contact.Message{Op: contact.OpSign, Key: k.id, Digest: digest, Hash: opts.HashFunc()}
 	pss, ok := opts.(*rsa.PSSOptions)
 	if ok {
 		request.PSS, request.SaltLength = true, pss.SaltLength

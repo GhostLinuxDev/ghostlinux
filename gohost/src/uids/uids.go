@@ -1,5 +1,5 @@
 // Package uids says which Linux user each process on a node runs as. The app
-// has one user, the frontend another, and every background service another
+// has one user, the proxy another, and every background service another
 // of its own, so the kernel stops one reading another's config and memory or
 // signalling it. No user here is root.
 package uids
@@ -14,9 +14,9 @@ import (
 const (
 	// App is the user and group the node's app runs as.
 	App = 65534
-	// Frontend is the user and group of the frontend, which serves ports
+	// Proxy is the user and group of the proxy, which serves ports
 	// 443 and 80.
-	Frontend = 65533
+	Proxy = 65533
 	// FirstService and LastService bound the users given to services. The
 	// range holds no user the node uses for anything else.
 	FirstService = 20000

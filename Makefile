@@ -78,6 +78,7 @@ BUILD_MOUNTS = -v "$(GOHOST)/src/build:/gohost/src/build:ro" \
 build: build-app
 	mkdir -p "$(GOHOST)/output/tmp" "$(GOHOST)/output/log" "$(GOHOST)/output/keys" "$(GOHOST)/gohost/bin"
 	cd "$(GOHOST)" && GOTMPDIR="$(GOHOST)/output/tmp" GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-s -w' -o gohost/bin/app ./gohost
+	cd "$(GOHOST)" && GOTMPDIR="$(GOHOST)/output/tmp" GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-s -w' -o gohost/bin/proxy ./proxy
 	rm -f "$(GOHOST)/output/keys/deploy.pub"
 	@if [ -s "$(NODE_KEYS)" ]; then cp "$(NODE_KEYS)" "$(GOHOST)/output/keys/deploy.pub"; fi
 	# GRUB's modules come from the image builder, which has the PC GRUB.
@@ -138,7 +139,7 @@ check-reproducible:
 		rm -f "$(GOHOST)/output/bzImage" "$(GOHOST)/output/gen_init_cpio" "$(GOHOST)/output/kernel.key" \
 			"$(GOHOST)/output/initramfs.cpio.gz" "$(GOHOST)/output/initramfs-node.cpio.gz" \
 			"$(GOHOST)/output/gohost-linux-$(LINUX_VERSION).img" "$(GOHOST)/output/grub/i386-pc/"*.mod \
-			"$(RELEASE_DIR)/"* "$(GOHOST)/gohost/bin/app" "$(GOHOST)/apps/demo/bin/app" && \
+			"$(RELEASE_DIR)/"* "$(GOHOST)/gohost/bin/app" "$(GOHOST)/gohost/bin/proxy" "$(GOHOST)/apps/demo/bin/app" && \
 		GOCACHE="$(GOHOST)/output/tmp/go-cache-check" \
 			$(MAKE) --no-print-directory -f "$(GOHOST_TOP)" release-hashes; \
 	} > "$(REPRO_LOG)" 2>&1 || { tail -n 20 "$(REPRO_LOG)"; printf 'Build failed. See %s\n' "$(REPRO_LOG)"; exit 1; }

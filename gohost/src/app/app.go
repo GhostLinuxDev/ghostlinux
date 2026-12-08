@@ -20,8 +20,8 @@ import (
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/events"
-	"github.com/ghostlinuxdev/ghostlinux/gohost/src/frontend"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/logbuffer"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/contact"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/identity"
 )
 
@@ -47,12 +47,11 @@ func Run() {
 			log.Fatal(err)
 		}
 	}
-	if len(os.Args) == 2 && os.Args[1] == frontendArg {
-		err := serveFrontend()
+	if len(os.Args) == 2 && os.Args[1] == proxyArg {
+		err := execProxy()
 		if err != nil {
-			log.Fatalf("GoHost HTTPS: the frontend stopped: %v", err)
+			log.Fatalf("GoHost proxy: confine the proxy: %v", err)
 		}
-		os.Exit(0)
 	}
 	if len(os.Args) == 5 && os.Args[1] == "--release-service" {
 		err := execServiceRelease(os.Args[2], os.Args[3], os.Args[4])
@@ -168,7 +167,7 @@ func startHTTPS(ctx context.Context, host string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	routes, err := startFrontend(ctx, frontend.Config{Host: host}, node.GetCertificate)
+	routes, err := startProxy(ctx, contact.Config{Host: host}, node.GetCertificate)
 	if err != nil {
 		return "", err
 	}

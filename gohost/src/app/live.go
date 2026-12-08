@@ -12,6 +12,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,13 +21,13 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/gohost/src/certs"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/events"
-	"github.com/ghostlinuxdev/ghostlinux/gohost/src/frontend"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/live"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/logbuffer"
-	"github.com/ghostlinuxdev/ghostlinux/gohost/src/server"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/uids"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/contact"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
 )
 
@@ -101,7 +102,7 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 		log.Printf("GoHost init: the stored settings cannot be used, so run ghost enrol: %v", bootErr)
 	default:
 		app = node.App
-		// Without a frontend the deploy API still runs.
+		// Without a proxy the deploy API still runs.
 		err = configure(node)
 		if err != nil {
 			log.Printf("GoHost init: %v", err)
@@ -222,7 +223,7 @@ func kernelRelease() string {
 }
 
 // applySettings makes the node what its settings say: its name, where its
-// logs go, and the frontend on port 443, which answers 503 until an app runs.
+// logs go, and the proxy on port 443, which answers 503 until an app runs.
 // It runs once, at boot, or when ghost enrol sends a new node its settings.
 func applySettings(ctx context.Context, stop context.CancelFunc, output io.Writer, apps *live.Apps, node settings.Node) error {
 	appName.Store(&node.App)
@@ -287,12 +288,12 @@ func applySettings(ctx context.Context, stop context.CancelFunc, output io.Write
 		if err != nil {
 			return fmt.Errorf("HTTPS setup failed: %w", err)
 		}
-		certificate = server.Certificates(node.HTTPS, node.RedirectFrom)
+		certificate = certs.Certificates(node.HTTPS, node.RedirectFrom)
 	}
-	config := frontend.Config{Host: node.HTTPS, Redirects: node.RedirectFrom, Ingress: node.Ingress, IngressCA: node.IngressCA, Local: events.Local(node.LogURL)}
-	routes, err := startFrontend(ctx, config, certificate)
+	config := contact.Config{Host: node.HTTPS, Redirects: node.RedirectFrom, Ingress: node.Ingress, IngressCA: node.IngressCA, Local: events.Local(node.LogURL)}
+	routes, err := startProxy(ctx, config, certificate)
 	if err != nil {
-		return fmt.Errorf("start HTTPS frontend: %w", err)
+		return fmt.Errorf("start the proxy: %w", err)
 	}
 	apps.SetRouter(routes)
 	return nil
@@ -451,5 +452,18 @@ func launchApp(id, config string, console io.Writer) (*live.Process, error) {
 			<-done
 		}
 	}
-	return &live.Process{Address: address, Transport: server.Transport(address), Done: done, Stop: stop, Output: tail.Lines}, nil
+	return &live.Process{Address: address, Transport: healthTransport(address), Done: done, Stop: stop, Output: tail.Lines}, nil
+}
+
+// healthTransport reaches the release at address for GoHost's health checks,
+// whatever host a check names. The proxy has its own transport for requests.
+func healthTransport(address string) *http.Transport {
+	dialer := &net.Dialer{Timeout: 5 * time.Second}
+	return &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return dialer.DialContext(ctx, "tcp", address)
+		},
+		ResponseHeaderTimeout: 10 * time.Second,
+		IdleConnTimeout:       90 * time.Second,
+	}
 }

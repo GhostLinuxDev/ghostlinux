@@ -18,8 +18,8 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/events"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/live"
-	"github.com/ghostlinuxdev/ghostlinux/gohost/src/server"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/handshakes"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/identity"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
@@ -93,7 +93,7 @@ func startDeployAPI(ctx context.Context, store *deploy.Server, apps *live.Apps, 
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       45 * time.Second, WriteTimeout: 55 * time.Second,
 		IdleTimeout: 30 * time.Second,
-		ErrorLog:    server.ErrorLog("deploy"),
+		ErrorLog:    handshakes.ErrorLog("deploy"),
 	}
 	deploykey.RequireClient(api.TLSConfig, store.Keys)
 	listener, err := net.Listen("tcp4", ":44678")

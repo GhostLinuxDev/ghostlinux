@@ -167,20 +167,26 @@ func enterReleaseRoot(src, config string, service bool) error {
 	return os.Chdir("/app")
 }
 
-// enterEmptyRoot makes an empty, read-only root, for the frontend, which
-// needs no file once it is running. The caller is root, in a mount namespace
-// of its own whose mounts are private.
-func enterEmptyRoot() error {
+// enterProxyRoot makes a read-only root that holds only the proxy, and
+// enters it. The caller is root, in a mount namespace of its own whose
+// mounts are private.
+func enterProxyRoot() error {
 	err := os.MkdirAll(releaseRoot, 0700)
 	if err != nil {
 		return err
 	}
-	const protect = syscall.MS_NOSUID | syscall.MS_NODEV | syscall.MS_NOEXEC
-	err = syscall.Mount("ramfs", releaseRoot, "ramfs", protect, "mode=0555")
+	const protect = syscall.MS_NOSUID | syscall.MS_NODEV
+	err = syscall.Mount("ramfs", releaseRoot, "ramfs", protect|syscall.MS_NOEXEC, "mode=0555")
 	if err != nil {
 		return fmt.Errorf("mount root: %w", err)
 	}
-	err = syscall.Mount("", releaseRoot, "", syscall.MS_REMOUNT|syscall.MS_RDONLY|protect, "")
+	// The root does not let it run, so the binary is mounted without
+	// MS_NOEXEC.
+	err = bindFile(proxyBinary, syscall.MS_RDONLY|protect)
+	if err != nil {
+		return fmt.Errorf("mount the proxy: %w", err)
+	}
+	err = syscall.Mount("", releaseRoot, "", syscall.MS_REMOUNT|syscall.MS_RDONLY|protect|syscall.MS_NOEXEC, "")
 	if err != nil {
 		return fmt.Errorf("protect root: %w", err)
 	}

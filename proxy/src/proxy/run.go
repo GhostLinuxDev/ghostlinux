@@ -1,4 +1,8 @@
-package frontend
+// Package proxy serves a node's ports 443 and 80, which GoHost opened and
+// passed it, and proxies requests to the app GoHost names. It holds no
+// private key: GoHost signs each handshake. It talks to GoHost only through
+// package contact.
+package proxy
 
 import (
 	"context"
@@ -11,15 +15,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ghostlinuxdev/ghostlinux/gohost/src/events"
-	"github.com/ghostlinuxdev/ghostlinux/gohost/src/server"
+	"github.com/ghostlinuxdev/ghostlinux/proxy/src/server"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/contact"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/handshakes"
 )
 
 const (
-	// shutdownWait is how long the frontend gives its requests to finish
+	// shutdownWait is how long the proxy gives its requests to finish
 	// when it is stopped.
 	shutdownWait = 4 * time.Second
-	// handshakeInterval is how often the frontend tells GoHost about the
+	// handshakeInterval is how often the proxy tells GoHost about the
 	// handshakes that failed, when more have.
 	handshakeInterval = 5 * time.Second
 )
@@ -30,27 +35,30 @@ const (
 func Run(ctx context.Context, in io.Reader, out io.Writer, https net.Listener, plain func() (net.Listener, error)) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	p := newPipe(in, out)
-	first, err := p.receive()
+	p := contact.NewPipe(in, out)
+	first, err := p.Receive()
 	if err != nil {
 		return err
 	}
-	if first.Op != opConfig || first.Config == nil {
+	if first.Op != contact.OpConfig || first.Config == nil {
 		return fmt.Errorf("GoHost sent %q before the config", first.Op)
 	}
 	config := *first.Config
+	if config.Version != contact.Version {
+		return fmt.Errorf("GoHost speaks version %d of the contact, and this proxy version %d", config.Version, contact.Version)
+	}
 
-	events.Forward(func(event events.Event) {
-		err := p.send(message{Op: opEvent, Event: &event})
+	server.SetEvents(func(event contact.Event) {
+		err := p.Send(contact.Message{Op: contact.OpEvent, Event: &event})
 		if err != nil {
-			log.Printf("GoHost HTTPS: pass on event %s: %v", event.Event, err)
+			log.Printf("Proxy HTTPS: pass on event %s: %v", event.Event, err)
 		}
 	})
 	c := newClient(p)
 	routes := newRouter(config.Ingress, func(address string) {
-		err := p.send(message{Op: opDrained, Address: address})
+		err := p.Send(contact.Message{Op: contact.OpDrained, Address: address})
 		if err != nil {
-			log.Printf("GoHost HTTPS: say %s has drained: %v", address, err)
+			log.Printf("Proxy HTTPS: say %s has drained: %v", address, err)
 		}
 	})
 
@@ -67,34 +75,34 @@ func Run(ctx context.Context, in io.Reader, out io.Writer, https net.Listener, p
 		// Every connection comes from a few ingress nodes, so only the total
 		// is limited.
 		https = server.LimitConnections(https, server.MaxConnections, 0)
-		log.Print("GoHost HTTPS: serving ingress over mTLS on port 443")
+		log.Print("Proxy HTTPS: serving ingress over mTLS on port 443")
 	} else {
 		https = server.LimitConnections(https, server.MaxConnections, server.MaxConnectionsPerAddress)
-		log.Printf("GoHost HTTPS: serving %s on port 443", config.Host)
+		log.Printf("Proxy HTTPS: serving %s on port 443", config.Host)
 		if len(config.Redirects) != 0 {
-			log.Printf("GoHost HTTPS: redirecting %s to %s", strings.Join(config.Redirects, ", "), config.Host)
+			log.Printf("Proxy HTTPS: redirecting %s to %s", strings.Join(config.Redirects, ", "), config.Host)
 		}
 	}
 
-	// GoHost's messages. When it goes, so does the frontend.
+	// GoHost's messages. When it goes, so does the proxy.
 	go func() {
 		defer cancel()
 		defer c.close()
 		for {
-			m, err := p.receive()
+			m, err := p.Receive()
 			if err != nil {
-				if !errors.Is(err, errClosed) {
-					log.Printf("GoHost HTTPS: %v", err)
+				if !errors.Is(err, contact.ErrClosed) {
+					log.Printf("Proxy HTTPS: %v", err)
 				}
 				return
 			}
 			switch m.Op {
-			case opRoute:
+			case contact.OpRoute:
 				routes.route(m.Address)
-			case opCertificate, opSignature:
+			case contact.OpCertificate, contact.OpSignature:
 				c.answer(m)
 			default:
-				log.Printf("GoHost HTTPS: GoHost sent an unknown message %q", m.Op)
+				log.Printf("Proxy HTTPS: GoHost sent an unknown message %q", m.Op)
 			}
 		}
 	}()
@@ -105,7 +113,7 @@ func Run(ctx context.Context, in io.Reader, out io.Writer, https net.Listener, p
 	if config.Plain {
 		listener, err := plain()
 		if err != nil {
-			log.Printf("GoHost HTTP: no redirect to HTTPS: %v", err)
+			log.Printf("Proxy HTTP: no redirect to HTTPS: %v", err)
 		} else {
 			var local http.Handler
 			if config.Local {
@@ -141,8 +149,8 @@ func Run(ctx context.Context, in io.Reader, out io.Writer, https net.Listener, p
 }
 
 // reportHandshakes tells GoHost about the handshakes that failed since the
-// frontend started, whenever more have.
-func reportHandshakes(ctx context.Context, p *pipe) {
+// proxy started, whenever more have.
+func reportHandshakes(ctx context.Context, p *contact.Pipe) {
 	ticker := time.NewTicker(handshakeInterval)
 	defer ticker.Stop()
 	var reported uint64
@@ -152,7 +160,7 @@ func reportHandshakes(ctx context.Context, p *pipe) {
 			return
 		case <-ticker.C:
 		}
-		failed := server.FailedHandshakes()
+		failed := handshakes.Failed()
 		var total uint64
 		for _, port := range failed {
 			total += port.Failed
@@ -160,9 +168,9 @@ func reportHandshakes(ctx context.Context, p *pipe) {
 		if total == reported {
 			continue
 		}
-		err := p.send(message{Op: opHandshakes, Handshakes: failed})
+		err := p.Send(contact.Message{Op: contact.OpHandshakes, Handshakes: failed})
 		if err != nil {
-			log.Printf("GoHost HTTPS: report failed handshakes: %v", err)
+			log.Printf("Proxy HTTPS: report failed handshakes: %v", err)
 			continue
 		}
 		reported = total

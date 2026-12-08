@@ -1,4 +1,8 @@
-package frontend
+// Package proxyhost is GoHost's end of its conversation with the proxy, the
+// process that serves ports 443 and 80. It tells the proxy where the active
+// release is, answers its requests for certificates and signatures with keys
+// that stay in GoHost, and sends the events it passes on.
+package proxyhost
 
 import (
 	"context"
@@ -19,72 +23,74 @@ import (
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/events"
-	"github.com/ghostlinuxdev/ghostlinux/gohost/src/server"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/contact"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/handshakes"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/ratelimit"
 )
 
 const (
 	// maxPending bounds the certificates and signatures GoHost works on for
-	// the frontend at once. Past it, a request is refused, and that
+	// the proxy at once. Past it, a request is refused, and that
 	// handshake fails.
 	maxPending = 64
-	// maxKeys bounds the private keys the frontend may name. A renewed
+	// maxKeys bounds the private keys the proxy may name. A renewed
 	// certificate brings a new key, and the oldest is forgotten.
 	maxKeys = 16
 	// maxDigest bounds what GoHost signs. An Ed25519 key signs the whole
 	// message, which in a handshake is a few hundred bytes.
 	maxDigest = 1024
-	// maxPorts bounds the ports the frontend reports handshakes for.
+	// maxPorts bounds the ports the proxy reports handshakes for.
 	maxPorts = 4
 )
 
-// forwardedEvents are the events GoHost sends for the frontend. It sends no
-// other, so a frontend that has been taken over cannot report a deploy.
+// forwardedEvents are the events GoHost sends for the proxy. It sends no
+// other, so a proxy that has been taken over cannot report a deploy.
 var forwardedEvents = []string{"gohost.address_banned", "gohost.plain_http_refused"}
 
-// Supervisor is GoHost's end of the conversation with the frontend. It
-// outlives each frontend process, so a new one is told where the active
+// Supervisor is GoHost's end of the conversation with the proxy. It
+// outlives each proxy process, so a new one is told where the active
 // release is, and the counts of failed handshakes carry on.
 type Supervisor struct {
-	config      Config
+	config      contact.Config
 	certificate func(*tls.ClientHelloInfo) (*tls.Certificate, error)
 	keys        keyTable
 	events      *ratelimit.Limiter
 
 	mu sync.Mutex
-	// pipe reaches the running frontend, and is nil while none runs.
-	pipe    *pipe
+	// pipe reaches the running proxy, and is nil while none runs.
+	pipe    *contact.Pipe
 	current string
 	// waiting holds, for each release requests moved away from, a channel
-	// closed once the frontend has finished its requests.
+	// closed once the proxy has finished its requests.
 	waiting map[string]chan struct{}
-	// earlier counts the failed handshakes of frontends that have exited,
+	// earlier counts the failed handshakes of proxies that have exited,
 	// and latest those of the running one.
-	earlier map[string]server.Handshakes
-	latest  map[string]server.Handshakes
+	earlier map[string]handshakes.Count
+	latest  map[string]handshakes.Count
 }
 
-// NewSupervisor returns a Supervisor for a frontend that serves config with
+// NewSupervisor returns a Supervisor for a proxy that serves config with
 // the certificates certificate returns, whose keys stay in GoHost.
-func NewSupervisor(config Config, certificate func(*tls.ClientHelloInfo) (*tls.Certificate, error)) *Supervisor {
+func NewSupervisor(config contact.Config, certificate func(*tls.ClientHelloInfo) (*tls.Certificate, error)) *Supervisor {
+	config.Version = contact.Version
 	return &Supervisor{
 		config:      config,
 		certificate: certificate,
 		keys:        keyTable{byID: map[string]crypto.Signer{}},
 		events:      ratelimit.New(30, time.Minute),
 		waiting:     map[string]chan struct{}{},
-		earlier:     map[string]server.Handshakes{},
+		earlier:     map[string]handshakes.Count{},
 	}
 }
 
-// Route sends the frontend's new requests to address, or answers them with
-// 503 when address is "". A frontend started later is told too.
+// Route sends the proxy's new requests to address, or answers them with
+// 503 when address is "". A proxy started later is told too.
 func (s *Supervisor) Route(address string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	previous := s.current
 	s.current = address
-	// With no frontend running, no request is left with the previous one.
+	// With no proxy running, no request is left with the previous one.
 	if s.pipe != nil && previous != "" && previous != address && s.waiting[previous] == nil {
 		s.waiting[previous] = make(chan struct{})
 	}
@@ -92,14 +98,14 @@ func (s *Supervisor) Route(address string) {
 	if s.pipe == nil {
 		return
 	}
-	err := s.pipe.send(message{Op: opRoute, Address: address})
+	err := s.pipe.Send(contact.Message{Op: contact.OpRoute, Address: address})
 	if err != nil {
-		log.Printf("GoHost HTTPS: tell the frontend to route to %q: %v", address, err)
+		log.Printf("GoHost proxy: tell the proxy to route to %q: %v", address, err)
 	}
 }
 
-// Drained returns a channel closed once the frontend has no request left
-// with address. With no frontend running, none is.
+// Drained returns a channel closed once the proxy has no request left
+// with address. With no proxy running, none is.
 func (s *Supervisor) Drained(address string) <-chan struct{} {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -121,16 +127,16 @@ func (s *Supervisor) finish(address string) {
 	}
 }
 
-// Handshakes returns the failed handshakes on each of the frontend's ports
+// Handshakes returns the failed handshakes on each of the proxy's ports
 // since GoHost started, for the node's status.
-func (s *Supervisor) Handshakes() map[string]server.Handshakes {
+func (s *Supervisor) Handshakes() map[string]handshakes.Count {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return mergeHandshakes(s.earlier, s.latest)
 }
 
-func mergeHandshakes(earlier, latest map[string]server.Handshakes) map[string]server.Handshakes {
-	merged := map[string]server.Handshakes{}
+func mergeHandshakes(earlier, latest map[string]handshakes.Count) map[string]handshakes.Count {
+	merged := map[string]handshakes.Count{}
 	for port, counted := range earlier {
 		merged[port] = counted
 	}
@@ -145,10 +151,10 @@ func mergeHandshakes(earlier, latest map[string]server.Handshakes) map[string]se
 	return merged
 }
 
-// Session talks to one frontend process, which reads in and writes out,
+// Session talks to one proxy process, which reads in and writes out,
 // until it goes or ctx is done. It returns why the conversation ended.
 func (s *Supervisor) Session(ctx context.Context, in io.Reader, out io.Writer) error {
-	p := newPipe(in, out)
+	p := contact.NewPipe(in, out)
 	err := s.start(p)
 	if err != nil {
 		return err
@@ -158,17 +164,17 @@ func (s *Supervisor) Session(ctx context.Context, in io.Reader, out io.Writer) e
 	pending := make(chan struct{}, maxPending)
 	failed := make(chan error, 1)
 	for ctx.Err() == nil {
-		m, err := p.receive()
+		m, err := p.Receive()
 		if err != nil {
 			return err
 		}
 		switch m.Op {
-		case opGetCertificate, opSign:
+		case contact.OpGetCertificate, contact.OpSign:
 			select {
 			case pending <- struct{}{}:
 			default:
-				reply := message{Op: answerTo(m.Op), ID: m.ID, Error: "GoHost is busy"}
-				err = p.send(reply)
+				reply := contact.Message{Op: answerTo(m.Op), ID: m.ID, Error: "GoHost is busy"}
+				err = p.Send(reply)
 				if err != nil {
 					return err
 				}
@@ -176,7 +182,7 @@ func (s *Supervisor) Session(ctx context.Context, in io.Reader, out io.Writer) e
 			}
 			go func() {
 				defer func() { <-pending }()
-				err := p.send(s.answer(m))
+				err := p.Send(s.answer(m))
 				if err != nil {
 					select {
 					case failed <- err:
@@ -184,19 +190,19 @@ func (s *Supervisor) Session(ctx context.Context, in io.Reader, out io.Writer) e
 					}
 				}
 			}()
-		case opDrained:
+		case contact.OpDrained:
 			s.drained(m.Address)
-		case opEvent:
+		case contact.OpEvent:
 			s.forward(m.Event)
-		case opHandshakes:
+		case contact.OpHandshakes:
 			if len(m.Handshakes) > maxPorts {
-				return fmt.Errorf("the frontend reported handshakes on %d ports", len(m.Handshakes))
+				return fmt.Errorf("the proxy reported handshakes on %d ports", len(m.Handshakes))
 			}
 			s.mu.Lock()
 			s.latest = m.Handshakes
 			s.mu.Unlock()
 		default:
-			return fmt.Errorf("the frontend sent an unknown message %q", m.Op)
+			return fmt.Errorf("the proxy sent an unknown message %q", m.Op)
 		}
 		select {
 		case err := <-failed:
@@ -207,17 +213,17 @@ func (s *Supervisor) Session(ctx context.Context, in io.Reader, out io.Writer) e
 	return ctx.Err()
 }
 
-// start makes p the running frontend's, and sends it the config and the
+// start makes p the running proxy's, and sends it the config and the
 // active release.
-func (s *Supervisor) start(p *pipe) error {
+func (s *Supervisor) start(p *contact.Pipe) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	config := s.config
-	err := p.send(message{Op: opConfig, Config: &config})
+	err := p.Send(contact.Message{Op: contact.OpConfig, Config: &config})
 	if err != nil {
 		return err
 	}
-	err = p.send(message{Op: opRoute, Address: s.current})
+	err = p.Send(contact.Message{Op: contact.OpRoute, Address: s.current})
 	if err != nil {
 		return err
 	}
@@ -225,7 +231,7 @@ func (s *Supervisor) start(p *pipe) error {
 	return nil
 }
 
-// end forgets a frontend that has gone. Its requests went with it.
+// end forgets a proxy that has gone. Its requests went with it.
 func (s *Supervisor) end() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -237,7 +243,7 @@ func (s *Supervisor) end() {
 	s.latest = nil
 }
 
-// drained notes that the frontend has finished its requests to address.
+// drained notes that the proxy has finished its requests to address.
 func (s *Supervisor) drained(address string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -246,34 +252,40 @@ func (s *Supervisor) drained(address string) {
 	}
 }
 
-// forward sends an event the frontend passed on, if it is one the frontend
+// forward sends an event the proxy passed on, if it is one the proxy
 // may send.
-func (s *Supervisor) forward(event *events.Event) {
+func (s *Supervisor) forward(event *contact.Event) {
 	if event == nil || !slices.Contains(forwardedEvents, event.Event) {
-		log.Print("GoHost HTTPS: refused an event the frontend may not send")
+		log.Print("GoHost proxy: refused an event the proxy may not send")
 		return
 	}
 	if s.events.Check("", time.Now()) != 0 {
 		return
 	}
+	level := events.Level(event.Level)
+	if level != events.LevelError && level != events.LevelWarn {
+		level = events.LevelInfo
+	}
 	// GoHost says where and when.
-	event.Source, event.Node, event.Release = "", "", ""
-	event.Time = time.Time{}
-	events.Send(*event)
+	sendEvent(events.Event{Level: level, Event: event.Event, Message: event.Message,
+		Status: event.Status, URL: event.URL, Attributes: event.Attributes})
 }
 
+// sendEvent is replaced in tests.
+var sendEvent = events.Send
+
 func answerTo(op string) string {
-	if op == opSign {
-		return opSignature
+	if op == contact.OpSign {
+		return contact.OpSignature
 	}
-	return opCertificate
+	return contact.OpCertificate
 }
 
 // answer works out the reply to a request for a certificate or a signature.
-func (s *Supervisor) answer(request message) message {
-	reply := message{Op: answerTo(request.Op), ID: request.ID}
+func (s *Supervisor) answer(request contact.Message) contact.Message {
+	reply := contact.Message{Op: answerTo(request.Op), ID: request.ID}
 	var err error
-	if request.Op == opSign {
+	if request.Op == contact.OpSign {
 		reply.Signature, err = s.sign(request)
 	} else {
 		reply.Chain, reply.Key, err = s.getCertificate(request.Hello)
@@ -284,11 +296,11 @@ func (s *Supervisor) answer(request message) message {
 	return reply
 }
 
-func (s *Supervisor) getCertificate(hello *Hello) ([][]byte, string, error) {
+func (s *Supervisor) getCertificate(hello *contact.Hello) ([][]byte, string, error) {
 	if hello == nil {
 		return nil, "", errors.New("no ClientHello")
 	}
-	cert, err := s.certificate(hello.info())
+	cert, err := s.certificate(hello.Info())
 	if err != nil {
 		return nil, "", err
 	}
@@ -306,7 +318,7 @@ func (s *Supervisor) getCertificate(hello *Hello) ([][]byte, string, error) {
 	return cert.Certificate, id, nil
 }
 
-func (s *Supervisor) sign(request message) ([]byte, error) {
+func (s *Supervisor) sign(request contact.Message) ([]byte, error) {
 	signer := s.keys.get(request.Key)
 	if signer == nil {
 		return nil, errors.New("no such key")
@@ -320,14 +332,14 @@ func (s *Supervisor) sign(request message) ([]byte, error) {
 
 // signerOpts checks that a request to sign is one TLS makes with a key of
 // that kind, and returns the options for the signer.
-func signerOpts(request message, public crypto.PublicKey) (crypto.SignerOpts, error) {
+func signerOpts(request contact.Message, public crypto.PublicKey) (crypto.SignerOpts, error) {
 	if len(request.Digest) == 0 || len(request.Digest) > maxDigest {
 		return nil, fmt.Errorf("a digest of %d bytes", len(request.Digest))
 	}
 	if request.Hash == 0 {
 		_, ok := public.(ed25519.PublicKey)
 		if !ok {
-			return nil, errors.New("only an Ed25519 key signs a message whole")
+			return nil, errors.New("only an Ed25519 key signs a contact.Message whole")
 		}
 		return crypto.Hash(0), nil
 	}
@@ -344,7 +356,7 @@ func signerOpts(request message, public crypto.PublicKey) (crypto.SignerOpts, er
 	return request.Hash, nil
 }
 
-// keyTable holds the private keys the frontend may name, each by a hash of
+// keyTable holds the private keys the proxy may name, each by a hash of
 // its public key.
 type keyTable struct {
 	mu    sync.Mutex

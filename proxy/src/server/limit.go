@@ -11,8 +11,8 @@ import (
 
 const (
 	// MaxConnections is how many connections port 443 holds open at once. It
-	// bounds the memory and file descriptors that clients can take from PID
-	// 1, each of which may also hold a connection to the app.
+	// bounds the memory and file descriptors that clients can take from the
+	// proxy, each of which may also hold a connection to the app.
 	MaxConnections = 2000
 	// MaxConnectionsPerAddress is how many of those one address may hold on a
 	// node that faces the public, so that one client cannot take them all. A
@@ -93,7 +93,7 @@ func (l *limitListener) refuse(address, reason string) {
 	if now.Sub(l.logged) < refusalLogInterval {
 		return
 	}
-	log.Printf("GoHost HTTPS: refused %d connections, the last from %s because %s (%d open)", l.refused, address, reason, l.open)
+	log.Printf("Proxy HTTPS: refused %d connections, the last from %s because %s (%d open)", l.refused, address, reason, l.open)
 	l.refused, l.logged = 0, now
 }
 

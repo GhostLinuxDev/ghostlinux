@@ -8,9 +8,9 @@ import (
 )
 
 // fileLimit is how many files and connections GoHost may hold open, and each
-// app and service it starts. The kernel gives PID 1 at most 4,096, which
-// port 443 alone could use: it holds up to server.MaxConnections clients,
-// each of which may hold a connection to the app as well.
+// app, service and proxy it starts. The kernel gives PID 1 at most 4,096,
+// which the proxy alone could use: it holds up to 2,000 clients on port
+// 443, each of which may hold a connection to the app as well.
 const fileLimit = 16384
 
 // raiseFileLimit raises the limit on open files to fileLimit. Only root can

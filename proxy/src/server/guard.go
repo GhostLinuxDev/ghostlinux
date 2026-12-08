@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/ghostlinuxdev/ghostlinux/gohost/src/events"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/contact"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/ratelimit"
 )
 
@@ -23,7 +23,7 @@ const (
 	// requestLimit is how many requests one address may send in each
 	// requestWindow. It is far above what a browser sends, and leaves room
 	// for a service such as logd, whose producers each send from one address.
-	requestLimit  = 6000
+	requestLimit  = 10000
 	requestWindow = time.Minute
 	// allowedProbes is how many requests for scanner paths or malformed
 	// paths one address may send in each probeWindow. The next one bans it.
@@ -143,12 +143,12 @@ func reportBan(address string, now time.Time) {
 		return
 	}
 	count := unreportedBans.Swap(0)
-	log.Printf("GoHost HTTPS: banned %s for %s after it probed for scanner paths (%d bans since the last line)", address, banLength, count)
-	sendEvent(events.Event{
-		Level:      events.LevelWarn,
+	log.Printf("Proxy HTTPS: banned %s for %s after it probed for scanner paths (%d bans since the last line)", address, banLength, count)
+	sendEvent(contact.Event{
+		Level:      contact.LevelWarn,
 		Event:      "gohost.address_banned",
 		Message:    "Banned an address that probed for scanner paths",
-		Attributes: events.Attributes(map[string]any{"remote": address, "bans": count, "ban_minutes": int(banLength.Minutes())}),
+		Attributes: contact.Attributes(map[string]any{"remote": address, "bans": count, "ban_minutes": int(banLength.Minutes())}),
 	})
 }
 

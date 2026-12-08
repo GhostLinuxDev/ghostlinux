@@ -1,4 +1,4 @@
-package server
+package handshakes
 
 import (
 	"bytes"
@@ -30,7 +30,7 @@ func TestErrorLogCountsHandshakes(t *testing.T) {
 	if got := strings.TrimSpace(printed.String()); got != "http: panic serving 192.0.2.4:1000: boom" {
 		t.Fatalf("logged %q, want only the line that is not about a handshake", got)
 	}
-	counts := FailedHandshakes()
+	counts := Failed()
 	https := counts["https"]
 	if https.Failed != 2 || https.Last != "192.0.2.2:1000: remote error: tls: bad certificate" || https.LastAt.IsZero() {
 		t.Fatalf("https: %+v", https)
@@ -39,8 +39,8 @@ func TestErrorLogCountsHandshakes(t *testing.T) {
 		t.Fatalf("deploy: %+v", counts["deploy"])
 	}
 	// The status gets a copy.
-	counts["https"] = Handshakes{}
-	if FailedHandshakes()["https"].Failed != 2 {
+	counts["https"] = Count{}
+	if Failed()["https"].Failed != 2 {
 		t.Fatal("changing the returned map changed the counts")
 	}
 }

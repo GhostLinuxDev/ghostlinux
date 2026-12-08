@@ -1,4 +1,4 @@
-package server
+package certs
 
 import (
 	"crypto/tls"
@@ -12,7 +12,7 @@ const tlsDir = "/run/private/tls"
 
 // Certificates returns the Let's Encrypt certificate for host and for each
 // of names, getting one when a client first asks for it. It runs in GoHost
-// itself, which keeps the keys: the frontend asks it for each connection.
+// itself, which keeps the keys: the proxy asks it for each connection.
 func Certificates(host string, names []string) func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 	manager := &autocert.Manager{
 		Prompt:     autocert.AcceptTOS,

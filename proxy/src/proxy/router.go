@@ -1,11 +1,11 @@
-package frontend
+package proxy
 
 import (
 	"net/http"
 	"net/http/httputil"
 	"sync"
 
-	"github.com/ghostlinuxdev/ghostlinux/gohost/src/server"
+	"github.com/ghostlinuxdev/ghostlinux/proxy/src/server"
 )
 
 // router sends each request to the release GoHost last named, and says when

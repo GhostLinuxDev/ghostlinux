@@ -117,14 +117,20 @@ func isGoHostPartition(path string) bool {
 // execApp replaces this process with the release at /app/app. An app
 // listens on the port GoHost passed it in PORT.
 func execApp() error {
-	// The app can never gain privileges, for example through a setuid file.
-	// The setting belongs to the thread that asks for it, so this goroutine
-	// stays on one thread until that thread becomes the app.
+	return execConfined("/app/app")
+}
+
+// execConfined replaces this process with the binary at path, which can
+// never gain privileges.
+func execConfined(path string) error {
+	// The binary can never gain privileges, for example through a setuid
+	// file. The setting belongs to the thread that asks for it, so this
+	// goroutine stays on one thread until that thread becomes the binary.
 	runtime.LockOSThread()
 	const prSetNoNewPrivs = 38
 	_, _, errno := syscall.Syscall6(syscall.SYS_PRCTL, prSetNoNewPrivs, 1, 0, 0, 0, 0)
 	if errno != 0 {
 		return fmt.Errorf("set no_new_privs: %w", errno)
 	}
-	return syscall.Exec("/app/app", []string{"/app/app"}, os.Environ())
+	return syscall.Exec(path, []string{path}, os.Environ())
 }
