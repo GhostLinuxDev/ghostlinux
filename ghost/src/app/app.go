@@ -19,7 +19,7 @@ Commands:
   passphrase  Set, change or remove the passphrase on the deploy key.
   credentials Create the ingress certificates, if missing.
   enrol       Sign a certificate for a host's own key, or renew it.
-  run         Run the app on this machine with go run, with its .env as its config file.
+  run         Run the app on this machine with go run, with its secrets/local.env as its config file.
               ghost run <arguments> gives the app those in place of "run" in ghost.json.
   build       Build the Linux app and sign its release manifest.
   deploy      Upload a signed release and activate it on GoHost.

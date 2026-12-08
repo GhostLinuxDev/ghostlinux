@@ -14,7 +14,7 @@ import (
 
 // runConfigName is the file of an app's settings on this machine, relative to
 // the app folder, in the form of the config a deploy sends to a node.
-const runConfigName = ".env"
+const runConfigName = "secrets/local.env"
 
 // runApp runs the app on this machine with go run, from its folder, in place
 // of ghost: the app gets the terminal, its signals and the exit code. args go
@@ -51,9 +51,9 @@ func runArguments(config appConfig, args []string) []string {
 	return append(argv, args...)
 }
 
-// runEnvironment returns env for the app. When the app folder has a .env it
-// is named as the app's config file, as GoHost names the one on a node, unless
-// env already names one.
+// runEnvironment returns env for the app. When the app folder has a
+// secrets/local.env it is named as the app's config file, as GoHost names the
+// one on a node, unless env already names one.
 func runEnvironment(env []string, dir string, hasConfig bool) []string {
 	if !hasConfig {
 		return env
