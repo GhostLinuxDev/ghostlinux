@@ -11,7 +11,9 @@ name: release-hashes
 
 on:
   push:
-    tags: ['v*']
+    # Releases are tagged r<version>, such as r2026.12.1. The v tags are
+    # ghost's own, for go install, and build no image.
+    tags: ['r[0-9]*']
   workflow_dispatch:
 
 permissions:
