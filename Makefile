@@ -254,9 +254,15 @@ check-dhcp:
 # check-all runs every check of the image from make image, one after
 # another, stopping at the first to fail. check-deploy is left out, as
 # check-deploy-extended runs all of it first.
+CHECK_ALL = $(MAKE) --silent --no-print-directory
+
 check-all:
-	$(MAKE) check
-	$(MAKE) check-dhcp
-	$(MAKE) check-deploy-extended
-	$(MAKE) check-nodes
+	@echo "== check: boot"
+	@$(CHECK_ALL) check
+	@echo "== check-dhcp: boot with DHCP"
+	@$(CHECK_ALL) check-dhcp
+	@echo "== check-deploy-extended"
+	@$(CHECK_ALL) check-deploy-extended
+	@echo "== check-nodes"
+	@$(CHECK_ALL) check-nodes
 	@echo "All checks passed."
