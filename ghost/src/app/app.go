@@ -17,6 +17,12 @@ const usage = `Usage: ghost <command> [options]
 Commands:
   init        Create app configuration and optionally generate a deploy key.
   passphrase  Set, change or remove the passphrase on the deploy key.
+  root        ghost root new [label] makes a root key, sealed with a passphrase, and signs
+              the first version of the key list with it, naming the deploy key.
+              ghost root add <label> makes another root and adds it to the list.
+  keys        Show the key list. ghost keys add <key or .pub file> signs the next version
+              with a key added, by default with the scopes of a deploy key.
+              ghost keys remove <label or fingerprint> signs one without it.
   credentials Create the ingress certificates, if missing.
   enrol       Sign a certificate for a host's own key, or renew it.
   run         Run the app on this machine with go run, with its secrets/local.env as its config file.
@@ -92,7 +98,13 @@ func run(args []string, log *outputLog) error {
 	var deployment deployOptions
 	var rollbackTarget, component, upgradeFile string
 	var enrolment enrolOptions
+	var keyChange keyOptions
+	var subcommand string
 	rest := args[1:]
+	// ghost root and ghost keys name what to do before their options.
+	if (command == "root" || command == "keys") && len(rest) != 0 && !strings.HasPrefix(rest[0], "-") {
+		subcommand, rest = rest[0], rest[1:]
+	}
 	// ghost upgrade gohost or kernel names what to upgrade before its options.
 	if command == "upgrade" && len(rest) != 0 && !strings.HasPrefix(rest[0], "-") {
 		component, rest = rest[0], rest[1:]
@@ -129,6 +141,14 @@ func run(args []string, log *outputLog) error {
 			flags.StringVar(&enrolment.names, "names", "", "more names or addresses for the certificate, separated by commas")
 			flags.StringVar(&enrolment.fingerprint, "fingerprint", "", "the node key fingerprint from the host's console, for a host not yet enrolled")
 		}
+	case "root", "keys":
+		flags.StringVar(&keyChange.root, "root", "", "label of the root that signs, if more than one is on this machine")
+		if command == "keys" {
+			flags.StringVar(&keyChange.label, "label", "", "whose key it is, such as laptop or ci")
+			flags.StringVar(&keyChange.scopes, "scopes", "", "scopes of the key, separated by commas: deploy, enrol, settings and release (default all four)")
+			flags.StringVar(&keyChange.apps, "apps", "", "apps the key may deploy, separated by commas (default all)")
+			flags.StringVar(&keyChange.expires, "expires", "", "date the key stops working, such as 2027-12-31 (default never)")
+		}
 	case "passphrase":
 		flags.BoolVar(&removeProtection, "remove", false, "store the key without a passphrase")
 	case "version", "credentials":
@@ -142,6 +162,10 @@ func run(args []string, log *outputLog) error {
 		return commandError{2, err}
 	}
 	extra := flags.Args()
+	if command == "root" || command == "keys" {
+		keyChange.asJSON = *asJSON
+		return keyCommand(command, subcommand, extra, keyChange)
+	}
 	// ghost deploy may name its host after its options instead.
 	if command == "deploy" && deployTarget == "" && len(extra) == 1 {
 		deployTarget, extra = extra[0], nil

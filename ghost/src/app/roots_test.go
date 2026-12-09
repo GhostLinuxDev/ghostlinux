@@ -1,0 +1,178 @@
+package app
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
+)
+
+// rootAnswers gives the signing root's passphrase from the environment, as
+// make check-deploy would, and a new root's at the prompt, twice.
+func rootAnswers(t *testing.T, signing, made string) {
+	t.Helper()
+	answers(t, made, made)
+	t.Setenv(rootKey.variable, signing)
+}
+
+func signedList(t *testing.T, secrets string) (keys.Envelope, *keys.List) {
+	t.Helper()
+	data, err := os.ReadFile(keyListPath(secrets))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var envelope keys.Envelope
+	err = json.Unmarshal(data, &envelope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := readOwnKeyList(secrets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return envelope, list
+}
+
+func TestRootsAndKeyLists(t *testing.T) {
+	secrets := filepath.Join(t.TempDir(), "secrets")
+	deployPublic, err := generateDeployKey(secrets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	rootAnswers(t, "", "root passphrase")
+	err = makeRoot(secrets, "root", &out)
+	if err != nil {
+		t.Fatalf("makeRoot: %v", err)
+	}
+	first, list := signedList(t, secrets)
+	root, err := readPublicKeyFile(rootKeyPath(secrets, "root") + ".pub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if list.Version != 1 || len(list.Keys) != 2 || list.Allows(root, keys.ScopeRoot, "", time.Now()) != nil {
+		t.Fatalf("first list: %+v", list)
+	}
+	deploy, err := keys.ParsePublicKey(deployPublic)
+	if err != nil || list.Allows(deploy, keys.ScopeDeploy, "demo", time.Now()) != nil {
+		t.Fatalf("the deploy key cannot deploy: %v", err)
+	}
+	// What a node holds once enrolled with the root.
+	node, err := keys.AcceptFirst(first, []keys.PublicKey{root}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(rootKeyPath(secrets, "root"))
+	if err != nil || !isSealed(data) {
+		t.Fatalf("the root is not sealed: %v", err)
+	}
+	err = makeRoot(secrets, "other", &out)
+	if err == nil {
+		t.Fatal("made a second first list")
+	}
+
+	// A key for CI that can deploy one app, for a year.
+	rootAnswers(t, "root passphrase", "")
+	ci, err := keys.ParsePublicKey("ed25519:" + strings.Repeat("ab", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	options := keyOptions{label: "ci", scopes: "deploy", apps: "demo", expires: time.Now().AddDate(1, 0, 0).Format(time.DateOnly)}
+	err = addKey(secrets, ci.String(), options, &out)
+	if err != nil {
+		t.Fatalf("addKey: %v", err)
+	}
+	second, list := signedList(t, secrets)
+	node, err = node.Accept(second, time.Now())
+	if err != nil {
+		t.Fatalf("a node refused version 2: %v", err)
+	}
+	if node.Allows(ci, keys.ScopeDeploy, "demo", time.Now()) != nil || node.Allows(ci, keys.ScopeDeploy, "other", time.Now()) == nil {
+		t.Fatal("the CI key's apps are wrong")
+	}
+	err = addKey(secrets, ci.String(), keyOptions{}, &out)
+	if err == nil {
+		t.Fatal("added a key twice")
+	}
+	err = addKey(secrets, strings.Repeat("ab", 32), keyOptions{}, &out)
+	if err == nil {
+		t.Fatal("added a bare hex key")
+	}
+
+	// A second root, which can then sign alone.
+	rootAnswers(t, "root passphrase", "spare passphrase")
+	err = addRoot(secrets, "spare", keyOptions{root: "root"}, &out)
+	if err != nil {
+		t.Fatalf("addRoot: %v", err)
+	}
+	third, _ := signedList(t, secrets)
+	node, err = node.Accept(third, time.Now())
+	if err != nil {
+		t.Fatalf("a node refused version 3: %v", err)
+	}
+	rootAnswers(t, "spare passphrase", "")
+	err = removeKey(secrets, "ci", keyOptions{}, &out)
+	if err == nil {
+		t.Fatal("chose a root when two are on this machine")
+	}
+	err = removeKey(secrets, "root", keyOptions{root: "spare"}, &out)
+	if err != nil {
+		t.Fatalf("the spare root could not remove the first: %v", err)
+	}
+	fourth, list := signedList(t, secrets)
+	node, err = node.Accept(fourth, time.Now())
+	if err != nil {
+		t.Fatalf("a node refused version 4: %v", err)
+	}
+	if list.Version != 4 || node.Allows(root, keys.ScopeRoot, "", time.Now()) == nil {
+		t.Fatal("the first root is still in the list")
+	}
+	// The removed root can no longer sign, and the last root stays.
+	rootAnswers(t, "root passphrase", "")
+	err = removeKey(secrets, "ci", keyOptions{root: "root"}, &out)
+	if err == nil {
+		t.Fatal("a removed root signed")
+	}
+	rootAnswers(t, "spare passphrase", "")
+	err = removeKey(secrets, "spare", keyOptions{}, &out)
+	if err == nil {
+		t.Fatal("removed the last root")
+	}
+	// A wrong passphrase changes nothing.
+	rootAnswers(t, "wrong", "")
+	err = removeKey(secrets, "ci", keyOptions{}, &out)
+	if err == nil {
+		t.Fatal("signed with a wrong passphrase")
+	}
+	_, list = signedList(t, secrets)
+	if list.Version != 4 {
+		t.Fatalf("version %d after failures", list.Version)
+	}
+	// An older list cannot be put back in place of the node's.
+	_, err = node.Accept(second, time.Now())
+	if err == nil {
+		t.Fatal("a node took an older list")
+	}
+}
+
+func TestRootNeedsAPassphrase(t *testing.T) {
+	secrets := filepath.Join(t.TempDir(), "secrets")
+	answers(t, "", "")
+	err := makeRoot(secrets, "root", &bytes.Buffer{})
+	if err == nil {
+		t.Fatal("made a root with no passphrase")
+	}
+	if exists(rootKeyPath(secrets, "root")) || exists(keyListPath(secrets)) {
+		t.Fatal("a failed root left files")
+	}
+	answers(t, "p", "p")
+	err = makeRoot(secrets, "Bad Label", &bytes.Buffer{})
+	if err == nil {
+		t.Fatal("took an invalid label")
+	}
+}
