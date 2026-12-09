@@ -106,6 +106,9 @@ func enrol(dir string, config appConfig, options deployOptions, enrolment enrolO
 		return err
 	}
 	given, err := client.giveRoots(ctx, secrets, status)
+	if err != nil && strings.Contains(err.Error(), "404 Not Found") {
+		return fmt.Errorf("the host took its certificate, but its GoHost is from before key lists: upgrade it with ghost upgrade, then enrol it again (%w)", err)
+	}
 	if err != nil {
 		return fmt.Errorf("the host took its certificate, but not the key list: %w", err)
 	}
