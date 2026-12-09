@@ -28,6 +28,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Go stamps ghost with a version from the newest v tag behind the
+          # commit, as v0.1.1-0.<time>-<commit>. A shallow checkout has no
+          # tags, so it would stamp v0.0.0 and ghost's hash would not match.
+          fetch-depth: 0
 
       # No module cache: a release builds from the proxy and the checksum
       # database alone, as a clean build on the Mac does.
