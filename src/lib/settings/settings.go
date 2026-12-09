@@ -5,7 +5,9 @@
 package settings
 
 import (
+	"crypto/sha256"
 	"crypto/x509"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +17,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // MaxSize bounds the encoded settings. The CA certificates are the bulk.
@@ -55,6 +58,134 @@ type Node struct {
 	Private string `json:"private,omitempty"`
 	// Debug logs every request and lists the node's volumes at boot.
 	Debug bool `json:"debug,omitempty"`
+	// UpdateChannel is the channel of the project's releases the node
+	// follows: stable, the default, testing, or none for no automatic
+	// upgrades.
+	UpdateChannel string `json:"update_channel,omitempty"`
+	// UpdateWindow is when each week the node may restart into a new
+	// release, as a day and a time in UTC, such as "tue 03:00". It lasts
+	// WindowLength. With none, the node takes a night-time slot from its
+	// name.
+	UpdateWindow string `json:"update_window,omitempty"`
+	// UpdateURLs are where the node fetches releases from, tried in order,
+	// each laid out as GitHub's release download URLs are. With none, it
+	// fetches from DefaultUpdateURL.
+	UpdateURLs []string `json:"update_urls,omitempty"`
+}
+
+// The channels a node can follow, and the one that turns automatic
+// upgrades off.
+const (
+	ChannelStable  = "stable"
+	ChannelTesting = "testing"
+	ChannelNone    = "none"
+)
+
+// DefaultUpdateURL is where the project publishes its releases.
+const DefaultUpdateURL = "https://github.com/GhostLinuxDev/ghostlinux/releases/download"
+
+// MaxUpdateURLs bounds the update URLs a node tries.
+const MaxUpdateURLs = 4
+
+// WindowLength is how long a node's weekly update window lasts.
+const WindowLength = 2 * time.Hour
+
+// Window is a weekly update window, in UTC.
+type Window struct {
+	Day time.Weekday
+	// Start is the time of day the window opens.
+	Start time.Duration
+}
+
+// String gives the window as settings hold it, such as "tue 03:00".
+func (w Window) String() string {
+	day := strings.ToLower(w.Day.String()[:3])
+	return fmt.Sprintf("%s %02d:%02d", day, int(w.Start.Hours()), int(w.Start.Minutes())%60)
+}
+
+// Contains reports whether t falls in the window.
+func (w Window) Contains(t time.Time) bool {
+	return t.UTC().Before(w.openingBefore(t).Add(WindowLength))
+}
+
+// openingBefore returns the most recent opening of the window at or before t.
+func (w Window) openingBefore(t time.Time) time.Time {
+	t = t.UTC()
+	midnight := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
+	back := (int(t.Weekday()) - int(w.Day) + 7) % 7
+	start := midnight.AddDate(0, 0, -back).Add(w.Start)
+	if start.After(t) {
+		start = start.AddDate(0, 0, -7)
+	}
+	return start
+}
+
+// Next returns the next time the window opens after t, or the time the
+// window opened if t is inside it.
+func (w Window) Next(t time.Time) time.Time {
+	start := w.openingBefore(t)
+	if t.UTC().Before(start.Add(WindowLength)) {
+		return start
+	}
+	return start.AddDate(0, 0, 7)
+}
+
+// ParseWindow reads a window as settings hold it: a day's first three
+// letters and a time in UTC on the hour or half hour, such as "tue 03:00".
+func ParseWindow(value string) (Window, error) {
+	bad := fmt.Errorf("the update window %q must look like tue 03:00: a day and a time in UTC, on the hour or half hour", value)
+	day, clock, ok := strings.Cut(strings.ToLower(strings.TrimSpace(value)), " ")
+	if !ok {
+		return Window{}, bad
+	}
+	var window Window
+	found := false
+	for d := time.Sunday; d <= time.Saturday; d++ {
+		if strings.ToLower(d.String()[:3]) == day {
+			window.Day, found = d, true
+		}
+	}
+	at, err := time.Parse("15:04", strings.TrimSpace(clock))
+	if !found || err != nil || at.Minute()%30 != 0 {
+		return Window{}, bad
+	}
+	window.Start = time.Duration(at.Hour())*time.Hour + time.Duration(at.Minute())*time.Minute
+	return window, nil
+}
+
+// Channel returns the channel the node follows, ChannelNone for none.
+func (n Node) Channel() string {
+	if n.UpdateChannel == "" {
+		return ChannelStable
+	}
+	return n.UpdateChannel
+}
+
+// Window returns the node's weekly update window: the one its settings give,
+// or else a slot between 01:00 and 05:00 UTC picked from a hash of its name,
+// so that nodes left to the default do not all restart at once.
+func (n Node) Window() Window {
+	window, err := ParseWindow(n.UpdateWindow)
+	if n.UpdateWindow != "" && err == nil {
+		return window
+	}
+	name := n.Name
+	if name == "" {
+		name = n.App
+	}
+	sum := sha256.Sum256([]byte("gohost update window\n" + name))
+	slot := binary.BigEndian.Uint32(sum[:4]) % (7 * 5)
+	// Five half-hour starts a night, from 01:00 to 03:00, so the window
+	// ends by 05:00.
+	return Window{Day: time.Weekday(slot / 5), Start: time.Hour + time.Duration(slot%5)*30*time.Minute}
+}
+
+// URLs returns where the node fetches releases from, in order.
+func (n Node) URLs() []string {
+	if len(n.UpdateURLs) == 0 {
+		return []string{DefaultUpdateURL}
+	}
+	return n.UpdateURLs
 }
 
 // ParsePrivate reads a private address as settings hold it. The address must
@@ -169,6 +300,10 @@ func (n Node) check() error {
 			return err
 		}
 	}
+	err = n.checkUpdates()
+	if err != nil {
+		return err
+	}
 	if n.LogURL == "" {
 		if n.LogKey != "" || n.LogCA != "" {
 			return errors.New("a log key or CA needs a log URL")
@@ -183,6 +318,32 @@ func (n Node) check() error {
 	}
 	if n.LogCA != "" && !validCA(n.LogCA) {
 		return errors.New("the log CA is not a PEM certificate")
+	}
+	return nil
+}
+
+// updateURL is a base URL releases are fetched from, over HTTPS only.
+var updateURL = regexp.MustCompile(`^https://[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?(:[0-9]{1,5})?(/[a-zA-Z0-9._~%-]+)*$`)
+
+func (n Node) checkUpdates() error {
+	switch n.UpdateChannel {
+	case "", ChannelStable, ChannelTesting, ChannelNone:
+	default:
+		return fmt.Errorf("the update channel %q is not %s, %s or %s", n.UpdateChannel, ChannelStable, ChannelTesting, ChannelNone)
+	}
+	if n.UpdateWindow != "" {
+		_, err := ParseWindow(n.UpdateWindow)
+		if err != nil {
+			return err
+		}
+	}
+	if len(n.UpdateURLs) > MaxUpdateURLs {
+		return fmt.Errorf("a node tries at most %d update URLs", MaxUpdateURLs)
+	}
+	for _, u := range n.UpdateURLs {
+		if !updateURL.MatchString(u) {
+			return fmt.Errorf("the update URL %q must look like https://example.com/releases, with no query or ending slash", u)
+		}
 	}
 	return nil
 }

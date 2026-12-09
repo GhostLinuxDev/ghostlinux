@@ -136,3 +136,26 @@ func TestNodeSettingsHoldTheRedirects(t *testing.T) {
 		t.Error("an app node took hostnames to redirect")
 	}
 }
+
+// A host's update channel and window reach the node, and a bad one stops
+// ghost enrol before it sends anything.
+func TestNodeSettingsHoldTheUpdates(t *testing.T) {
+	secrets := t.TempDir()
+	target := deployHost{Address: "203.0.113.10:44678", UpdateChannel: "testing", UpdateWindow: "thu 02:00"}
+	data, err := nodeSettings(secrets, appConfig{Name: "shop"}, target, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node, err := settings.Parse(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if node.Channel() != "testing" || node.Window().String() != "thu 02:00" {
+		t.Errorf("the node follows %s in %s", node.Channel(), node.Window())
+	}
+	target.UpdateChannel = "nightly"
+	_, err = nodeSettings(secrets, appConfig{Name: "shop"}, target, nil)
+	if err == nil {
+		t.Error("an unknown channel was accepted")
+	}
+}

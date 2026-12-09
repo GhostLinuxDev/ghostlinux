@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -129,5 +130,87 @@ func TestLoad(t *testing.T) {
 func TestLogSource(t *testing.T) {
 	if got := (Node{App: "app"}).LogSource(); got != "app.gohost" {
 		t.Errorf("the source of GoHost's events is %q", got)
+	}
+}
+
+func TestUpdateSettings(t *testing.T) {
+	base := Node{App: "demo", HTTPS: "example.com", Name: "demo-1"}
+	for _, bad := range []Node{
+		{UpdateChannel: "beta"},
+		{UpdateWindow: "tuesday 03:00"},
+		{UpdateWindow: "tue 03:15"},
+		{UpdateWindow: "tue 25:00"},
+		{UpdateURLs: []string{"http://example.com/releases"}},
+		{UpdateURLs: []string{"https://example.com/releases/"}},
+		{UpdateURLs: []string{"https://example.com/releases?x=1"}},
+		{UpdateURLs: []string{"https://a.com", "https://b.com", "https://c.com", "https://d.com", "https://e.com"}},
+	} {
+		node := base
+		node.UpdateChannel, node.UpdateWindow, node.UpdateURLs = bad.UpdateChannel, bad.UpdateWindow, bad.UpdateURLs
+		_, err := node.Encode()
+		if err == nil {
+			t.Errorf("encoded %+v", bad)
+		}
+	}
+	node := base
+	node.UpdateChannel, node.UpdateWindow, node.UpdateURLs = ChannelTesting, "Wed 22:30", []string{"https://mirror.example.com:8443/ghost/releases"}
+	data, err := node.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := Parse(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.Channel() != ChannelTesting || parsed.Window().String() != "wed 22:30" || parsed.URLs()[0] != node.UpdateURLs[0] {
+		t.Fatalf("parsed %+v", parsed)
+	}
+	if base.Channel() != ChannelStable || base.URLs()[0] != DefaultUpdateURL {
+		t.Fatalf("defaults: %s %v", base.Channel(), base.URLs())
+	}
+
+	// The default window is a night-time slot that differs between names.
+	windows := map[string]bool{}
+	for i := range 20 {
+		node := Node{App: "demo", Name: fmt.Sprintf("node-%d", i)}
+		window := node.Window()
+		if window.Start < time.Hour || window.Start+WindowLength > 5*time.Hour {
+			t.Fatalf("%s has window %s", node.Name, window)
+		}
+		if node.Window() != window {
+			t.Fatal("the default window changed")
+		}
+		windows[window.String()] = true
+	}
+	if len(windows) < 10 {
+		t.Fatalf("20 names have only %d windows", len(windows))
+	}
+}
+
+func TestWindow(t *testing.T) {
+	// Tuesday 23:00 to Wednesday 01:00, across midnight.
+	window := Window{Day: time.Tuesday, Start: 23 * time.Hour}
+	at := func(day, hour, minute int) time.Time {
+		// 1 December 2026 is a Tuesday.
+		return time.Date(2026, 12, day, hour, minute, 0, 0, time.UTC)
+	}
+	for _, test := range []struct {
+		t    time.Time
+		in   bool
+		next time.Time
+	}{
+		{at(1, 22, 59), false, at(1, 23, 0)},
+		{at(1, 23, 0), true, at(1, 23, 0)},
+		{at(2, 0, 59), true, at(1, 23, 0)},
+		{at(2, 1, 0), false, at(8, 23, 0)},
+		{at(7, 12, 0), false, at(8, 23, 0)},
+	} {
+		if window.Contains(test.t) != test.in || !window.Next(test.t).Equal(test.next) {
+			t.Errorf("%s: in %v next %s", test.t, window.Contains(test.t), window.Next(test.t))
+		}
+	}
+	// Another time zone is the same instant.
+	if !window.Contains(at(1, 23, 30).In(time.FixedZone("", 5*3600))) {
+		t.Error("a time in another zone is outside the window")
 	}
 }

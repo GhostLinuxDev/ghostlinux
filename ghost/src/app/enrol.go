@@ -158,7 +158,8 @@ func nodeSettings(secrets string, config appConfig, target deployHost, gohost ma
 	if logURL == "" && !target.Manual {
 		logURL = gohost["LOGD_URL"]
 	}
-	node := settings.Node{App: config.Name, Name: target.Name, LogURL: logURL, Private: target.Private, Debug: target.Debug}
+	node := settings.Node{App: config.Name, Name: target.Name, LogURL: logURL, Private: target.Private, Debug: target.Debug,
+		UpdateChannel: target.UpdateChannel, UpdateWindow: target.UpdateWindow, UpdateURLs: target.UpdateURLs}
 	if target.Ingress {
 		if target.HTTPS != "" || len(target.RedirectFrom) != 0 {
 			return nil, errors.New("a host takes \"ingress\", or \"https\" and \"redirect_from\", not both")

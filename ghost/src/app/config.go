@@ -71,6 +71,16 @@ type deployHost struct {
 	Private string `json:"private,omitempty"`
 	// Debug logs every request on the node.
 	Debug bool `json:"debug,omitempty"`
+	// UpdateChannel is the channel of project releases the node upgrades
+	// itself to: stable, the default, testing, or none.
+	UpdateChannel string `json:"update_channel,omitempty"`
+	// UpdateWindow is when each week it may restart for one, such as
+	// "tue 03:00" in UTC, for two hours. It defaults to a night-time slot
+	// picked from the node's name.
+	UpdateWindow string `json:"update_window,omitempty"`
+	// UpdateURLs are where it fetches releases, in order, in place of the
+	// project's GitHub releases.
+	UpdateURLs []string `json:"update_urls,omitempty"`
 }
 
 type buildConfig struct {
