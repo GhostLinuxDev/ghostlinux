@@ -1,0 +1,111 @@
+package update
+
+import (
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
+)
+
+// stateFile is what the client remembers, in its folder on the boot disk.
+const stateFile = "state.json"
+
+// State is what the client remembers between checks and boots.
+type State struct {
+	// Revisions is the last revision taken for each channel, so that an
+	// older channel file is never taken again.
+	Revisions map[string]uint64 `json:"revisions,omitempty"`
+	// LastCheck is when the client last asked for its channel's file, and
+	// LastSuccess when it last got one it could take.
+	LastCheck   time.Time `json:"last_check,omitzero"`
+	LastSuccess time.Time `json:"last_success,omitzero"`
+	// Failures counts the checks in a row that got no channel file.
+	Failures int `json:"failures,omitempty"`
+	// Newest is the release the channel named at the last check.
+	Newest *release.Version `json:"newest,omitempty"`
+	// Staged is a release downloaded and checked, waiting for the window.
+	Staged *Staged `json:"staged,omitempty"`
+	// Trying is the release the node restarted to boot once. It is cleared
+	// at the next boot, which either runs it or fell back.
+	Trying *Installed `json:"trying,omitempty"`
+	// Installed is the release the node keeps booting, and the hashes of
+	// its files, so that a file replaced since is seen.
+	Installed *Installed `json:"installed,omitempty"`
+	// Failed is the last release the node fell back from. It is not tried
+	// again; a newer one is.
+	Failed *release.Version `json:"failed,omitempty"`
+}
+
+// Staged is a release whose files are in the client's staged folder.
+type Staged struct {
+	Version release.Version `json:"version"`
+	// Manifest is the SHA-256 of its manifest.json.
+	Manifest string `json:"manifest"`
+}
+
+// Installed is a release on the boot disk.
+type Installed struct {
+	Version   release.Version `json:"version"`
+	Kernel    string          `json:"kernel"`
+	Initramfs string          `json:"initramfs"`
+}
+
+func loadState(dir string) (State, error) {
+	var state State
+	data, err := os.ReadFile(filepath.Join(dir, stateFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return state, nil
+	}
+	if err != nil {
+		return state, err
+	}
+	err = json.Unmarshal(data, &state)
+	return state, err
+}
+
+func saveState(dir string, state State) error {
+	data, err := json.MarshalIndent(state, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFile(filepath.Join(dir, stateFile), data)
+}
+
+// writeFile puts data at path in one step, and syncs it and its folder, so
+// that a restart leaves the old file or the new one.
+func writeFile(path string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".part-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Sync()
+	}
+	closeErr := f.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	err = os.Rename(f.Name(), path)
+	if err != nil {
+		return err
+	}
+	return syncDir(filepath.Dir(path))
+}
+
+func syncDir(dir string) error {
+	f, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return f.Sync()
+}

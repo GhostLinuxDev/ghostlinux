@@ -1,0 +1,408 @@
+package update
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
+)
+
+const base = "https://feed.example.com/releases"
+
+// feed serves files by URL, as a fake http.RoundTripper, and 404 for the
+// rest.
+type feed map[string][]byte
+
+func (f feed) RoundTrip(r *http.Request) (*http.Response, error) {
+	body, ok := f[r.URL.String()]
+	if !ok {
+		return &http.Response{StatusCode: 404, Status: "404 Not Found", Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
+	}
+	return &http.Response{StatusCode: 200, Status: "200 OK", Body: io.NopCloser(bytes.NewReader(body)), Request: r}, nil
+}
+
+// project signs releases and channel files with a key in the node's list.
+type project struct {
+	t       *testing.T
+	signer  keys.Signer
+	keyring *keys.Keyring
+	feed    feed
+}
+
+func newProject(t *testing.T) *project {
+	t.Helper()
+	root, err := keys.GenerateHybridKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer := keys.Ed25519Signer(private)
+	list := keys.List{Name: "operator", Version: 1, Keys: []keys.Entry{
+		{Key: root.Public(), Scopes: []string{keys.ScopeRoot}},
+		{Key: signer.Public(), Scopes: keys.DeployScopes},
+	}}
+	envelope, err := keys.SignList(list, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyring, err := keys.NewKeyring(nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = keyring.Install(keys.OperatorScopes, []keys.PublicKey{root.Public()}, envelope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &project{t: t, signer: signer, keyring: keyring, feed: feed{}}
+}
+
+func version(t *testing.T, text string) release.Version {
+	t.Helper()
+	v, err := release.ParseVersion(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+// files are a release's kernel and initramfs.
+func files(text string) (kernel, initramfs []byte) {
+	return []byte("kernel " + text), []byte("initramfs " + text)
+}
+
+// publish puts a release's files and manifest in the feed, signed by
+// signer, and returns the manifest.
+func (p *project) publish(text string, signer keys.Signer) []byte {
+	p.t.Helper()
+	v := version(p.t, text)
+	kernel, initramfs := files(text)
+	manifest := release.Manifest{Version: v, Ghost: "v0.1.0", Files: []release.File{
+		{Name: KernelFile, SHA256: release.HashFile(kernel), Size: int64(len(kernel))},
+		{Name: InitramfsFile, SHA256: release.HashFile(initramfs), Size: int64(len(initramfs))},
+	}}
+	data, err := release.SignManifest(manifest, signer)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	prefix := base + "/" + v.Tag() + "/"
+	p.feed[prefix+manifestFile] = data
+	p.feed[prefix+KernelFile] = kernel
+	p.feed[prefix+InitramfsFile] = initramfs
+	return data
+}
+
+// point makes the channel file name a published release.
+func (p *project) point(channel string, revision uint64, text string, signer keys.Signer) {
+	p.t.Helper()
+	v := version(p.t, text)
+	manifest := p.feed[base+"/"+v.Tag()+"/"+manifestFile]
+	data, err := release.SignChannel(release.Channel{Channel: channel, Revision: revision, Version: v, Manifest: release.HashFile(manifest)}, signer)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	p.feed[base+"/channels/"+channel+".json"] = data
+}
+
+// node is a node's client, whose Try records what it was asked to boot.
+type node struct {
+	*Client
+	tried [][]byte
+	now   time.Time
+}
+
+// tuesday is 1 December 2026, a Tuesday, at midday UTC.
+var tuesday = time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+
+func newNode(t *testing.T, p *project, dir string, booted Booted) *node {
+	t.Helper()
+	n := &node{now: tuesday}
+	n.Client = &Client{
+		Dir:     dir,
+		HTTP:    &http.Client{Transport: p.feed},
+		Keyring: p.keyring,
+		Settings: func() settings.Node {
+			return settings.Node{App: "demo", Name: "demo-1", UpdateURLs: []string{base}, UpdateWindow: "wed 03:00"}
+		},
+		Booted: booted,
+		Try: func(kernel, initramfs []byte) error {
+			n.tried = append(n.tried, kernel, initramfs)
+			return nil
+		},
+		Now: func() time.Time { return n.now },
+	}
+	err := n.Open(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func (n *node) staged() string {
+	status := n.Status()
+	if status.Staged == nil {
+		return ""
+	}
+	return status.Staged.String()
+}
+
+// boot is the node restarting into what it was last asked to try, kept or
+// fallen back from, with a new client reading the state from the disk.
+func (n *node) boot(t *testing.T, p *project, kept bool) *node {
+	t.Helper()
+	booted := n.Booted
+	if kept && len(n.tried) == 2 {
+		booted = Booted{Kernel: release.HashFile(n.tried[0]), Initramfs: release.HashFile(n.tried[1])}
+	}
+	next := &node{now: n.now}
+	next.Client = &Client{Dir: n.Dir, HTTP: n.HTTP, Keyring: n.Keyring, Settings: n.Settings, Booted: booted,
+		Try: func(kernel, initramfs []byte) error {
+			next.tried = append(next.tried, kernel, initramfs)
+			return nil
+		},
+		Now: func() time.Time { return next.now }}
+	err := next.Open(kept)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return next
+}
+
+var imageBoot = Booted{Kernel: release.HashFile([]byte("image kernel")), Initramfs: release.HashFile([]byte("image initramfs"))}
+
+// TestUpgrade stages the release the channel names, installs it only in the
+// window, and runs it after the restart.
+func TestUpgrade(t *testing.T) {
+	p := newProject(t)
+	p.publish("2026.12.2", p.signer)
+	p.point("stable", 1, "2026.12.2", p.signer)
+	n := newNode(t, p, t.TempDir(), imageBoot)
+	ctx := context.Background()
+
+	// Outside the window it stages the release and waits.
+	n.Tick(ctx)
+	if n.staged() != "2026.12.2" || len(n.tried) != 0 {
+		t.Fatalf("staged %q, tried %d files", n.staged(), len(n.tried))
+	}
+	if _, ok := n.Running(); ok {
+		t.Fatal("a node on an image's files runs a release")
+	}
+
+	// In the window it boots the staged files.
+	n.now = time.Date(2026, 12, 2, 3, 30, 0, 0, time.UTC)
+	n.Tick(ctx)
+	kernel, initramfs := files("2026.12.2")
+	if len(n.tried) != 2 || !bytes.Equal(n.tried[0], kernel) || !bytes.Equal(n.tried[1], initramfs) {
+		t.Fatalf("tried %q", n.tried)
+	}
+
+	// After the restart it runs the release, and stages nothing more.
+	n = n.boot(t, p, true)
+	running, ok := n.Running()
+	if !ok || running.String() != "2026.12.2" || n.staged() != "" {
+		t.Fatalf("running %s %v, staged %q", running, ok, n.staged())
+	}
+	err := n.Check(ctx, n.Settings())
+	if err != nil || n.staged() != "" {
+		t.Fatalf("restaged the running release: %v", err)
+	}
+
+	// A newer release is staged in turn.
+	p.publish("2026.12.3", p.signer)
+	p.point("stable", 2, "2026.12.3", p.signer)
+	err = n.Check(ctx, n.Settings())
+	if err != nil || n.staged() != "2026.12.3" {
+		t.Fatalf("staged %q: %v", n.staged(), err)
+	}
+}
+
+// TestRefusals takes nothing it cannot check.
+func TestRefusals(t *testing.T) {
+	p := newProject(t)
+	ctx := context.Background()
+	_, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stranger := keys.Ed25519Signer(private)
+
+	// A channel file signed by a key outside the node's lists.
+	p.publish("2026.12.2", p.signer)
+	p.point("stable", 1, "2026.12.2", stranger)
+	n := newNode(t, p, t.TempDir(), imageBoot)
+	if n.Check(ctx, n.Settings()) == nil || n.staged() != "" {
+		t.Fatal("took a channel file signed by a stranger")
+	}
+
+	// A manifest signed by a stranger, though the channel file is good.
+	p.publish("2026.12.2", stranger)
+	p.point("stable", 1, "2026.12.2", p.signer)
+	if n.Check(ctx, n.Settings()) == nil || n.staged() != "" {
+		t.Fatal("took a manifest signed by a stranger")
+	}
+
+	// A file that does not match the manifest, and then a missing one: the
+	// node tries again the next day, and stages the release once it is whole.
+	p.publish("2026.12.2", p.signer)
+	p.point("stable", 2, "2026.12.2", p.signer)
+	tag := base + "/r2026.12.2/"
+	good := p.feed[tag+KernelFile]
+	p.feed[tag+KernelFile] = []byte("kernel 2026.12.X")
+	if n.Check(ctx, n.Settings()) == nil || n.staged() != "" {
+		t.Fatal("staged a kernel that does not match the manifest")
+	}
+	delete(p.feed, tag+KernelFile)
+	if n.Check(ctx, n.Settings()) == nil || n.staged() != "" {
+		t.Fatal("staged a release with a missing kernel")
+	}
+	p.feed[tag+KernelFile] = good
+	if n.Check(ctx, n.Settings()) != nil || n.staged() != "2026.12.2" {
+		t.Fatal("did not stage the release once it was whole")
+	}
+
+	// A replayed channel file, with a lower revision than the node took.
+	p.publish("2026.12.1", p.signer)
+	p.point("stable", 1, "2026.12.1", p.signer)
+	if n.Check(ctx, n.Settings()) == nil || n.staged() != "2026.12.2" {
+		t.Fatal("took a replayed channel file")
+	}
+
+	// A staged file changed on the disk is not booted.
+	write(t, filepath.Join(n.Dir, stagedDir, InitramfsFile), "something else")
+	n.now = time.Date(2026, 12, 2, 3, 30, 0, 0, time.UTC)
+	n.Tick(ctx)
+	if len(n.tried) != 0 || n.staged() != "" {
+		t.Fatalf("booted a staged file that changed: tried %d", len(n.tried))
+	}
+}
+
+// TestPullBack discards a staged release the channel no longer names.
+func TestPullBack(t *testing.T) {
+	p := newProject(t)
+	ctx := context.Background()
+	p.publish("2026.12.2", p.signer)
+	p.publish("2026.12.3", p.signer)
+	p.point("stable", 1, "2026.12.3", p.signer)
+	n := newNode(t, p, t.TempDir(), imageBoot)
+	if n.Check(ctx, n.Settings()) != nil || n.staged() != "2026.12.3" {
+		t.Fatal("did not stage 2026.12.3")
+	}
+	p.point("stable", 2, "2026.12.2", p.signer)
+	if n.Check(ctx, n.Settings()) != nil || n.staged() != "2026.12.2" {
+		t.Fatalf("staged %q after the pull back", n.staged())
+	}
+	if _, err := os.Stat(filepath.Join(n.Dir, stagedDir, KernelFile)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestFallBack does not try a release again once the node fell back from it.
+func TestFallBack(t *testing.T) {
+	p := newProject(t)
+	ctx := context.Background()
+	p.publish("2026.12.2", p.signer)
+	p.point("stable", 1, "2026.12.2", p.signer)
+	n := newNode(t, p, t.TempDir(), imageBoot)
+	n.now = time.Date(2026, 12, 2, 3, 30, 0, 0, time.UTC)
+	n.Tick(ctx)
+	if len(n.tried) != 2 {
+		t.Fatal("did not try the release")
+	}
+	n = n.boot(t, p, false)
+	status := n.Status()
+	if status.Failed == nil || status.Failed.String() != "2026.12.2" || status.Running != nil || status.Staged != nil {
+		t.Fatalf("after falling back: %+v", status)
+	}
+	if n.Check(ctx, n.Settings()) != nil || n.staged() != "" {
+		t.Fatal("staged the release it fell back from")
+	}
+	p.publish("2026.12.3", p.signer)
+	p.point("stable", 2, "2026.12.3", p.signer)
+	if n.Check(ctx, n.Settings()) != nil || n.staged() != "2026.12.3" {
+		t.Fatal("did not stage a newer release")
+	}
+}
+
+// TestNone checks nothing on a node that follows no channel.
+func TestNone(t *testing.T) {
+	p := newProject(t)
+	p.publish("2026.12.2", p.signer)
+	p.point("stable", 1, "2026.12.2", p.signer)
+	n := newNode(t, p, t.TempDir(), imageBoot)
+	n.Settings = func() settings.Node {
+		return settings.Node{App: "demo", UpdateChannel: settings.ChannelNone, UpdateURLs: []string{base}}
+	}
+	n.Tick(context.Background())
+	if n.Status().LastCheck != (time.Time{}) {
+		t.Fatal("checked with updates off")
+	}
+}
+
+// TestPush takes a release ghost upgrade sends only if it is newer and
+// whole.
+func TestPush(t *testing.T) {
+	p := newProject(t)
+	n := newNode(t, p, t.TempDir(), imageBoot)
+	manifest := p.publish("2026.12.2", p.signer)
+	kernel, initramfs := files("2026.12.2")
+	_, err := n.Push(manifest, kernel, []byte("initramfs 2026.12.X"))
+	if err == nil {
+		t.Fatal("took an initramfs that does not match the manifest")
+	}
+	v, err := n.Push(manifest, kernel, initramfs)
+	if err != nil || v.String() != "2026.12.2" {
+		t.Fatalf("push: %s %v", v, err)
+	}
+	n.tried = [][]byte{kernel, initramfs}
+	n = n.boot(t, p, true)
+	if running, ok := n.Running(); !ok || running.String() != "2026.12.2" {
+		t.Fatal("does not run the pushed release")
+	}
+	_, err = n.Push(manifest, kernel, initramfs)
+	if err == nil {
+		t.Fatal("took the release it runs")
+	}
+	older := p.publish("2026.12.1", p.signer)
+	kernel, initramfs = files("2026.12.1")
+	_, err = n.Push(older, kernel, initramfs)
+	if err == nil {
+		t.Fatal("took an older release")
+	}
+}
+
+// TestTryFails leaves nothing being tried when the node does not restart.
+func TestTryFails(t *testing.T) {
+	p := newProject(t)
+	p.publish("2026.12.2", p.signer)
+	p.point("stable", 1, "2026.12.2", p.signer)
+	n := newNode(t, p, t.TempDir(), imageBoot)
+	n.Try = func([]byte, []byte) error { return errors.New("busy") }
+	n.now = time.Date(2026, 12, 2, 3, 30, 0, 0, time.UTC)
+	n.Tick(context.Background())
+	n = n.boot(t, p, false)
+	if n.Status().Failed != nil || n.staged() != "2026.12.2" {
+		t.Fatalf("a refused try counted as a fall back: %+v", n.Status())
+	}
+}
+
+func write(t *testing.T, path, text string) {
+	t.Helper()
+	err := os.WriteFile(path, []byte(text), 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
