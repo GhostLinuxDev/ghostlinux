@@ -1,6 +1,8 @@
 package app
 
 import (
+	"crypto/ed25519"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -488,9 +490,9 @@ func readPublicKeyFile(path string) (keys.PublicKey, error) {
 	if !strings.Contains(text, ":") {
 		// ghost wrote Ed25519 keys as bare hex before keys named their
 		// algorithm, as the deploy key made then still is.
-		old, err := keys.Parse(text)
-		if err != nil {
-			return keys.PublicKey{}, fmt.Errorf("%s: %w", path, err)
+		old, err := hex.DecodeString(text)
+		if err != nil || len(old) != ed25519.PublicKeySize {
+			return keys.PublicKey{}, fmt.Errorf("%s: not an Ed25519 public key", path)
 		}
 		return keys.Ed25519Key(old), nil
 	}

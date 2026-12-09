@@ -199,23 +199,24 @@ else
 fi
 # Two initramfs files share the kernel. The first carries the demo app, for
 # make check and make check-dhcp, which boot with no disk. The second is a node's:
-# it carries no app, and the public keys its deploy API trusts.
+# it carries no app, and the operator's signed key list.
 /gohost/output/gen_init_cpio -t 0 /gohost/src/build/initramfs.list > /tmp/initramfs.cpio
 gzip -n -9 -c /tmp/initramfs.cpio > /gohost/output/initramfs.cpio.gz.tmp
 mv /gohost/output/initramfs.cpio.gz.tmp /gohost/output/initramfs.cpio.gz
 
-# The build sees no secrets. make copies in only the deploy public key, which
-# is all of the operator's credentials an image holds.
-deploy_key=/gohost/output/keys/deploy.pub
+# The build sees no secrets. make copies in only the operator's signed key
+# list, of public keys, which is all of the operator's credentials an image
+# holds.
+key_list=/gohost/output/keys/keys.json
 rm -f /gohost/output/initramfs-node.cpio.gz
-if [ ! -s "$deploy_key" ]; then
-	echo "No node initramfs was built: ~/.config/ghost/deploy/key.pub is missing. Run ghost init --keys before make image."
+if [ ! -s "$key_list" ]; then
+	echo "No node initramfs was built: ~/.config/ghost/keys/operator.json is missing. Make a root with ghost root new before make image."
 	exit 0
 fi
 grep -v '^file /app/app ' /gohost/src/build/initramfs.list > /tmp/initramfs-node.list
 cat >> /tmp/initramfs-node.list <<EOF
 dir /run/private/deploy 0700 0 0
-file /run/private/deploy/deploy.pub $deploy_key 0400 0 0
+file /run/private/deploy/keys.json $key_list 0400 0 0
 dir /grub 0755 0 0
 dir /grub/i386-pc 0755 0 0
 file /grub/grub.cfg /gohost/src/build/grub.cfg 0644 0 0

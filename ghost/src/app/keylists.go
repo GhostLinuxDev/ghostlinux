@@ -125,16 +125,9 @@ func readKeyListFile(secrets string) (keys.Envelope, *keys.List, error) {
 	if err != nil {
 		return keys.Envelope{}, nil, fmt.Errorf("%s: %w", keyListPath(secrets), err)
 	}
-	var unchecked keys.List
-	err = json.Unmarshal(envelope.Payload, &unchecked)
+	roots, err := keys.ListRoots(envelope)
 	if err != nil {
 		return keys.Envelope{}, nil, fmt.Errorf("%s: %w", keyListPath(secrets), err)
-	}
-	var roots []keys.PublicKey
-	for _, entry := range unchecked.Keys {
-		if slices.Contains(entry.Scopes, keys.ScopeRoot) {
-			roots = append(roots, entry.Key)
-		}
 	}
 	// A root's expiry does not stop ghost reading the list it signed.
 	list, err := keys.AcceptFirst(envelope, roots, time.Time{})

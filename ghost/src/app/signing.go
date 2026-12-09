@@ -76,7 +76,7 @@ func generateDeployKey(secrets string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	encoded := keys.Format(public)
+	encoded := keys.Ed25519Key(public).String()
 	err = writeNewFile(path+".pub", []byte(encoded+"\n"), 0644)
 	if err != nil {
 		os.Remove(path)

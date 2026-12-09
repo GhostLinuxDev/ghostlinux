@@ -39,7 +39,7 @@ func TestMoveNodeToKeyList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = os.WriteFile(deployKeyPath(secrets)+".pub", []byte(keys.Format(public)+"\n"), 0644)
+	err = os.WriteFile(deployKeyPath(secrets)+".pub", []byte(keys.Ed25519Key(public).String()+"\n"), 0644)
 	if err != nil {
 		t.Fatal(err)
 	}

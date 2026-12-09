@@ -63,13 +63,14 @@ ghost:
 
 # ghost keeps the operator's credentials here, outside the checkout.
 GHOST_CONFIG ?= $(or $(XDG_CONFIG_HOME),$(HOME)/.config)/ghost
-# The public keys a node image trusts. CI, which has no ~/.config/ghost, names
-# a copy of the same file, so that it builds the same image as the Mac.
-NODE_KEYS ?= $(GHOST_CONFIG)/deploy/key.pub
+# The operator's signed key list, which a node image carries so that a new
+# node trusts the operator's roots. CI, which has no ~/.config/ghost, names a
+# copy of the same file, so that it builds the same image as the Mac.
+NODE_LIST ?= $(GHOST_CONFIG)/keys/operator.json
 
 # The build containers see only what they read, read-only, and output/, which
 # they write. No secret and no .env is in their view. Of the operator's
-# credentials only the deploy public key goes in, copied to output/keys.
+# credentials only the signed key list goes in, copied to output/keys.
 BUILD_MOUNTS = -v "$(GOHOST)/src/build:/gohost/src/build:ro" \
 	-v "$(GOHOST)/gohost/bin:/gohost/gohost/bin:ro" \
 	-v "$(GOHOST)/apps/demo/bin:/gohost/apps/demo/bin:ro" \
@@ -79,8 +80,8 @@ build: build-app
 	mkdir -p "$(GOHOST)/output/tmp" "$(GOHOST)/output/log" "$(GOHOST)/output/keys" "$(GOHOST)/gohost/bin"
 	cd "$(GOHOST)" && GOTMPDIR="$(GOHOST)/output/tmp" GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-s -w' -o gohost/bin/app ./gohost
 	cd "$(GOHOST)" && GOTMPDIR="$(GOHOST)/output/tmp" GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-s -w' -o gohost/bin/proxy ./proxy
-	rm -f "$(GOHOST)/output/keys/deploy.pub"
-	@if [ -s "$(NODE_KEYS)" ]; then cp "$(NODE_KEYS)" "$(GOHOST)/output/keys/deploy.pub"; fi
+	rm -f "$(GOHOST)/output/keys/deploy.pub" "$(GOHOST)/output/keys/keys.json"
+	@if [ -s "$(NODE_LIST)" ]; then cp "$(NODE_LIST)" "$(GOHOST)/output/keys/keys.json"; fi
 	# GRUB's modules come from the image builder, which has the PC GRUB.
 	docker build --platform linux/amd64 --target bios-image -t gohost-bios-builder "$(GOHOST)/src/build"
 	docker run --rm --platform linux/amd64 -e LINUX_VERSION $(BUILD_MOUNTS) gohost-bios-builder sh /gohost/src/build/build-kernel.sh grub
@@ -109,7 +110,7 @@ image-build: build
 
 # release-hashes builds the image and ghost for each platform it is released
 # for, and prints the SHA-256 of each file a release would hold. The same
-# commit and NODE_KEYS give the same hashes on the Mac and in CI.
+# commit and NODE_LIST give the same hashes on the Mac and in CI.
 RELEASE_DIR = $(GOHOST)/output/release
 RELEASE_HASHES = $(GOHOST)/output/log/release-hashes.log
 RELEASE_GHOST = darwin/arm64 linux/amd64

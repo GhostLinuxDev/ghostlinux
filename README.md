@@ -95,7 +95,7 @@ This allows the distribution to drop SSH and other ways into the Droplet, and ru
 
 Operator keys live in `~/.config/ghost/`, outside the checkout. Images carry public keys only.
 
-- **Deploy key** (`deploy/key`): one Ed25519 key that signs releases, deploys, upgrades and restarts, and identifies `ghost` to a node. An image trusts the public keys in `NODE_KEYS`, by default `deploy/key.pub`, so a copy of the deploy key controls every node built with it. `ghost init --keys` makes it, and `ghost passphrase` seals it; `GHOST_PASSPHRASE` gives the passphrase to unattended runs.
+- **Deploy key** (`deploy/key`): one Ed25519 key that signs releases, deploys, upgrades and restarts, and identifies `ghost` to a node. An image carries the operator's signed key list in `NODE_LIST`, by default `keys/operator.json`, which `ghost root new` makes, and a node built with it trusts the keys in that list. `ghost init --keys` makes it, and `ghost passphrase` seals it; `GHOST_PASSPHRASE` gives the passphrase to unattended runs.
 - **Node key:** each node makes its own at first boot and keeps it on its disk. It never leaves the node.
 - **Host CA** (`host-ca/`): `ghost enrol` uses it to sign a node's certificate for its key, after you check the key's fingerprint against the node's console. The certificate lasts 365 days, and `ghost deploy` renews it. `ghost` checks nodes against the CA, and a node serves HTTPS for an IP address with its certificate.
 - **Ingress certificates** (`ingress/` and `host/`): `ghost credentials` makes an ingress CA and a client certificate for the ingress proxy, which app nodes require. They last 730 days.
@@ -165,7 +165,7 @@ Builds `ghost` for this machine and installs it in Go's bin folder, with Go's ou
 
 Go cross-compiles GoHost from `gohost/` and the demo app from `apps/demo/` as static Linux x86-64 binaries; `make build-app` builds just the app. A Docker builder downloads the Linux release pinned in the Makefile, checks its SHA-256, and compiles the kernel. The build gives `src/build/kernel.config` to Linux's `allnoconfig`, so only the options named there, each with its reason, are turned on. The kernel works out the rest, and the build stops before compiling if the result differs from `src/build/kernel.expected`, printing the difference and the command that accepts it. The kernel is reused until the release, the compiler or those files change, so later builds only repack the initramfs. `output/log/kernel-option-lines.log` estimates how many source lines each option builds.
 
-It produces `output/bzImage` and two initramfs files: `initramfs.cpio.gz`, with the demo app, for `make check`, and `initramfs-node.cpio.gz`, for the image, with no app and the public keys in `NODE_KEYS`, by default `~/.config/ghost/deploy/key.pub`. Both carry Debian's CA bundle for outbound TLS. The build files are in `src/build/`, the checks in `src/tests/`, `ghost` in `ghost/` and the shared libraries in `src/lib/`. Outputs go in `output/` and logs in `output/log/`, which Git ignores.
+It produces `output/bzImage` and two initramfs files: `initramfs.cpio.gz`, with the demo app, for `make check`, and `initramfs-node.cpio.gz`, for the image, with no app and the signed key list in `NODE_LIST`, by default `~/.config/ghost/keys/operator.json`. Both carry Debian's CA bundle for outbound TLS. The build files are in `src/build/`, the checks in `src/tests/`, `ghost` in `ghost/` and the shared libraries in `src/lib/`. Outputs go in `output/` and logs in `output/log/`, which Git ignores.
 
 ### make image
 
@@ -181,7 +181,7 @@ Presses the node's power button through QEMU's monitor. GoHost stops the app and
 
 ### make release-hashes
 
-Builds the image, and `ghost` for darwin/arm64 and linux/amd64, into `output/release/`, and prints the SHA-256 of each file a release holds, also saved in `output/log/release-hashes.log`. The same commit and `NODE_KEYS` give the same hashes on any machine. Go builds use the toolchain in `go.mod`, the build containers come from a Debian image pinned by digest with packages from one day's snapshot of the archive, and every file in the image takes the time of the last commit. Move `DEBIAN_SNAPSHOT` in `src/build/Dockerfile` forward to take package updates, such as a new CA bundle.
+Builds the image, and `ghost` for darwin/arm64 and linux/amd64, into `output/release/`, and prints the SHA-256 of each file a release holds, also saved in `output/log/release-hashes.log`. The same commit and `NODE_LIST` give the same hashes on any machine. Go builds use the toolchain in `go.mod`, the build containers come from a Debian image pinned by digest with packages from one day's snapshot of the archive, and every file in the image takes the time of the last commit. Move `DEBIAN_SNAPSHOT` in `src/build/Dockerfile` forward to take package updates, such as a new CA bundle.
 
 ### make upgrade-kernel
 

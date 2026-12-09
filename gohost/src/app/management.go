@@ -4,10 +4,9 @@ package app
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
-	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -24,7 +23,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
-// deployDir holds the deploy public keys the image carries.
+// deployDir holds the key list the image carries.
 const deployDir = "/run/private/deploy/"
 
 // node is this node's TLS identity, or nil when it could not be loaded.
@@ -59,35 +58,22 @@ func loadNodeIdentity() {
 	log.Printf("GoHost identity: node key %s, not enrolled. Run ghost enrol and check this fingerprint.", node.Fingerprint())
 }
 
-// loadDeployKeys reads the deploy public keys the image carries. Releases are
-// checked against them before they start, so without them no release starts.
-// They also say which clients may use the deploy API.
-func loadDeployKeys() ([]ed25519.PublicKey, error) {
-	key, err := os.ReadFile(deployDir + "deploy.pub")
-	if err != nil {
-		return nil, err
-	}
-	list, err := keys.ParseList(key)
-	if err != nil {
-		return nil, fmt.Errorf("deploy public keys: %w", err)
-	}
-	return list, nil
-}
+// imageList is the operator's signed key list, which the image carries so
+// that a new node boots trusting its operator's roots.
+const imageList = "keys.json"
 
 // keyringFile holds the roots and key lists the node was given.
 const keyringFile = "keys.json"
 
-// loadKeyring returns what the node trusts: the deploy keys the image
-// carries until ghost enrol gives it roots, and its key lists then. A node
-// whose stored lists cannot be read trusts nothing, rather than falling back
-// to its image's keys, which its operator may have meant to retire.
+// loadKeyring returns what the node trusts: the key lists it holds on its
+// boot disk, and the one its image carries. A new node takes the image's list
+// and its roots as if ghost enrol had given them, and a node that holds the
+// list already takes the image's version only if it is newer and signed by a
+// root in the version it holds. A node whose stored lists cannot be read
+// trusts nothing.
 func loadKeyring() *keys.Keyring {
 	save := func(data []byte) error {
 		return deploy.WriteFileSynced(releaseMount, keyringFile, data)
-	}
-	image, err := loadDeployKeys()
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		log.Printf("GoHost init: the image's deploy keys: %v", err)
 	}
 	stored, err := os.ReadFile(filepath.Join(releaseMount, keyringFile))
 	if errors.Is(err, os.ErrNotExist) {
@@ -95,7 +81,7 @@ func loadKeyring() *keys.Keyring {
 	}
 	var keyring *keys.Keyring
 	if err == nil {
-		keyring, err = keys.NewKeyring(image, stored, save)
+		keyring, err = keys.NewKeyring(nil, stored, save)
 	}
 	if err != nil {
 		log.Printf("GoHost init: no key can be trusted: %v", err)
@@ -105,15 +91,62 @@ func loadKeyring() *keys.Keyring {
 		keyring, _ = keys.NewKeyring(nil, nil, save)
 		return keyring
 	}
+	err = takeImageList(keyring)
+	if err != nil {
+		log.Printf("GoHost init: the image's key list: %v", err)
+		events.Send(events.Event{Level: events.LevelError, Event: "gohost.image_keys_failed",
+			Message: "The key list the image carries was not taken", Attributes: events.ErrorAttributes(err)})
+	}
 	versions := keyring.Versions()
 	if len(versions) == 0 {
-		log.Printf("GoHost init: trusting the %d deploy keys the image carries, until ghost enrol gives this node roots", len(image))
+		log.Printf("GoHost init: no key list, so no key is trusted: build the image with the operator's key list")
 		return keyring
 	}
 	for name, version := range versions {
 		log.Printf("GoHost init: trusting version %d of the %s key list", version, name)
 	}
 	return keyring
+}
+
+// takeImageList gives keyring the key list the image carries.
+func takeImageList(keyring *keys.Keyring) error {
+	data, err := os.ReadFile(deployDir + imageList)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var envelope keys.Envelope
+	err = json.Unmarshal(data, &envelope)
+	if err != nil {
+		return err
+	}
+	roots, err := keys.ListRoots(envelope)
+	if err != nil {
+		return err
+	}
+	list, err := keys.AcceptFirst(envelope, roots, time.Time{})
+	if err != nil {
+		return err
+	}
+	if _, held := keyring.Versions()[list.Name]; !held {
+		_, err = keyring.Install(keys.OperatorScopes, roots, envelope)
+		if err != nil {
+			return err
+		}
+		log.Printf("GoHost init: took version %d of the %s key list, and its roots, from the image", list.Version, list.Name)
+		return nil
+	}
+	if keyring.Versions()[list.Name] >= list.Version {
+		return nil
+	}
+	_, _, err = keyring.Update(envelope)
+	if err != nil {
+		return err
+	}
+	log.Printf("GoHost init: took version %d of the %s key list from the image", list.Version, list.Name)
+	return nil
 }
 
 // startDeployAPI serves the deploy API from store, for the node's app, which

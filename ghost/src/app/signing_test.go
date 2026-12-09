@@ -105,7 +105,7 @@ func TestDeployKeyPassphrase(t *testing.T) {
 		t.Fatalf("generated key file: sealed %v, %v, %v, %v", isSealed(data), info, err, statErr)
 	}
 	matches := func(key ed25519.PrivateKey) bool {
-		return keys.Format(key.Public().(ed25519.PublicKey)) == public
+		return keys.Ed25519Key(key.Public().(ed25519.PublicKey)).String() == public
 	}
 
 	// A wrong passphrase gets another try, and the key is then kept for the run.

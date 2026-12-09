@@ -144,6 +144,25 @@ func SignList(list List, root Signer) (Envelope, error) {
 	return Seal(KeyListPrefix, payload, root)
 }
 
+// ListRoots returns the roots that the list in envelope names, unchecked. It
+// is for a list whose source is trusted already, such as the operator's own
+// file or the one an image carries: AcceptFirst with them then shows it is
+// whole and signed by one of them.
+func ListRoots(envelope Envelope) ([]PublicKey, error) {
+	var list List
+	err := json.Unmarshal(envelope.Payload, &list)
+	if err != nil {
+		return nil, err
+	}
+	var roots []PublicKey
+	for _, entry := range list.Keys {
+		if slices.Contains(entry.Scopes, ScopeRoot) {
+			roots = append(roots, entry.Key)
+		}
+	}
+	return roots, nil
+}
+
 // AcceptFirst returns the list in envelope, for a node or operator that has
 // none of its name yet: it must be signed by one of roots, and name that key
 // as a root in it.

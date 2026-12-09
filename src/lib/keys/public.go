@@ -1,3 +1,6 @@
+// Package keys holds the keys a node trusts and how it trusts them: public
+// keys that name their algorithm, such as ed25519:<64 hex digits>, signed
+// envelopes, and versioned key lists signed by roots.
 package keys
 
 import (
@@ -10,6 +13,9 @@ import (
 	"fmt"
 	"strings"
 )
+
+// Ed25519 names an Ed25519 key, written as 64 hex digits.
+const Ed25519 = "ed25519"
 
 // MLDSA65Ed25519 names a hybrid key: an ML-DSA-65 public key followed by an
 // Ed25519 one, written as hex. Its signatures hold one of each, and are good
@@ -28,8 +34,8 @@ func Ed25519Key(key ed25519.PublicKey) PublicKey {
 	return PublicKey{Ed25519, bytes.Clone(key)}
 }
 
-// ParsePublicKey reads a key written as algorithm:hex. Unlike Parse, it reads
-// no bare hex: every key in a list or envelope names its algorithm.
+// ParsePublicKey reads a key written as algorithm:hex. Every key names its
+// algorithm, so bare hex is refused.
 func ParsePublicKey(text string) (PublicKey, error) {
 	algorithm, encoded, named := strings.Cut(text, ":")
 	if !named {
