@@ -21,10 +21,10 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
 )
 
-// TestMoveNodeToKeyList takes a node as today's are, enrolled under the
-// host CA and trusting its image's deploy key, and moves it to the
-// operator's key list with a second ghost enrol.
-func TestMoveNodeToKeyList(t *testing.T) {
+// TestGiveKeyList gives a node that trusts only a deploy key the
+// operator's roots and key list with ghost enrol, and a newer version of the
+// list with a deploy.
+func TestGiveKeyList(t *testing.T) {
 	dir := t.TempDir()
 	secrets := filepath.Join(dir, "credentials")
 	err := os.MkdirAll(filepath.Join(secrets, "deploy"), 0700)
@@ -76,31 +76,22 @@ func TestMoveNodeToKeyList(t *testing.T) {
 	config := appConfig{Name: "demo", DefaultHost: "test", Secrets: "credentials",
 		Hosts: map[string]deployHost{"test": {Address: "127.0.0.1:44678", Name: "node-a"}}}
 	options := deployOptions{timeout: 10 * time.Second, asJSON: true}
-	t.Setenv(hostCAKey.variable, "ca passphrase")
+
+	// With no key list, ghost cannot sign the node's certificate.
 	answers(t)
-
-	// Today: the host CA signs the node's certificate.
 	err = enrol(dir, config, options, enrolOptions{fingerprint: node.Fingerprint()})
-	if err != nil || keyring.HasRoots() {
-		t.Fatalf("enrol under the host CA: %v", err)
-	}
-	if signedByKey(served(t, node), public) {
-		t.Fatal("the deploy key signed the certificate before there was a key list")
+	if err == nil || node.Enrolled() {
+		t.Fatalf("enrolled with no key list: %v", err)
 	}
 
-	// The operator makes a root, and the next enrol gives the node the list
-	// and a certificate from the deploy key. Until then ghost still reaches
-	// it through the host CA.
+	// The operator makes a root, and enrol gives the node the list and a
+	// certificate from the deploy key.
 	rootAnswers(t, "", "root passphrase")
 	err = makeRoot(secrets, "root", &strings.Builder{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = showStatus(dir, config, options)
-	if err != nil {
-		t.Fatalf("a node under the host CA, once there is a key list: %v", err)
-	}
-	err = enrol(dir, config, options, enrolOptions{})
+	err = enrol(dir, config, options, enrolOptions{fingerprint: node.Fingerprint()})
 	if err != nil {
 		t.Fatalf("enrol with the key list: %v", err)
 	}
@@ -112,14 +103,9 @@ func TestMoveNodeToKeyList(t *testing.T) {
 		t.Fatalf("the node did not store its key list: %v", err)
 	}
 
-	// Without the host CA, ghost still reaches the node.
-	err = os.Remove(filepath.Join(secrets, "deploy", "host-ca.pem"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	err = showStatus(dir, config, options)
 	if err != nil {
-		t.Fatalf("status without the host CA: %v", err)
+		t.Fatalf("status: %v", err)
 	}
 
 	// The root adds a key, and a deploy's status check passes it on.

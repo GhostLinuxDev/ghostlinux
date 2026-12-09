@@ -8,7 +8,6 @@ import (
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"io"
 	"net"
@@ -55,6 +54,7 @@ func TestDeployOverMTLS(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(filepath.Join(credentials, "key"), privateKey.Seed())
+	giveKeyList(t, filepath.Dir(credentials))
 	binary := []byte("test app")
 	sum := sha256.Sum256(binary)
 	hash := hex.EncodeToString(sum[:])
@@ -153,11 +153,10 @@ func TestDeployOverMTLS(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	}))
-	server.TLS = &tls.Config{}
+	server.TLS = &tls.Config{Certificates: []tls.Certificate{nodeCertificate(t, privateKey, "127.0.0.1")}}
 	deploykey.RequireClient(server.TLS, []ed25519.PublicKey{public})
 	server.StartTLS()
 	defer server.Close()
-	write(filepath.Join(credentials, "host-ca.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}))
 
 	config := appConfig{
 		Name: "demo", DefaultHost: "test", Secrets: "credentials",

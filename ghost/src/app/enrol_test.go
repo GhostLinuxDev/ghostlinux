@@ -45,57 +45,42 @@ func nodeRequest(t *testing.T) (*x509.CertificateRequest, *ecdsa.PrivateKey) {
 	return request, key
 }
 
-func TestHostCA(t *testing.T) {
-	secrets := filepath.Join(t.TempDir(), "secrets")
-	_, found, err := loadHostCA(secrets)
-	if err != nil || found {
-		t.Fatalf("before a host CA exists: found %v, %v", found, err)
-	}
-	created, err := createHostCA(secrets, "ca passphrase")
+// TestNodeIssuer signs node certificates with the deploy key, and checks
+// them as ghost does when it connects.
+func TestNodeIssuer(t *testing.T) {
+	public, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	keyPath, _ := hostCAPaths(secrets)
-	sealed, err := os.ReadFile(keyPath)
-	info, statErr := os.Stat(keyPath)
-	if err != nil || statErr != nil || !isSealed(sealed) || info.Mode().Perm() != 0600 {
-		t.Fatalf("host CA key file: sealed %v, %v, %v, %v", isSealed(sealed), info, err, statErr)
-	}
-	_, err = createHostCA(secrets, "ca passphrase")
-	if err == nil {
-		t.Fatal("replaced an existing host CA")
-	}
-
-	// It has its own passphrase, not the deploy key's.
-	answers(t, "ca passphrase")
-	t.Setenv(hostCAKey.variable, "")
-	t.Setenv(deployKey.variable, "the deploy key's passphrase")
-	ca, found, err := loadHostCA(secrets)
-	if err != nil || !found || !ca.certificate.Equal(created.certificate) {
-		t.Fatalf("load host CA: found %v, %v", found, err)
-	}
-	t.Setenv(hostCAKey.variable, "wrong")
-	_, _, err = loadHostCA(secrets)
-	if err == nil {
-		t.Fatal("loaded the host CA with a wrong passphrase")
-	}
-
+	issuer := deployIssuer{private}
+	verifier := &hostVerifier{signers: []ed25519.PublicKey{public}}
 	request, _ := nodeRequest(t)
-	chain, certificate, err := ca.issue(request, []string{"203.0.113.7", "node.example.com"})
+	chain, certificate, err := issuer.issue(request, []string{"203.0.113.7", "node.example.com"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	roots := x509.NewCertPool()
-	roots.AddCert(ca.certificate)
+	chained := []*x509.Certificate{certificate}
 	for _, name := range []string{"203.0.113.7", "node.example.com"} {
-		_, err = certificate.Verify(x509.VerifyOptions{Roots: roots, DNSName: name})
+		err = verifier.check(chained, name, time.Now())
 		if err != nil {
 			t.Errorf("certificate for %s: %v", name, err)
 		}
 	}
-	_, err = certificate.Verify(x509.VerifyOptions{Roots: roots, DNSName: "203.0.113.8"})
+	err = verifier.check(chained, "203.0.113.8", time.Now())
 	if err == nil {
 		t.Error("certificate is valid for another node's address")
+	}
+	err = verifier.check(chained, "203.0.113.7", time.Now().AddDate(0, 0, nodeCertificateDays+1))
+	if err == nil {
+		t.Error("an expired certificate is valid")
+	}
+	other, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = (&hostVerifier{signers: []ed25519.PublicKey{other}}).check(chained, "203.0.113.7", time.Now())
+	if err == nil {
+		t.Error("a certificate is valid for a key that did not sign it")
 	}
 	lifetime := time.Until(certificate.NotAfter)
 	if certificate.IsCA || lifetime > (nodeCertificateDays+1)*24*time.Hour || lifetime < (nodeCertificateDays-1)*24*time.Hour ||
@@ -109,50 +94,32 @@ func TestHostCA(t *testing.T) {
 
 	// A node's certificate cannot sign for another node.
 	_, nodeKey := nodeRequest(t)
-	other, _ := nodeRequest(t)
-	forged, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{
+	forged, _ := nodeRequest(t)
+	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{
 		SerialNumber: big.NewInt(9), Subject: pkix.Name{CommonName: "forged"},
 		NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour), DNSNames: []string{"forged.test"},
-	}, certificate, other.PublicKey, nodeKey)
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}, certificate, forged.PublicKey, nodeKey)
 	if err == nil {
-		leaf, parseErr := x509.ParseCertificate(forged)
-		if parseErr != nil {
-			t.Fatal(parseErr)
+		leaf, err := x509.ParseCertificate(der)
+		if err != nil {
+			t.Fatal(err)
 		}
-		intermediates := x509.NewCertPool()
-		intermediates.AddCert(certificate)
-		_, err = leaf.Verify(x509.VerifyOptions{Roots: roots, Intermediates: intermediates, DNSName: "forged.test"})
+		err = verifier.check([]*x509.Certificate{leaf, certificate}, "forged.test", time.Now())
 		if err == nil {
 			t.Error("a node certificate signed for another name")
 		}
 	}
 
 	request.Signature[0] ^= 1
-	_, _, err = ca.issue(request, []string{"203.0.113.7"})
+	_, _, err = issuer.issue(request, []string{"203.0.113.7"})
 	if err == nil {
 		t.Error("issued for a request its key did not sign")
 	}
 	request.Signature[0] ^= 1
-	_, _, err = ca.issue(request, nil)
+	_, _, err = issuer.issue(request, nil)
 	if err == nil {
 		t.Error("issued a certificate with no names")
-	}
-
-	// ghost trusts the CA once, beside what it trusted before.
-	trust := filepath.Join(t.TempDir(), "host-ca.pem")
-	err = os.WriteFile(trust, []byte("an earlier certificate"), 0600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for range 2 {
-		err = trustHostCA(ca, trust)
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	data, err := os.ReadFile(trust)
-	if err != nil || !strings.HasPrefix(string(data), "an earlier certificate\n") || strings.Count(string(data), "BEGIN CERTIFICATE") != 1 {
-		t.Fatalf("trust file: %q, %v", data, err)
 	}
 }
 
@@ -268,16 +235,17 @@ func TestEnrol(t *testing.T) {
 	}
 	var configured []settings.Node
 	agent := &fakeService{}
-	api := &hostapi.Server{Root: store, Keys: []ed25519.PublicKey{public}, Identity: node,
+	keyring := bakedKeyring(t, giveKeyList(t, filepath.Join(dir, "credentials")))
+	api := &hostapi.Server{Root: store, Keyring: keyring, Identity: node,
 		Configure: func(node settings.Node) error {
 			configured = append(configured, node)
 			return nil
 		},
-		Services: &hostapi.Services{Root: filepath.Join(store, "services"), Keys: []ed25519.PublicKey{public},
+		Services: &hostapi.Services{Root: filepath.Join(store, "services"), Keyring: keyring,
 			New: func(string) hostapi.Service { return agent }}}
 	pipes := &pipeListener{conns: make(chan net.Conn), closed: make(chan struct{})}
 	serverTLS := &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: node.GetCertificate}
-	deploykey.RequireClient(serverTLS, api.Keys)
+	deploykey.RequireAllowedClient(serverTLS, keyring.Client)
 	listener := tls.NewListener(pipes, serverTLS)
 	server := &http.Server{Handler: api.Handler()}
 	go server.Serve(listener)
@@ -290,7 +258,6 @@ func TestEnrol(t *testing.T) {
 	config := appConfig{Name: "demo", DefaultHost: "test", Secrets: "credentials",
 		Hosts: map[string]deployHost{"test": {Address: address, Name: "node-a"}}}
 	options := deployOptions{timeout: 10 * time.Second, asJSON: true}
-	t.Setenv(hostCAKey.variable, "ca passphrase")
 	asked := answers(t)
 
 	// A host that cannot be verified is not enrolled on a wrong fingerprint,
@@ -385,11 +352,6 @@ func TestEnrol(t *testing.T) {
 	}
 
 	// It renews one that is past half its life, keeping its names.
-	secrets := filepath.Join(dir, "credentials")
-	ca, _, err := loadHostCA(secrets)
-	if err != nil {
-		t.Fatal(err)
-	}
 	var asks hostIdentity
 	err = client.request(ctx, http.MethodGet, "/v1/identity", "", nil, &asks)
 	if err != nil {
@@ -406,7 +368,7 @@ func TestEnrol(t *testing.T) {
 			NotBefore: time.Now().AddDate(0, 0, -300), NotAfter: time.Now().AddDate(0, 0, 65),
 			KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 			BasicConstraintsValid: true, IPAddresses: fresh.IPAddresses, DNSNames: fresh.DNSNames,
-		}, ca.certificate, request.PublicKey, ca.key)
+		}, deployKeyCertificate(public), request.PublicKey, private)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -428,18 +390,6 @@ func TestEnrol(t *testing.T) {
 		t.Fatalf("status after a renewal: %+v", status)
 	}
 
-	// Without the host CA's passphrase the deploy carries on, with a
-	// one-time value to sign for, and asks only once.
-	aged = age()
-	delete(renewalCAs, secrets)
-	t.Setenv(hostCAKey.variable, "")
-	for range 2 {
-		status, err = client.renew(ctx, dir, config, "test", readStatus(), true)
-		served, _ = node.GetCertificate(nil)
-		if err != nil || !served.Leaf.Equal(aged) || status.Nonce == "" {
-			t.Fatalf("a deploy with no host CA passphrase: %v, nonce %q", err, status.Nonce)
-		}
-	}
 	if *asked != 0 {
 		t.Fatalf("asked for a passphrase %d times", *asked)
 	}

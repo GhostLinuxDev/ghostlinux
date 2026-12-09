@@ -78,7 +78,7 @@ func newDeployClient(dir string, app appConfig, host, address string, verbose bo
 
 // pin makes the client accept only a host presenting the public key with
 // this fingerprint, whoever signed its certificate. It is for a node that has
-// no certificate from the host CA yet.
+// no certificate from the deploy key yet.
 func (client *deployClient) pin(fingerprint string) {
 	config := client.http.Transport.(*http.Transport).TLSClientConfig
 	config.InsecureSkipVerify = true
@@ -90,17 +90,6 @@ func (client *deployClient) pin(fingerprint string) {
 		client.peer = leaf
 		return nil
 	}
-}
-
-// trustFile returns the file of certificates ghost verifies host with.
-func trustFile(secrets, host string) string {
-	credentials := filepath.Join(secrets, "deploy")
-	override := filepath.Join(credentials, host)
-	info, err := os.Lstat(override)
-	if err == nil && info.IsDir() {
-		credentials = override
-	}
-	return filepath.Join(credentials, "host-ca.pem")
 }
 
 // warnBeforeExpiry tells the user when the host's certificate is close to
@@ -122,20 +111,8 @@ func deployTLSConfig(secrets, host string) (*tls.Config, *hostVerifier, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	credentials := filepath.Join(secrets, "deploy")
-	err = privateDirectory(credentials)
+	err = privateDirectory(filepath.Join(secrets, "deploy"))
 	if err != nil {
-		return nil, nil, err
-	}
-	override := filepath.Join(credentials, host)
-	_, err = os.Lstat(override)
-	if err == nil {
-		err = privateDirectory(override)
-		if err != nil {
-			return nil, nil, err
-		}
-		credentials = override
-	} else if !os.IsNotExist(err) {
 		return nil, nil, err
 	}
 
@@ -148,7 +125,7 @@ func deployTLSConfig(secrets, host string) (*tls.Config, *hostVerifier, error) {
 		return nil, nil, err
 	}
 	warnClientExpiry(secrets)
-	verifier, err := newHostVerifier(secrets, credentials)
+	verifier, err := newHostVerifier(secrets)
 	if err != nil {
 		return nil, nil, err
 	}

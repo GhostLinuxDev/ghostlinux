@@ -45,6 +45,7 @@ func TestUpgrade(t *testing.T) {
 		}
 	}
 	write(filepath.Join(credentials, "key"), private.Seed())
+	keyring := bakedKeyring(t, giveKeyList(t, filepath.Dir(credentials)))
 	bootFile := filepath.Join(store, "boot", "initramfs.cpio.gz")
 	write(bootFile, []byte("\x1f\x8bfirst"))
 	node, err := identity.Load(filepath.Join(store, "identity"))
@@ -78,7 +79,7 @@ func TestUpgrade(t *testing.T) {
 		if badTry.Swap(false) {
 			try = ""
 		}
-		api := &hostapi.Server{Root: store, Keys: []ed25519.PublicKey{public}, Identity: node, GoHost: gohost,
+		api := &hostapi.Server{Root: store, Keyring: keyring, Identity: node, GoHost: gohost,
 			Configure: func(settings.Node) error { return nil }, Uptime: func() time.Duration { return time.Since(started) }}
 		stored, err := settings.Load(filepath.Join(store, hostapi.SettingsFile))
 		if err == nil {
@@ -128,7 +129,6 @@ func TestUpgrade(t *testing.T) {
 	config := appConfig{Name: "demo", DefaultHost: "test", Secrets: "credentials",
 		Hosts: map[string]deployHost{"test": {Address: "127.0.0.1:44678"}}}
 	options := deployOptions{timeout: 10 * time.Second, asJSON: true}
-	t.Setenv(hostCAKey.variable, "ca passphrase")
 	answers(t)
 	next := filepath.Join(dir, "initramfs-node.cpio.gz")
 	write(next, []byte("\x1f\x8bsecond"))

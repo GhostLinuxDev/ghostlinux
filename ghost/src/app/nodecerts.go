@@ -1,25 +1,23 @@
 package app
 
 import (
+	"crypto"
 	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/pem"
 	"errors"
 	"fmt"
+	"math/big"
+	"net"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
-
-// A nodeIssuer signs node certificates: a deploy key in the operator's key
-// list, or the host CA on a machine with no key list.
-type nodeIssuer interface {
-	issue(request *x509.CertificateRequest, names []string) ([]byte, *x509.Certificate, error)
-}
 
 // deployIssuer signs node certificates with a deploy key.
 type deployIssuer struct {
@@ -43,47 +41,27 @@ func (d deployIssuer) issue(request *x509.CertificateRequest, names []string) ([
 	return issueNodeCertificate(request, names, deployKeyCertificate(d.key.Public().(ed25519.PublicKey)), d.key)
 }
 
-// prepareIssuer returns what signs node certificates on this machine: the
-// deploy key, once there is a key list that lets it enrol, and the host CA,
-// made the first time, until then.
-func prepareIssuer(secrets, host string) (nodeIssuer, error) {
-	if !exists(keyListPath(secrets)) {
-		return prepareHostCA(secrets, host)
-	}
-	return listIssuer(secrets)
-}
-
-// listIssuer returns the deploy key as the issuer of node certificates, if
+// nodeIssuer returns the deploy key as the issuer of node certificates, if
 // the key list lets it enrol.
-func listIssuer(secrets string) (nodeIssuer, error) {
+func nodeIssuer(secrets string) (deployIssuer, error) {
 	_, list, err := readKeyListFile(secrets)
 	if err != nil {
-		return nil, err
+		return deployIssuer{}, err
 	}
 	key, err := loadDeployKey(secrets)
 	if err != nil {
-		return nil, err
+		return deployIssuer{}, err
 	}
 	err = list.Allows(keys.Ed25519Signer(key).Public(), keys.ScopeEnrol, "", keyClock())
 	if err != nil {
-		return nil, fmt.Errorf("the deploy key cannot sign node certificates: %w", err)
+		return deployIssuer{}, fmt.Errorf("the deploy key cannot sign node certificates: %w", err)
 	}
 	return deployIssuer{key}, nil
 }
 
-// renewalIssuer returns what renews node certificates during a deploy.
-func renewalIssuer(secrets string) (nodeIssuer, error) {
-	if exists(keyListPath(secrets)) {
-		return listIssuer(secrets)
-	}
-	return renewalCA(secrets)
-}
-
 // reissueDue reports whether the host's certificate should be replaced at
-// this deploy although it is not past half its life: when this machine signs
-// node certificates with its deploy key, and another key or the host CA
-// signed it. That moves nodes off the host CA, and off a deploy key that is
-// being rolled.
+// this deploy although it is not past half its life: when another key signed
+// it. That moves nodes off a deploy key that is being rolled.
 func (client *deployClient) reissueDue(dir string, config appConfig) bool {
 	if client.peer == nil {
 		return false
@@ -105,42 +83,28 @@ func signedByKey(certificate *x509.Certificate, key ed25519.PublicKey) bool {
 	return parent.CheckSignature(certificate.SignatureAlgorithm, certificate.RawTBSCertificate, certificate.Signature) == nil
 }
 
-// A hostVerifier checks the certificate a host presents: one signed by the
-// host CA, as nodes have had, or by a deploy key in the operator's key list
-// that may enrol.
+// A hostVerifier checks the certificate a host presents: it must be signed
+// by a deploy key in the operator's key list that may enrol.
 type hostVerifier struct {
-	roots   *x509.CertPool
 	signers []ed25519.PublicKey
 }
 
-// newHostVerifier returns the verifier for the hosts of secrets, from
-// host-ca.pem in credentials, if there is one, and the key list.
-func newHostVerifier(secrets, credentials string) (*hostVerifier, error) {
-	verifier := &hostVerifier{}
-	pem, err := os.ReadFile(filepath.Join(credentials, "host-ca.pem"))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+// newHostVerifier returns the verifier for the hosts of secrets, from the
+// key list.
+func newHostVerifier(secrets string) (*hostVerifier, error) {
+	_, list, err := readKeyListFile(secrets)
+	if err != nil {
 		return nil, err
 	}
-	if err == nil {
-		verifier.roots = x509.NewCertPool()
-		if !verifier.roots.AppendCertsFromPEM(pem) {
-			return nil, fmt.Errorf("host-ca.pem contains no valid CA certificates")
+	verifier := &hostVerifier{}
+	for _, entry := range list.Keys {
+		key, ok := entry.Key.Ed25519()
+		if ok && list.Allows(entry.Key, keys.ScopeEnrol, "", keyClock()) == nil {
+			verifier.signers = append(verifier.signers, key)
 		}
 	}
-	if exists(keyListPath(secrets)) {
-		_, list, err := readKeyListFile(secrets)
-		if err != nil {
-			return nil, err
-		}
-		for _, entry := range list.Keys {
-			key, ok := entry.Key.Ed25519()
-			if ok && list.Allows(entry.Key, keys.ScopeEnrol, "", keyClock()) == nil {
-				verifier.signers = append(verifier.signers, key)
-			}
-		}
-	}
-	if verifier.roots == nil && len(verifier.signers) == 0 {
-		return nil, errors.New("no host is trusted yet: run ghost enrol to enrol a host")
+	if len(verifier.signers) == 0 {
+		return nil, errors.New("no key in the key list may sign node certificates")
 	}
 	return verifier, nil
 }
@@ -162,16 +126,6 @@ func (v *hostVerifier) verify(state tls.ConnectionState, name string) error {
 
 func (v *hostVerifier) check(certificates []*x509.Certificate, name string, now time.Time) error {
 	leaf := certificates[0]
-	if v.roots != nil {
-		intermediates := x509.NewCertPool()
-		for _, certificate := range certificates[1:] {
-			intermediates.AddCert(certificate)
-		}
-		_, err := leaf.Verify(x509.VerifyOptions{Roots: v.roots, Intermediates: intermediates, DNSName: name, CurrentTime: now})
-		if err == nil {
-			return nil
-		}
-	}
 	signed := false
 	for _, key := range v.signers {
 		if signedByKey(leaf, key) {
@@ -180,7 +134,7 @@ func (v *hostVerifier) check(certificates []*x509.Certificate, name string, now 
 		}
 	}
 	if !signed {
-		return errors.New("the host's certificate is signed by neither the host CA nor a deploy key in the key list that may enrol")
+		return errors.New("the host's certificate is not signed by a deploy key in the key list that may enrol")
 	}
 	if now.Before(leaf.NotBefore) || now.After(leaf.NotAfter) {
 		return fmt.Errorf("the host's certificate is valid only from %s to %s", leaf.NotBefore.Format(time.RFC3339), leaf.NotAfter.Format(time.RFC3339))
@@ -198,4 +152,69 @@ func hasServerAuth(certificate *x509.Certificate) bool {
 		}
 	}
 	return false
+}
+
+// nodeCertificateDays is how long a node's certificate lasts. ghost enrol
+// renews it, and so does ghost deploy once it is past half its life.
+const nodeCertificateDays = 365
+
+// issueNodeCertificate signs a certificate for the key in a node's request
+// with signer, whose certificate or description is parent.
+func issueNodeCertificate(request *x509.CertificateRequest, names []string, parent *x509.Certificate, signer crypto.Signer) ([]byte, *x509.Certificate, error) {
+	err := request.CheckSignature()
+	if err != nil {
+		return nil, nil, fmt.Errorf("the node's certificate request is not signed by its key: %w", err)
+	}
+	if len(names) == 0 {
+		return nil, nil, errors.New("a node certificate needs at least one name")
+	}
+	serial, err := randomSerial()
+	if err != nil {
+		return nil, nil, err
+	}
+	// It starts an hour back, as ghost's other certificates do, so a peer
+	// whose clock has drifted behind accepts one that was just issued.
+	now := time.Now()
+	template := &x509.Certificate{
+		SerialNumber: serial,
+		Subject:      pkix.Name{CommonName: names[0]},
+		NotBefore:    now.Add(-time.Hour),
+		NotAfter:     now.AddDate(0, 0, nodeCertificateDays),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		// Never a CA: a node cannot sign for another.
+		BasicConstraintsValid: true,
+	}
+	for _, name := range names {
+		if ip := net.ParseIP(name); ip != nil {
+			template.IPAddresses = append(template.IPAddresses, ip)
+		} else {
+			template.DNSNames = append(template.DNSNames, name)
+		}
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, parent, request.PublicKey, signer)
+	if err != nil {
+		return nil, nil, err
+	}
+	certificate, err := x509.ParseCertificate(der)
+	if err != nil {
+		return nil, nil, err
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), certificate, nil
+}
+
+func readCertificate(path string) (*x509.Certificate, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	block, _ := pem.Decode(data)
+	if block == nil || block.Type != "CERTIFICATE" {
+		return nil, fmt.Errorf("%s holds no PEM certificate", path)
+	}
+	return x509.ParseCertificate(block.Bytes)
+}
+
+func randomSerial() (*big.Int, error) {
+	return rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 127))
 }

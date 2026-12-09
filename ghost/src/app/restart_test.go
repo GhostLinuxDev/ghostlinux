@@ -38,6 +38,7 @@ func TestRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	keyring := bakedKeyring(t, giveKeyList(t, filepath.Dir(credentials)))
 	node, err := identity.Load(filepath.Join(store, "identity"))
 	if err != nil {
 		t.Fatal(err)
@@ -49,7 +50,7 @@ func TestRestart(t *testing.T) {
 	var oldGoHost atomic.Bool
 	var boot func(started time.Time, times *hostapi.BootTimes)
 	boot = func(started time.Time, times *hostapi.BootTimes) {
-		api := &hostapi.Server{Root: store, Keys: []ed25519.PublicKey{public}, Identity: node, GoHost: "gohost",
+		api := &hostapi.Server{Root: store, Keyring: keyring, Identity: node, GoHost: "gohost",
 			Configure: func(settings.Node) error { return nil }}
 		stored, err := settings.Load(filepath.Join(store, hostapi.SettingsFile))
 		if err == nil {
@@ -82,7 +83,6 @@ func TestRestart(t *testing.T) {
 	config := appConfig{Name: "demo", DefaultHost: "test", Secrets: "credentials",
 		Hosts: map[string]deployHost{"test": {Address: "127.0.0.1:44678"}}}
 	options := deployOptions{timeout: 10 * time.Second, asJSON: true}
-	t.Setenv(hostCAKey.variable, "ca passphrase")
 	answers(t)
 	err = enrol(dir, config, options, enrolOptions{fingerprint: node.Fingerprint()})
 	if err != nil {

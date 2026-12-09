@@ -36,10 +36,10 @@ type hostIdentity struct {
 	Request     string `json:"request"`
 }
 
-// enrol signs a certificate for a host's own key with the host CA and gives
-// it to the host. Run again, it renews the certificate.
+// enrol signs a certificate for a host's own key with the deploy key and
+// gives it to the host. Run again, it renews the certificate.
 //
-// A host that has no certificate from the host CA cannot be verified, so the
+// A host that has no certificate from the deploy key cannot be verified, so the
 // first time ghost shows the fingerprint of the key the host presents. The
 // user checks it against the one on the host's console, as with SSH.
 func enrol(dir string, config appConfig, options deployOptions, enrolment enrolOptions) error {
@@ -57,7 +57,7 @@ func enrol(dir string, config appConfig, options deployOptions, enrolment enrolO
 	if err != nil {
 		return commandError{3, err}
 	}
-	issuer, err := prepareIssuer(secrets, host)
+	issuer, err := nodeIssuer(secrets)
 	if err != nil {
 		return commandError{3, err}
 	}
@@ -208,7 +208,7 @@ func servesApp(host, serves, app string) error {
 // encoded settings, or nil to leave the ones it has. It returns the node
 // key's fingerprint, the certificate's names, the certificate, and what the
 // host did with the settings.
-func (client *deployClient) installCertificate(ctx context.Context, secrets string, config appConfig, issuer nodeIssuer, address, extraNames, nonce, pinned string, nodeSettings []byte) (string, []string, *x509.Certificate, string, error) {
+func (client *deployClient) installCertificate(ctx context.Context, secrets string, config appConfig, issuer deployIssuer, address, extraNames, nonce, pinned string, nodeSettings []byte) (string, []string, *x509.Certificate, string, error) {
 	var node hostIdentity
 	err := client.request(ctx, http.MethodGet, "/v1/identity", "", nil, &node)
 	if err != nil {
@@ -259,34 +259,6 @@ func (client *deployClient) installCertificate(ctx context.Context, secrets stri
 	return requested, names, certificate, reply.Settings, nil
 }
 
-// prepareHostCA returns the host CA, making it the first time, and makes
-// sure ghost trusts it for host.
-func prepareHostCA(secrets, host string) (*hostCA, error) {
-	ca, found, err := loadHostCA(secrets)
-	if err != nil {
-		return nil, err
-	}
-	if !found {
-		fmt.Fprintln(os.Stderr, "ghost: creating the host CA, which signs the certificates of nodes. Choose a passphrase for its key.")
-		passphrase := os.Getenv(hostCAKey.variable)
-		if passphrase == "" {
-			passphrase, err = hostCAKey.fresh()
-			if err != nil {
-				return nil, err
-			}
-		}
-		ca, err = createHostCA(secrets, passphrase)
-		if err != nil {
-			return nil, err
-		}
-	}
-	err = trustHostCA(ca, trustFile(secrets, host))
-	if err != nil {
-		return nil, err
-	}
-	return ca, nil
-}
-
 // confirmFingerprint returns the fingerprint of the key a host presents,
 // once it is known to be the node's: it matches expected, or the user has
 // compared it with the host's console and said yes.
@@ -315,7 +287,7 @@ func confirmFingerprint(ctx context.Context, client *deployClient, address, expe
 		}
 		return fingerprint, nil
 	}
-	answer, err := askLine(fmt.Sprintf("This host has no certificate from the host CA. It presents the key\n  %s\n"+
+	answer, err := askLine(fmt.Sprintf("This host has no certificate from the deploy key. It presents the key\n  %s\n"+
 		"Its console shows the node's key on a line starting \"GoHost identity: node key\".\n"+
 		"Do they match? Type yes to enrol it: ", fingerprint))
 	if errors.Is(err, errNoTerminal) {

@@ -97,7 +97,7 @@ Operator keys live in `~/.config/ghost/`, outside the checkout. Images carry pub
 
 - **Deploy key** (`deploy/key`): one Ed25519 key that signs releases, deploys, upgrades and restarts, and identifies `ghost` to a node. An image carries the operator's signed key list in `NODE_LIST`, by default `keys/operator.json`, which `ghost root new` makes, and a node built with it trusts the keys in that list. `ghost init --keys` makes it, and `ghost passphrase` seals it; `GHOST_PASSPHRASE` gives the passphrase to unattended runs.
 - **Node key:** each node makes its own at first boot and keeps it on its disk. It never leaves the node.
-- **Host CA** (`host-ca/`): `ghost enrol` uses it to sign a node's certificate for its key, after you check the key's fingerprint against the node's console. The certificate lasts 365 days, and `ghost deploy` renews it. `ghost` checks nodes against the CA, and a node serves HTTPS for an IP address with its certificate.
+- **Node certificates:** `ghost enrol` signs a node's certificate for its key with the deploy key, after you check the key's fingerprint against the node's console. The certificate lasts 365 days, and `ghost deploy` renews it. `ghost` checks nodes against the deploy keys in the key list that may enrol, and a node serves HTTPS for an IP address with its certificate.
 - **Ingress certificates** (`ingress/` and `host/`): `ghost credentials` makes an ingress CA and a client certificate for the ingress proxy, which app nodes require. They last 730 days.
 - **Log keys** are kept with each app, as `LOGD_KEY` in its `secrets/gohost.env`. [Below](#nodes).
 - **Let's Encrypt** keys are made on the node and stay in its certificate cache.
@@ -148,7 +148,7 @@ Upload the image as a custom image with **Other** as its distribution. The distr
 
 A single node can serve public HTTPS for its app. In a fleet, each node runs one app: an ingress node runs an ingress proxy, which shares requests between app nodes over mTLS with the client certificate from `ghost credentials`, and each app node checks it with its own certificate.
 
-A node serves HTTPS for the address in its host entry, with a certificate `ghost enrol` signs with the host CA. Test it with `curl --cacert ~/.config/ghost/host-ca/ca-cert.pem https://203.0.113.10/`. For a hostname, set `"https": "www.example.com"` in the host entry and run `ghost enrol`, point the hostname's A record at the Droplet, remove any stale AAAA record, and open the site: Let's Encrypt issues the certificate over port 443, and GoHost caches it on the boot disk. Port 80 only redirects to HTTPS. GoHost filters no inbound traffic, so an app must listen on loopback only.
+A node serves HTTPS for the address in its host entry, with a certificate `ghost enrol` signs with the deploy key. No browser or `curl` knows that key, so `ghost status` is what checks it; test the app with `curl --insecure https://203.0.113.10/`. For a hostname, set `"https": "www.example.com"` in the host entry and run `ghost enrol`, point the hostname's A record at the Droplet, remove any stale AAAA record, and open the site: Let's Encrypt issues the certificate over port 443, and GoHost caches it on the boot disk. Port 80 only redirects to HTTPS. GoHost filters no inbound traffic, so an app must listen on loopback only.
 
 To debug, set `"debug": true` in the host entry before `ghost enrol`: the node prints its address, the app's output, and its certificate and HTTPS activity on the console. DigitalOcean's Recovery Console shows GRUB, the kernel, DHCP and GoHost. `nc -4 -vz -G 5 www.example.com 443` tests whether port 443 is reachable.
 
@@ -201,7 +201,7 @@ Boot the kernel with `output/initramfs.cpio.gz` and no disk, so GoHost runs the 
 
 ### make check-deploy
 
-Boots a copy of the image in QEMU on free ports, so the image is unchanged and a node from `make start-image` can keep running. It builds `ghost` and releases from a copy of `apps/demo/`, makes its own host CA, and checks each feature once, requesting the app over HTTPS after each step: a new node with no settings until `ghost enrol`, and `503` until the first deploy; deploys, keeping the active and previous releases; the private address; a background service; changed settings; `ghost restart`, keeping everything; and a clean power off. It takes a minute or two. Output goes to `output/log/check-deploy.log`, and each boot's console to `output/log/check-deploy-boot1.log` onwards. If the deploy key has a passphrase, put it in `GHOST_PASSPHRASE` in `.env`.
+Boots a copy of the image in QEMU on free ports, so the image is unchanged and a node from `make start-image` can keep running. It builds `ghost` and releases from a copy of `apps/demo/`, with the deploy key and key list the image was built with, and checks each feature once, requesting the app over HTTPS after each step: a new node with no settings until `ghost enrol`, and `503` until the first deploy; deploys, keeping the active and previous releases; the private address; a background service; changed settings; `ghost restart`, keeping everything; and a clean power off. It takes a minute or two. Output goes to `output/log/check-deploy.log`, and each boot's console to `output/log/check-deploy-boot1.log` onwards. If the deploy key has a passphrase, put it in `GHOST_PASSPHRASE` in `.env`.
 
 ### make check-deploy-extended
 
@@ -209,7 +209,7 @@ Adds what goes wrong, for a large change such as to activation, uploads or boot:
 
 ### make check-nodes
 
-Boots two copies of the image and makes them app nodes behind an ingress proxy, with `"ingress": true` and `ghost enrol` alone. It checks that they refuse a client with no certificate and answer `503` to the ingress certificate until the first deploy, that one `ghost deploy` reaches both, each answering under its own name, and that one keeps serving while the other restarts with its settings and release. It needs the ingress certificates from `ghost credentials`, which it presents as a proxy would, and uses a host CA of its own, so `~/.config/ghost/host-ca/` is untouched. Output goes to `output/log/check-nodes.log`, and each node's console to `output/log/check-nodes-<name>-boot<n>.log`. It does not cover Let's Encrypt.
+Boots two copies of the image and makes them app nodes behind an ingress proxy, with `"ingress": true` and `ghost enrol` alone. It checks that they refuse a client with no certificate and answer `503` to the ingress certificate until the first deploy, that one `ghost deploy` reaches both, each answering under its own name, and that one keeps serving while the other restarts with its settings and release. It needs the ingress certificates from `ghost credentials`, which it presents as a proxy would, and checks the nodes' certificates against the deploy key. Output goes to `output/log/check-nodes.log`, and each node's console to `output/log/check-nodes-<name>-boot<n>.log`. It does not cover Let's Encrypt.
 
 ### make check-reproducible
 

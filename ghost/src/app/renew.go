@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"crypto/x509"
-	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -28,29 +27,6 @@ func renewalDue(certificate *x509.Certificate, now time.Time) bool {
 // daysLeft is the number of whole days until a certificate expires.
 func daysLeft(certificate *x509.Certificate, now time.Time) int {
 	return int(certificate.NotAfter.Sub(now).Hours() / 24)
-}
-
-// A loadedCA is the host CA, or why it could not be loaded.
-type loadedCA struct {
-	ca  *hostCA
-	err error
-}
-
-// renewalCAs holds the host CA of each secrets folder, so that a deploy to
-// several hosts asks for its passphrase once, and once only if it is refused.
-var renewalCAs = map[string]loadedCA{}
-
-func renewalCA(secrets string) (*hostCA, error) {
-	loaded, found := renewalCAs[secrets]
-	if found {
-		return loaded.ca, loaded.err
-	}
-	ca, exists, err := loadHostCA(secrets)
-	if err == nil && !exists {
-		err = errors.New("this machine has no host CA")
-	}
-	renewalCAs[secrets] = loadedCA{ca, err}
-	return ca, err
 }
 
 // renew gives a host a new certificate during a deploy, once the one it
@@ -96,7 +72,7 @@ func (client *deployClient) renewCertificate(ctx context.Context, dir string, co
 	if err != nil {
 		return nil, err
 	}
-	issuer, err := renewalIssuer(secrets)
+	issuer, err := nodeIssuer(secrets)
 	if err != nil {
 		return nil, err
 	}

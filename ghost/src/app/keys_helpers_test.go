@@ -1,0 +1,68 @@
+package app
+
+import (
+	"crypto/ed25519"
+	"crypto/tls"
+	"testing"
+
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
+)
+
+// giveKeyList writes the operator's key list in secrets, as ghost root new
+// would: a new root, and the deploy key in secrets with the deploy scopes.
+// It returns the list's envelope, which an image would carry.
+func giveKeyList(t *testing.T, secrets string) keys.Envelope {
+	t.Helper()
+	root, err := keys.GenerateHybridKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	deploy, err := loadDeployKey(secrets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := keys.List{Name: operatorList, Version: 1, Keys: []keys.Entry{
+		{Key: root.Public(), Label: "root", Scopes: []string{keys.ScopeRoot}},
+		{Key: keys.Ed25519Signer(deploy).Public(), Label: "deploy", Scopes: keys.DeployScopes},
+	}}
+	envelope, err := keys.SignList(list, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = writeKeyList(secrets, envelope, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return envelope
+}
+
+// bakedKeyring returns the keyring of a node whose image carried envelope:
+// it holds the list and its roots, as GoHost takes them at boot.
+func bakedKeyring(t *testing.T, envelope keys.Envelope) *keys.Keyring {
+	t.Helper()
+	keyring, err := keys.NewKeyring(nil, nil, func([]byte) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots, err := keys.ListRoots(envelope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = keyring.Install(keys.OperatorScopes, roots, envelope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return keyring
+}
+
+// nodeCertificate returns a certificate for a new node key with names,
+// signed by the deploy key, as ghost enrol gives a node.
+func nodeCertificate(t *testing.T, deploy ed25519.PrivateKey, names ...string) tls.Certificate {
+	t.Helper()
+	request, key := nodeRequest(t)
+	_, certificate, err := deployIssuer{deploy}.issue(request, names)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tls.Certificate{Certificate: [][]byte{certificate.Raw}, PrivateKey: key, Leaf: certificate}
+}

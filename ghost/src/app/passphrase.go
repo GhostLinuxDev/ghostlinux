@@ -20,10 +20,7 @@ type sealedKey struct {
 	variable string
 }
 
-var (
-	deployKey = sealedKey{"deploy key", "GHOST_PASSPHRASE"}
-	hostCAKey = sealedKey{"host CA key", "GHOST_CA_PASSPHRASE"}
-)
+var deployKey = sealedKey{"deploy key", "GHOST_PASSPHRASE"}
 
 // errNoTerminal means there is nowhere to ask for a passphrase.
 var errNoTerminal = errors.New("there is no terminal to ask for a passphrase on")
