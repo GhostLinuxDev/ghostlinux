@@ -13,13 +13,20 @@ import (
 // releaseWorkflow is the workflow that builds a release's files in CI.
 const releaseWorkflow = "release-hashes.yml"
 
-// githubReleases publishes releases on GitHub with gh, in the repository of
-// the checkout at dir, as gh finds it from the Git remote.
+// projectRepository is the project's repository on GitHub, whose releases
+// ghost upgrade --release fetches.
+const projectRepository = "GhostLinuxDev/ghostlinux"
+
+// githubReleases publishes releases on GitHub with gh, in repo, or else in
+// the repository of the checkout at dir, as gh finds it from the Git remote.
 type githubReleases struct {
-	dir string
+	dir, repo string
 }
 
 func (g githubReleases) gh(args ...string) (string, error) {
+	if g.repo != "" {
+		args = append(args, "--repo", g.repo)
+	}
 	cmd := exec.Command("gh", args...)
 	cmd.Dir = g.dir
 	var stdout, stderr strings.Builder

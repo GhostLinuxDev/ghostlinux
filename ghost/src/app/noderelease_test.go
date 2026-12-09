@@ -321,3 +321,64 @@ func slicesOf(files map[string][]byte) []string {
 	}
 	return names
 }
+
+// TestFetchRelease gives ghost upgrade --release a published release's files
+// only when they match a manifest that a key in the list signed.
+func TestFetchRelease(t *testing.T) {
+	root, secrets := releaseCheckout(t)
+	version, _ := release.ParseVersion("2026.12.2")
+	err := writeReleaseBuild(filepath.Join(root, "output"), builtFiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	github := newFakeGitHub()
+	github.builds["r2026.12.2"] = builtFiles
+	var out strings.Builder
+	err = verifyRelease(root, secrets, version, "", github, &out)
+	if err == nil {
+		err = publishRelease(root, secrets, version, release.Testing, github, &out)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{"gohost", "kernel"}
+	paths, err := fetchRelease(secrets, version, names, github, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"gohost": "initramfs", "kernel": "kernel"} {
+		data, err := os.ReadFile(paths[name])
+		if err != nil || string(data) != want {
+			t.Fatalf("%s: %q, %v", name, data, err)
+		}
+	}
+
+	// A file replaced on the release is refused.
+	github.releases["r2026.12.2"]["bzImage"] = []byte("another kernel")
+	_, err = fetchRelease(secrets, version, names, github, t.TempDir())
+	if err == nil {
+		t.Fatal("took a kernel that does not match the manifest")
+	}
+	// So is a manifest a key outside the list signed.
+	_, stranger, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	forged, err := release.SignManifest(release.Manifest{Version: version, Ghost: "v0.1.0", Files: []release.File{
+		{Name: "bzImage", SHA256: release.HashFile([]byte("another kernel")), Size: 14},
+	}}, keys.Ed25519Signer(stranger))
+	if err != nil {
+		t.Fatal(err)
+	}
+	github.releases["r2026.12.2"][manifestFile] = forged
+	_, err = fetchRelease(secrets, version, []string{"kernel"}, github, t.TempDir())
+	if err == nil {
+		t.Fatal("took a release whose manifest another key signed")
+	}
+	// And a release that was never published.
+	other, _ := release.ParseVersion("2026.12.3")
+	_, err = fetchRelease(secrets, other, names, github, t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), "no manifest") {
+		t.Fatalf("fetched an unpublished release: %v", err)
+	}
+}

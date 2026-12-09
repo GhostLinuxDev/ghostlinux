@@ -45,7 +45,8 @@ Commands:
   upgrade     ghost upgrade gohost replaces GoHost on each host with the one make image built,
               and restarts the node. ghost upgrade kernel does the same for the kernel.
               ghost upgrade replaces GoHost and then the kernel on each host, waiting for
-              the node to come back from each.
+              the node to come back from each. With --release <version> it sends a project
+              release's files from GitHub, checked against its signed manifest.
   restart     Restart each host in turn, and say how long each took to come back.
   version     Show the Ghost CLI version and build revision.
   help        Show this help.
@@ -104,7 +105,7 @@ func run(args []string, log *outputLog) error {
 	verbose := flags.Bool("v", false, "show diagnostic details")
 	var keys, noSign, removeProtection bool
 	var deployment deployOptions
-	var rollbackTarget, component, upgradeFile string
+	var rollbackTarget, component, upgradeFile, upgradeRelease string
 	var enrolment enrolOptions
 	var keyChange keyOptions
 	var releaseChoice releaseOptions
@@ -146,6 +147,7 @@ func run(args []string, log *outputLog) error {
 			flags.StringVar(&rollbackTarget, "to", "", "specific release ID or unique hash prefix")
 		} else if command == "upgrade" {
 			flags.StringVar(&upgradeFile, "file", "", "file to send, in place of output/initramfs-node.cpio.gz or output/bzImage")
+			flags.StringVar(&upgradeRelease, "release", "", "project release to send, such as 2026.12.2, downloaded from GitHub and checked against its signed manifest")
 		} else if command == "enrol" {
 			flags.StringVar(&enrolment.names, "names", "", "more names or addresses for the certificate, separated by commas")
 			flags.StringVar(&enrolment.fingerprint, "fingerprint", "", "the node key fingerprint from the host's console, for a host not yet enrolled")
@@ -247,7 +249,7 @@ func run(args []string, log *outputLog) error {
 	case "remove":
 		return removeService(dir, config, deployment)
 	case "upgrade":
-		return upgrade(dir, config, deployment, component, upgradeFile)
+		return upgrade(dir, config, deployment, component, upgradeFile, upgradeRelease)
 	case "restart":
 		return restart(dir, config, deployment)
 	}

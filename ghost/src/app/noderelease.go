@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 
@@ -440,4 +441,72 @@ func releaseCommand(subcommand string, args []string, options releaseOptions) er
 		return commandError{3, err}
 	}
 	return nil
+}
+
+// fetchRelease downloads into dir the files of release version that replace
+// the parts names, and its manifest, and returns each part's file once it
+// matches the manifest, which a key in the operator's list that may sign
+// releases must have signed.
+func fetchRelease(secrets string, version release.Version, names []string, host releaseHost, dir string) (map[string]string, error) {
+	keyring, err := operatorKeyring(secrets)
+	if err != nil {
+		return nil, err
+	}
+	tag := version.Tag()
+	found, err := host.download(tag, manifestFile, dir)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, fmt.Errorf("release %s has no manifest; is it published?", version)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, manifestFile))
+	if err != nil {
+		return nil, err
+	}
+	manifest, err := release.OpenManifest(data, keyring)
+	if err != nil {
+		return nil, err
+	}
+	if manifest.Version != version {
+		return nil, fmt.Errorf("the manifest of release %s is of %s", version, manifest.Version)
+	}
+	own := ghostVersion()
+	if own != "" {
+		err = manifest.AllowsGhost(own)
+		if err != nil {
+			return nil, err
+		}
+	}
+	paths := map[string]string{}
+	for _, name := range names {
+		file := systemComponents[name].released
+		found, err := host.download(tag, file, dir)
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			return nil, fmt.Errorf("release %s has no %s", version, file)
+		}
+		path := filepath.Join(dir, file)
+		err = checkFile(manifest, file, path)
+		if err != nil {
+			return nil, err
+		}
+		paths[name] = path
+	}
+	return paths, nil
+}
+
+// ghostVersion returns this ghost's version when it is a release of ghost,
+// vMAJOR.MINOR.PATCH, and "" for a build between releases.
+func ghostVersion() string {
+	info, ok := debug.ReadBuildInfo()
+	if !ok || strings.ContainsAny(strings.TrimPrefix(info.Main.Version, "v"), "-+") {
+		return ""
+	}
+	if strings.Count(info.Main.Version, ".") != 2 || !strings.HasPrefix(info.Main.Version, "v") {
+		return ""
+	}
+	return info.Main.Version
 }

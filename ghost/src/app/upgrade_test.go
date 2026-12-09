@@ -136,7 +136,7 @@ func TestUpgrade(t *testing.T) {
 	write(next, []byte("\x1f\x8bsecond"))
 
 	// A node with no settings is enrolled first.
-	err = upgrade(dir, config, options, "gohost", next)
+	err = upgrade(dir, config, options, "gohost", next, "")
 	if err == nil || restarts.Load() != 0 {
 		t.Fatalf("upgraded a node that is not enrolled: %v", err)
 	}
@@ -156,7 +156,7 @@ func TestUpgrade(t *testing.T) {
 		"a service's folder": {appConfig{Name: "agent", Kind: kindService, DefaultHost: "test", Secrets: "credentials",
 			Hosts: config.Hosts}, "gohost", next},
 	} {
-		err = upgrade(dir, test.config, options, test.component, test.file)
+		err = upgrade(dir, test.config, options, test.component, test.file, "")
 		if err == nil {
 			t.Errorf("%s: upgraded", name)
 		}
@@ -164,7 +164,7 @@ func TestUpgrade(t *testing.T) {
 	// What is not a boot file is refused by the node.
 	wrong := filepath.Join(dir, "app")
 	write(wrong, []byte("an app"))
-	err = upgrade(dir, config, options, "gohost", wrong)
+	err = upgrade(dir, config, options, "gohost", wrong, "")
 	if err == nil || !strings.Contains(err.Error(), "gzip") {
 		t.Errorf("sent an app as a boot file: %v", err)
 	}
@@ -179,12 +179,12 @@ func TestUpgrade(t *testing.T) {
 	write(kernelFile, firstKernel)
 	nextKernel := filepath.Join(dir, "bzImage")
 	write(nextKernel, bzImage("second"))
-	err = upgrade(dir, config, options, "kernel", nextKernel)
+	err = upgrade(dir, config, options, "kernel", nextKernel, "")
 	if !errors.Is(err, errNoKernelUpgrade) || restarts.Load() != 0 {
 		t.Fatalf("replaced the kernel on a node that does not report it: %v", err)
 	}
 
-	err = upgrade(dir, config, options, "gohost", next)
+	err = upgrade(dir, config, options, "gohost", next, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,17 +193,17 @@ func TestUpgrade(t *testing.T) {
 		t.Fatalf("after the upgrade the node has %q, %v, %d restarts", stored, err, restarts.Load())
 	}
 	// The same file again changes nothing.
-	err = upgrade(dir, config, options, "gohost", next)
+	err = upgrade(dir, config, options, "gohost", next, "")
 	if err != nil || restarts.Load() != 1 {
 		t.Fatalf("a second upgrade to the same file: %v, %d restarts", err, restarts.Load())
 	}
 
 	// The kernel is replaced the same way, and leaves the boot file alone.
-	err = upgrade(dir, config, options, "kernel", next)
+	err = upgrade(dir, config, options, "kernel", next, "")
 	if err == nil || !strings.Contains(err.Error(), "bzImage") || restarts.Load() != 1 {
 		t.Fatalf("sent an initramfs as the kernel: %v, %d restarts", err, restarts.Load())
 	}
-	err = upgrade(dir, config, options, "kernel", nextKernel)
+	err = upgrade(dir, config, options, "kernel", nextKernel, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +215,7 @@ func TestUpgrade(t *testing.T) {
 	if err != nil || !bytes.Equal(stored, []byte("\x1f\x8bsecond")) {
 		t.Fatalf("a kernel upgrade changed the boot file: %q, %v", stored, err)
 	}
-	err = upgrade(dir, config, options, "kernel", nextKernel)
+	err = upgrade(dir, config, options, "kernel", nextKernel, "")
 	if err != nil || restarts.Load() != 2 {
 		t.Fatalf("a second upgrade to the same kernel: %v, %d restarts", err, restarts.Load())
 	}
@@ -233,7 +233,7 @@ func TestUpgrade(t *testing.T) {
 	}
 	write(filepath.Join(dir, "output", "initramfs-node.cpio.gz"), []byte("\x1f\x8bboth"))
 	write(filepath.Join(dir, "output", "bzImage"), bzImage("both"))
-	err = upgrade(dir, config, options, "", "")
+	err = upgrade(dir, config, options, "", "", "")
 	if err != nil || restarts.Load() != 4 {
 		t.Fatalf("upgrading both: %v, %d restarts", err, restarts.Load())
 	}
@@ -246,7 +246,7 @@ func TestUpgrade(t *testing.T) {
 		t.Fatalf("after upgrading both the node has kernel %v", err)
 	}
 	// Both again changes nothing.
-	err = upgrade(dir, config, options, "", "")
+	err = upgrade(dir, config, options, "", "", "")
 	if err != nil || restarts.Load() != 4 {
 		t.Fatalf("upgrading both again: %v, %d restarts", err, restarts.Load())
 	}
@@ -254,7 +254,7 @@ func TestUpgrade(t *testing.T) {
 	badTry.Store(true)
 	write(filepath.Join(dir, "output", "initramfs-node.cpio.gz"), []byte("\x1f\x8bbad"))
 	write(filepath.Join(dir, "output", "bzImage"), bzImage("not sent"))
-	err = upgrade(dir, config, options, "", "")
+	err = upgrade(dir, config, options, "", "", "")
 	if err == nil || !strings.Contains(err.Error(), "boot file") || !strings.Contains(err.Error(), "fell back") || restarts.Load() != 5 {
 		t.Fatalf("upgrading both with a boot file that did not boot: %v, %d restarts", err, restarts.Load())
 	}
@@ -268,7 +268,7 @@ func TestUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(filepath.Join(dir, "output", "initramfs-node.cpio.gz"), []byte("\x1f\x8bunsent"))
-	err = upgrade(dir, config, options, "", "")
+	err = upgrade(dir, config, options, "", "", "")
 	if err == nil || !strings.Contains(err.Error(), "kernel") || restarts.Load() != 5 {
 		t.Fatalf("upgrading both with no kernel: %v, %d restarts", err, restarts.Load())
 	}
@@ -281,7 +281,7 @@ func TestUpgrade(t *testing.T) {
 	// ghost says so as soon as the node is back.
 	badTry.Store(true)
 	write(next, []byte("\x1f\x8bthird"))
-	err = upgrade(dir, config, options, "gohost", next)
+	err = upgrade(dir, config, options, "gohost", next, "")
 	if err == nil || !strings.Contains(err.Error(), "fell back") || restarts.Load() != 6 {
 		t.Fatalf("a new file that did not boot: %v, %d restarts", err, restarts.Load())
 	}
@@ -295,7 +295,7 @@ func TestUpgrade(t *testing.T) {
 	write(next, []byte("\x1f\x8bthird"))
 	// Long enough for the node's pause before it restarts.
 	options.timeout = time.Second
-	err = upgrade(dir, config, options, "gohost", next)
+	err = upgrade(dir, config, options, "gohost", next, "")
 	if err == nil || !strings.Contains(err.Error(), "did not come back") || restarts.Load() != 7 {
 		t.Fatalf("a node that did not come back: %v, %d restarts", err, restarts.Load())
 	}
@@ -414,7 +414,7 @@ func TestUpgradeNeedsReleaseKey(t *testing.T) {
 		"expired":          {Key: deploy, Scopes: keys.DeployScopes, Expires: time.Now().Add(-time.Hour)},
 	} {
 		writeList(2, entry)
-		err = upgrade(dir, config, options, "gohost", next)
+		err = upgrade(dir, config, options, "gohost", next, "")
 		if err == nil || !strings.Contains(err.Error(), "sign releases") {
 			t.Errorf("%s: %v", name, err)
 		}

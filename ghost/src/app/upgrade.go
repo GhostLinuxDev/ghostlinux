@@ -12,17 +12,19 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
 )
 
 // systemComponent is a part of a node's system that ghost upgrade replaces.
 type systemComponent struct {
 	// built is the file make image builds for it, relative to the Go module
-	// root.
-	built string
+	// root, and released its name in a project release.
+	built, released string
 	// what names the file for a person to read.
 	what string
 	// booted is the SHA-256 a node's status gives for the file it booted.
@@ -32,10 +34,10 @@ type systemComponent struct {
 // systemComponents are the parts of a node ghost upgrade can replace.
 var systemComponents = map[string]systemComponent{
 	// The initramfs holds GoHost, the CA bundle and the deploy public keys.
-	intent.ComponentGoHost: {built: filepath.Join("output", "initramfs-node.cpio.gz"), what: "boot file",
+	intent.ComponentGoHost: {built: filepath.Join("output", "initramfs-node.cpio.gz"), released: "initramfs-node.cpio.gz", what: "boot file",
 		booted: func(status deployStatus) string { return status.Initramfs }},
 	// The kernel is built with loadable modules off, so it is one file.
-	intent.ComponentKernel: {built: filepath.Join("output", "bzImage"), what: "kernel",
+	intent.ComponentKernel: {built: filepath.Join("output", "bzImage"), released: "bzImage", what: "kernel",
 		booted: func(status deployStatus) string { return status.Kernel }},
 }
 
@@ -87,13 +89,26 @@ type upgradeFile struct {
 // to the one it had if the new one does not come up. With no name it
 // replaces GoHost and then the kernel on each host, with the files make
 // image built, waiting for the node to come back from each before the next.
-func upgrade(dir string, config appConfig, options deployOptions, name, path string) error {
+// With from, a project release's version, it sends that release's files,
+// downloaded and checked against its signed manifest, in place of local ones.
+func upgrade(dir string, config appConfig, options deployOptions, name, path, from string) error {
 	names := []string{name}
 	if name == "" {
 		if path != "" {
 			return commandError{2, fmt.Errorf("--file needs a part to upgrade: ghost upgrade gohost|kernel --file <file>")}
 		}
 		names = upgradeOrder
+	}
+	if path != "" && from != "" {
+		return commandError{2, fmt.Errorf("ghost upgrade takes --file or --release, not both")}
+	}
+	var version release.Version
+	if from != "" {
+		var err error
+		version, err = release.ParseVersion(strings.TrimPrefix(from, "r"))
+		if err != nil {
+			return commandError{2, err}
+		}
 	}
 	for _, name := range names {
 		_, ok := systemComponents[name]
@@ -125,11 +140,26 @@ func upgrade(dir string, config appConfig, options deployOptions, name, path str
 	if err != nil {
 		return commandError{3, err}
 	}
+	paths := map[string]string{}
+	for _, name := range names {
+		paths[name] = path
+	}
+	if from != "" {
+		fetched, err := os.MkdirTemp("", "ghost-upgrade-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(fetched)
+		paths, err = fetchRelease(secrets, version, names, githubReleases{repo: projectRepository}, fetched)
+		if err != nil {
+			return commandError{3, err}
+		}
+	}
 	// Every file is read before any host is asked, so a missing one stops
 	// the upgrade before it starts.
 	var files []upgradeFile
 	for _, name := range names {
-		file, err := readUpgradeFile(dir, name, path)
+		file, err := readUpgradeFile(dir, name, paths[name])
 		if err != nil {
 			return err
 		}
