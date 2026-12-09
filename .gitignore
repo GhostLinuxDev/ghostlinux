@@ -1,16 +1,13 @@
 .DS_Store
 .vscode
 .env
+/.claude/
 
 /output
-/*/build
+
+/**/bin
+/**/secrets
+/**/build
 !/src/build
-/*/bin
-/*/secrets
-/apps/*/build
-/apps/*/bin
-/apps/*/secrets
-/services/*/build
-/services/*/bin
-/services/*/secrets
-/.claude/
+
+/docs
