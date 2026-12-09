@@ -136,8 +136,7 @@ var nodeKey = regexp.MustCompile(`GoHost identity: node key (SHA256:[A-Za-z0-9+/
 
 // enrol makes a new node what its host entry says, by ghost enrol run in its
 // service's folder. The fingerprint comes from the console, where a person
-// would read it. ghost makes a host CA for the check in its temporary secrets
-// folder.
+// would read it. ghost signs its certificate with the deploy key.
 func (c *checker) enrol(n *node) error {
 	console, err := os.ReadFile(n.vm.console)
 	if err != nil {

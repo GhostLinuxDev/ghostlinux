@@ -16,6 +16,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
@@ -79,8 +80,7 @@ func (client *deployClient) reissueDue(dir string, config appConfig) bool {
 
 // signedByKey reports whether key signed certificate.
 func signedByKey(certificate *x509.Certificate, key ed25519.PublicKey) bool {
-	parent := deployKeyCertificate(key)
-	return parent.CheckSignature(certificate.SignatureAlgorithm, certificate.RawTBSCertificate, certificate.Signature) == nil
+	return deploykey.SignedBy(certificate, key)
 }
 
 // A hostVerifier checks the certificate a host presents: it must be signed
@@ -125,33 +125,7 @@ func (v *hostVerifier) verify(state tls.ConnectionState, name string) error {
 }
 
 func (v *hostVerifier) check(certificates []*x509.Certificate, name string, now time.Time) error {
-	leaf := certificates[0]
-	signed := false
-	for _, key := range v.signers {
-		if signedByKey(leaf, key) {
-			signed = true
-			break
-		}
-	}
-	if !signed {
-		return errors.New("the host's certificate is not signed by a deploy key in the key list that may enrol")
-	}
-	if now.Before(leaf.NotBefore) || now.After(leaf.NotAfter) {
-		return fmt.Errorf("the host's certificate is valid only from %s to %s", leaf.NotBefore.Format(time.RFC3339), leaf.NotAfter.Format(time.RFC3339))
-	}
-	if leaf.IsCA || !hasServerAuth(leaf) {
-		return errors.New("the host's certificate is not one for a server")
-	}
-	return leaf.VerifyHostname(name)
-}
-
-func hasServerAuth(certificate *x509.Certificate) bool {
-	for _, usage := range certificate.ExtKeyUsage {
-		if usage == x509.ExtKeyUsageServerAuth {
-			return true
-		}
-	}
-	return false
+	return deploykey.CheckNode(certificates, v.signers, name, now)
 }
 
 // nodeCertificateDays is how long a node's certificate lasts. ghost enrol

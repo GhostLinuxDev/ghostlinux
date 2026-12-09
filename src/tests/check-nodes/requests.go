@@ -1,11 +1,12 @@
 package main
 
 import (
+	"crypto/ed25519"
 	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
 	"io"
 	"net/http"
 	"os"
@@ -41,17 +42,17 @@ func (c *checker) get(n *node, asIngress bool) (reply, error) {
 }
 
 // request sends one HTTPS request to a node and returns the status and the
-// start of the body. The node's certificate must be signed by the check's
-// host CA.
+// start of the body. The node's certificate must be signed by the deploy
+// key.
 func (c *checker) request(n *node, method, path string, asIngress bool) (int, []byte, error) {
-	ca, err := os.ReadFile(filepath.Join(c.secrets, "host-ca", "ca-cert.pem"))
+	seed, err := os.ReadFile(filepath.Join(c.secrets, "deploy", "key"))
 	if err != nil {
-		return 0, nil, fmt.Errorf("read the host CA's certificate: %w", err)
+		return 0, nil, err
 	}
-	config := &tls.Config{RootCAs: x509.NewCertPool()}
-	if !config.RootCAs.AppendCertsFromPEM(ca) {
-		return 0, nil, errors.New("the host CA's certificate is not valid")
+	if len(seed) != ed25519.SeedSize {
+		return 0, nil, errors.New("the check needs a deploy key with no passphrase")
 	}
+	config := deploykey.NodeClient([]ed25519.PublicKey{ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)}, "127.0.0.1")
 	if asIngress {
 		certificate, err := tls.LoadX509KeyPair(filepath.Join(c.secrets, "ingress", "client-cert.pem"), filepath.Join(c.secrets, "ingress", "client-key.pem"))
 		if err != nil {

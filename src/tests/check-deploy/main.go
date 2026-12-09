@@ -20,8 +20,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"crypto/tls"
-	"crypto/x509"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -39,6 +38,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/operator"
 )
 
@@ -201,16 +201,11 @@ func run(ctx context.Context, image string, extended bool) (err error) {
 	return c.scenario()
 }
 
-// testCAPassphrase seals the host CA the check makes for itself. That CA
-// signs only the check's own node and is deleted with the temporary folder.
-const testCAPassphrase = "check-deploy"
-
 // prepareSecrets gives ghost a secrets folder of its own for the check. It
-// holds a copy of the deploy key, which the image under test was built to
-// accept, and no host CA, so ghost enrol makes
-// a new one there. The operator's own host CA is never read or changed.
+// holds copies of the deploy key and the key list, which the image under test
+// was built with. The operator's roots are never read.
 func (c *checker) prepareSecrets() error {
-	for _, dir := range []string{"", "deploy"} {
+	for _, dir := range []string{"", "deploy", "keys"} {
 		err := os.MkdirAll(filepath.Join(c.secrets, dir), 0700)
 		if err != nil {
 			return err
@@ -220,12 +215,26 @@ func (c *checker) prepareSecrets() error {
 	if err != nil {
 		return err
 	}
-	from := filepath.Join(credentials, "deploy", "key")
-	err = copyFile(filepath.Join(c.secrets, "deploy", "key"), from)
-	if err != nil {
-		return fmt.Errorf("copy %s: %w", from, err)
+	for _, file := range []string{"deploy/key", "keys/operator.json"} {
+		from := filepath.Join(credentials, file)
+		err = copyFile(filepath.Join(c.secrets, file), from)
+		if err != nil {
+			return fmt.Errorf("copy %s: %w", from, err)
+		}
 	}
 	return nil
+}
+
+// deployPublic is the public half of the check's deploy key.
+func (c *checker) deployPublic() (ed25519.PublicKey, error) {
+	seed, err := os.ReadFile(filepath.Join(c.secrets, "deploy", "key"))
+	if err != nil {
+		return nil, err
+	}
+	if len(seed) != ed25519.SeedSize {
+		return nil, errors.New("the check needs a deploy key with no passphrase; run ghost passphrase --remove")
+	}
+	return ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey), nil
 }
 
 // prepare copies the image, the credentials and the app's source, and builds
@@ -744,7 +753,6 @@ func (c *checker) run(args ...string) ([]byte, error) {
 	var stdout, stderr bytes.Buffer
 	cmd := exec.CommandContext(c.ctx, c.ghost, args...)
 	cmd.Dir = c.appDir
-	cmd.Env = append(os.Environ(), "GHOST_CA_PASSPHRASE="+testCAPassphrase)
 	cmd.Stdout = io.MultiWriter(&stdout, c.log)
 	cmd.Stderr = io.MultiWriter(&stderr, c.log)
 	fmt.Fprintf(c.log, "$ ghost %s\n", strings.Join(args, " "))
@@ -1008,17 +1016,13 @@ func (c *checker) appVersionOn(port int) (string, error) {
 // forwards to one of the node's addresses.
 func (c *checker) appHomeOn(port int) (appHome, error) {
 	var home appHome
-	// The node serves the certificate ghost enrol signed for it, so the
-	// check's host CA must vouch for it.
-	ca, err := os.ReadFile(filepath.Join(c.secrets, "host-ca", "ca-cert.pem"))
+	// The node serves the certificate ghost enrol signed for it with the
+	// deploy key.
+	public, err := c.deployPublic()
 	if err != nil {
-		return home, fmt.Errorf("read the host CA's certificate: %w", err)
+		return home, err
 	}
-	trusted := x509.NewCertPool()
-	if !trusted.AppendCertsFromPEM(ca) {
-		return home, errors.New("the host CA's certificate is not valid")
-	}
-	transport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: trusted}}
+	transport := &http.Transport{TLSClientConfig: deploykey.NodeClient([]ed25519.PublicKey{public}, "127.0.0.1")}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Timeout: 3 * time.Second, Transport: transport}
 	request, err := http.NewRequestWithContext(c.ctx, http.MethodGet, fmt.Sprintf("https://127.0.0.1:%d/", port), nil)
@@ -1126,8 +1130,7 @@ var nodeKey = regexp.MustCompile(`GoHost identity: node key (SHA256:[A-Za-z0-9+/
 
 // enrol gives the node a certificate for its own key, as a new node needs
 // before ghost will talk to it. The fingerprint comes from the console, where
-// a person would read it. ghost makes a host CA for the check in its
-// temporary secrets folder.
+// a person would read it. ghost signs its certificate with the deploy key.
 func (c *checker) enrol(vm *machine) error {
 	console, err := os.ReadFile(vm.console)
 	if err != nil {

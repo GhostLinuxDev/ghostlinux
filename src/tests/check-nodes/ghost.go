@@ -64,11 +64,11 @@ func (c *checker) prepare(temp, image string) error {
 }
 
 // prepareSecrets gives ghost a secrets folder of its own for the check. It
-// holds copies of the deploy key and the ingress set, which the image and the
-// app nodes are to accept, and no host CA, so ghost enrol makes a new one
-// there. The operator's own host CA is never read or changed.
+// holds copies of the deploy key and key list, which the image was built
+// with, and the ingress set, which the app nodes are to accept. The
+// operator's roots are never read.
 func (c *checker) prepareSecrets() error {
-	for _, dir := range []string{"", "deploy", "host", "ingress"} {
+	for _, dir := range []string{"", "deploy", "keys", "host", "ingress"} {
 		err := os.MkdirAll(filepath.Join(c.secrets, dir), 0700)
 		if err != nil {
 			return err
@@ -79,7 +79,7 @@ func (c *checker) prepareSecrets() error {
 		return err
 	}
 	files := []string{
-		"deploy/key",
+		"deploy/key", "keys/operator.json",
 		"host/ingress-ca.pem", "ingress/client-cert.pem", "ingress/client-key.pem",
 	}
 	for _, file := range files {
@@ -171,7 +171,6 @@ func (c *checker) runTo(log io.Writer, dir string, args ...string) ([]byte, erro
 	var stdout, stderr bytes.Buffer
 	cmd := exec.CommandContext(c.ctx, c.ghost, args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GHOST_CA_PASSPHRASE="+testCAPassphrase)
 	cmd.Stdout = io.MultiWriter(&stdout, log)
 	cmd.Stderr = io.MultiWriter(&stderr, log)
 	fmt.Fprintf(log, "$ cd %s && ghost %s\n", filepath.Base(dir), strings.Join(args, " "))

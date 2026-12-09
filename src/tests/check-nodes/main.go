@@ -26,10 +26,6 @@ const (
 	// deployListening is what GoHost logs once the deploy API accepts
 	// connections.
 	deployListening = "GoHost deploy: serving mTLS"
-	// testCAPassphrase seals the host CA the check makes for itself. That CA
-	// signs only the check's own nodes and is deleted with the temporary
-	// folder.
-	testCAPassphrase = "check-nodes"
 	// The addresses in the app nodes' certificates, which an ingress proxy
 	// would reach them on.
 	appAAddress = "10.0.2.110"

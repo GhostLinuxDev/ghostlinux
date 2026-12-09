@@ -11,7 +11,9 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"errors"
+	"fmt"
 	"math/big"
+	"slices"
 	"time"
 )
 
@@ -62,5 +64,53 @@ func RequireAllowedClient(config *tls.Config, allowed func(ed25519.PublicKey) er
 			return errors.New("the client did not present an Ed25519 key")
 		}
 		return allowed(presented)
+	}
+}
+
+// SignedBy reports whether key signed certificate, as a deploy key signs a
+// node's certificate. The key is no CA, so the check is of the signature
+// alone.
+func SignedBy(certificate *x509.Certificate, key ed25519.PublicKey) bool {
+	parent := &x509.Certificate{PublicKey: key, PublicKeyAlgorithm: x509.Ed25519}
+	return parent.CheckSignature(certificate.SignatureAlgorithm, certificate.RawTBSCertificate, certificate.Signature) == nil
+}
+
+// CheckNode checks the certificate chain a node presents: its first
+// certificate must be signed by one of keys, valid at now, for a server and
+// not a CA, and for name.
+func CheckNode(certificates []*x509.Certificate, keys []ed25519.PublicKey, name string, now time.Time) error {
+	if len(certificates) == 0 {
+		return errors.New("the node presented no certificate")
+	}
+	leaf := certificates[0]
+	signed := false
+	for _, key := range keys {
+		if SignedBy(leaf, key) {
+			signed = true
+			break
+		}
+	}
+	if !signed {
+		return errors.New("the node's certificate is not signed by a deploy key that may enrol")
+	}
+	if now.Before(leaf.NotBefore) || now.After(leaf.NotAfter) {
+		return fmt.Errorf("the node's certificate is valid only from %s to %s", leaf.NotBefore.Format(time.RFC3339), leaf.NotAfter.Format(time.RFC3339))
+	}
+	if leaf.IsCA || !slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageServerAuth) {
+		return errors.New("the node's certificate is not one for a server")
+	}
+	return leaf.VerifyHostname(name)
+}
+
+// NodeClient returns a TLS config that accepts a node whose certificate one
+// of keys signed, for name. Go's own checks know no deploy key, so they are
+// replaced by CheckNode.
+func NodeClient(keys []ed25519.PublicKey, name string) *tls.Config {
+	return &tls.Config{
+		MinVersion:         tls.VersionTLS13,
+		InsecureSkipVerify: true,
+		VerifyConnection: func(state tls.ConnectionState) error {
+			return CheckNode(state.PeerCertificates, keys, name, time.Now())
+		},
 	}
 }

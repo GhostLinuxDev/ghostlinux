@@ -9,7 +9,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -154,13 +153,8 @@ func deployTLS(dir string) (*tls.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	ca, err := os.ReadFile(filepath.Join(dir, "host-ca.pem"))
-	if err != nil {
-		return nil, err
-	}
-	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(ca) {
-		return nil, errors.New("host-ca.pem contains no valid CA certificates")
-	}
-	return &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, Certificates: []tls.Certificate{identity}}, nil
+	key := ed25519.NewKeyFromSeed(seed)
+	config := deploykey.NodeClient([]ed25519.PublicKey{key.Public().(ed25519.PublicKey)}, "127.0.0.1")
+	config.Certificates = []tls.Certificate{identity}
+	return config, nil
 }
