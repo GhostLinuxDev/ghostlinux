@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/tls"
@@ -18,6 +19,7 @@ import (
 	hostapi "github.com/ghostlinuxdev/ghostlinux/gohost/src/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/identity"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
 )
 
@@ -338,5 +340,86 @@ func TestBuiltFile(t *testing.T) {
 	path, err = builtFile(app, systemComponents["kernel"].built)
 	if err != nil || path != filepath.Join(root, "output", "bzImage") {
 		t.Fatalf("kernel: %s, %v", path, err)
+	}
+}
+
+// TestUpgradeNeedsReleaseKey refuses an upgrade before it reaches any host
+// when the key list does not let the deploy key sign releases.
+func TestUpgradeNeedsReleaseKey(t *testing.T) {
+	dir := t.TempDir()
+	secrets := filepath.Join(dir, "credentials")
+	err := os.MkdirAll(filepath.Join(secrets, "deploy"), 0700)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = os.WriteFile(filepath.Join(secrets, "deploy", "key"), private.Seed(), 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := filepath.Join(dir, "initramfs-node.cpio.gz")
+	err = os.WriteFile(next, []byte("\x1f\x8bsecond"), 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dials atomic.Int32
+	originalDial := dialHost
+	dialHost = func(context.Context, string, string) (net.Conn, error) {
+		dials.Add(1)
+		return nil, errors.New("no network in this test")
+	}
+	t.Cleanup(func() { dialHost = originalDial })
+	config := appConfig{Name: "demo", DefaultHost: "test", Secrets: "credentials",
+		Hosts: map[string]deployHost{"test": {Address: "127.0.0.1:44678"}}}
+	options := deployOptions{timeout: time.Second, asJSON: true}
+
+	// Without a key list the node trusts its image's key, so ghost goes on
+	// to the host.
+	err = checkReleaseKey(secrets)
+	if err != nil {
+		t.Fatalf("no key list: %v", err)
+	}
+
+	root, err := keys.GenerateHybridKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	deploy := keys.Ed25519Signer(private).Public()
+	writeList := func(version uint64, entry keys.Entry) {
+		t.Helper()
+		list := keys.List{Name: operatorList, Version: version, Keys: []keys.Entry{
+			{Key: root.Public(), Scopes: []string{keys.ScopeRoot}}, entry,
+		}}
+		envelope, err := keys.SignList(list, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = writeKeyList(secrets, envelope, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	writeList(1, keys.Entry{Key: deploy, Scopes: keys.DeployScopes})
+	err = checkReleaseKey(secrets)
+	if err != nil {
+		t.Fatalf("a deploy key with the release scope: %v", err)
+	}
+
+	for name, entry := range map[string]keys.Entry{
+		"no release scope": {Key: deploy, Scopes: []string{keys.ScopeDeploy}, Apps: []string{"demo"}},
+		"expired":          {Key: deploy, Scopes: keys.DeployScopes, Expires: time.Now().Add(-time.Hour)},
+	} {
+		writeList(2, entry)
+		err = upgrade(dir, config, options, "gohost", next)
+		if err == nil || !strings.Contains(err.Error(), "sign releases") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if dials.Load() != 0 {
+		t.Fatal("reached a host with a key that may not sign releases")
 	}
 }

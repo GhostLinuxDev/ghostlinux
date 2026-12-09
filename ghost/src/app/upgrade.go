@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
 // systemComponent is a part of a node's system that ghost upgrade replaces.
@@ -116,6 +117,14 @@ func upgrade(dir string, config appConfig, options deployOptions, name, path str
 	if options.timeout <= 0 {
 		return commandError{2, fmt.Errorf("--timeout must be positive")}
 	}
+	secrets, err := secretsDir(dir, config)
+	if err != nil {
+		return commandError{3, err}
+	}
+	err = checkReleaseKey(secrets)
+	if err != nil {
+		return commandError{3, err}
+	}
 	// Every file is read before any host is asked, so a missing one stops
 	// the upgrade before it starts.
 	var files []upgradeFile
@@ -156,6 +165,30 @@ hosts:
 		}
 	}
 	return upgradeErr
+}
+
+// checkReleaseKey returns nil if the deploy key may sign releases in the
+// operator's key list, as a node that holds the list checks, so that a key
+// without the release scope, such as one for CI, is refused before any file
+// is sent. Without a key list there is nothing to check: a node then trusts
+// its image's deploy key with every scope.
+func checkReleaseKey(secrets string) error {
+	if !exists(keyListPath(secrets)) {
+		return nil
+	}
+	_, list, err := readKeyListFile(secrets)
+	if err != nil {
+		return err
+	}
+	deploy, err := loadDeployKey(secrets)
+	if err != nil {
+		return err
+	}
+	err = list.Allows(keys.Ed25519Signer(deploy).Public(), keys.ScopeRelease, "", keyClock())
+	if err != nil {
+		return fmt.Errorf("the key list does not let this machine's deploy key sign releases, so no node would take the upgrade: %w", err)
+	}
+	return nil
 }
 
 // readUpgradeFile reads the file for the part name: the one at path, or
