@@ -1,4 +1,9 @@
-// Package release names the release a program is.
+// Package release names the release a program is, and reads the signed
+// files of the project's releases of the kernel and GoHost: each release's
+// manifest, the channel files that point at a release, and the maintainer
+// list. A manifest or channel file is trusted only if the node's keyring lets
+// its signer sign releases: a key in a list the node took, under a root the
+// node was given with the release scope.
 package release
 
 import (
