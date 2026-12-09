@@ -57,7 +57,7 @@ func enrol(dir string, config appConfig, options deployOptions, enrolment enrolO
 	if err != nil {
 		return commandError{3, err}
 	}
-	ca, err := prepareHostCA(secrets, host)
+	issuer, err := prepareIssuer(secrets, host)
 	if err != nil {
 		return commandError{3, err}
 	}
@@ -101,9 +101,13 @@ func enrol(dir string, config appConfig, options deployOptions, enrolment enrolO
 	if err != nil {
 		return commandError{2, err}
 	}
-	requested, names, certificate, outcome, err := client.installCertificate(ctx, secrets, config, ca, target.Address, enrolment.names, status.Nonce, pinned, node)
+	requested, names, certificate, outcome, err := client.installCertificate(ctx, secrets, config, issuer, target.Address, enrolment.names, status.Nonce, pinned, node)
 	if err != nil {
 		return err
+	}
+	given, err := client.giveRoots(ctx, secrets, status)
+	if err != nil {
+		return fmt.Errorf("the host took its certificate, but not the key list: %w", err)
 	}
 
 	// Connect again with the usual checks, to see the host serve it.
@@ -121,11 +125,18 @@ func enrol(dir string, config appConfig, options deployOptions, enrolment enrolO
 		return errors.New("the host took the certificate but is serving another")
 	}
 	if options.asJSON {
-		return json.NewEncoder(os.Stdout).Encode(map[string]any{
+		result := map[string]any{
 			"host": host, "fingerprint": requested, "names": names, "expires": certificate.NotAfter, "settings": outcome,
-		})
+		}
+		if given != nil {
+			result["key_list"] = given
+		}
+		return json.NewEncoder(os.Stdout).Encode(result)
 	}
 	fmt.Printf("%s is enrolled: node key %s\n", host, requested)
+	if given != nil {
+		fmt.Printf("It holds version %d of the %s key list, and trusts only the keys in it.\n", given.Version, given.Name)
+	}
 	fmt.Printf("Certificate for %s, valid until %s\n", strings.Join(names, ", "), certificate.NotAfter.Format("2 January 2006"))
 	switch outcome {
 	case "applied":
@@ -194,7 +205,7 @@ func servesApp(host, serves, app string) error {
 // encoded settings, or nil to leave the ones it has. It returns the node
 // key's fingerprint, the certificate's names, the certificate, and what the
 // host did with the settings.
-func (client *deployClient) installCertificate(ctx context.Context, secrets string, config appConfig, ca *hostCA, address, extraNames, nonce, pinned string, nodeSettings []byte) (string, []string, *x509.Certificate, string, error) {
+func (client *deployClient) installCertificate(ctx context.Context, secrets string, config appConfig, issuer nodeIssuer, address, extraNames, nonce, pinned string, nodeSettings []byte) (string, []string, *x509.Certificate, string, error) {
 	var node hostIdentity
 	err := client.request(ctx, http.MethodGet, "/v1/identity", "", nil, &node)
 	if err != nil {
@@ -212,7 +223,7 @@ func (client *deployClient) installCertificate(ctx context.Context, secrets stri
 	if err != nil {
 		return "", nil, nil, "", commandError{2, err}
 	}
-	chain, certificate, err := ca.issue(request, names)
+	chain, certificate, err := issuer.issue(request, names)
 	if err != nil {
 		return "", nil, nil, "", err
 	}

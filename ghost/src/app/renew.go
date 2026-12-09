@@ -58,7 +58,7 @@ func renewalCA(secrets string) (*hostCA, error) {
 // renewal that fails is reported and the deploy carries on. A renewal uses up
 // the host's one-time value, so renew returns the host's status afterwards.
 func (client *deployClient) renew(ctx context.Context, dir string, config appConfig, host string, status deployStatus, quiet bool) (deployStatus, error) {
-	if !renewalDue(client.peer, time.Now()) || status.Nonce == "" {
+	if !(renewalDue(client.peer, time.Now()) || client.reissueDue(dir, config)) || status.Nonce == "" {
 		return status, nil
 	}
 	expires := client.peer.NotAfter
@@ -96,12 +96,12 @@ func (client *deployClient) renewCertificate(ctx context.Context, dir string, co
 	if err != nil {
 		return nil, err
 	}
-	ca, err := renewalCA(secrets)
+	issuer, err := renewalIssuer(secrets)
 	if err != nil {
 		return nil, err
 	}
 	// A renewal leaves the node's settings as they are.
-	_, _, certificate, _, err := client.installCertificate(ctx, secrets, config, ca, config.Hosts[host].Address, "", nonce, "", nil)
+	_, _, certificate, _, err := client.installCertificate(ctx, secrets, config, issuer, config.Hosts[host].Address, "", nonce, "", nil)
 	return certificate, err
 }
 

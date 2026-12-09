@@ -69,6 +69,9 @@ type deployStatus struct {
 	UptimeMS *int64     `json:"uptime_ms,omitempty"`
 	// Nonce is the host's one-time value for a deploy intent.
 	Nonce string `json:"nonce,omitempty"`
+	// KeyLists is the version of each key list the node holds, by name. A
+	// node given no roots holds none, and trusts its image's keys.
+	KeyLists map[string]uint64 `json:"key_lists,omitempty"`
 	// CertificateExpires is when the host's certificate expires. ghost status
 	// adds it from the certificate the host presented.
 	CertificateExpires *time.Time `json:"certificate_expires,omitempty"`
@@ -272,6 +275,9 @@ func deployTo(dir string, config appConfig, host string, files releaseFiles, man
 		if err != nil {
 			return status, err
 		}
+	}
+	if !options.dryRun {
+		client.updateKeyList(ctx, dir, config, host, status, options.asJSON)
 	}
 	if !options.asJSON {
 		fmt.Printf("%s current release: %s\n", host, orNone(status.Current))

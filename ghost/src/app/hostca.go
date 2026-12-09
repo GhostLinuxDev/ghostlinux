@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -148,6 +149,12 @@ func createHostCA(secrets, passphrase string) (*hostCA, error) {
 // given names, which may be IP addresses or DNS names. It returns the
 // certificate as PEM.
 func (ca *hostCA) issue(request *x509.CertificateRequest, names []string) ([]byte, *x509.Certificate, error) {
+	return issueNodeCertificate(request, names, ca.certificate, ca.key)
+}
+
+// issueNodeCertificate signs a certificate for the key in a node's request
+// with signer, whose certificate or description is parent.
+func issueNodeCertificate(request *x509.CertificateRequest, names []string, parent *x509.Certificate, signer crypto.Signer) ([]byte, *x509.Certificate, error) {
 	err := request.CheckSignature()
 	if err != nil {
 		return nil, nil, fmt.Errorf("the node's certificate request is not signed by its key: %w", err)
@@ -179,7 +186,7 @@ func (ca *hostCA) issue(request *x509.CertificateRequest, names []string) ([]byt
 			template.DNSNames = append(template.DNSNames, name)
 		}
 	}
-	der, err := x509.CreateCertificate(rand.Reader, template, ca.certificate, request.PublicKey, ca.key)
+	der, err := x509.CreateCertificate(rand.Reader, template, parent, request.PublicKey, signer)
 	if err != nil {
 		return nil, nil, err
 	}

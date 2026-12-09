@@ -429,38 +429,8 @@ func createRoot(secrets, label string, sealed sealedKey) (*keys.HybridKey, error
 // signed by one of them: ghost checks the root it signs with against it, and
 // a node checks every list against the one before.
 func readOwnKeyList(secrets string) (*keys.List, error) {
-	data, err := os.ReadFile(keyListPath(secrets))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("there is no key list: make a root with ghost root new")
-	}
-	if err != nil {
-		return nil, err
-	}
-	var envelope keys.Envelope
-	err = json.Unmarshal(data, &envelope)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", keyListPath(secrets), err)
-	}
-	var unchecked keys.List
-	err = json.Unmarshal(envelope.Payload, &unchecked)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", keyListPath(secrets), err)
-	}
-	var roots []keys.PublicKey
-	for _, entry := range unchecked.Keys {
-		if slices.Contains(entry.Scopes, keys.ScopeRoot) {
-			roots = append(roots, entry.Key)
-		}
-	}
-	// A root's expiry does not stop ghost reading the list it signed.
-	list, err := keys.AcceptFirst(envelope, roots, time.Time{})
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", keyListPath(secrets), err)
-	}
-	if list.Name != operatorList {
-		return nil, fmt.Errorf("%s is the %s key list", keyListPath(secrets), list.Name)
-	}
-	return list, nil
+	_, list, err := readKeyListFile(secrets)
+	return list, err
 }
 
 // writeKeyList writes envelope as the key list, replacing the one there only

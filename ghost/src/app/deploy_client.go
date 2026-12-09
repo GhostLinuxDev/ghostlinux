@@ -44,7 +44,7 @@ func newDeployClient(dir string, app appConfig, host, address string, verbose bo
 	if err != nil {
 		return nil, commandError{3, err}
 	}
-	config, err := deployTLSConfig(secrets, host)
+	config, verifier, err := deployTLSConfig(secrets, host)
 	if err != nil {
 		return nil, commandError{3, err}
 	}
@@ -62,8 +62,14 @@ func newDeployClient(dir string, app appConfig, host, address string, verbose bo
 	if app.Kind == kindService {
 		client.service = app.Name
 	}
-	// This runs after the certificate has been verified.
+	// ghost checks the host's certificate itself, since a deploy key that
+	// signs one is no CA that Go's checks know.
+	config.InsecureSkipVerify = true
 	config.VerifyConnection = func(state tls.ConnectionState) error {
+		err := verifier.verify(state, name)
+		if err != nil {
+			return err
+		}
 		client.peer = state.PeerCertificates[0]
 		return nil
 	}
@@ -109,51 +115,50 @@ func (client *deployClient) warnBeforeExpiry(host string) {
 	}
 }
 
-func deployTLSConfig(secrets, host string) (*tls.Config, error) {
-	if err := privateDirectory(secrets); err != nil {
-		return nil, err
+// deployTLSConfig returns the TLS config for the deploy API of host, and
+// what checks the certificate host presents.
+func deployTLSConfig(secrets, host string) (*tls.Config, *hostVerifier, error) {
+	err := privateDirectory(secrets)
+	if err != nil {
+		return nil, nil, err
 	}
 	credentials := filepath.Join(secrets, "deploy")
-	if err := privateDirectory(credentials); err != nil {
-		return nil, err
+	err = privateDirectory(credentials)
+	if err != nil {
+		return nil, nil, err
 	}
 	override := filepath.Join(credentials, host)
-	if _, err := os.Lstat(override); err == nil {
-		if err := privateDirectory(override); err != nil {
-			return nil, err
+	_, err = os.Lstat(override)
+	if err == nil {
+		err = privateDirectory(override)
+		if err != nil {
+			return nil, nil, err
 		}
 		credentials = override
 	} else if !os.IsNotExist(err) {
-		return nil, err
+		return nil, nil, err
 	}
 
 	key, err := loadDeployKey(secrets)
 	if err != nil {
-		return nil, fmt.Errorf("load the deploy key: %w", err)
+		return nil, nil, fmt.Errorf("load the deploy key: %w", err)
 	}
 	cert, err := deploykey.ClientCertificate(key)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	warnClientExpiry(secrets)
-	pem, err := os.ReadFile(filepath.Join(credentials, "host-ca.pem"))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("no host is trusted yet: run ghost enrol to create the host CA and enrol a host (%w)", err)
-	}
+	verifier, err := newHostVerifier(secrets, credentials)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(pem) {
-		return nil, fmt.Errorf("host-ca.pem contains no valid CA certificates")
-	}
-	return &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, Certificates: []tls.Certificate{cert}}, nil
+	return &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}, verifier, nil
 }
 
 // request calls the deploy API. A client for a background service calls the
 // service's own routes, which mirror the app's under /v1/services/{name}.
 func (client *deployClient) request(ctx context.Context, method, path, contentType string, body io.Reader, result any) error {
-	if client.service != "" && path != "/v1/identity" {
+	if client.service != "" && path != "/v1/identity" && path != "/v1/keys" {
 		path = "/v1/services/" + client.service + strings.TrimPrefix(path, "/v1")
 	}
 	req, err := http.NewRequestWithContext(ctx, method, client.baseURL+path, body)
