@@ -30,6 +30,11 @@ const ComponentGoHost = "gohost"
 // loadable modules off, so the one file is the whole kernel.
 const ComponentKernel = "kernel"
 
+// ComponentRelease names a project release: a kernel and an initramfs that
+// the node boots together, sent with the release's signed manifest. A
+// statement for it gives the manifest's SHA-256 and size.
+const ComponentRelease = "release"
+
 // Intent says what to activate. Every field is required, except as noted.
 type Intent struct {
 	Schema int `json:"schema"`

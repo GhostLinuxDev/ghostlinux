@@ -84,9 +84,9 @@ func BootedKernel(root, try string) (string, error) {
 }
 
 // bootPath returns the file GRUB loaded for component when try names the
-// component it tried.
+// component it tried, or a release, which tries both.
 func bootPath(component, try string) string {
-	if try == component {
+	if try == component || try == intent.ComponentRelease {
 		return bootComponents[component].try
 	}
 	return bootComponents[component].path
@@ -107,17 +107,23 @@ func grubEnv(component string) []byte {
 // line names component as tried. Until then, the next boot runs the current
 // files.
 func (s *Server) ConfirmTry(component string) error {
-	part, ok := bootComponents[component]
-	if !ok {
-		return fmt.Errorf("no system component %q", component)
+	names := []string{component}
+	if component == intent.ComponentRelease {
+		names = []string{intent.ComponentKernel, intent.ComponentGoHost}
 	}
 	uploading.Lock()
 	defer uploading.Unlock()
-	err := os.Rename(filepath.Join(s.Root, part.try), filepath.Join(s.Root, part.path))
-	if err != nil {
-		return err
+	for _, name := range names {
+		part, ok := bootComponents[name]
+		if !ok {
+			return fmt.Errorf("no system component %q", component)
+		}
+		err := os.Rename(filepath.Join(s.Root, part.try), filepath.Join(s.Root, part.path))
+		if err != nil {
+			return err
+		}
 	}
-	return syncDir(filepath.Join(s.Root, filepath.Dir(part.path)))
+	return syncDir(filepath.Join(s.Root, filepath.Dir(bootFile)))
 }
 
 // InstallBootLoader puts the GRUB modules and grub.cfg at source on the boot
@@ -245,10 +251,7 @@ func (s *Server) upgrade(w http.ResponseWriter, r *http.Request) {
 	}
 	// GRUB boots the new file once. If it does not come up, the next boot
 	// runs the current one.
-	err = s.replaceBootFile(component.try, file)
-	if err == nil {
-		err = s.replaceBootFile(grubEnvFile, grubEnv(name))
-	}
+	err = s.tryFiles(name, map[string][]byte{component.try: file})
 	if errors.Is(err, syscall.ENOSPC) {
 		fail(w, 507, "storage", "the boot disk has no room for the system file")
 		return
@@ -258,9 +261,138 @@ func (s *Server) upgrade(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "storage", "could not store the system file")
 		return
 	}
-	s.restarting = true
 	log.Printf("GoHost deploy: stored %s boot file %s; restarting to run it", name, statement.SHA256)
 	writeJSON(w, http.StatusAccepted, map[string]string{"component": name, "sha256": statement.SHA256})
+	time.AfterFunc(restartDelay, s.Restart)
+}
+
+// tryFiles writes files, by their paths on the boot disk, and sets GRUB to
+// boot them once as try, and marks the node as restarting. Call it with
+// uploading and s.mu held.
+func (s *Server) tryFiles(try string, files map[string][]byte) error {
+	for path, data := range files {
+		err := s.replaceBootFile(path, data)
+		if err != nil {
+			return err
+		}
+	}
+	err := s.replaceBootFile(grubEnvFile, grubEnv(try))
+	if err != nil {
+		return err
+	}
+	s.restarting = true
+	return nil
+}
+
+// releaseFiles are where a release's kernel and initramfs go to be tried.
+func releaseFiles(kernel, initramfs []byte) map[string][]byte {
+	return map[string][]byte{
+		bootComponents[intent.ComponentKernel].try: kernel,
+		bootComponents[intent.ComponentGoHost].try: initramfs,
+	}
+}
+
+// TryRelease puts a release's kernel and initramfs in place for GRUB to boot
+// once together, and restarts the node, as the update client asks in the
+// node's window. It refuses while an upload or an activation is under way.
+func (s *Server) TryRelease(kernel, initramfs []byte) error {
+	if !isBzImage(kernel) || !bootComponents[intent.ComponentGoHost].looksRight(initramfs) {
+		return errors.New("the release's kernel or initramfs is not the right kind of file")
+	}
+	if !uploading.TryLock() {
+		return errors.New("an upload is in progress")
+	}
+	defer uploading.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.restarting {
+		return errors.New("the node is restarting")
+	}
+	if s.result.State == "activating" {
+		return errors.New("an activation is in progress")
+	}
+	err := s.tryFiles(intent.ComponentRelease, releaseFiles(kernel, initramfs))
+	if err != nil {
+		return err
+	}
+	log.Print("GoHost deploy: stored a release's kernel and initramfs; restarting to run them")
+	time.AfterFunc(restartDelay, s.Restart)
+	return nil
+}
+
+// maxManifestUpload bounds a release's manifest.
+const maxManifestUpload = 256 << 10
+
+// upgradeRelease installs a project release that ghost upgrade sends: its
+// signed manifest, its kernel and its initramfs, which the node boots once
+// together. A statement signed for this host's one-time value names the
+// manifest, and Release checks the manifest's own signature, that the
+// release is newer than the node runs, and the files against it.
+func (s *Server) upgradeRelease(w http.ResponseWriter, r *http.Request) {
+	if !uploading.TryLock() {
+		fail(w, 409, "upload_busy", "another upload is in progress; try again when it has finished")
+		return
+	}
+	defer uploading.Unlock()
+	extendUploadDeadlines(w, uploadTimeout)
+	r.Body = http.MaxBytesReader(w, r.Body, 2*maxSystemUpload+maxManifestUpload+maxUploadFields)
+	files, ok := readFields(w, r, map[string]int64{"manifest": maxManifestUpload, "kernel": maxSystemUpload,
+		"initramfs": maxSystemUpload, "statement": 4096}, uploadTimeout)
+	if !ok {
+		return
+	}
+	manifest, kernel, initramfs := files["manifest"], files["kernel"], files["initramfs"]
+	var request intent.Signed
+	err := json.Unmarshal(files["statement"], &request)
+	if err != nil || len(manifest) == 0 || len(kernel) == 0 || len(initramfs) == 0 {
+		fail(w, 400, "multipart", "expected a release's manifest, kernel and initramfs, and a signed statement")
+		return
+	}
+	statement, err := s.verifySystem(request)
+	if err != nil {
+		fail(w, 403, "statement", err.Error())
+		return
+	}
+	sum := sha256.Sum256(manifest)
+	if statement.Component != intent.ComponentRelease || statement.SHA256 != hex.EncodeToString(sum[:]) || statement.Size != int64(len(manifest)) {
+		fail(w, 400, "statement", "system update statement does not match the release's manifest")
+		return
+	}
+	if !isBzImage(kernel) || !bootComponents[intent.ComponentGoHost].looksRight(initramfs) {
+		fail(w, 400, "file", "expected a Linux bzImage and a gzip-compressed initramfs")
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.restarting {
+		failRestarting(w)
+		return
+	}
+	if s.result.State == "activating" {
+		fail(w, 409, "activation_busy", "wait for the current activation before replacing the node's system")
+		return
+	}
+	if !s.useNonce(statement.Nonce) {
+		fail(w, 403, "statement", "system update statement was not signed for this host's current one-time value; read the status and sign again")
+		return
+	}
+	version, err := s.Release(manifest, kernel, initramfs)
+	if err != nil {
+		fail(w, 400, "release", err.Error())
+		return
+	}
+	err = s.tryFiles(intent.ComponentRelease, releaseFiles(kernel, initramfs))
+	if errors.Is(err, syscall.ENOSPC) {
+		fail(w, 507, "storage", "the boot disk has no room for the release")
+		return
+	}
+	if err != nil {
+		log.Printf("GoHost deploy: store release %s: %v", version, err)
+		fail(w, 500, "storage", "could not store the release")
+		return
+	}
+	log.Printf("GoHost deploy: stored release %s; restarting to run it", version)
+	writeJSON(w, http.StatusAccepted, map[string]string{"component": intent.ComponentRelease, "version": version})
 	time.AfterFunc(restartDelay, s.Restart)
 }
 

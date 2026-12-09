@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -460,4 +461,159 @@ func TestInstallBootLoader(t *testing.T) {
 	if err == nil {
 		t.Error("installed from a folder with no GRUB modules")
 	}
+}
+
+// releaseUpload returns an upload of a release to its route, with a statement
+// signed by key for the manifest, filled in as componentUpload fills one.
+func releaseUpload(t *testing.T, s *Server, key ed25519.PrivateKey, manifest, kernel, initramfs []byte, statement intent.System) *http.Request {
+	t.Helper()
+	sum := sha256.Sum256(manifest)
+	if statement.Component == "" {
+		statement.Component = intent.ComponentRelease
+	}
+	if statement.SHA256 == "" {
+		statement.SHA256 = hex.EncodeToString(sum[:])
+	}
+	if statement.Size == 0 {
+		statement.Size = int64(len(manifest))
+	}
+	if statement.Nonce == "" {
+		statement.Nonce = statusNonce(t, s)
+	}
+	signed, err := intent.SignSystem(key, statement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(signed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	for _, field := range []struct {
+		name string
+		data []byte
+	}{{"manifest", manifest}, {"kernel", kernel}, {"initramfs", initramfs}, {"statement", encoded}} {
+		part, err := writer.CreateFormFile(field.name, field.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		part.Write(field.data)
+	}
+	writer.Close()
+	r := httptest.NewRequest(http.MethodPut, "/v1/system/release", &body)
+	r.Header.Set("Content-Type", writer.FormDataContentType())
+	return r
+}
+
+// A release's kernel and initramfs are tried together, once Release has
+// checked them, and kept together.
+func TestUpgradeRelease(t *testing.T) {
+	s, _, restarts := systemNode(t)
+	manifest, kernel, next := []byte(`{"manifest":1}`), bzImage("release"), initramfs("release")
+	var checked [][]byte
+	s.Release = func(m, k, i []byte) (string, error) {
+		if bytes.Contains(m, []byte("old")) {
+			return "", errors.New("the node runs release 2026.12.2, which is not older than 2026.12.1")
+		}
+		checked = [][]byte{m, k, i}
+		return "2026.12.2", nil
+	}
+	handler := s.Handler()
+
+	// Each of these leaves the boot files alone and the node running.
+	for name, test := range map[string]struct {
+		request *http.Request
+		want    int
+	}{
+		"a statement for gohost": {releaseUpload(t, s, testKey, manifest, kernel, next, intent.System{Component: intent.ComponentGoHost}), 400},
+		"another manifest":       {releaseUpload(t, s, testKey, manifest, kernel, next, intent.System{SHA256: strings.Repeat("a", 64)}), 400},
+		"swapped files":          {releaseUpload(t, s, testKey, manifest, next, kernel, intent.System{}), 400},
+		"an old value":           {releaseUpload(t, s, testKey, manifest, kernel, next, intent.System{Nonce: "used before"}), 403},
+		"an older release":       {releaseUpload(t, s, testKey, []byte(`{"old":1}`), kernel, next, intent.System{}), 400},
+	} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, test.request)
+		if w.Code != test.want {
+			t.Errorf("%s: %d %s, want %d", name, w.Code, w.Body, test.want)
+		}
+	}
+	if len(restarts) != 0 || checked != nil {
+		t.Fatal("a refused release restarted the node or was taken")
+	}
+
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, releaseUpload(t, s, testKey, manifest, kernel, next, intent.System{}))
+	if w.Code != http.StatusAccepted || !strings.Contains(w.Body.String(), "2026.12.2") {
+		t.Fatalf("upgrade: %d %s", w.Code, w.Body)
+	}
+	<-restarts
+	if !bytes.Equal(checked[1], kernel) || !bytes.Equal(checked[2], next) {
+		t.Fatal("Release did not check the files sent")
+	}
+	tried, err := os.ReadFile(filepath.Join(s.Root, bootComponents[intent.ComponentKernel].try))
+	if err != nil || !bytes.Equal(tried, kernel) {
+		t.Fatalf("the kernel was not stored to try: %v", err)
+	}
+	env, err := os.ReadFile(filepath.Join(s.Root, grubEnvFile))
+	if err != nil || !bytes.HasPrefix(env, []byte("# GRUB Environment Block\ntry=release\n#")) {
+		t.Fatalf("GRUB's environment block is %q: %v", env, err)
+	}
+	current, err := os.ReadFile(filepath.Join(s.Root, bootFile))
+	if err != nil || !bytes.Equal(current, initramfs("first")) {
+		t.Fatal("the current initramfs changed before the release booted")
+	}
+}
+
+// TryRelease stores both files and restarts, as the update client asks, and
+// a try boot of a release hashes and keeps both new files.
+func TestTryRelease(t *testing.T) {
+	s, _, restarts := systemNode(t)
+	err := s.TryRelease(initramfs("x"), bzImage("x"))
+	if err == nil {
+		t.Fatal("tried swapped files")
+	}
+	kernel, next := bzImage("release"), initramfs("release")
+	err = s.TryRelease(kernel, next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-restarts
+	err = s.TryRelease(kernel, next)
+	if err == nil {
+		t.Fatal("tried a release while restarting")
+	}
+	bootedKernel, err := BootedKernel(s.Root, intent.ComponentRelease)
+	if err != nil || bootedKernel != hex.EncodeToString(sha(kernel)) {
+		t.Fatalf("a release's try boot hashes kernel %s: %v", bootedKernel, err)
+	}
+	booted, err := BootedSystem(s.Root, intent.ComponentRelease)
+	if err != nil || booted != hex.EncodeToString(sha(next)) {
+		t.Fatalf("a release's try boot hashes initramfs %s: %v", booted, err)
+	}
+	err = s.ConfirmTry(intent.ComponentRelease)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string][]byte{kernelFile: kernel, bootFile: next} {
+		current, err := os.ReadFile(filepath.Join(s.Root, path))
+		if err != nil || !bytes.Equal(current, want) {
+			t.Fatalf("%s is not the release's: %v", path, err)
+		}
+	}
+}
+
+// A node whose GoHost has no update client has no release route.
+func TestNoReleaseRoute(t *testing.T) {
+	s, handler, _ := systemNode(t)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, releaseUpload(t, s, testKey, []byte("{}"), bzImage("r"), initramfs("r"), intent.System{}))
+	if w.Code != 404 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+}
+
+func sha(data []byte) []byte {
+	sum := sha256.Sum256(data)
+	return sum[:]
 }

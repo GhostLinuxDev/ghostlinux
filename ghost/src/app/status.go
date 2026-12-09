@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/terminal"
 )
 
@@ -106,6 +107,9 @@ func showStatus(dir string, config appConfig, options deployOptions) error {
 	}
 	if status.Kernel != "" {
 		fmt.Printf("  Kernel:    %s\n", kernelName(status.KernelRelease, status.Kernel))
+	}
+	if status.Updates != nil {
+		fmt.Printf("  Updates:   %s\n", updatesLine(*status.Updates))
 	}
 	if status.Disk != nil {
 		fmt.Printf("  Disk:      %s free of %s\n", mebibytes(status.Disk.Free), mebibytes(status.Disk.Size))
@@ -224,4 +228,32 @@ func diskUsed(disk diskSpace) string {
 		parts = append(parts, part.Name+" "+mebibytes(part.Bytes))
 	}
 	return strings.Join(parts, ", ")
+}
+
+// updatesLine says what a node's update client knows: the release it runs,
+// its channel and window, and what it last saw.
+func updatesLine(u nodeUpdates) string {
+	running := "files from no release"
+	if u.Running != "" {
+		running = "release " + u.Running
+	}
+	if u.Channel == settings.ChannelNone {
+		return running + "; automatic upgrades are off"
+	}
+	line := fmt.Sprintf("%s; follows %s, window %s UTC", running, u.Channel, u.Window)
+	switch {
+	case u.LastCheck == nil:
+		line += "; not checked yet"
+	case u.LastSuccess == nil || u.LastSuccess.Before(*u.LastCheck):
+		line += fmt.Sprintf("; the last check, %s, failed", u.LastCheck.UTC().Format("2 Jan 15:04"))
+	case u.Newest != "":
+		line += fmt.Sprintf("; %s names %s, checked %s", u.Channel, u.Newest, u.LastCheck.UTC().Format("2 Jan 15:04"))
+	}
+	if u.Staged != "" {
+		line += "; " + u.Staged + " is staged for the window"
+	}
+	if u.Failed != "" {
+		line += "; fell back from " + u.Failed
+	}
+	return line
 }

@@ -27,13 +27,21 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/live"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/logbuffer"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/uids"
+	"github.com/ghostlinuxdev/ghostlinux/gohost/src/update"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/contact"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
 )
 
 // appName is the app this node runs, from its settings. It is empty until
 // the node has them.
 var appName atomic.Pointer[string]
+
+// nodeSettings are the node's settings, once it has them.
+var nodeSettings atomic.Pointer[settings.Node]
+
+// updatesDir is the update client's folder on the boot disk.
+const updatesDir = "updates"
 
 // runNode runs a node from its boot disk: its key, its settings and its
 // releases are there. The deploy API starts whatever else fails, so that
@@ -76,6 +84,7 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 	}}
 	defer services.Shutdown()
 	configure := func(node settings.Node) error {
+		nodeSettings.Store(&node)
 		return applySettings(ctx, stop, output, apps, node)
 	}
 
@@ -127,19 +136,59 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 	clock.log()
 	store.Boot, store.Uptime = &clock.times, uptime
 	store.Handshakes = failedHandshakes
+	updates := &update.Client{
+		Dir:     filepath.Join(releaseMount, updatesDir),
+		HTTP:    &http.Client{Timeout: 5 * time.Minute},
+		Keyring: keyring,
+		Settings: func() settings.Node {
+			node := nodeSettings.Load()
+			if node == nil {
+				// A node with no settings has no operator to choose for it.
+				return settings.Node{UpdateChannel: settings.ChannelNone}
+			}
+			return *node
+		},
+		Booted: update.Booted{Kernel: running.kernel, Initramfs: running.initramfs},
+		Try:    store.TryRelease,
+	}
+	store.Release = func(manifest, kernel, initramfs []byte) (string, error) {
+		version, err := updates.Push(manifest, kernel, initramfs)
+		return version.String(), err
+	}
+	store.Updates = func() any { return updates.Status() }
 	// A node that reaches its deploy API on a new file keeps it, before the
 	// API takes an upload that could replace that file. One that does not
-	// runs its current files at the next boot.
+	// runs its current files at the next boot. A release is kept only if
+	// the app that ran before runs again on it, too.
 	listening := func() {
-		if try != "" {
+		kept := false
+		appFailed := bootErr != nil && !errors.Is(bootErr, settings.ErrNone) && !errors.Is(bootErr, deploy.ErrNoRelease)
+		switch {
+		case try == intent.ComponentRelease && appFailed:
+			log.Printf("GoHost init: the app did not start on the new release, so the node restarts on the files it had: %v", bootErr)
+			events.Send(events.Event{Level: events.LevelError, Event: "gohost.upgrade_app_failed",
+				Message: "The app did not start on the new release, so the node falls back", Attributes: events.ErrorAttributes(bootErr)})
+			go func() {
+				events.Flush(5 * time.Second)
+				store.Restart()
+			}()
+			return
+		case try != "":
 			err := store.ConfirmTry(try)
 			if err != nil {
 				log.Printf("GoHost init: keep the new %s: %v", try, err)
 			} else {
 				log.Printf("GoHost init: the new %s booted, and is now the current one", try)
+				kept = try == intent.ComponentRelease
 			}
 		}
-		err := store.InstallBootLoader(bootLoaderSource)
+		err := updates.Open(kept)
+		if err != nil {
+			log.Printf("GoHost update: no automatic upgrades: %v", err)
+		} else {
+			go updates.Run(ctx)
+		}
+		err = store.InstallBootLoader(bootLoaderSource)
 		if err != nil {
 			log.Printf("GoHost init: install GRUB's files: %v", err)
 		}

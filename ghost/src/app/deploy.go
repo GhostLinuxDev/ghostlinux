@@ -84,6 +84,21 @@ type deployStatus struct {
 	// Releases are the IDs of the releases the host keeps, sorted. ghost
 	// status adds them from the host's list of releases.
 	Releases []string `json:"releases,omitempty"`
+	// Updates is what the node's update client knows. A GoHost from before
+	// automatic upgrades gives none, and cannot take a whole release.
+	Updates *nodeUpdates `json:"updates,omitempty"`
+}
+
+// nodeUpdates is the update client's part of a node's status.
+type nodeUpdates struct {
+	Channel     string     `json:"channel"`
+	Window      string     `json:"window"`
+	Running     string     `json:"running,omitempty"`
+	Newest      string     `json:"newest,omitempty"`
+	Staged      string     `json:"staged,omitempty"`
+	Failed      string     `json:"failed,omitempty"`
+	LastCheck   *time.Time `json:"last_check,omitempty"`
+	LastSuccess *time.Time `json:"last_success,omitempty"`
 }
 
 // diskSpace is the space on a node's boot disk, in bytes, and what each part

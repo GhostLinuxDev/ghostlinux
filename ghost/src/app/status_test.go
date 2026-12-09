@@ -96,3 +96,24 @@ func TestHandshakeLine(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestUpdatesLine(t *testing.T) {
+	checked := time.Date(2026, 12, 9, 2, 10, 0, 0, time.UTC)
+	earlier := checked.Add(-24 * time.Hour)
+	for _, test := range []struct {
+		updates nodeUpdates
+		want    string
+	}{
+		{nodeUpdates{Channel: "none", Window: "tue 01:30"}, "files from no release; automatic upgrades are off"},
+		{nodeUpdates{Channel: "stable", Window: "tue 01:30"}, "files from no release; follows stable, window tue 01:30 UTC; not checked yet"},
+		{nodeUpdates{Channel: "stable", Window: "tue 01:30", Running: "2026.12.2", Newest: "2026.12.3", Staged: "2026.12.3", LastCheck: &checked, LastSuccess: &checked},
+			"release 2026.12.2; follows stable, window tue 01:30 UTC; stable names 2026.12.3, checked 9 Dec 02:10; 2026.12.3 is staged for the window"},
+		{nodeUpdates{Channel: "testing", Window: "wed 03:00", Running: "2026.12.2", Failed: "2026.12.3", LastCheck: &checked, LastSuccess: &earlier},
+			"release 2026.12.2; follows testing, window wed 03:00 UTC; the last check, 9 Dec 02:10, failed; fell back from 2026.12.3"},
+	} {
+		got := updatesLine(test.updates)
+		if got != test.want {
+			t.Errorf("got  %s\nwant %s", got, test.want)
+		}
+	}
+}
