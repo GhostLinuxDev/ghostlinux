@@ -3,6 +3,8 @@ package deploy
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -55,8 +57,14 @@ type reply struct {
 func call(t *testing.T, handler http.Handler, method, path, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	w := httptest.NewRecorder()
-	handler.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(body)))
+	handler.ServeHTTP(w, asClient(httptest.NewRequest(method, path, strings.NewReader(body)), testKey))
 	return w
+}
+
+// asClient makes r come from a client that presented key over mTLS.
+func asClient(r *http.Request, key ed25519.PrivateKey) *http.Request {
+	r.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{{PublicKey: key.Public()}}}
+	return r
 }
 
 func readStatus(t *testing.T, handler http.Handler) reply {

@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
 )
 
@@ -46,10 +47,17 @@ type Server struct {
 	Services *Services
 	// Configure applies a node's first settings, which arrive after boot.
 	Configure func(settings.Node) error
-	// Keys are the deploy public keys the image carries. A signature
-	// by any of them is accepted, so an image can carry the next key before
-	// the old one is dropped.
-	Keys     []ed25519.PublicKey
+	// Keys are the deploy public keys the image carries, used when there is
+	// no Keyring. A signature by any of them is accepted, so an image can
+	// carry the next key before the old one is dropped.
+	Keys []ed25519.PublicKey
+	// Keyring is what the node trusts: the image's keys until it is given a
+	// root, then its key lists, each key within its scopes.
+	Keyring      *keys.Keyring
+	imageKeyring struct {
+		once    sync.Once
+		keyring *keys.Keyring
+	}
 	Activate Activator
 	Restarts func() uint64
 	Logs     func() []string
@@ -98,9 +106,45 @@ type Server struct {
 	}
 }
 
-// signedBy reports whether one of the host's keys made signature over data.
+// keyring returns what the node trusts.
+func (s *Server) keyring() *keys.Keyring {
+	if s.Keyring != nil {
+		return s.Keyring
+	}
+	s.imageKeyring.once.Do(func() {
+		// A keyring with nothing stored cannot fail.
+		s.imageKeyring.keyring, _ = keys.NewKeyring(s.Keys, nil, nil)
+	})
+	return s.imageKeyring.keyring
+}
+
+// signers returns the Ed25519 keys that may sign for scope, on app for
+// ScopeDeploy. A key limited to some apps may not deploy with no app named.
+func (s *Server) signers(scope, app string) []ed25519.PublicKey {
+	return s.keyring().Keys(scope, app)
+}
+
+// signedBy reports whether a key that may deploy this store's app made
+// signature over data.
 func (s *Server) signedBy(data, signature []byte) bool {
-	return signedBy(s.Keys, data, signature)
+	return signedBy(s.signers(keys.ScopeDeploy, s.appName()), data, signature)
+}
+
+// requireClient returns nil if the client of r may act with scope, on this
+// store's app for ScopeDeploy. TLS has already checked that it holds its key.
+func (s *Server) requireClient(r *http.Request, scope string) error {
+	if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 {
+		return errors.New("the client presented no deploy key")
+	}
+	presented, ok := r.TLS.PeerCertificates[0].PublicKey.(ed25519.PublicKey)
+	if !ok {
+		return errors.New("the client did not present an Ed25519 key")
+	}
+	app := ""
+	if scope == keys.ScopeDeploy {
+		app = s.appName()
+	}
+	return s.keyring().Allows(keys.Ed25519Key(presented), scope, app)
 }
 
 var releaseID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
@@ -126,6 +170,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/releases/{sha256}/activate", s.activate)
 	mux.HandleFunc("POST /v1/rollback", s.rollback)
 	mux.HandleFunc("PUT /v1/config", s.putConfig)
+	mux.HandleFunc("GET /v1/keys", s.keyLists)
+	mux.HandleFunc("PUT /v1/keys", s.putKeyList)
 	mux.HandleFunc("GET /v1/identity", s.identity)
 	mux.HandleFunc("PUT /v1/identity", s.putIdentity)
 	if s.Restart != nil {
@@ -273,6 +319,9 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		s.nonce = newNonce()
 	}
 	result["nonce"] = s.nonce
+	if versions := s.keyring().Versions(); len(versions) != 0 {
+		result["key_lists"] = versions
+	}
 	if s.startupError != "" {
 		result["startup_error"] = s.startupError
 	}

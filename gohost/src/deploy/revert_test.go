@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"crypto/ed25519"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -30,7 +31,7 @@ func revertServer(t *testing.T, selection string) (*Server, chan error) {
 		t.Fatal(err)
 	}
 	results := make(chan error)
-	s := &Server{
+	s := &Server{Keys: []ed25519.PublicKey{testKey.Public().(ed25519.PublicKey)},
 		Root: root, App: "demo",
 		Activate: func(id, path string, timeout time.Duration, persist func() error) error {
 			if id != "good" || path != "/ready" || timeout != 3*time.Second {
@@ -97,7 +98,7 @@ func TestRevertIgnoresStagedConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := httptest.NewRecorder()
-	s.putConfig(w, httptest.NewRequest(http.MethodPut, "/v1/config", strings.NewReader("A=unsigned\n")))
+	s.putConfig(w, asClient(httptest.NewRequest(http.MethodPut, "/v1/config", strings.NewReader("A=unsigned\n")), testKey))
 	if w.Code != http.StatusOK || !s.configPending() {
 		t.Fatalf("stage config: %d, pending %v", w.Code, s.configPending())
 	}
@@ -111,7 +112,7 @@ func TestRevertIgnoresStagedConfig(t *testing.T) {
 	}
 	// Nothing can be staged while the switch is running.
 	w = httptest.NewRecorder()
-	s.putConfig(w, httptest.NewRequest(http.MethodPut, "/v1/config", strings.NewReader("A=unsigned\n")))
+	s.putConfig(w, asClient(httptest.NewRequest(http.MethodPut, "/v1/config", strings.NewReader("A=unsigned\n")), testKey))
 	if w.Code != http.StatusConflict {
 		t.Fatalf("config staged during a revert: %d", w.Code)
 	}

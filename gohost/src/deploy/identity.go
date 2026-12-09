@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
 )
 
@@ -174,7 +175,7 @@ func (s *Server) takeSettings(data []byte, node settings.Node) (string, error) {
 // verifyCertificate returns the statement if one of the host's keys signed it.
 func (s *Server) verifyCertificate(request intent.Signed) (intent.Certificate, error) {
 	err := errors.New("this host has no deploy public key")
-	for _, key := range s.Keys {
+	for _, key := range s.signers(keys.ScopeEnrol, "") {
 		var statement intent.Certificate
 		statement, err = request.VerifyCertificate(key)
 		if err == nil {

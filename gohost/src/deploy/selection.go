@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
 func (s *Server) activate(w http.ResponseWriter, r *http.Request) {
@@ -101,7 +102,7 @@ func (s *Server) checkActivation(w http.ResponseWriter, signed intent.Intent) bo
 // verifyIntent returns the intent if one of the host's keys signed it.
 func (s *Server) verifyIntent(request intent.Signed) (intent.Intent, error) {
 	err := errors.New("this host has no deploy public key")
-	for _, key := range s.Keys {
+	for _, key := range s.signers(keys.ScopeDeploy, s.appName()) {
 		var signed intent.Intent
 		signed, err = request.Verify(key)
 		if err == nil {

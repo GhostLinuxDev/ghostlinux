@@ -4,7 +4,6 @@ package app
 
 import (
 	"context"
-	"crypto/ed25519"
 	"fmt"
 	"io"
 	"os/exec"
@@ -19,6 +18,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/logbuffer"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/uids"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
 // servicesDir holds one release store per background service, beside the
@@ -63,10 +63,10 @@ type service struct {
 	started time.Time
 }
 
-func newService(ctx context.Context, name string, keys []ed25519.PublicKey, console io.Writer) *service {
+func newService(ctx context.Context, name string, keyring *keys.Keyring, console io.Writer) *service {
 	return &service{
 		name: name, ctx: ctx, console: console, tail: logbuffer.New(serviceLogLines),
-		trust: deploy.Trust{App: name, Kind: deploy.KindService, Keys: keys},
+		trust: deploy.Trust{App: name, Kind: deploy.KindService, Keyring: keyring},
 	}
 }
 

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
 const (
@@ -272,7 +273,7 @@ func failRestarting(w http.ResponseWriter) {
 // verifySystem returns the statement if one of the host's keys signed it.
 func (s *Server) verifySystem(request intent.Signed) (intent.System, error) {
 	err := errors.New("this host has no deploy public key")
-	for _, key := range s.Keys {
+	for _, key := range s.signers(keys.ScopeRelease, "") {
 		var statement intent.System
 		statement, err = request.VerifySystem(key)
 		if err == nil {

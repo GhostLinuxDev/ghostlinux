@@ -11,6 +11,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
 // Service runs one background service's releases. GoHost implements it.
@@ -37,7 +39,9 @@ type Service interface {
 type Services struct {
 	// Root holds one store per service.
 	Root string
-	Keys []ed25519.PublicKey
+	// Keys are the image's deploy keys, used when there is no Keyring.
+	Keys    []ed25519.PublicKey
+	Keyring *keys.Keyring
 	// New returns the service called name, running nothing yet.
 	New func(name string) Service
 
@@ -113,7 +117,7 @@ func (s *Services) add(name string, run Service, bootErr error) *serviceStore {
 		s.stores = map[string]*serviceStore{}
 	}
 	server := &Server{
-		Root: filepath.Join(s.Root, name), App: name, Kind: KindService, Keys: s.Keys,
+		Root: filepath.Join(s.Root, name), App: name, Kind: KindService, Keys: s.Keys, Keyring: s.Keyring,
 		Activate: func(id, _ string, settle time.Duration, persist func() error) error {
 			return run.Activate(id, settle, persist)
 		},

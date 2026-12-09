@@ -74,6 +74,48 @@ func loadDeployKeys() ([]ed25519.PublicKey, error) {
 	return list, nil
 }
 
+// keyringFile holds the roots and key lists the node was given.
+const keyringFile = "keys.json"
+
+// loadKeyring returns what the node trusts: the deploy keys the image
+// carries until ghost enrol gives it roots, and its key lists then. A node
+// whose stored lists cannot be read trusts nothing, rather than falling back
+// to its image's keys, which its operator may have meant to retire.
+func loadKeyring() *keys.Keyring {
+	save := func(data []byte) error {
+		return deploy.WriteFileSynced(releaseMount, keyringFile, data)
+	}
+	image, err := loadDeployKeys()
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Printf("GoHost init: the image's deploy keys: %v", err)
+	}
+	stored, err := os.ReadFile(filepath.Join(releaseMount, keyringFile))
+	if errors.Is(err, os.ErrNotExist) {
+		err = nil
+	}
+	var keyring *keys.Keyring
+	if err == nil {
+		keyring, err = keys.NewKeyring(image, stored, save)
+	}
+	if err != nil {
+		log.Printf("GoHost init: no key can be trusted: %v", err)
+		events.Send(events.Event{Level: events.LevelError, Event: "gohost.keys_failed",
+			Message: "The node's key lists cannot be read", Attributes: events.ErrorAttributes(err)})
+		// A keyring with nothing stored cannot fail.
+		keyring, _ = keys.NewKeyring(nil, nil, save)
+		return keyring
+	}
+	versions := keyring.Versions()
+	if len(versions) == 0 {
+		log.Printf("GoHost init: trusting the %d deploy keys the image carries, until ghost enrol gives this node roots", len(image))
+		return keyring
+	}
+	for name, version := range versions {
+		log.Printf("GoHost init: trusting version %d of the %s key list", version, name)
+	}
+	return keyring
+}
+
 // startDeployAPI serves the deploy API from store, for the node's app, which
 // has no name on a node with no settings yet, and for its background
 // services. It calls listening once the port is open, before it serves.
@@ -81,8 +123,8 @@ func startDeployAPI(ctx context.Context, store *deploy.Server, apps *live.Apps, 
 	if node == nil {
 		return errors.New("the node has no identity to serve")
 	}
-	if len(store.Keys) == 0 {
-		return errors.New("the image has no deploy public key")
+	if store.Keyring == nil {
+		return errors.New("the node has no keys to check clients with")
 	}
 	store.Identity = node
 	api := &http.Server{
@@ -95,7 +137,7 @@ func startDeployAPI(ctx context.Context, store *deploy.Server, apps *live.Apps, 
 		IdleTimeout: 30 * time.Second,
 		ErrorLog:    handshakes.ErrorLog("deploy"),
 	}
-	deploykey.RequireClient(api.TLSConfig, store.Keys)
+	deploykey.RequireAllowedClient(api.TLSConfig, store.Keyring.Client)
 	listener, err := net.Listen("tcp4", ":44678")
 	if err != nil {
 		return err

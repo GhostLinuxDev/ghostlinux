@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
 const (
@@ -41,6 +43,11 @@ func ConfigPath(root string, candidate bool) string {
 // next activation, so a config that stops the service starting is rejected
 // like a bad release.
 func (s *Server) putConfig(w http.ResponseWriter, r *http.Request) {
+	err := s.requireClient(r, keys.ScopeDeploy)
+	if err != nil {
+		fail(w, 403, "key", err.Error())
+		return
+	}
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxConfig))
 	if err != nil {
 		var tooLarge *http.MaxBytesError
@@ -120,6 +127,12 @@ func (s *Server) dropStagedConfig() error {
 }
 
 // writeFileSynced replaces dir/name with data, readable by root only.
+// WriteFileSynced replaces the file name in dir with data in one step, and
+// syncs it to the disk.
+func WriteFileSynced(dir, name string, data []byte) error {
+	return writeFileSynced(dir, name, data)
+}
+
 func writeFileSynced(dir, name string, data []byte) error {
 	f, err := os.CreateTemp(dir, "."+name+"-*")
 	if err != nil {

@@ -10,6 +10,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
 // Trust is what a host checks a stored release against before starting it.
@@ -20,8 +22,20 @@ type Trust struct {
 	App string
 	// Kind is KindService for a background service, and empty for the app.
 	Kind string
-	// Keys are the deploy public keys the image carries.
+	// Keys are the deploy public keys the image carries, used when there is
+	// no Keyring.
 	Keys []ed25519.PublicKey
+	// Keyring is what the node trusts: the image's keys until it is given a
+	// root, and its key lists then.
+	Keyring *keys.Keyring
+}
+
+// startKeys returns the keys whose signature lets a stored release start.
+func (t Trust) startKeys() []ed25519.PublicKey {
+	if t.Keyring == nil {
+		return t.Keys
+	}
+	return t.Keyring.StartKeys(t.App)
 }
 
 // Verify checks the release id in the store at root. A release must have a
@@ -40,7 +54,7 @@ func (t Trust) Verify(root, id string) error {
 	if err != nil {
 		return fmt.Errorf("release signature: %w", err)
 	}
-	if !signedBy(t.Keys, manifest, signature) {
+	if !signedBy(t.startKeys(), manifest, signature) {
 		return errors.New("release signature could not be verified")
 	}
 	var signed struct {
@@ -82,8 +96,8 @@ func verifyExecutable(dir, want string, size, limit int64) error {
 }
 
 // signedBy reports whether one of keys made signature over data.
-func signedBy(keys []ed25519.PublicKey, data, signature []byte) bool {
-	for _, key := range keys {
+func signedBy(candidates []ed25519.PublicKey, data, signature []byte) bool {
+	for _, key := range candidates {
 		if len(key) == ed25519.PublicKeySize && ed25519.Verify(key, data, signature) {
 			return true
 		}

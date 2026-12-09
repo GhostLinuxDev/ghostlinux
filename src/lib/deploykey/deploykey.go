@@ -37,6 +37,20 @@ func ClientCertificate(key ed25519.PrivateKey) (tls.Certificate, error) {
 // RequireClient makes config accept only clients holding the private half of
 // one of keys. TLS itself checks that a client holds the key it presents.
 func RequireClient(config *tls.Config, keys []ed25519.PublicKey) {
+	RequireAllowedClient(config, func(presented ed25519.PublicKey) error {
+		for _, key := range keys {
+			if key.Equal(presented) {
+				return nil
+			}
+		}
+		return errors.New("the client's deploy key is not one this host accepts")
+	})
+}
+
+// RequireAllowedClient makes config accept only clients holding the private
+// half of a key that allowed accepts, asked at each connection so that what
+// it accepts may change.
+func RequireAllowedClient(config *tls.Config, allowed func(ed25519.PublicKey) error) {
 	config.ClientAuth = tls.RequireAnyClientCert
 	// VerifyConnection also runs when a session is resumed.
 	config.VerifyConnection = func(state tls.ConnectionState) error {
@@ -47,11 +61,6 @@ func RequireClient(config *tls.Config, keys []ed25519.PublicKey) {
 		if !ok {
 			return errors.New("the client did not present an Ed25519 key")
 		}
-		for _, key := range keys {
-			if key.Equal(presented) {
-				return nil
-			}
-		}
-		return errors.New("the client's deploy key is not one this host accepts")
+		return allowed(presented)
 	}
 }

@@ -56,14 +56,11 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 		log.Printf("GoHost init: %v", err)
 	}
 	loadNodeIdentity()
-	keys, err := loadDeployKeys()
-	if err != nil {
-		log.Printf("GoHost init: no release can be verified: %v", err)
-	}
+	keyring := loadKeyring()
 	apps := live.New(ctx, func(id string, candidate bool) (*live.Process, error) {
 		// Checked at every start, not only on upload, so a release whose
 		// files changed on the disk does not run.
-		trust := deploy.Trust{Keys: keys}
+		trust := deploy.Trust{Keyring: keyring}
 		if name := appName.Load(); name != nil {
 			trust.App = *name
 		}
@@ -74,8 +71,8 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 		return launchApp(id, deploy.ConfigPath(releaseMount, candidate), output)
 	})
 	defer apps.Shutdown()
-	services := &deploy.Services{Root: servicesDir, Keys: keys, New: func(name string) deploy.Service {
-		return newService(ctx, name, keys, output)
+	services := &deploy.Services{Root: servicesDir, Keyring: keyring, New: func(name string) deploy.Service {
+		return newService(ctx, name, keyring, output)
 	}}
 	defer services.Shutdown()
 	configure := func(node settings.Node) error {
@@ -116,7 +113,7 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 		services.Boot()
 	}
 	clock.times.App = clock.stage()
-	store := &deploy.Server{Root: releaseMount, App: app, Configure: configure, Keys: keys, Activate: apps.Activate,
+	store := &deploy.Server{Root: releaseMount, App: app, Configure: configure, Keyring: keyring, Activate: apps.Activate,
 		Restarts: apps.Restarts, Logs: recentLogs.Lines, BootError: bootErr, Services: services}
 	running := <-booted
 	store.GoHost, store.Initramfs, store.Kernel = running.gohost, running.initramfs, running.kernel

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
 // stopFile holds how long the node took to stop before its last restart, on
@@ -82,7 +83,7 @@ func (s *Server) restart(w http.ResponseWriter, r *http.Request) {
 // verifyRestart returns the statement if one of the host's keys signed it.
 func (s *Server) verifyRestart(request intent.Signed) (intent.Restart, error) {
 	err := errors.New("this host has no deploy public key")
-	for _, key := range s.Keys {
+	for _, key := range s.signers(keys.ScopeDeploy, "") {
 		var statement intent.Restart
 		statement, err = request.VerifyRestart(key)
 		if err == nil {
