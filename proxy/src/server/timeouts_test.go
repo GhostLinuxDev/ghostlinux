@@ -28,6 +28,9 @@ func TestFrontendTimeouts(t *testing.T) {
 			t.Errorf("the server for %s: headers %s, read %s, write %s, idle %s, header bytes %d", name,
 				server.ReadHeaderTimeout, server.ReadTimeout, server.WriteTimeout, server.IdleTimeout, server.MaxHeaderBytes)
 		}
+		if server.TLSConfig == nil || server.TLSConfig.MinVersion != tls.VersionTLS13 {
+			t.Errorf("the server for %s accepts versions older than TLS 1.3", name)
+		}
 	}
 	// A slow upload must still leave time for the answer.
 	if ReadTimeout <= 0 || WriteTimeout <= ReadTimeout {

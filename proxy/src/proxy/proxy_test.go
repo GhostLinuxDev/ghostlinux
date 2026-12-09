@@ -107,7 +107,7 @@ func TestHandshakeWithKeyInGoHost(t *testing.T) {
 	for name, key := range map[string]crypto.Signer{"ECDSA": ecdsaKey, "RSA": rsaKey} {
 		cert, pool := selfSigned(t, key)
 		c := keyless(t, func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return cert, nil })
-		for _, version := range []uint16{tls.VersionTLS12, tls.VersionTLS13} {
+		for _, version := range []uint16{tls.VersionTLS13} {
 			err := handshake(t, c, pool, version)
 			if err != nil {
 				t.Errorf("%s, TLS %x: %v", name, version, err)

@@ -60,7 +60,9 @@ func Setup(host string, redirects []string, certificate func(*tls.ClientHelloInf
 	if certificate == nil {
 		return nil, errors.New("the node has no certificate to serve")
 	}
-	config := &tls.Config{GetCertificate: certificate}
+	// TLS 1.3 only: its key exchange is post-quantum, X25519MLKEM768, and an
+	// attacker cannot push a client down to an older version.
+	config := &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: certificate}
 	if net.ParseIP(host) != nil {
 		log.Printf("Proxy HTTPS: using the node's own certificate for %s", host)
 	} else {
