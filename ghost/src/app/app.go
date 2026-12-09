@@ -10,6 +10,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
 )
 
 const usage = `Usage: ghost <command> [options]
@@ -24,6 +26,12 @@ Commands:
               with a key added, by default with the scopes of a deploy key.
               ghost keys remove <label or fingerprint> signs one without it.
   credentials Create the ingress certificates, if missing.
+  release     For the project's releases, run in the ghostlinux checkout at a release's tag.
+              ghost release verify <version> checks that the files make release-hashes built
+              are those CI built, and signs their manifest with the deploy key.
+              ghost release publish <version> attaches them to the tag's release on GitHub,
+              then points the testing channel at it.
+              ghost release promote <channel> <version> points a channel at a published release.
   enrol       Sign a certificate for a host's own key, or renew it.
   run         Run the app on this machine with go run, with its secrets/local.env as its config file.
               ghost run <arguments> gives the app those in place of "run" in ghost.json.
@@ -99,10 +107,11 @@ func run(args []string, log *outputLog) error {
 	var rollbackTarget, component, upgradeFile string
 	var enrolment enrolOptions
 	var keyChange keyOptions
+	var releaseChoice releaseOptions
 	var subcommand string
 	rest := args[1:]
 	// ghost root and ghost keys name what to do before their options.
-	if (command == "root" || command == "keys") && len(rest) != 0 && !strings.HasPrefix(rest[0], "-") {
+	if (command == "root" || command == "keys" || command == "release") && len(rest) != 0 && !strings.HasPrefix(rest[0], "-") {
 		subcommand, rest = rest[0], rest[1:]
 	}
 	// ghost upgrade gohost or kernel names what to upgrade before its options.
@@ -150,6 +159,9 @@ func run(args []string, log *outputLog) error {
 			flags.StringVar(&keyChange.apps, "apps", "", "apps the key may deploy, separated by commas (default all)")
 			flags.StringVar(&keyChange.expires, "expires", "", "date the key stops working, such as 2027-12-31 (default never)")
 		}
+	case "release":
+		flags.StringVar(&releaseChoice.ghost, "ghost", "", "oldest ghost that can upgrade nodes to the release, such as v0.1.0 (default the newest v tag before it)")
+		flags.StringVar(&releaseChoice.channel, "channel", release.Testing, "channel ghost release publish points at the release")
 	case "passphrase":
 		flags.BoolVar(&removeProtection, "remove", false, "store the key without a passphrase")
 	case "version", "credentials":
@@ -163,6 +175,9 @@ func run(args []string, log *outputLog) error {
 		return commandError{2, err}
 	}
 	extra := flags.Args()
+	if command == "release" {
+		return releaseCommand(subcommand, extra, releaseChoice)
+	}
 	if command == "root" || command == "keys" {
 		keyChange.asJSON = *asJSON
 		return keyCommand(command, subcommand, extra, keyChange)
