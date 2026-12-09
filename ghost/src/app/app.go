@@ -143,6 +143,7 @@ func run(args []string, log *outputLog) error {
 		}
 	case "root", "keys":
 		flags.StringVar(&keyChange.root, "root", "", "label of the root that signs, if more than one is on this machine")
+		flags.StringVar(&keyChange.rootFile, "root-file", "", "sealed root key that signs, kept elsewhere, such as on a USB stick")
 		if command == "keys" {
 			flags.StringVar(&keyChange.label, "label", "", "whose key it is, such as laptop or ci")
 			flags.StringVar(&keyChange.scopes, "scopes", "", "scopes of the key, separated by commas: deploy, enrol, settings and release (default all four)")

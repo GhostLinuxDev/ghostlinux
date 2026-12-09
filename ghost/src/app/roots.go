@@ -40,13 +40,16 @@ func keyListPath(secrets string) string {
 
 // keyOptions are the options of ghost root and ghost keys.
 type keyOptions struct {
-	// root is the label of the root that signs.
-	root    string
-	label   string
-	scopes  string
-	apps    string
-	expires string
-	asJSON  bool
+	// root is the label of the root that signs, in the secrets folder.
+	root string
+	// rootFile is the path of the root that signs, kept elsewhere, such as
+	// on a USB stick.
+	rootFile string
+	label    string
+	scopes   string
+	apps     string
+	expires  string
+	asJSON   bool
 }
 
 // keyClock is the time keys expire against. Tests replace it.
@@ -92,7 +95,7 @@ func makeRoot(secrets, label string, out io.Writer) error {
 }
 
 // addRoot makes another root and signs the next version of the list, with
-// it added, using the root options.root.
+// it added, using the root options name.
 func addRoot(secrets, label string, options keyOptions, out io.Writer) error {
 	current, err := readOwnKeyList(secrets)
 	if err != nil {
@@ -101,7 +104,7 @@ func addRoot(secrets, label string, options keyOptions, out io.Writer) error {
 	if slices.ContainsFunc(current.Keys, func(e keys.Entry) bool { return e.Label == label }) {
 		return fmt.Errorf("the key list already has a key labelled %q", label)
 	}
-	signer, err := openSigningRoot(secrets, current, options.root)
+	signer, err := openSigningRoot(secrets, current, options)
 	if err != nil {
 		return err
 	}
@@ -162,7 +165,7 @@ func addKey(secrets, text string, options keyOptions, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	signer, err := openSigningRoot(secrets, current, options.root)
+	signer, err := openSigningRoot(secrets, current, options)
 	if err != nil {
 		return err
 	}
@@ -197,7 +200,7 @@ func removeKey(secrets, match string, options keyOptions, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	signer, err := openSigningRoot(secrets, current, options.root)
+	signer, err := openSigningRoot(secrets, current, options)
 	if err != nil {
 		return err
 	}
@@ -264,9 +267,16 @@ type labelledRoot struct {
 }
 
 // openSigningRoot opens the root that signs the next version of current:
-// the one labelled label, or the only root in the list that is on this
-// machine when label is empty.
-func openSigningRoot(secrets string, current *keys.List, label string) (labelledRoot, error) {
+// the file options.rootFile, the root labelled options.root, or the only
+// root in the list that is on this machine.
+func openSigningRoot(secrets string, current *keys.List, options keyOptions) (labelledRoot, error) {
+	if options.rootFile != "" {
+		if options.root != "" {
+			return labelledRoot{}, errors.New("name the root with --root or --root-file, not both")
+		}
+		return openRootFile(current, options.rootFile)
+	}
+	label := options.root
 	if label == "" {
 		var here []string
 		for _, entry := range current.Keys {
@@ -275,14 +285,15 @@ func openSigningRoot(secrets string, current *keys.List, label string) (labelled
 			}
 		}
 		if len(here) != 1 {
-			return labelledRoot{}, fmt.Errorf("%d roots of the key list are on this machine: name one with --root", len(here))
+			return labelledRoot{}, fmt.Errorf("%d roots of the key list are on this machine: name one with --root or --root-file", len(here))
 		}
 		label = here[0]
 	}
 	if !validLabel.MatchString(label) {
 		return labelledRoot{}, fmt.Errorf("invalid root label %q", label)
 	}
-	public, err := readPublicKeyFile(rootKeyPath(secrets, label) + ".pub")
+	path := rootKeyPath(secrets, label)
+	public, err := readPublicKeyFile(path + ".pub")
 	if err != nil {
 		return labelledRoot{}, err
 	}
@@ -291,25 +302,78 @@ func openSigningRoot(secrets string, current *keys.List, label string) (labelled
 	if err != nil {
 		return labelledRoot{}, fmt.Errorf("root %q cannot sign the key list: %w", label, err)
 	}
-	data, err := readPrivateKeyFile(rootKeyPath(secrets, label), secrets, filepath.Join(secrets, "roots"))
+	data, err := readPrivateKeyFile(path, secrets, filepath.Join(secrets, "roots"))
 	if err != nil {
 		return labelledRoot{}, err
 	}
-	if !isSealed(data) {
-		return labelledRoot{}, fmt.Errorf("%s has no passphrase, and a root must have one", rootKeyPath(secrets, label))
-	}
-	seed, err := rootKey.open(data)
-	if err != nil {
-		return labelledRoot{}, err
-	}
-	key, err := keys.NewHybridKey(seed)
+	key, err := openRoot(path, data)
 	if err != nil {
 		return labelledRoot{}, err
 	}
 	if !key.Public().Equal(public) {
-		return labelledRoot{}, fmt.Errorf("%s does not match its public key", rootKeyPath(secrets, label))
+		return labelledRoot{}, fmt.Errorf("%s does not match its public key", path)
 	}
 	return labelledRoot{label, key}, nil
+}
+
+// maxRootFileSize is more than a sealed root needs.
+const maxRootFileSize = 1024
+
+// openRootFile opens a root kept outside the secrets folder. A USB stick's
+// file system may not keep modes, so the file is not held to 0600: the
+// passphrase protects it, and a root must have one. If its public key is
+// beside it, ghost checks the root may sign before asking for the passphrase.
+func openRootFile(current *keys.List, path string) (labelledRoot, error) {
+	err := confirmIgnoredPath(path)
+	if err != nil {
+		return labelledRoot{}, err
+	}
+	public, err := readPublicKeyFile(path + ".pub")
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return labelledRoot{}, err
+	}
+	if err == nil {
+		err = current.Allows(public, keys.ScopeRoot, "", keyClock())
+		if err != nil {
+			return labelledRoot{}, fmt.Errorf("%s cannot sign the key list: %w", path, err)
+		}
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return labelledRoot{}, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxRootFileSize {
+		return labelledRoot{}, fmt.Errorf("%s is not a sealed root key", path)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return labelledRoot{}, err
+	}
+	key, err := openRoot(path, data)
+	if err != nil {
+		return labelledRoot{}, err
+	}
+	if !public.IsZero() && !key.Public().Equal(public) {
+		return labelledRoot{}, fmt.Errorf("%s does not match its public key", path)
+	}
+	err = current.Allows(key.Public(), keys.ScopeRoot, "", keyClock())
+	if err != nil {
+		return labelledRoot{}, fmt.Errorf("%s cannot sign the key list: %w", path, err)
+	}
+	entry, _ := current.Find(key.Public())
+	return labelledRoot{entry.Label, key}, nil
+}
+
+// openRoot asks for the passphrase of the sealed root in data, from path.
+func openRoot(path string, data []byte) (*keys.HybridKey, error) {
+	if !isSealed(data) {
+		return nil, fmt.Errorf("%s has no passphrase, and a root must have one", path)
+	}
+	seed, err := rootKey.open(data)
+	if err != nil {
+		return nil, err
+	}
+	return keys.NewHybridKey(seed)
 }
 
 // createRoot makes a hybrid root key, sealed with a new passphrase, and

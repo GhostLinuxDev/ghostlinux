@@ -176,3 +176,70 @@ func TestRootNeedsAPassphrase(t *testing.T) {
 		t.Fatal("took an invalid label")
 	}
 }
+
+func TestRootFile(t *testing.T) {
+	secrets := filepath.Join(t.TempDir(), "secrets")
+	rootAnswers(t, "root passphrase", "root passphrase")
+	err := makeRoot(secrets, "root", &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The root goes to a USB stick, whose files have loose modes, without
+	// its public key.
+	stick := t.TempDir()
+	moved := filepath.Join(stick, "root.key")
+	err = os.Rename(rootKeyPath(secrets, "root"), moved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = os.Chmod(moved, 0755)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ci := "ed25519:" + strings.Repeat("ab", 32)
+	err = addKey(secrets, ci, keyOptions{label: "ci"}, &bytes.Buffer{})
+	if err == nil {
+		t.Fatal("signed with no root on this machine")
+	}
+	err = addKey(secrets, ci, keyOptions{label: "ci", root: "root", rootFile: moved}, &bytes.Buffer{})
+	if err == nil {
+		t.Fatal("took both --root and --root-file")
+	}
+	err = addKey(secrets, ci, keyOptions{label: "ci", rootFile: moved}, &bytes.Buffer{})
+	if err != nil {
+		t.Fatalf("--root-file: %v", err)
+	}
+	_, list := signedList(t, secrets)
+	if list.Version != 2 {
+		t.Fatalf("version %d", list.Version)
+	}
+
+	// With its public key beside it, a root not in the list is refused before
+	// its passphrase is asked for.
+	other := filepath.Join(t.TempDir(), "other")
+	rootAnswers(t, "", "other passphrase")
+	_, err = createRoot(other, "other", newRootKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := answers(t)
+	t.Setenv(rootKey.variable, "")
+	err = removeKey(secrets, "ci", keyOptions{rootFile: rootKeyPath(other, "other")}, &bytes.Buffer{})
+	if err == nil || *asked != 0 {
+		t.Fatalf("a root not in the list: %v, asked %d times", err, *asked)
+	}
+	// Without its public key, it is refused once opened.
+	err = os.Remove(rootKeyPath(other, "other") + ".pub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(rootKey.variable, "other passphrase")
+	err = removeKey(secrets, "ci", keyOptions{rootFile: rootKeyPath(other, "other")}, &bytes.Buffer{})
+	if err == nil {
+		t.Fatal("a root not in the list signed")
+	}
+	_, list = signedList(t, secrets)
+	if list.Version != 2 {
+		t.Fatalf("version %d after a refused root", list.Version)
+	}
+}
