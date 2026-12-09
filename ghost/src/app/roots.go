@@ -62,6 +62,13 @@ func makeRoot(secrets, label string, out io.Writer) error {
 	if exists(keyListPath(secrets)) {
 		return fmt.Errorf("%s exists: add another root with ghost root add", keyListPath(secrets))
 	}
+	// The deploy key is read first, so that a fault in it leaves no root
+	// behind.
+	deploy, err := readPublicKeyFile(deployKeyPath(secrets) + ".pub")
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	hasDeploy := err == nil
 	root, err := createRoot(secrets, label, newRootKey)
 	if err != nil {
 		return err
@@ -69,11 +76,7 @@ func makeRoot(secrets, label string, out io.Writer) error {
 	list := keys.List{Name: operatorList, Version: 1, Keys: []keys.Entry{
 		{Key: root.Public(), Label: label, Scopes: []string{keys.ScopeRoot}},
 	}}
-	deploy, err := readPublicKeyFile(deployKeyPath(secrets) + ".pub")
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if err == nil {
+	if hasDeploy {
 		list.Keys = append(list.Keys, keys.Entry{Key: deploy, Label: "deploy", Scopes: keys.DeployScopes})
 	}
 	envelope, err := keys.SignList(list, root)
@@ -481,7 +484,17 @@ func readPublicKeyFile(path string) (keys.PublicKey, error) {
 	if err != nil {
 		return keys.PublicKey{}, err
 	}
-	key, err := keys.ParsePublicKey(strings.TrimSpace(string(data)))
+	text := strings.TrimSpace(string(data))
+	if !strings.Contains(text, ":") {
+		// ghost wrote Ed25519 keys as bare hex before keys named their
+		// algorithm, as the deploy key made then still is.
+		old, err := keys.Parse(text)
+		if err != nil {
+			return keys.PublicKey{}, fmt.Errorf("%s: %w", path, err)
+		}
+		return keys.Ed25519Key(old), nil
+	}
+	key, err := keys.ParsePublicKey(text)
 	if err != nil {
 		return keys.PublicKey{}, fmt.Errorf("%s: %w", path, err)
 	}

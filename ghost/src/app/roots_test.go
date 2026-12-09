@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -241,5 +242,53 @@ func TestRootFile(t *testing.T) {
 	_, list = signedList(t, secrets)
 	if list.Version != 2 {
 		t.Fatalf("version %d after a refused root", list.Version)
+	}
+}
+
+// TestRootWithOldDeployKey makes the first list with a deploy key written as
+// bare hex, as ghost wrote them before keys named their algorithm.
+func TestRootWithOldDeployKey(t *testing.T) {
+	secrets := filepath.Join(t.TempDir(), "secrets")
+	deployPublic, err := generateDeployKey(secrets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deploy, err := keys.ParsePublicKey(deployPublic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := deploy.Ed25519()
+	err = os.WriteFile(deployKeyPath(secrets)+".pub", []byte(hex.EncodeToString(raw)+"\n"), 0644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootAnswers(t, "", "root passphrase")
+	var out bytes.Buffer
+	err = makeRoot(secrets, "root", &out)
+	if err != nil {
+		t.Fatalf("makeRoot: %v", err)
+	}
+	_, list := signedList(t, secrets)
+	if list.Allows(deploy, keys.ScopeEnrol, "", time.Now()) != nil {
+		t.Fatalf("list: %+v", list)
+	}
+}
+
+// TestRootNeedsGoodDeployKey leaves no root behind when the deploy key
+// cannot be read.
+func TestRootNeedsGoodDeployKey(t *testing.T) {
+	secrets := filepath.Join(t.TempDir(), "secrets")
+	_, err := generateDeployKey(secrets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = os.WriteFile(deployKeyPath(secrets)+".pub", []byte("not a key\n"), 0644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootAnswers(t, "", "root passphrase")
+	err = makeRoot(secrets, "root", &bytes.Buffer{})
+	if err == nil || exists(filepath.Dir(rootKeyPath(secrets, "root"))) {
+		t.Fatalf("a bad deploy key: %v, root left %v", err, exists(filepath.Dir(rootKeyPath(secrets, "root"))))
 	}
 }
