@@ -1,9 +1,12 @@
 package server
 
 import (
+	"bytes"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -27,9 +30,16 @@ func TestProxyForwardsToTheAppPort(t *testing.T) {
 func TestProxyReportsMissingApp(t *testing.T) {
 	// Nothing listens on port 1.
 	proxy := Proxy("127.0.0.1:1", false)
+	var logged bytes.Buffer
+	defer log.SetOutput(log.Writer())
+	log.SetOutput(&logged)
 	w := httptest.NewRecorder()
-	proxy.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
+	proxy.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/secret%0apath", nil))
 	if w.Code != http.StatusBadGateway {
 		t.Errorf("proxy to a missing socket = %d, want 502", w.Code)
+	}
+	line := logged.String()
+	if !strings.Contains(line, "Proxy HTTPS: the app did not answer a \"GET\" request") || strings.Contains(line, "path") {
+		t.Errorf("logged %q", line)
 	}
 }

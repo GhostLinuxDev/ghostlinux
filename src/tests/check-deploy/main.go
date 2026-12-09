@@ -9,11 +9,11 @@
 // is left to -extended.
 //
 // With -extended it also checks a rejected release, rollback and pruning
-// through ghost, upgrades GoHost and the kernel, each with a restart, and
-// checks what goes wrong, for a large change: a service release rejected
-// and rolled back, a crashing release, recovery from a bad boot by rollback
-// and by deploy, interrupted uploads, a power cut and a crash during a slow
-// health check.
+// through ghost, the proxy's confinement, upgrades GoHost and the kernel,
+// each with a restart, and checks what goes wrong, for a large change: a
+// service release rejected and rolled back, a crashing release, recovery
+// from a bad boot by rollback and by deploy, interrupted uploads, a power
+// cut and a crash during a slow health check.
 package main
 
 import (
@@ -349,6 +349,13 @@ func (c *checker) scenario() (err error) {
 		return err
 	}
 	c.step("ok  app read its config at startup, the config was then removed, and its root has no /proc or GoHost files")
+	if c.extended {
+		err = expectConfinedProxy(vm.console)
+		if err != nil {
+			return err
+		}
+		c.step("ok  the proxy runs as its own user, unable to gain privileges, in a root that holds only /proxy")
+	}
 
 	// A running node keeps the settings it started with.
 	c.nodeName = "check-node"

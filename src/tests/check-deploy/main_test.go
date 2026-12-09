@@ -142,3 +142,27 @@ func TestInitArchive(t *testing.T) {
 		t.Fatalf("archive ends %q", trailer)
 	}
 }
+
+func TestExpectConfinedProxy(t *testing.T) {
+	console := filepath.Join(t.TempDir(), "console.log")
+	for _, test := range []struct {
+		console string
+		ok      bool
+	}{
+		{console: "GoHost booted (PID 1)\n"},
+		{console: "2026/12/09 00:01:20 " + confinedProxy + "\n", ok: true},
+		{console: "2026/12/09 00:01:20 " + confinedProxy + "\r\n2026/12/09 00:01:21 " + confinedProxy + "\n", ok: true},
+		{console: "2026/12/09 00:01:20 " + confinedProxy + "\n2026/12/09 00:01:21 Proxy: running as UID 0, GID 0, groups [], no_new_privs 1, in a root of [proxy]\n"},
+		{console: "2026/12/09 00:01:20 Proxy: running as UID 65533, GID 65533, groups [], no_new_privs 1, in a root of [init proxy]\n"},
+		{console: "2026/12/09 00:01:20 " + confinedProxy + "\n2026/12/09 00:01:21 GoHost proxy: confine the proxy: mount root: no space\n"},
+	} {
+		err := os.WriteFile(console, []byte(test.console), 0600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = expectConfinedProxy(console)
+		if (err == nil) != test.ok {
+			t.Errorf("console %q: %v", test.console, err)
+		}
+	}
+}

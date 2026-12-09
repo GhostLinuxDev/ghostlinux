@@ -104,8 +104,18 @@ func Proxy(address string, fromIngress bool) *httputil.ReverseProxy {
 				}
 			}
 		},
-		Transport: Transport(address),
+		Transport:    Transport(address),
+		ErrorHandler: HandleAppError,
 	}
+}
+
+// HandleAppError answers a request the app did not, as a release that is
+// starting or has crashed does not, with 502, and logs why.
+func HandleAppError(w http.ResponseWriter, r *http.Request, err error) {
+	if !errors.Is(err, context.Canceled) {
+		log.Printf("Proxy HTTPS: the app did not answer a %q request: %v", r.Method, err)
+	}
+	w.WriteHeader(http.StatusBadGateway)
 }
 
 // MaxAppConnections is how many connections the proxy opens to one app process.
