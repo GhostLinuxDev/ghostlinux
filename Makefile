@@ -37,7 +37,7 @@ LINUX_SHA256 ?= 92e118f37ec9971bb20f91144cc5907fac4af7899f60109681ce2462e0e22eec
 export LINUX_VERSION LINUX_SHA256
 export UPGRADE_MAKE = $(MAKE)
 
-.PHONY: build build-app ghost image image-build release-hashes check-reproducible start-image stop-image check check-dhcp check-deploy check-deploy-extended check-nodes upgrade-kernel
+.PHONY: build build-app ghost image image-build release-hashes check-reproducible start-image stop-image check check-dhcp check-deploy check-deploy-extended check-nodes check-all upgrade-kernel
 
 # The demo app goes into the initramfs that make check and make check-dhcp boot with
 # no disk. An image carries no app.
@@ -250,3 +250,13 @@ check:
 
 check-dhcp:
 	$(CHECK_BOOT) -require-dhcp $(CHECK_HTTP_PORT) $(QEMU_BOOT) $(QEMU_DHCP),hostfwd=tcp:127.0.0.1:$(CHECK_HTTP_PORT)-10.0.2.15:8080
+
+# check-all runs every check of the image from make image, one after
+# another, stopping at the first to fail. check-deploy is left out, as
+# check-deploy-extended runs all of it first.
+check-all:
+	$(MAKE) check
+	$(MAKE) check-dhcp
+	$(MAKE) check-deploy-extended
+	$(MAKE) check-nodes
+	@echo "All checks passed."
