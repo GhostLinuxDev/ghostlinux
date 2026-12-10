@@ -1,0 +1,5 @@
+# A node has no C library or dynamic loader, so the app is built for musl,
+# which links statically. Rust ships musl's libc and lld for this target, so
+# no cross compiler is needed on the Mac.
+[target.x86_64-unknown-linux-musl]
+linker = "rust-lld"

@@ -1,0 +1,15 @@
+[package]
+name = "crab"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# The app uses only the standard library, so the musl target links it with
+# rust-lld and its own libc into a static executable, with no C toolchain.
+[dependencies]
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1
+panic = "abort"
