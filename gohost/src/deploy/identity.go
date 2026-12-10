@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"bytes"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
@@ -21,10 +23,81 @@ type Identity interface {
 	Enrolled() bool
 	// Fingerprint identifies the node's public key.
 	Fingerprint() string
+	// Kind names the algorithm of the node's key.
+	Kind() string
+	// Certificate returns the certificate the node serves.
+	Certificate() *x509.Certificate
 	// Request returns a PEM certificate request for the node's key.
 	Request() ([]byte, error)
-	// Install checks a PEM certificate chain and starts serving it.
+	// Rekey makes the key the node switches to once a certificate for it is
+	// installed, and returns its fingerprint and a PEM request for it.
+	Rekey() (string, []byte, error)
+	// Install checks a PEM certificate chain, for the node's key or the one
+	// Rekey made, and starts serving it.
 	Install(chain []byte) error
+}
+
+// nodeTrust is what a node's status says about the keys it trusts and the
+// one it is: the roots of each list it holds, its own key, and the deploy
+// key in its lists that signed its certificate.
+type nodeTrust struct {
+	Lists       []keys.TrustedRoots `json:"lists,omitempty"`
+	NodeKey     string              `json:"node_key,omitempty"`
+	NodeKeyKind string              `json:"node_key_kind,omitempty"`
+	// CertificateSigner is the fingerprint of the deploy key that signed the
+	// node's certificate, or "unknown" when no key in its lists did, as for a
+	// key since removed. It is empty for a node not enrolled.
+	CertificateSigner string `json:"certificate_signer,omitempty"`
+}
+
+// trust returns what the node's status says it trusts.
+func (s *Server) trust() nodeTrust {
+	trust := nodeTrust{Lists: s.keyring().Roots()}
+	if s.Identity == nil {
+		return trust
+	}
+	trust.NodeKey, trust.NodeKeyKind = s.Identity.Fingerprint(), s.Identity.Kind()
+	if !s.Identity.Enrolled() {
+		return trust
+	}
+	trust.CertificateSigner = "unknown"
+	certificate := s.Identity.Certificate()
+	for _, key := range s.keyring().Keys(keys.ScopeEnrol, "") {
+		if certificate != nil && deploykey.SignedBy(certificate, key) {
+			trust.CertificateSigner = keys.Ed25519Key(key).Fingerprint()
+			break
+		}
+	}
+	return trust
+}
+
+// rekey has the node make the key it will switch to, for ghost enrol --rekey,
+// and returns a certificate request for it. It needs a client that may enrol.
+// The node goes on with its own key until PUT /v1/identity installs a
+// certificate for the new one, which needs a statement signed as for any
+// certificate.
+func (s *Server) rekey(w http.ResponseWriter, r *http.Request) {
+	if s.Identity == nil {
+		fail(w, 404, "identity", "this host has no identity of its own")
+		return
+	}
+	err := s.requireClient(r, keys.ScopeEnrol)
+	if err != nil {
+		fail(w, 403, "key", err.Error())
+		return
+	}
+	if !s.Identity.Enrolled() {
+		fail(w, 409, "identity", "this host is not enrolled: run ghost enrol without --rekey")
+		return
+	}
+	fingerprint, request, err := s.Identity.Rekey()
+	if err != nil {
+		log.Printf("GoHost deploy: make the next node key: %v", err)
+		fail(w, 500, "identity", "could not make the next node key")
+		return
+	}
+	log.Printf("GoHost deploy: made the next node key %s, which the node takes once ghost installs a certificate for it", fingerprint)
+	writeJSON(w, 200, map[string]any{"fingerprint": fingerprint, "request": string(request)})
 }
 
 // maxCertificateChain bounds an identity request. A chain is a few kilobytes.
@@ -113,10 +186,14 @@ func (s *Server) putIdentity(w http.ResponseWriter, r *http.Request) {
 		fail(w, 403, "statement", "certificate statement was not signed for this host's current one-time value; read the status and sign again")
 		return
 	}
+	before := s.Identity.Fingerprint()
 	err = s.Identity.Install([]byte(request.Certificate))
 	if err != nil {
 		fail(w, 400, "identity", err.Error())
 		return
+	}
+	if after := s.Identity.Fingerprint(); after != before {
+		log.Printf("GoHost deploy: switched to node key %s, and deleted key %s", after, before)
 	}
 	log.Print("GoHost deploy: installed a new node certificate")
 	outcome := "kept"

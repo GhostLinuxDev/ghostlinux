@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"crypto/ed25519"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -19,11 +20,18 @@ import (
 type fakeIdentity struct {
 	installed []string
 	refuse    error
+	rekeyed   int
 }
 
-func (f *fakeIdentity) Enrolled() bool           { return len(f.installed) != 0 }
-func (f *fakeIdentity) Fingerprint() string      { return "SHA256:test" }
-func (f *fakeIdentity) Request() ([]byte, error) { return []byte("request"), nil }
+func (f *fakeIdentity) Enrolled() bool                 { return len(f.installed) != 0 }
+func (f *fakeIdentity) Fingerprint() string            { return "SHA256:test" }
+func (f *fakeIdentity) Kind() string                   { return "ecdsa-p256" }
+func (f *fakeIdentity) Certificate() *x509.Certificate { return nil }
+func (f *fakeIdentity) Request() ([]byte, error)       { return []byte("request"), nil }
+func (f *fakeIdentity) Rekey() (string, []byte, error) {
+	f.rekeyed++
+	return "SHA256:next", []byte("next request"), nil
+}
 func (f *fakeIdentity) Install(chain []byte) error {
 	if f.refuse != nil {
 		return f.refuse
@@ -244,5 +252,38 @@ func TestNodeSettings(t *testing.T) {
 	w = put("other", another, another)
 	if w.Code != http.StatusConflict || s.App != "demo" {
 		t.Fatalf("settings for another app: %d %s", w.Code, w.Body)
+	}
+}
+
+// TestRekeyAPI has an enrolled node make its next key for a client that may
+// enrol, and for no other.
+func TestRekeyAPI(t *testing.T) {
+	node := &fakeIdentity{}
+	s := &Server{Root: brokenStore(t, goodRelease+"\n\n"), App: "demo", Identity: node,
+		Keys: []ed25519.PublicKey{testKey.Public().(ed25519.PublicKey)}}
+	handler := s.Handler()
+
+	w := call(t, handler, http.MethodPost, "/v1/identity/rekey", "")
+	if w.Code != http.StatusConflict || node.rekeyed != 0 {
+		t.Fatalf("rekey before enrolment: %d %s", w.Code, w.Body)
+	}
+	node.installed = []string{"a chain"}
+	other := ed25519.NewKeyFromSeed([]byte(strings.Repeat("k", ed25519.SeedSize)))
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, asClient(httptest.NewRequest(http.MethodPost, "/v1/identity/rekey", nil), other))
+	if w.Code != http.StatusForbidden || node.rekeyed != 0 {
+		t.Fatalf("rekey by another key: %d %s", w.Code, w.Body)
+	}
+	w = call(t, handler, http.MethodPost, "/v1/identity/rekey", "")
+	if w.Code != http.StatusOK || node.rekeyed != 1 || !strings.Contains(w.Body.String(), `"fingerprint":"SHA256:next"`) ||
+		!strings.Contains(w.Body.String(), `"request":"next request"`) {
+		t.Fatalf("rekey: %d %s", w.Code, w.Body)
+	}
+
+	// The status says which key the node is and what kind.
+	w = call(t, handler, http.MethodGet, "/v1/status", "")
+	if !strings.Contains(w.Body.String(), `"node_key":"SHA256:test"`) || !strings.Contains(w.Body.String(), `"node_key_kind":"ecdsa-p256"`) ||
+		!strings.Contains(w.Body.String(), `"certificate_signer":"unknown"`) {
+		t.Fatalf("status trust: %s", w.Body)
 	}
 }

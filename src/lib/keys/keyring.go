@@ -106,6 +106,32 @@ func (k *Keyring) Versions() map[string]uint64 {
 	return versions
 }
 
+// TrustedRoots is one list a node holds: its name and version, the
+// fingerprints of the roots that may sign its next version, and the scopes
+// the node gave it.
+type TrustedRoots struct {
+	List    string   `json:"list"`
+	Version uint64   `json:"version"`
+	Roots   []string `json:"roots"`
+	Scopes  []string `json:"scopes"`
+}
+
+// Roots returns, for each list the node holds, the roots it trusts to sign
+// that list's next version, as ghost status reports them.
+func (k *Keyring) Roots() []TrustedRoots {
+	k.mu.RLock()
+	defer k.mu.RUnlock()
+	var trusted []TrustedRoots
+	for _, held := range k.lists {
+		roots := TrustedRoots{List: held.list.Name, Version: held.list.Version, Scopes: slices.Clone(held.Scopes)}
+		for _, root := range rootsOf(held.Envelope) {
+			roots.Roots = append(roots.Roots, root.Fingerprint())
+		}
+		trusted = append(trusted, roots)
+	}
+	return trusted
+}
+
 // Allows returns nil if key may act with scope, for app when scope is
 // ScopeDeploy.
 func (k *Keyring) Allows(key PublicKey, scope, app string) error {

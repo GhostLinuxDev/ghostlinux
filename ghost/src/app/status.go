@@ -135,6 +135,11 @@ func hostStatusOf(dir string, config appConfig, host string, options deployOptio
 		}
 		fmt.Printf("  Cert:      expires %s, in %d days%s\n", client.peer.NotAfter.Format("2 January 2006"), daysLeft(client.peer, now), renewal)
 	}
+	if status.Trust != nil {
+		for _, line := range trustLines(*status.Trust) {
+			fmt.Printf("  %s\n", line)
+		}
+	}
 	if status.GoHost != "" {
 		fmt.Printf("  GoHost:    %s\n", status.GoHost)
 	}
@@ -177,6 +182,21 @@ type failedHandshakes struct {
 }
 
 // handshakeLine describes the failed handshakes on port for ghost status.
+// trustLines describes what a node trusts and which key it is, a line each.
+func trustLines(trust nodeTrust) []string {
+	var lines []string
+	if trust.NodeKey != "" {
+		lines = append(lines, fmt.Sprintf("Node key:  %s (%s)", trust.NodeKey, trust.NodeKeyKind))
+	}
+	if trust.CertificateSigner != "" {
+		lines = append(lines, fmt.Sprintf("Signed by: %s", trust.CertificateSigner))
+	}
+	for _, list := range trust.Lists {
+		lines = append(lines, fmt.Sprintf("Keys:      %s list version %d, roots %s", list.List, list.Version, strings.Join(list.Roots, ", ")))
+	}
+	return lines
+}
+
 func handshakeLine(port string, failed failedHandshakes) string {
 	name := "HTTPS"
 	if port == "deploy" {

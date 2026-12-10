@@ -31,6 +31,9 @@ type enrolOptions struct {
 	// code is the claim code the user read from the console of a node that
 	// holds no roots.
 	code string
+	// rekey has an enrolled node make a new key and switch to it with its
+	// new certificate.
+	rekey bool
 }
 
 // hostIdentity is the reply to GET /v1/identity.
@@ -61,6 +64,9 @@ func enrol(dir string, config appConfig, options deployOptions, enrolment enrolO
 	if options.timeout <= 0 {
 		return commandError{2, fmt.Errorf("--timeout must be positive")}
 	}
+	if enrolment.rekey && (enrolment.code != "" || enrolment.fingerprint != "") {
+		return commandError{2, errors.New("--rekey is for a host already enrolled, so it takes no --code or --fingerprint")}
+	}
 	if enrolment.code != "" {
 		_, _, err := claim.Split(enrolment.code)
 		if err != nil {
@@ -86,6 +92,9 @@ func enrol(dir string, config appConfig, options deployOptions, enrolment enrolO
 	status, err := client.status(ctx)
 	pinned := ""
 	var unverified *tls.CertificateVerificationError
+	if errors.As(err, &unverified) && enrolment.rekey {
+		return fmt.Errorf("%s cannot be verified, so it cannot be rekeyed: run ghost enrol without --rekey first: %w", host, err)
+	}
 	if errors.As(err, &unverified) {
 		pinned, err = presentedFingerprint(ctx, client, target.Address, enrolment.fingerprint)
 		if err != nil {
@@ -115,7 +124,11 @@ func enrol(dir string, config appConfig, options deployOptions, enrolment enrolO
 	if err != nil {
 		return commandError{2, err}
 	}
-	requested, names, certificate, outcome, err := client.installCertificate(ctx, secrets, config, issuer, target.Address, enrolment.names, status.Nonce, pinned, node)
+	previous := ""
+	if client.peer != nil {
+		previous = identity.Fingerprint(client.peer.PublicKey)
+	}
+	requested, names, certificate, outcome, err := client.installCertificate(ctx, secrets, config, issuer, target.Address, enrolment.names, status.Nonce, pinned, enrolment.rekey, node)
 	if err != nil {
 		return err
 	}
@@ -142,12 +155,19 @@ func enrol(dir string, config appConfig, options deployOptions, enrolment enrolO
 		result := map[string]any{
 			"host": host, "fingerprint": requested, "names": names, "expires": certificate.NotAfter, "settings": outcome,
 		}
+		if enrolment.rekey {
+			result["previous_fingerprint"] = previous
+		}
 		if given != nil {
 			result["key_list"] = given
 		}
 		return json.NewEncoder(os.Stdout).Encode(result)
 	}
-	fmt.Printf("%s is enrolled: node key %s\n", host, requested)
+	if enrolment.rekey {
+		fmt.Printf("%s switched from node key %s to %s, and deleted the old key\n", host, previous, requested)
+	} else {
+		fmt.Printf("%s is enrolled: node key %s\n", host, requested)
+	}
 	if given != nil {
 		fmt.Printf("It holds version %d of the %s key list, and trusts only the keys in it.\n", given.Version, given.Name)
 	}
@@ -227,15 +247,26 @@ func servesApp(host, serves, app string) error {
 // installCertificate signs a certificate for the host's own key with the host
 // CA and gives it to the host, which serves it at once. It uses up nonce, the
 // host's one-time value. pinned is the fingerprint of the key the host
-// presented when it could not be verified, or empty. node is the host's
+// presented when it could not be verified, or empty. With rekey, the host
+// makes a new key and the certificate is for that one, which the host
+// switches to as it installs it. node is the host's
 // encoded settings, or nil to leave the ones it has. It returns the node
 // key's fingerprint, the certificate's names, the certificate, and what the
 // host did with the settings.
-func (client *deployClient) installCertificate(ctx context.Context, secrets string, config appConfig, issuer deployIssuer, address, extraNames, nonce, pinned string, nodeSettings []byte) (string, []string, *x509.Certificate, string, error) {
+func (client *deployClient) installCertificate(ctx context.Context, secrets string, config appConfig, issuer deployIssuer, address, extraNames, nonce, pinned string, rekey bool, nodeSettings []byte) (string, []string, *x509.Certificate, string, error) {
 	var node hostIdentity
 	err := client.request(ctx, http.MethodGet, "/v1/identity", "", nil, &node)
 	if err != nil {
 		return "", nil, nil, "", err
+	}
+	if rekey {
+		if !node.Enrolled {
+			return "", nil, nil, "", errors.New("the host is not enrolled, so it cannot be rekeyed")
+		}
+		err = client.request(ctx, http.MethodPost, "/v1/identity/rekey", "", nil, &node)
+		if err != nil {
+			return "", nil, nil, "", fmt.Errorf("have the host make a new key: %w", err)
+		}
 	}
 	request, err := parseRequest(node.Request)
 	if err != nil {

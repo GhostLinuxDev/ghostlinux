@@ -185,6 +185,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/claim", s.takeClaim)
 	mux.HandleFunc("GET /v1/identity", s.identity)
 	mux.HandleFunc("PUT /v1/identity", s.putIdentity)
+	mux.HandleFunc("POST /v1/identity/rekey", s.rekey)
 	if s.Restart != nil {
 		mux.HandleFunc("PUT /v1/system/{component}", s.upgrade)
 		if s.Release != nil {
@@ -330,6 +331,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	if versions := s.keyring().Versions(); len(versions) != 0 {
 		result["key_lists"] = versions
 	}
+	result["trust"] = s.trust()
 	if s.startupError != "" {
 		result["startup_error"] = s.startupError
 	}

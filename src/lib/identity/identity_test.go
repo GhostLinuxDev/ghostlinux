@@ -152,3 +152,134 @@ func TestNodeIdentity(t *testing.T) {
 		t.Fatalf("with a damaged certificate: %v", err)
 	}
 }
+
+// requestKey returns the public key of a PEM certificate request.
+func requestKey(t *testing.T, encoded []byte) any {
+	t.Helper()
+	block, _ := pem.Decode(encoded)
+	if block == nil {
+		t.Fatal("no PEM request")
+	}
+	request, err := x509.ParseCertificateRequest(block.Bytes)
+	if err != nil || request.CheckSignature() != nil {
+		t.Fatalf("certificate request: %v", err)
+	}
+	return request.PublicKey
+}
+
+func TestRekey(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "identity")
+	node, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca := newAuthority(t)
+	old := node.Fingerprint()
+	encoded, err := node.Request()
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = node.Install(ca.sign(t, requestKey(t, encoded), nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldCertificate := node.Certificate()
+
+	fingerprint, encoded, err := node.Rekey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	nextKey := requestKey(t, encoded)
+	if fingerprint == old || Fingerprint(nextKey) != fingerprint {
+		t.Fatalf("rekey gave %s for a node with key %s", fingerprint, old)
+	}
+	// Until a certificate for the next key arrives, nothing changes.
+	if node.Fingerprint() != old || !node.Certificate().Equal(oldCertificate) {
+		t.Fatal("rekey changed the key the node serves")
+	}
+	// Asked again, or after a restart, the node offers the same next key.
+	again, _, err := node.Rekey()
+	if err != nil || again != fingerprint {
+		t.Fatalf("second rekey: %s, %v", again, err)
+	}
+	restarted, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, _, err = restarted.Rekey()
+	if err != nil || again != fingerprint || restarted.Fingerprint() != old {
+		t.Fatalf("rekey after a restart: %s, %v", again, err)
+	}
+
+	// A certificate for the old key still renews without switching.
+	err = node.Install(ca.sign(t, requestKey(t, mustRequest(t, node)), nil))
+	if err != nil || node.Fingerprint() != old {
+		t.Fatalf("renew during a rekey: %v", err)
+	}
+
+	err = node.Install(ca.sign(t, nextKey, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if node.Fingerprint() != fingerprint || Fingerprint(node.Certificate().PublicKey) != fingerprint {
+		t.Fatal("the node did not switch to its next key")
+	}
+	_, err = os.Stat(filepath.Join(dir, nextKeyFile))
+	if !os.IsNotExist(err) {
+		t.Fatalf("the next key file is left: %v", err)
+	}
+	after, err := Load(dir)
+	if err != nil || after.Fingerprint() != fingerprint || !after.Enrolled() {
+		t.Fatalf("after a restart: %v", err)
+	}
+	// The old key's certificate is now refused.
+	err = after.Install(ca.sign(t, oldCertificate.PublicKey, nil))
+	if err == nil {
+		t.Fatal("a certificate for the old key was installed after the switch")
+	}
+}
+
+func mustRequest(t *testing.T, node *Node) []byte {
+	t.Helper()
+	encoded, err := node.Request()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return encoded
+}
+
+// A restart part way through a switch finishes it.
+func TestRekeyCutShort(t *testing.T) {
+	for _, stage := range []string{"certificate written", "key moved"} {
+		t.Run(stage, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "identity")
+			node, err := Load(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ca := newAuthority(t)
+			fingerprint, encoded, err := node.Rekey()
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = os.WriteFile(filepath.Join(dir, nextCertFile), ca.sign(t, requestKey(t, encoded), nil), 0600)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stage == "key moved" {
+				err = os.Rename(filepath.Join(dir, nextKeyFile), filepath.Join(dir, keyFile))
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			restarted, err := Load(dir)
+			if err != nil || restarted.Fingerprint() != fingerprint || !restarted.Enrolled() {
+				t.Fatalf("after a restart: %v", err)
+			}
+			_, err = os.Stat(filepath.Join(dir, nextCertFile))
+			if !os.IsNotExist(err) {
+				t.Fatalf("the next certificate is left: %v", err)
+			}
+		})
+	}
+}

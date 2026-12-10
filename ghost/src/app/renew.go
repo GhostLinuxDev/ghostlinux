@@ -75,7 +75,7 @@ func (client *deployClient) renewCertificate(ctx context.Context, dir string, co
 		return nil, err
 	}
 	// A renewal leaves the node's settings as they are.
-	_, _, certificate, _, err := client.installCertificate(ctx, secrets, config, issuer, config.Hosts[host].Address, "", nonce, "", nil)
+	_, _, certificate, _, err := client.installCertificate(ctx, secrets, config, issuer, config.Hosts[host].Address, "", nonce, "", false, nil)
 	return certificate, err
 }
 

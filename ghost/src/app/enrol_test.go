@@ -331,6 +331,31 @@ func TestEnrol(t *testing.T) {
 		t.Fatalf("asked for a passphrase %d times with the variable set and a plain deploy key", *asked)
 	}
 
+	// --rekey is only for a host already enrolled, and takes no code.
+	err = enrol(dir, config, options, enrolOptions{rekey: true, fingerprint: node.Fingerprint()})
+	if exitCode(err) != 2 {
+		t.Fatalf("rekey with a fingerprint: %v", err)
+	}
+	// Rekeyed, the node switches to a new key with a certificate for it,
+	// keeping its names, and the old key is gone.
+	oldKey := node.Fingerprint()
+	err = enrol(dir, config, options, enrolOptions{rekey: true})
+	if err != nil {
+		t.Fatalf("rekey: %v", err)
+	}
+	served, err = node.GetCertificate(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if node.Fingerprint() == oldKey || identity.Fingerprint(served.Leaf.PublicKey) != node.Fingerprint() ||
+		len(served.Leaf.DNSNames) != 1 || served.Leaf.DNSNames[0] != "node.example.com" || len(configured) != 1 {
+		t.Fatalf("after a rekey: key %s was %s, names %v, configured %d", node.Fingerprint(), oldKey, served.Leaf.DNSNames, len(configured))
+	}
+	err = showStatus(dir, config, options)
+	if err != nil {
+		t.Fatalf("status after a rekey: %v", err)
+	}
+
 	// A deploy leaves a certificate in the first half of its life alone.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

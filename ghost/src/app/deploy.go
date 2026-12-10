@@ -71,6 +71,9 @@ type deployStatus struct {
 	// KeyLists is the version of each key list the node holds, by name. A
 	// node given no roots holds none, and trusts its image's keys.
 	KeyLists map[string]uint64 `json:"key_lists,omitempty"`
+	// Trust is what the node trusts and which key it is. A GoHost from
+	// before it was reported gives none.
+	Trust *nodeTrust `json:"trust,omitempty"`
 	// CertificateExpires is when the host's certificate expires. ghost status
 	// adds it from the certificate the host presented.
 	CertificateExpires *time.Time `json:"certificate_expires,omitempty"`
@@ -86,6 +89,20 @@ type deployStatus struct {
 	// Updates is what the node's update client knows. A service's status
 	// gives none.
 	Updates *nodeUpdates `json:"updates,omitempty"`
+}
+
+// nodeTrust is the node's report of the roots of each list it holds, its own
+// key, and the deploy key that signed its certificate.
+type nodeTrust struct {
+	Lists []struct {
+		List    string   `json:"list"`
+		Version uint64   `json:"version"`
+		Roots   []string `json:"roots"`
+		Scopes  []string `json:"scopes"`
+	} `json:"lists,omitempty"`
+	NodeKey           string `json:"node_key,omitempty"`
+	NodeKeyKind       string `json:"node_key_kind,omitempty"`
+	CertificateSigner string `json:"certificate_signer,omitempty"`
 }
 
 // nodeUpdates is the update client's part of a node's status.
