@@ -79,7 +79,7 @@ type deployHost struct {
 	// picked from the node's name.
 	UpdateWindow string `json:"update_window,omitempty"`
 	// UpdateURLs are where it fetches releases, in order, in place of the
-	// project's GitHub releases.
+	// project's update feed and its GitHub releases.
 	UpdateURLs []string `json:"update_urls,omitempty"`
 	// UpdateCA is a file holding a private CA, in PEM, that the node trusts
 	// for its update URLs, relative to the secrets folder or absolute. Only

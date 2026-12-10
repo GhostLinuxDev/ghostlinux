@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -175,7 +176,7 @@ func TestUpdateSettings(t *testing.T) {
 	if err != nil {
 		t.Error(err)
 	}
-	if base.Channel() != ChannelStable || base.URLs()[0] != DefaultUpdateURL {
+	if base.Channel() != ChannelStable || !slices.Equal(base.URLs(), []string{"https://updates.ghostlinux.dev", "https://github.com/GhostLinuxDev/ghostlinux/releases/download"}) {
 		t.Fatalf("defaults: %s %v", base.Channel(), base.URLs())
 	}
 

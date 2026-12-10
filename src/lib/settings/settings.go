@@ -16,6 +16,7 @@ import (
 	"net/netip"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -69,7 +70,7 @@ type Node struct {
 	UpdateWindow string `json:"update_window,omitempty"`
 	// UpdateURLs are where the node fetches releases from, tried in order,
 	// each laid out as GitHub's release download URLs are. With none, it
-	// fetches from DefaultUpdateURL.
+	// fetches from DefaultUpdateURLs.
 	UpdateURLs []string `json:"update_urls,omitempty"`
 	// UpdateCA, in PEM, is a private CA the node trusts for its update URLs
 	// as well as the public ones. It is for the checks' local feed, which
@@ -88,8 +89,14 @@ const (
 	ChannelNone    = "none"
 )
 
-// DefaultUpdateURL is where the project publishes its releases.
-const DefaultUpdateURL = "https://github.com/GhostLinuxDev/ghostlinux/releases/download"
+// DefaultUpdateURLs are where a node with no update URLs of its own fetches
+// releases: the project's update feed, which serves only releases it has
+// checked against the project's keys, and GitHub, where the project
+// publishes them, for when the feed cannot be reached.
+var DefaultUpdateURLs = []string{
+	"https://updates.ghostlinux.dev",
+	"https://github.com/GhostLinuxDev/ghostlinux/releases/download",
+}
 
 // MaxUpdateURLs bounds the update URLs a node tries.
 const MaxUpdateURLs = 4
@@ -190,7 +197,7 @@ func (n Node) Window() Window {
 // URLs returns where the node fetches releases from, in order.
 func (n Node) URLs() []string {
 	if len(n.UpdateURLs) == 0 {
-		return []string{DefaultUpdateURL}
+		return slices.Clone(DefaultUpdateURLs)
 	}
 	return n.UpdateURLs
 }
