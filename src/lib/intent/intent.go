@@ -21,18 +21,10 @@ const (
 	restartPrefix     = "gohost restart v1\n"
 )
 
-// ComponentGoHost names the part of a node's system that is GoHost itself:
-// the initramfs the node boots, which holds GoHost, the CA bundle and the
-// deploy public keys.
-const ComponentGoHost = "gohost"
-
-// ComponentKernel names the Linux kernel the node boots. It is built with
-// loadable modules off, so the one file is the whole kernel.
-const ComponentKernel = "kernel"
-
-// ComponentRelease names a project release: a kernel and an initramfs that
-// the node boots together, sent with the release's signed manifest. A
-// statement for it gives the manifest's SHA-256 and size.
+// ComponentRelease names a project release or a local build: a kernel and an
+// initramfs that the node boots together, sent with a signed manifest. A
+// statement for it gives the manifest's SHA-256 and size. It is the only
+// component, since a node takes its kernel and GoHost only together.
 const ComponentRelease = "release"
 
 // Intent says what to activate. Every field is required, except as noted.
@@ -137,13 +129,13 @@ func (s Signed) VerifyCertificate(key ed25519.PublicKey) (Certificate, error) {
 	return statement, nil
 }
 
-// System authorises a host to replace part of its own system with the file
-// sent beside it, and to restart. Every field is required.
+// System authorises a host to replace its kernel and initramfs with those
+// the manifest sent beside it names, and to restart. Every field is required.
 type System struct {
 	Schema int `json:"schema"`
-	// Component is the part to replace: ComponentGoHost or ComponentKernel.
+	// Component is ComponentRelease.
 	Component string `json:"component"`
-	// SHA256 and Size are the file's.
+	// SHA256 and Size are the manifest's.
 	SHA256 string `json:"sha256"`
 	Size   int64  `json:"size"`
 	// Nonce is the one-time value from the host's status.

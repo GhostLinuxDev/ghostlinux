@@ -35,90 +35,63 @@ const (
 	// maxSystemUpload bounds a boot file. A node's initramfs is about 4 MiB
 	// and its kernel about 2 MiB.
 	maxSystemUpload = 16 << 20
+	// kernelTry and bootTry are the new kernel and initramfs that GRUB
+	// boots once, together, in place of kernelFile and bootFile.
+	kernelTry = "boot/bzImage.try"
+	bootTry   = "boot/initramfs.try.cpio.gz"
 )
 
-// bootComponent is a part of the node's system that the deploy API can
-// replace: a file on the boot disk that GRUB loads.
-type bootComponent struct {
-	// path is the file, relative to the boot disk, and try the new file
-	// GRUB boots once in its place.
-	path, try string
-	// looksRight reports whether data is the right kind of file, so that
-	// one component is not put in place of another.
-	looksRight func(data []byte) bool
-	// kind names the kind of file for a person to read.
-	kind string
-}
-
-// bootComponents are the parts a signed statement can name.
-var bootComponents = map[string]bootComponent{
-	// Every initramfs the build makes is compressed with gzip.
-	intent.ComponentGoHost: {path: bootFile, try: "boot/initramfs.try.cpio.gz", kind: "a gzip-compressed initramfs", looksRight: func(data []byte) bool {
-		return bytes.HasPrefix(data, []byte{0x1f, 0x8b})
-	}},
-	intent.ComponentKernel: {path: kernelFile, try: "boot/bzImage.try", kind: "a Linux bzImage", looksRight: isBzImage},
-}
-
-// isBzImage reports whether data starts with the x86 boot sector and the
-// setup header that GRUB's linux command reads.
-func isBzImage(data []byte) bool {
-	return len(data) > 0x206 && data[0x1fe] == 0x55 && data[0x1ff] == 0xaa && string(data[0x202:0x206]) == "HdrS"
+// isSystemPair reports whether kernel is an x86 bzImage, starting with the
+// boot sector and the setup header that GRUB's linux command reads, and
+// initramfs is compressed with gzip, as every initramfs the build makes is.
+func isSystemPair(kernel, initramfs []byte) bool {
+	return len(kernel) > 0x206 && kernel[0x1fe] == 0x55 && kernel[0x1ff] == 0xaa && string(kernel[0x202:0x206]) == "HdrS" &&
+		bytes.HasPrefix(initramfs, []byte{0x1f, 0x8b})
 }
 
 // restartDelay is how long the node waits to restart after accepting a boot
 // file, so that the answer reaches ghost first.
 var restartDelay = 250 * time.Millisecond
 
-// BootedSystem returns the SHA-256 of the initramfs on the disk at root that
-// the node started from: the new one when try, from the kernel command line,
-// is ComponentGoHost. Read it at boot, before the deploy API can replace the
-// file.
-func BootedSystem(root, try string) (string, error) {
-	return fileHash(filepath.Join(root, bootPath(intent.ComponentGoHost, try)))
-}
-
-// BootedKernel returns the SHA-256 of the kernel on the disk at root that the
-// node started from, as BootedSystem does for the initramfs.
-func BootedKernel(root, try string) (string, error) {
-	return fileHash(filepath.Join(root, bootPath(intent.ComponentKernel, try)))
-}
-
-// bootPath returns the file GRUB loaded for component when try names the
-// component it tried, or a release, which tries both.
-func bootPath(component, try string) string {
-	if try == component || try == intent.ComponentRelease {
-		return bootComponents[component].try
+// Booted returns the SHA-256 of the kernel and the initramfs on the disk at
+// root that the node started from: the new ones when tried, as the kernel
+// command line says. Read them at boot, before the deploy API can replace
+// them.
+func Booted(root string, tried bool) (kernel, initramfs string, err error) {
+	kernelPath, bootPath := kernelFile, bootFile
+	if tried {
+		kernelPath, bootPath = kernelTry, bootTry
 	}
-	return bootComponents[component].path
+	kernel, err = fileHash(filepath.Join(root, kernelPath))
+	if err != nil {
+		return "", "", fmt.Errorf("the kernel: %w", err)
+	}
+	initramfs, err = fileHash(filepath.Join(root, bootPath))
+	if err != nil {
+		return "", "", fmt.Errorf("the boot file: %w", err)
+	}
+	return kernel, initramfs, nil
 }
 
-// grubEnv returns GRUB's environment block with try set to component, or
-// with nothing set when component is empty. The block is always 1024 bytes.
-func grubEnv(component string) []byte {
+// grubEnv returns GRUB's environment block, with try=release set when try,
+// for GRUB to boot the new kernel and initramfs once. The block is always
+// 1024 bytes.
+func grubEnv(try bool) []byte {
 	block := []byte("# GRUB Environment Block\n")
-	if component != "" {
-		block = append(block, "try="+component+"\n"...)
+	if try {
+		block = append(block, "try="+intent.ComponentRelease+"\n"...)
 	}
 	return append(block, bytes.Repeat([]byte("#"), 1024-len(block))...)
 }
 
-// ConfirmTry makes the new file the node booted for component its current
-// one, once the node is up on it. Call it at boot when the kernel command
-// line names component as tried. Until then, the next boot runs the current
-// files.
-func (s *Server) ConfirmTry(component string) error {
-	names := []string{component}
-	if component == intent.ComponentRelease {
-		names = []string{intent.ComponentKernel, intent.ComponentGoHost}
-	}
+// ConfirmTry makes the new kernel and initramfs the node booted its current
+// ones, once the node is up on them. Call it at boot when the kernel command
+// line says GRUB tried them. Until then, the next boot runs the current ones.
+func (s *Server) ConfirmTry() error {
 	uploading.Lock()
 	defer uploading.Unlock()
-	for _, name := range names {
-		part, ok := bootComponents[name]
-		if !ok {
-			return fmt.Errorf("no system component %q", component)
-		}
-		err := os.Rename(filepath.Join(s.Root, part.try), filepath.Join(s.Root, part.path))
+	for _, file := range [][2]string{{kernelTry, kernelFile}, {bootTry, bootFile}} {
+		err := os.Rename(filepath.Join(s.Root, file[0]), filepath.Join(s.Root, file[1]))
 		if err != nil {
 			return err
 		}
@@ -146,7 +119,7 @@ func (s *Server) InstallBootLoader(source string) error {
 	}
 	env, err := os.Stat(filepath.Join(s.Root, grubEnvFile))
 	if err != nil || env.Size() != 1024 {
-		err = s.replaceBootFile(grubEnvFile, grubEnv(""))
+		err = s.replaceBootFile(grubEnvFile, grubEnv(false))
 		if err != nil {
 			return err
 		}
@@ -189,58 +162,64 @@ func fileHash(path string) (string, error) {
 	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
-// tryFiles writes files, by their paths on the boot disk, and sets GRUB to
-// boot them once as try, and marks the node as restarting. Call it with
-// uploading and s.mu held.
-func (s *Server) tryFiles(try string, files map[string][]byte) error {
-	for path, data := range files {
-		err := s.replaceBootFile(path, data)
-		if err != nil {
-			return err
-		}
+var (
+	errNotSystemPair = errors.New("expected a Linux bzImage and a gzip-compressed initramfs")
+	errRestarting    = errors.New("the node is restarting")
+	errActivating    = errors.New("an activation is in progress")
+)
+
+// canTry returns why the node cannot try a new kernel and initramfs now, or
+// nil if it can. Call it with uploading and s.mu held.
+func (s *Server) canTry(kernel, initramfs []byte) error {
+	if !isSystemPair(kernel, initramfs) {
+		return errNotSystemPair
 	}
-	err := s.replaceBootFile(grubEnvFile, grubEnv(try))
+	if s.restarting {
+		return errRestarting
+	}
+	if s.result.State == "activating" {
+		return errActivating
+	}
+	return nil
+}
+
+// tryPair writes kernel and initramfs where GRUB boots them once, together,
+// sets GRUB to, and restarts the node after restartDelay, so an answer can
+// reach the client first. Call it with uploading and s.mu held, after canTry.
+func (s *Server) tryPair(name string, kernel, initramfs []byte) error {
+	err := s.replaceBootFile(kernelTry, kernel)
+	if err != nil {
+		return err
+	}
+	err = s.replaceBootFile(bootTry, initramfs)
+	if err != nil {
+		return err
+	}
+	err = s.replaceBootFile(grubEnvFile, grubEnv(true))
 	if err != nil {
 		return err
 	}
 	s.restarting = true
+	log.Printf("GoHost deploy: stored %s; restarting to run it", name)
+	time.AfterFunc(restartDelay, s.Restart)
 	return nil
-}
-
-// releaseFiles are where a release's kernel and initramfs go to be tried.
-func releaseFiles(kernel, initramfs []byte) map[string][]byte {
-	return map[string][]byte{
-		bootComponents[intent.ComponentKernel].try: kernel,
-		bootComponents[intent.ComponentGoHost].try: initramfs,
-	}
 }
 
 // TryRelease puts a release's kernel and initramfs in place for GRUB to boot
 // once together, and restarts the node, as the update client asks in the
 // node's window. It refuses while an upload or an activation is under way.
 func (s *Server) TryRelease(kernel, initramfs []byte) error {
-	if !isBzImage(kernel) || !bootComponents[intent.ComponentGoHost].looksRight(initramfs) {
-		return errors.New("the release's kernel or initramfs is not the right kind of file")
-	}
 	if !uploading.TryLock() {
 		return errors.New("an upload is in progress")
 	}
 	defer uploading.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.restarting {
-		return errors.New("the node is restarting")
-	}
-	if s.result.State == "activating" {
-		return errors.New("an activation is in progress")
-	}
-	err := s.tryFiles(intent.ComponentRelease, releaseFiles(kernel, initramfs))
+	err := s.canTry(kernel, initramfs)
 	if err != nil {
 		return err
 	}
-	log.Print("GoHost deploy: stored a release's kernel and initramfs; restarting to run them")
-	time.AfterFunc(restartDelay, s.Restart)
-	return nil
+	return s.tryPair("a release's kernel and initramfs", kernel, initramfs)
 }
 
 // maxManifestUpload bounds a release's manifest.
@@ -285,17 +264,17 @@ func (s *Server) upgradeRelease(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "statement", "system update statement does not match the release's manifest")
 		return
 	}
-	if !isBzImage(kernel) || !bootComponents[intent.ComponentGoHost].looksRight(initramfs) {
-		fail(w, 400, "file", "expected a Linux bzImage and a gzip-compressed initramfs")
-		return
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.restarting {
+	err = s.canTry(kernel, initramfs)
+	switch {
+	case errors.Is(err, errNotSystemPair):
+		fail(w, 400, "file", err.Error())
+		return
+	case errors.Is(err, errRestarting):
 		failRestarting(w)
 		return
-	}
-	if s.result.State == "activating" {
+	case err != nil:
 		fail(w, 409, "activation_busy", "wait for the current activation before replacing the node's system")
 		return
 	}
@@ -308,7 +287,7 @@ func (s *Server) upgradeRelease(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "release", err.Error())
 		return
 	}
-	err = s.tryFiles(intent.ComponentRelease, releaseFiles(kernel, initramfs))
+	err = s.tryPair(name, kernel, initramfs)
 	if errors.Is(err, syscall.ENOSPC) {
 		fail(w, 507, "storage", "the boot disk has no room for the release")
 		return
@@ -318,9 +297,7 @@ func (s *Server) upgradeRelease(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "storage", "could not store the release")
 		return
 	}
-	log.Printf("GoHost deploy: stored %s; restarting to run it", name)
 	writeJSON(w, http.StatusAccepted, map[string]string{"component": intent.ComponentRelease, "release": name})
-	time.AfterFunc(restartDelay, s.Restart)
 }
 
 // failRestarting answers a request that arrives after the node has agreed to

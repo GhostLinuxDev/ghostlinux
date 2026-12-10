@@ -48,7 +48,7 @@ func TestSignAndVerify(t *testing.T) {
 func TestSystemStatement(t *testing.T) {
 	key := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
 	public := key.Public().(ed25519.PublicKey)
-	want := System{Schema: 1, Component: ComponentGoHost, SHA256: strings.Repeat("a", 64), Size: 3, Nonce: "n"}
+	want := System{Schema: 1, Component: ComponentRelease, SHA256: strings.Repeat("a", 64), Size: 3, Nonce: "n"}
 	signed, err := SignSystem(key, want)
 	if err != nil {
 		t.Fatal(err)
@@ -79,11 +79,11 @@ func TestSystemStatement(t *testing.T) {
 	if err == nil {
 		t.Error("a changed system update statement verified")
 	}
-	// A statement for one component cannot be turned into one for another.
-	other := Signed{Intent: []byte(strings.Replace(string(signed.Intent), `"gohost"`, `"`+ComponentKernel+`"`, 1)), Signature: signed.Signature}
+	// A statement cannot be turned into one for another component.
+	other := Signed{Intent: []byte(strings.Replace(string(signed.Intent), `"release"`, `"other"`, 1)), Signature: signed.Signature}
 	_, err = other.VerifySystem(public)
 	if err == nil {
-		t.Error("a statement for GoHost verified for the kernel")
+		t.Error("a statement for a release verified for another component")
 	}
 }
 
@@ -145,7 +145,7 @@ func TestRestartStatement(t *testing.T) {
 	if err == nil {
 		t.Error("a restart statement verified as a deploy intent")
 	}
-	system, err := SignSystem(key, System{Component: ComponentGoHost, Nonce: "n"})
+	system, err := SignSystem(key, System{Component: ComponentRelease, Nonce: "n"})
 	if err != nil {
 		t.Fatal(err)
 	}

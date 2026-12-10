@@ -34,7 +34,7 @@ func restartStatement(t *testing.T, s *Server, key ed25519.PrivateKey, nonce str
 func TestRestart(t *testing.T) {
 	s, handler, restarts := systemNode(t)
 	other := ed25519.NewKeyFromSeed([]byte(strings.Repeat("k", ed25519.SeedSize)))
-	system, err := intent.SignSystem(testKey, intent.System{Component: intent.ComponentGoHost, Nonce: statusNonce(t, s)})
+	system, err := intent.SignSystem(testKey, intent.System{Component: intent.ComponentRelease, Nonce: statusNonce(t, s)})
 	if err != nil {
 		t.Fatal(err)
 	}

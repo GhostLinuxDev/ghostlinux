@@ -20,7 +20,6 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/update"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/identity"
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
@@ -80,16 +79,13 @@ func TestUpgrade(t *testing.T) {
 	boot = func() {
 		started := time.Now()
 		// GRUB boots a new pair once, clearing try first.
-		try := ""
 		env, err := os.ReadFile(grubEnv)
-		if err == nil && bytes.Contains(env, []byte("try=release\n")) {
-			try = intent.ComponentRelease
-		}
+		tried := err == nil && bytes.Contains(env, []byte("try=release\n"))
 		write(grubEnv, []byte("cleared"))
 		if badTry.Swap(false) {
-			try = ""
+			tried = false
 		}
-		api := &hostapi.Server{Root: store, Keyring: keyring, Identity: node, GoHost: "gohost " + try,
+		api := &hostapi.Server{Root: store, Keyring: keyring, Identity: node, GoHost: "gohost",
 			Configure: func(settings.Node) error { return nil }, Uptime: func() time.Duration { return time.Since(started) },
 			Restart: func() {
 				restarts.Add(1)
@@ -99,15 +95,12 @@ func TestUpgrade(t *testing.T) {
 		if err == nil {
 			api.App = stored.App
 		}
-		api.Initramfs, err = hostapi.BootedSystem(store, try)
-		if err == nil {
-			api.Kernel, err = hostapi.BootedKernel(store, try)
-		}
+		api.Kernel, api.Initramfs, err = hostapi.Booted(store, tried)
 		if err != nil {
 			t.Error(err)
 		}
-		if try != "" {
-			err = api.ConfirmTry(try)
+		if tried {
+			err = api.ConfirmTry()
 			if err != nil {
 				t.Error(err)
 			}
@@ -118,7 +111,7 @@ func TestUpgrade(t *testing.T) {
 					return settings.Node{App: "demo", UpdateChannel: channel.Load().(string)}
 				},
 				Booted: update.Booted{Kernel: api.Kernel, Initramfs: api.Initramfs}, Try: api.TryRelease}
-			err = client.Open(try != "")
+			err = client.Open(tried)
 			if err != nil {
 				t.Error(err)
 			}

@@ -91,11 +91,11 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 
 	// Hashing the system takes a moment, so it runs beside the app's start
 	// and delays neither it nor the deploy API, which services expect to find.
-	try := triedComponent()
+	tried := triedRelease()
 	type system struct{ gohost, initramfs, kernel string }
 	booted := make(chan system, 1)
 	go func() {
-		gohost, initramfs, kernel := bootedSystem(try)
+		gohost, initramfs, kernel := bootedSystem(tried)
 		booted <- system{gohost, initramfs, kernel}
 	}()
 
@@ -163,7 +163,7 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 		kept := false
 		appFailed := bootErr != nil && !errors.Is(bootErr, settings.ErrNone) && !errors.Is(bootErr, deploy.ErrNoRelease)
 		switch {
-		case try == intent.ComponentRelease && appFailed:
+		case tried && appFailed:
 			log.Printf("GoHost init: the app did not start on the new release, so the node restarts on the files it had: %v", bootErr)
 			events.Send(events.Event{Level: events.LevelError, Event: "gohost.upgrade_app_failed",
 				Message: "The app did not start on the new release, so the node falls back", Attributes: events.ErrorAttributes(bootErr)})
@@ -172,13 +172,13 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 				store.Restart()
 			}()
 			return
-		case try != "":
-			err := store.ConfirmTry(try)
+		case tried:
+			err := store.ConfirmTry()
 			if err != nil {
-				log.Printf("GoHost init: keep the new %s: %v", try, err)
+				log.Printf("GoHost init: keep the new kernel and initramfs: %v", err)
 			} else {
-				log.Printf("GoHost init: the new %s booted, and is now the current one", try)
-				kept = try == intent.ComponentRelease
+				log.Print("GoHost init: the new kernel and initramfs booted, and are now the current ones")
+				kept = true
 			}
 		}
 		err := updates.Open(kept)
@@ -202,29 +202,28 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 // bootLoaderSource holds the grub.cfg and GRUB modules GoHost carries.
 const bootLoaderSource = "/grub"
 
-// triedComponent returns the component GRUB booted a new file for, from the
-// kernel command line, or "" when it booted the current files.
-func triedComponent() string {
+// triedRelease reports whether GRUB booted a new kernel and initramfs once,
+// from gohost.try=release on the kernel command line.
+func triedRelease() bool {
 	cmdline, err := os.ReadFile("/proc/cmdline")
 	if err != nil {
 		log.Printf("GoHost init: read the kernel command line: %v", err)
-		return ""
+		return false
 	}
 	for _, field := range strings.Fields(string(cmdline)) {
-		component, ok := strings.CutPrefix(field, "gohost.try=")
-		if ok {
-			log.Printf("GoHost init: GRUB booted the new %s once", component)
-			return component
+		if field == "gohost.try="+intent.ComponentRelease {
+			log.Print("GoHost init: GRUB booted the new kernel and initramfs once")
+			return true
 		}
 	}
-	return ""
+	return false
 }
 
 // bootedSystem names what the node is running, for its status: the SHA-256
-// of GoHost's own executable, and of the initramfs and kernel on the disk
-// that this boot started from, the new one for try. It must run before the
-// deploy API, which can replace them.
-func bootedSystem(try string) (gohost, initramfs, kernel string) {
+// of GoHost's own executable, and of the kernel and initramfs on the disk
+// that this boot started from, the new ones when tried. It must run before
+// the deploy API, which can replace them.
+func bootedSystem(tried bool) (gohost, initramfs, kernel string) {
 	executable, err := os.ReadFile("/init")
 	if err != nil {
 		log.Printf("GoHost init: read GoHost's executable: %v", err)
@@ -232,13 +231,9 @@ func bootedSystem(try string) (gohost, initramfs, kernel string) {
 		sum := sha256.Sum256(executable)
 		gohost = hex.EncodeToString(sum[:])
 	}
-	initramfs, err = deploy.BootedSystem(releaseMount, try)
+	kernel, initramfs, err = deploy.Booted(releaseMount, tried)
 	if err != nil {
-		log.Printf("GoHost init: read the boot file: %v", err)
-	}
-	kernel, err = deploy.BootedKernel(releaseMount, try)
-	if err != nil {
-		log.Printf("GoHost init: read the kernel: %v", err)
+		log.Printf("GoHost init: read %v", err)
 	}
 	if gohost != "" {
 		log.Printf("GoHost init: running GoHost %s", gohost)

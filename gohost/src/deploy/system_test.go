@@ -60,72 +60,22 @@ func systemNode(t *testing.T) (*Server, http.Handler, chan struct{}) {
 	restarts := make(chan struct{}, 4)
 	s := &Server{Root: root, App: "demo", Keys: []ed25519.PublicKey{testKey.Public().(ed25519.PublicKey)}, Activate: succeed,
 		GoHost: "running", KernelRelease: "7.3.7", Restart: func() { restarts <- struct{}{} }}
-	s.Initramfs, err = BootedSystem(root, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.Kernel, err = BootedKernel(root, "")
+	s.Kernel, s.Initramfs, err = Booted(root, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return s, s.Handler(), restarts
 }
 
-// A node that comes up on a new file keeps it, and reports it at that boot.
-// GoHost tries only releases now, but a node may boot with one file tried
-// that an older GoHost stored.
-func TestConfirmTry(t *testing.T) {
-	for _, test := range []struct {
-		component     string
-		current, next []byte
-	}{
-		{intent.ComponentGoHost, initramfs("first"), initramfs("second")},
-		{intent.ComponentKernel, bzImage("first"), bzImage("second")},
-	} {
-		s, _, _ := systemNode(t)
-		err := s.tryFiles(test.component, map[string][]byte{bootComponents[test.component].try: test.next})
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		// GRUB boots the new file, and GoHost hashes the one it booted.
-		sum := sha256.Sum256(test.next)
-		booted, err := BootedSystem(s.Root, test.component)
-		if test.component == intent.ComponentKernel {
-			booted, err = BootedKernel(s.Root, test.component)
-		}
-		if err != nil || booted != hex.EncodeToString(sum[:]) {
-			t.Fatalf("%s: a try boot hashes %s: %v", test.component, booted, err)
-		}
-		err = s.ConfirmTry(test.component)
-		if err != nil {
-			t.Fatal(err)
-		}
-		part := bootComponents[test.component]
-		current, err := os.ReadFile(filepath.Join(s.Root, part.path))
-		if err != nil || !bytes.Equal(current, test.next) {
-			t.Fatalf("%s: the new file is not the current one: %v", test.component, err)
-		}
-		_, err = os.Stat(filepath.Join(s.Root, part.try))
-		if !os.IsNotExist(err) {
-			t.Fatalf("%s: the tried file remains: %v", test.component, err)
-		}
-	}
-}
-
 func TestGrubEnv(t *testing.T) {
-	for _, component := range []string{"", intent.ComponentGoHost, intent.ComponentKernel} {
-		env := grubEnv(component)
+	for try, want := range map[bool]string{false: "", true: "try=release\n"} {
+		env := grubEnv(try)
 		if len(env) != 1024 {
-			t.Errorf("%q: %d bytes", component, len(env))
+			t.Errorf("%v: %d bytes", try, len(env))
 		}
 		values := strings.TrimRight(string(env), "#")
-		want := "# GRUB Environment Block\n"
-		if component != "" {
-			want += "try=" + component + "\n"
-		}
-		if values != want {
-			t.Errorf("%q: block starts %q", component, values)
+		if values != "# GRUB Environment Block\n"+want {
+			t.Errorf("%v: block starts %q", try, values)
 		}
 	}
 }
@@ -161,11 +111,11 @@ func TestInstallBootLoader(t *testing.T) {
 		}
 	}
 	env, err := os.ReadFile(filepath.Join(s.Root, grubEnvFile))
-	if err != nil || !bytes.Equal(env, grubEnv("")) {
+	if err != nil || !bytes.Equal(env, grubEnv(false)) {
 		t.Errorf("GRUB's environment block is %q: %v", env, err)
 	}
 	// A pending try is kept, as the block is only written when it is not one.
-	err = os.WriteFile(filepath.Join(s.Root, grubEnvFile), grubEnv(intent.ComponentGoHost), 0644)
+	err = os.WriteFile(filepath.Join(s.Root, grubEnvFile), grubEnv(true), 0644)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +124,7 @@ func TestInstallBootLoader(t *testing.T) {
 		t.Fatal(err)
 	}
 	env, err = os.ReadFile(filepath.Join(s.Root, grubEnvFile))
-	if err != nil || !bytes.Equal(env, grubEnv(intent.ComponentGoHost)) {
+	if err != nil || !bytes.Equal(env, grubEnv(true)) {
 		t.Errorf("installing again changed the environment block to %q: %v", env, err)
 	}
 	// Without modules, nothing is installed.
@@ -250,7 +200,7 @@ func TestUpgradeRelease(t *testing.T) {
 		want    int
 	}{
 		"another key":            {releaseUpload(t, s, other, manifest, kernel, next, intent.System{}), 403},
-		"a statement for gohost": {releaseUpload(t, s, testKey, manifest, kernel, next, intent.System{Component: intent.ComponentGoHost}), 400},
+		"a statement for gohost": {releaseUpload(t, s, testKey, manifest, kernel, next, intent.System{Component: "gohost"}), 400},
 		"another manifest":       {releaseUpload(t, s, testKey, manifest, kernel, next, intent.System{SHA256: strings.Repeat("a", 64)}), 400},
 		"another size":           {releaseUpload(t, s, testKey, manifest, kernel, next, intent.System{Size: 1}), 400},
 		"swapped files":          {releaseUpload(t, s, testKey, manifest, next, kernel, intent.System{}), 400},
@@ -266,7 +216,7 @@ func TestUpgradeRelease(t *testing.T) {
 		}
 	}
 	// The kernel and GoHost go only together.
-	for _, component := range []string{intent.ComponentGoHost, intent.ComponentKernel} {
+	for _, component := range []string{"gohost", "kernel"} {
 		w := call(t, handler, http.MethodPut, "/v1/system/"+component, "")
 		if w.Code != 404 && w.Code != 405 {
 			t.Errorf("a %s route: %d %s", component, w.Code, w.Body)
@@ -315,7 +265,7 @@ func TestUpgradeRelease(t *testing.T) {
 	if !bytes.Equal(checked[1], kernel) || !bytes.Equal(checked[2], next) {
 		t.Fatal("Release did not check the files sent")
 	}
-	tried, err := os.ReadFile(filepath.Join(s.Root, bootComponents[intent.ComponentKernel].try))
+	tried, err := os.ReadFile(filepath.Join(s.Root, kernelTry))
 	if err != nil || !bytes.Equal(tried, kernel) {
 		t.Fatalf("the kernel was not stored to try: %v", err)
 	}
@@ -347,15 +297,11 @@ func TestTryRelease(t *testing.T) {
 	if err == nil {
 		t.Fatal("tried a release while restarting")
 	}
-	bootedKernel, err := BootedKernel(s.Root, intent.ComponentRelease)
-	if err != nil || bootedKernel != hex.EncodeToString(sha(kernel)) {
-		t.Fatalf("a release's try boot hashes kernel %s: %v", bootedKernel, err)
+	bootedKernel, booted, err := Booted(s.Root, true)
+	if err != nil || bootedKernel != hex.EncodeToString(sha(kernel)) || booted != hex.EncodeToString(sha(next)) {
+		t.Fatalf("a release's try boot hashes kernel %s and initramfs %s: %v", bootedKernel, booted, err)
 	}
-	booted, err := BootedSystem(s.Root, intent.ComponentRelease)
-	if err != nil || booted != hex.EncodeToString(sha(next)) {
-		t.Fatalf("a release's try boot hashes initramfs %s: %v", booted, err)
-	}
-	err = s.ConfirmTry(intent.ComponentRelease)
+	err = s.ConfirmTry()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -364,6 +310,17 @@ func TestTryRelease(t *testing.T) {
 		if err != nil || !bytes.Equal(current, want) {
 			t.Fatalf("%s is not the release's: %v", path, err)
 		}
+	}
+	for _, path := range []string{kernelTry, bootTry} {
+		_, err = os.Stat(filepath.Join(s.Root, path))
+		if !os.IsNotExist(err) {
+			t.Fatalf("the tried %s remains: %v", path, err)
+		}
+	}
+	// A boot of the current files hashes them, the release's now.
+	bootedKernel, booted, err = Booted(s.Root, false)
+	if err != nil || bootedKernel != hex.EncodeToString(sha(kernel)) || booted != hex.EncodeToString(sha(next)) {
+		t.Fatalf("after the release was kept, a boot hashes kernel %s and initramfs %s: %v", bootedKernel, booted, err)
 	}
 }
 
