@@ -4,8 +4,10 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"debug/buildinfo"
+	"debug/elf"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -22,7 +24,7 @@ type releaseManifest struct {
 	Kind        string    `json:"kind,omitempty"`
 	SHA256      string    `json:"sha256"`
 	Size        int64     `json:"size"`
-	GoVersion   string    `json:"go_version"`
+	GoVersion   string    `json:"go_version,omitempty"`
 	VCSRevision string    `json:"vcs_revision"`
 	VCSDirty    bool      `json:"vcs_dirty"`
 	BuiltAt     time.Time `json:"built_at"`
@@ -61,11 +63,7 @@ func buildApp(dir string, config appConfig, noSign, verbose bool) (releaseManife
 	defer os.RemoveAll(work)
 
 	binary := filepath.Join(work, "app")
-	if config.Kind == kindService {
-		manifest, err = prebuiltRelease(dir, config, binary)
-	} else {
-		manifest, err = compileRelease(dir, config, work, binary, verbose)
-	}
+	manifest, err = makeRelease(dir, config, binary, verbose)
 	if err != nil {
 		return manifest, err
 	}
@@ -100,59 +98,97 @@ func buildApp(dir string, config appConfig, noSign, verbose bool) (releaseManife
 	return manifest, nil
 }
 
-// prebuiltRelease copies a background service's executable, built by other
-// means, to binary and describes it. Its Git state is another project's, so
-// it is never counted as uncommitted.
-func prebuiltRelease(dir string, config appConfig, binary string) (releaseManifest, error) {
-	source := filepath.Join(dir, config.Binary)
-	data, err := os.ReadFile(source)
-	if err != nil {
-		return releaseManifest{}, fmt.Errorf("read %s, which the service's build makes: %w", config.Binary, err)
-	}
-	err = os.WriteFile(binary, data, 0755)
-	if err != nil {
+// makeRelease runs make ghost-build in the app folder, which writes the
+// app's executable to bin/app in whatever language it is written, then moves
+// that to binary and describes it. ghost removes bin/app first, so that a
+// build that writes nothing cannot pass off an old executable as new.
+func makeRelease(dir string, config appConfig, binary string, verbose bool) (releaseManifest, error) {
+	built := filepath.Join(dir, binaryName)
+	err := os.Remove(built)
+	if err != nil && !os.IsNotExist(err) {
 		return releaseManifest{}, err
 	}
-	manifest, err := describeRelease(binary, config.Name)
-	// A service need not be written in Go.
-	if err != nil && manifest.Size == 0 {
-		return manifest, err
-	}
-	manifest.Kind = kindService
-	manifest.VCSDirty = false
-	return manifest, nil
-}
-
-// compileRelease builds the app's Go package to binary and describes it.
-func compileRelease(dir string, config appConfig, work, binary string, verbose bool) (releaseManifest, error) {
-	args := []string{"build", "-trimpath", "-mod=readonly", "-buildvcs=true", "-ldflags", config.Build.LDFlags, "-o", binary}
-	if len(config.Build.Tags) != 0 {
-		args = append(args, "-tags", strings.Join(config.Build.Tags, ","))
-	}
-	args = append(args, config.Build.Package)
-	cmd := exec.Command("go", args...)
+	cmd := exec.Command("make", buildTarget)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH=amd64", "GOTMPDIR="+work)
+	// Standard output is kept for ghost's own, such as with --json.
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if verbose {
 		fmt.Fprintln(os.Stderr, cmd)
 	}
-	err := cmd.Run()
+	err = cmd.Run()
 	if err != nil {
-		return releaseManifest{}, fmt.Errorf("build Linux app: %w", err)
+		return releaseManifest{}, fmt.Errorf("make %s in %s, which must write %s: %w", buildTarget, dir, binaryName, err)
+	}
+	err = os.Rename(built, binary)
+	if os.IsNotExist(err) {
+		return releaseManifest{}, fmt.Errorf("make %s wrote no %s", buildTarget, binaryName)
+	}
+	if err != nil {
+		return releaseManifest{}, err
+	}
+	err = checkExecutable(binary)
+	if err != nil {
+		return releaseManifest{}, err
 	}
 	manifest, err := describeRelease(binary, config.Name)
 	if err != nil {
 		return manifest, err
 	}
-	// Go marks the build as modified for a change anywhere in the repository.
-	// Only the app folder counts.
-	if manifest.VCSDirty {
-		if manifest.VCSDirty, err = appChanged(dir); err != nil {
+	manifest.Kind = config.Kind
+	manifest.VCSRevision, err = gitRevision(dir)
+	if err != nil {
+		return manifest, err
+	}
+	if manifest.VCSRevision != "" {
+		manifest.VCSDirty, err = appChanged(dir)
+		if err != nil {
 			return manifest, err
 		}
 	}
 	return manifest, nil
+}
+
+// checkExecutable refuses a file a node cannot run. A node has no C library
+// and no dynamic loader, so an app must be a static executable for Linux on
+// x86-64.
+func checkExecutable(path string) error {
+	file, err := elf.Open(path)
+	if err != nil {
+		return fmt.Errorf("%s is not a Linux executable: %w", binaryName, err)
+	}
+	defer file.Close()
+	if file.Class != elf.ELFCLASS64 || file.Machine != elf.EM_X86_64 {
+		return fmt.Errorf("%s is for %s, not x86-64", binaryName, file.Machine)
+	}
+	if file.OSABI != elf.ELFOSABI_NONE && file.OSABI != elf.ELFOSABI_LINUX {
+		return fmt.Errorf("%s is for %s, not Linux", binaryName, file.OSABI)
+	}
+	// A static position-independent executable is ET_DYN without a loader.
+	if file.Type != elf.ET_EXEC && file.Type != elf.ET_DYN {
+		return fmt.Errorf("%s is %s, not an executable", binaryName, file.Type)
+	}
+	for _, prog := range file.Progs {
+		if prog.Type == elf.PT_INTERP {
+			return fmt.Errorf("%s is linked dynamically, and a node has no C library: build it static, such as with CGO_ENABLED=0 for Go or the x86_64-unknown-linux-musl target for Rust", binaryName)
+		}
+	}
+	return nil
+}
+
+// gitRevision returns the commit checked out in the app's repository, or
+// nothing when the app is not in one or it has no commits.
+func gitRevision(dir string) (string, error) {
+	cmd := exec.Command("git", "--no-optional-locks", "rev-parse", "--verify", "--quiet", "HEAD")
+	cmd.Dir = dir
+	output, err := cmd.Output()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read the app's Git revision: %w", err)
+	}
+	return strings.TrimSpace(string(output)), nil
 }
 
 // appChanged reports whether Git has uncommitted or untracked files in the app
@@ -168,6 +204,8 @@ func appChanged(dir string) (bool, error) {
 	return len(output) != 0, nil
 }
 
+// describeRelease hashes the executable at path, and names the Go version
+// that built it when it is a Go program.
 func describeRelease(path, name string) (releaseManifest, error) {
 	manifest := releaseManifest{Schema: 1, App: name, BuiltAt: time.Now().UTC()}
 	file, err := os.Open(path)
@@ -181,19 +219,10 @@ func describeRelease(path, name string) (releaseManifest, error) {
 		return manifest, err
 	}
 	manifest.SHA256 = hex.EncodeToString(hash.Sum(nil))
-	// The hash and size are filled in even when this fails.
+	// An app in another language has no Go build information.
 	info, err := buildinfo.ReadFile(path)
-	if err != nil {
-		return manifest, err
-	}
-	manifest.GoVersion = info.GoVersion
-	for _, setting := range info.Settings {
-		switch setting.Key {
-		case "vcs.revision":
-			manifest.VCSRevision = setting.Value
-		case "vcs.modified":
-			manifest.VCSDirty = setting.Value == "true"
-		}
+	if err == nil {
+		manifest.GoVersion = info.GoVersion
 	}
 	return manifest, nil
 }

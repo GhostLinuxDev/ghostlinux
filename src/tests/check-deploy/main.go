@@ -747,8 +747,8 @@ func (c *checker) step(format string, args ...any) {
 	fmt.Fprintln(c.log, line)
 }
 
-// configure writes the temporary app's ghost.json. Its only host is the local
-// image, so the check can never deploy anywhere else.
+// configure writes the temporary app's ghost.json and its Makefile. Its only
+// host is the local image, so the check can never deploy anywhere else.
 func (c *checker) configure(ldflags, health string) error {
 	// The node serves the address ghost reaches it on, which is the default.
 	node := map[string]any{
@@ -765,13 +765,8 @@ func (c *checker) configure(ldflags, health string) error {
 		node["update_ca"] = c.feedCA
 	}
 	data, err := json.MarshalIndent(map[string]any{
-		"schema": 1,
-		"name":   appName,
-		"build": map[string]any{
-			"package": ".", "goos": "linux", "goarch": "amd64",
-			// The build number gives every release its own hash.
-			"ldflags": fmt.Sprintf("-s -w -X main.build=%s-%d %s", c.nonce, c.build, ldflags),
-		},
+		"schema":  1,
+		"name":    appName,
 		"hosts":   map[string]any{hostName: node},
 		"secrets": c.secrets,
 		"health":  map[string]string{"path": health, "timeout": cmp.Or(c.healthTimeout, healthTimeout)},
@@ -779,7 +774,20 @@ func (c *checker) configure(ldflags, health string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(c.appDir, "secrets", "ghost.json"), data, 0600)
+	err = os.WriteFile(filepath.Join(c.appDir, "secrets", "ghost.json"), data, 0600)
+	if err != nil {
+		return err
+	}
+	// ghost builds the app with make ghost-build. The build number gives
+	// every release its own hash.
+	return writeMakefile(c.appDir, ".", fmt.Sprintf("-s -w -X main.build=%s-%d %s", c.nonce, c.build, ldflags))
+}
+
+// writeMakefile writes a Makefile in dir whose ghost-build target builds the
+// Go package at source, relative to dir, to bin/app with ldflags.
+func writeMakefile(dir, source, ldflags string) error {
+	makefile := fmt.Sprintf("ghost-build:\n\tmkdir -p bin\n\tcd '%s' && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags='%s' -o '$(CURDIR)/bin/app' .\n", source, ldflags)
+	return os.WriteFile(filepath.Join(dir, "Makefile"), []byte(makefile), 0644)
 }
 
 // run runs ghost in the temporary app and returns its standard output.

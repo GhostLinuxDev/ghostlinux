@@ -33,9 +33,8 @@ Commands:
               then points the testing channel at it.
               ghost release promote <channel> <version> points a channel at a published release.
   enrol       Sign a certificate for a host's own key, or renew it. It needs --host.
-  run         Run the app on this machine with go run, with its secrets/local.env as its config file.
-              ghost run <arguments> gives the app those in place of "run" in ghost.json.
-  build       Build the Linux app and sign its release manifest.
+  build       Run make ghost-build, which must write a static Linux executable to bin/app,
+              and sign its release manifest.
   deploy      Upload a signed release and activate it on GoHost.
               ghost deploy deploys to each host in turn, ghost deploy <host> to that one.
   rollback    Activate an earlier release on GoHost.
@@ -91,18 +90,6 @@ func run(args []string, log *outputLog) error {
 		return nil
 	}
 	command := args[0]
-	// Everything after ghost run is for the app, its options too.
-	if command == "run" {
-		dir, err := os.Getwd()
-		if err != nil {
-			return err
-		}
-		dir, config, err := findApp(dir)
-		if err != nil {
-			return commandError{2, err}
-		}
-		return runApp(dir, config, args[1:])
-	}
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	asJSON := flags.Bool("json", false, "print machine-readable output")
 	verbose := flags.Bool("v", false, "show diagnostic details")
@@ -208,14 +195,23 @@ func run(args []string, log *outputLog) error {
 		return err
 	}
 	if command == "init" {
-		publicKey, err := initialize(dir, keys)
+		publicKey, makefile, err := initialize(dir, keys)
 		if err != nil {
 			return err
 		}
 		if *asJSON {
-			return json.NewEncoder(os.Stdout).Encode(map[string]string{"config": configName, "public_key": publicKey})
+			created := map[string]string{"config": configName, "public_key": publicKey}
+			if makefile {
+				created["makefile"] = makefileName
+			}
+			return json.NewEncoder(os.Stdout).Encode(created)
 		}
 		fmt.Println("Created", configName)
+		if makefile {
+			fmt.Printf("Created %s, whose %s target builds a Go app to %s\n", makefileName, buildTarget, binaryName)
+		} else {
+			fmt.Printf("Kept %s: its %s target must write a static Linux executable to %s\n", makefileName, buildTarget, binaryName)
+		}
 		if keys {
 			fmt.Println("Deploy public key:", publicKey)
 		}
@@ -263,11 +259,7 @@ func run(args []string, log *outputLog) error {
 	if *asJSON {
 		return json.NewEncoder(os.Stdout).Encode(manifest)
 	}
-	verb := "Built"
-	if config.Kind == kindService {
-		verb = "Signed"
-	}
-	fmt.Printf("%s bin/app (%s, %d bytes)\n", verb, manifest.SHA256[:12], manifest.Size)
+	fmt.Printf("Built %s (%s, %d bytes)\n", binaryName, manifest.SHA256[:12], manifest.Size)
 	return nil
 }
 

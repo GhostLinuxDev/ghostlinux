@@ -145,17 +145,12 @@ func (c *checker) hostEntries(s *service) map[string]any {
 	return hosts
 }
 
-// configure writes a service's ghost.json. Its only hosts are the check's
-// own nodes, so the check can never deploy anywhere else.
+// configure writes a service's ghost.json and its Makefile. Its only hosts
+// are the check's own nodes, so the check can never deploy anywhere else.
 func (c *checker) configure(s *service) error {
 	data, err := json.MarshalIndent(map[string]any{
-		"schema": 1,
-		"name":   s.name,
-		"build": map[string]any{
-			"package": ".", "goos": "linux", "goarch": "amd64",
-			// The build number gives each of the app's releases its own hash.
-			"ldflags": fmt.Sprintf("-s -w -X main.build=%s-%d", c.nonce, s.build),
-		},
+		"schema":  1,
+		"name":    s.name,
 		"hosts":   c.hostEntries(s),
 		"secrets": c.secrets,
 		"health":  map[string]string{"path": "/health", "timeout": healthTimeout},
@@ -163,7 +158,14 @@ func (c *checker) configure(s *service) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(s.dir, "secrets", "ghost.json"), data, 0600)
+	err = os.WriteFile(filepath.Join(s.dir, "secrets", "ghost.json"), data, 0600)
+	if err != nil {
+		return err
+	}
+	// ghost builds the app with make ghost-build. The build number gives each
+	// of its releases its own hash.
+	makefile := fmt.Sprintf("ghost-build:\n\tmkdir -p bin\n\tCGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags='-s -w -X main.build=%s-%d' -o bin/app .\n", c.nonce, s.build)
+	return os.WriteFile(filepath.Join(s.dir, "Makefile"), []byte(makefile), 0644)
 }
 
 // run runs ghost in a service's folder and returns its standard output.

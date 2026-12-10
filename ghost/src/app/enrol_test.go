@@ -406,8 +406,10 @@ func TestEnrol(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	write(filepath.Join(serviceDir, "bin", "app"), []byte("not a Go binary"))
-	service := appConfig{Schema: 1, Name: "agent", Kind: kindService, Binary: "bin/app",
+	// A service is built by make, as an app is, and need not be Go.
+	write(filepath.Join(serviceDir, "agent.elf"), testExecutable(t, false, "agent"))
+	write(filepath.Join(serviceDir, makefileName), []byte("ghost-build:\n\tmkdir -p bin\n\tcp agent.elf bin/app\n"))
+	service := appConfig{Schema: 1, Name: "agent", Kind: kindService,
 		Secrets: filepath.Join(dir, "credentials"), Hosts: config.Hosts}
 	err = enrol(serviceDir, service, options, enrolOptions{})
 	if err == nil || !strings.Contains(err.Error(), "background service") {

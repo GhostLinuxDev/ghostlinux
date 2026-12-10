@@ -53,7 +53,7 @@ Soon nodes will instead fetch signed releases of the kernel and GoHost from an u
 
 ## Deploys
 
-`ghost build` builds an app for Linux and signs its release manifest with the deploy key. `ghost deploy` uploads it to each host in turn, where GoHost checks the signature, starts the release beside the running one, and switches traffic to it only once it answers `GET /health`, with no reboot. A node keeps the active release and the previous one: `ghost rollback` switches back, and GoHost does so itself if a new release exits three times in its first minute. A background service, with `"kind": "service"` in its `ghost.json`, deploys the same way, and `ghost remove` deletes it. `ghost deploy` tags the commit it built from as `<app>_r<n>`. See [Nodes](#nodes) to enrol a new node first.
+`ghost build` runs `make ghost-build` in the app's folder, which must write a static Linux executable for x86-64 to `bin/app` in whatever language the app is written, and signs its release manifest with the deploy key. `ghost deploy` uploads it to each host in turn, where GoHost checks the signature, starts the release beside the running one, and switches traffic to it only once it answers `GET /health`, with no reboot. A node keeps the active release and the previous one: `ghost rollback` switches back, and GoHost does so itself if a new release exits three times in its first minute. A background service, with `"kind": "service"` in its `ghost.json`, deploys the same way, and `ghost remove` deletes it. `ghost deploy` tags the commit it built from as `<app>_r<n>`. See [Nodes](#nodes) to enrol a new node first.
 
 ## Building
 
@@ -163,7 +163,7 @@ To try a change to GoHost on the test Droplet, run `make image` and [`make check
 
 ### make ghost
 
-Builds `ghost` for this machine and installs it in Go's bin folder, with Go's output in `output/log/ghost.log`. From an app's folder, `ghost init` creates `secrets/ghost.json`, and `ghost init --keys` also makes the deploy key in `~/.config/ghost/deploy/`. `ghost build` writes the app's Linux binary and signed manifest under `bin/`, or an unsigned one with `--no-sign`.
+Builds `ghost` for this machine and installs it in Go's bin folder, with Go's output in `output/log/ghost.log`. From an app's folder, `ghost init` creates `secrets/ghost.json`, and a `Makefile` whose `ghost-build` target builds a Go app if the folder has none. `ghost init --keys` also makes the deploy key in `~/.config/ghost/deploy/`. `ghost build` writes the app's Linux binary and signed manifest under `bin/`, or an unsigned one with `--no-sign`.
 
 ### make build
 

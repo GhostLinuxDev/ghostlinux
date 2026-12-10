@@ -126,7 +126,7 @@ func main() {
 `
 
 // prepareService writes the service's source and its folder, which holds
-// ghost.json and the executable ghost signs.
+// ghost.json and the Makefile that builds it.
 func (c *checker) prepareService() error {
 	err := os.MkdirAll(c.serviceSource, 0755)
 	if err != nil {
@@ -142,7 +142,7 @@ func (c *checker) prepareService() error {
 	}
 	node := map[string]any{"address": net.JoinHostPort("127.0.0.1", strconv.Itoa(c.deployPort))}
 	data, err := json.MarshalIndent(map[string]any{
-		"schema": 1, "name": serviceName, "kind": "service", "binary": "bin/app",
+		"schema": 1, "name": serviceName, "kind": "service",
 		"hosts": map[string]any{hostName: node}, "secrets": c.secrets,
 		// How long a release must stay up to be kept.
 		"health": map[string]string{"timeout": serviceSettle},
@@ -175,8 +175,8 @@ func (c *checker) runService(args ...string) ([]byte, error) {
 	return stdout.Bytes(), nil
 }
 
-// buildService compiles the sleeper and signs it with ghost, as a service
-// built by other means, and returns the release and its build label.
+// buildService has ghost build the sleeper with make and sign it, and
+// returns the release and its build label.
 func (c *checker) buildService(exitAfter string) (string, string, error) {
 	c.build++
 	label := fmt.Sprintf("%s-s%d", c.nonce, c.build)
@@ -184,14 +184,11 @@ func (c *checker) buildService(exitAfter string) (string, string, error) {
 	if exitAfter != "" {
 		ldflags += " -X main.exitAfter=" + exitAfter
 	}
-	build := exec.CommandContext(c.ctx, "go", "build", "-trimpath", "-ldflags", ldflags,
-		"-o", filepath.Join(c.serviceDir, "bin", "app"), ".")
-	build.Dir = c.serviceSource
-	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH=amd64")
-	build.Stdout, build.Stderr = c.log, c.log
-	err := build.Run()
+	// The service's Makefile builds it from its source folder, as a service
+	// such as DigitalOcean's agent builds from source of its own.
+	err := writeMakefile(c.serviceDir, c.serviceSource, ldflags)
 	if err != nil {
-		return "", "", fmt.Errorf("build the service: %w", err)
+		return "", "", err
 	}
 	output, err := c.runService("build", "--json")
 	if err != nil {

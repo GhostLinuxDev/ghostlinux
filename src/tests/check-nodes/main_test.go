@@ -29,7 +29,6 @@ type ghostConfig struct {
 	Name    string                    `json:"name"`
 	Hosts   map[string]map[string]any `json:"hosts"`
 	Secrets string                    `json:"secrets"`
-	Build   map[string]string         `json:"build"`
 }
 
 func readConfig(t *testing.T, s service) ghostConfig {
@@ -72,12 +71,16 @@ func TestBuildsDiffer(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return readConfig(t, c.app).Build["ldflags"]
+		data, err := os.ReadFile(filepath.Join(c.app.dir, "Makefile"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
 	}
 	first := read()
 	c.app.build++
 	if second := read(); second == first || !strings.Contains(second, "test-1") {
-		t.Fatalf("the second build's flags are %q", second)
+		t.Fatalf("the second build's Makefile is %q", second)
 	}
 }
 

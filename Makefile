@@ -42,8 +42,8 @@ export UPGRADE_MAKE = $(MAKE)
 # The canary app goes into the initramfs that make check and make check-dhcp boot with
 # no disk. An image carries no app.
 build-app:
-	mkdir -p "$(GOHOST)/output/tmp" "$(GOHOST)/apps/canary/bin"
-	cd "$(GOHOST)/apps/canary" && GOTMPDIR="$(GOHOST)/output/tmp" GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -mod=readonly -trimpath -buildvcs=false -ldflags='-s -w' -o bin/app .
+	mkdir -p "$(GOHOST)/output/tmp"
+	GOTMPDIR="$(GOHOST)/output/tmp" $(MAKE) -C "$(GOHOST)/apps/canary" ghost-build
 
 # Build ghost for this machine and install it where the shell finds it. The
 # Go output goes to its log, and only the result or the error is printed.

@@ -3,8 +3,6 @@ package app
 import (
 	"encoding/json"
 	"fmt"
-	"go/parser"
-	"go/token"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,19 +18,31 @@ const kindService = "service"
 // presence marks a folder as a GoHost app.
 const configName = "secrets/ghost.json"
 
+// buildTarget is the make target that builds the app's executable to
+// binaryName, in whatever language the app is written.
+const buildTarget = "ghost-build"
+
+// binaryName is the app's executable, relative to the app folder.
+const binaryName = "bin/app"
+
+// makefileName is the Makefile ghost init writes for a Go app when the
+// folder has none.
+const makefileName = "Makefile"
+
+const goMakefile = `# ghost build and ghost deploy run make ghost-build, which must write a static
+# Linux executable for x86-64 to bin/app.
+.PHONY: ghost-build
+ghost-build:
+	mkdir -p bin
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -mod=readonly -ldflags='-s -w' -o bin/app .
+`
+
 type appConfig struct {
 	Schema int    `json:"schema"`
 	Name   string `json:"name"`
 	// Kind is "service" for a background service, which runs beside the
 	// node's app with no port and no health path. It is empty for the app.
-	Kind string `json:"kind,omitempty"`
-	// Binary is a background service's executable, relative to its folder,
-	// which ghost signs as it is in place of building one.
-	Binary string      `json:"binary,omitempty"`
-	Build  buildConfig `json:"build"`
-	// Run holds the arguments ghost run gives the app on this machine when it
-	// is given none, such as ["-reload", "."].
-	Run    []string              `json:"run,omitempty"`
+	Kind   string                `json:"kind,omitempty"`
 	Health health                `json:"health"`
 	Hosts  map[string]deployHost `json:"hosts,omitempty"`
 	// Secrets is the folder holding ghost's credentials, relative to the app
@@ -81,35 +91,31 @@ type deployHost struct {
 	UpdateCA string `json:"update_ca,omitempty"`
 }
 
-type buildConfig struct {
-	Package string   `json:"package"`
-	GOOS    string   `json:"goos"`
-	GOARCH  string   `json:"goarch"`
-	LDFlags string   `json:"ldflags"`
-	Tags    []string `json:"tags,omitempty"`
-}
-
 type health struct {
 	Path    string `json:"path"`
 	Timeout string `json:"timeout"`
 }
 
-func initialize(dir string, keys bool) (string, error) {
-	if err := checkApp(dir); err != nil {
-		return "", commandError{2, err}
+// initialize writes ghost.json, and a Makefile that builds a Go app when the
+// folder has none, which it reports in makefile. With keys it also makes a
+// deploy key, and returns its public key.
+func initialize(dir string, keys bool) (publicKey string, makefile bool, err error) {
+	err = checkRuntime(dir)
+	if err != nil {
+		return "", false, commandError{2, err}
 	}
 	name := filepath.Join(dir, configName)
-	if err := os.MkdirAll(filepath.Dir(name), 0700); err != nil {
-		return "", commandError{2, fmt.Errorf("create %s: %w", filepath.Dir(configName), err)}
+	err = os.MkdirAll(filepath.Dir(name), 0700)
+	if err != nil {
+		return "", false, commandError{2, fmt.Errorf("create %s: %w", filepath.Dir(configName), err)}
 	}
 	f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
-		return "", commandError{2, fmt.Errorf("create %s: %w", configName, err)}
+		return "", false, commandError{2, fmt.Errorf("create %s: %w", configName, err)}
 	}
 	config := appConfig{
 		Schema: 1,
 		Name:   filepath.Base(dir),
-		Build:  buildConfig{Package: ".", GOOS: "linux", GOARCH: "amd64", LDFlags: "-s -w"},
 		Health: health{Path: "/health", Timeout: "15s"},
 	}
 	encoder := json.NewEncoder(f)
@@ -119,24 +125,31 @@ func initialize(dir string, keys bool) (string, error) {
 	if writeErr != nil || closeErr != nil {
 		os.Remove(name)
 		if writeErr != nil {
-			return "", writeErr
+			return "", false, writeErr
 		}
-		return "", closeErr
+		return "", false, closeErr
 	}
-	if !keys {
-		return "", nil
+	if keys {
+		secrets, err := secretsDir(dir, config)
+		if err != nil {
+			os.Remove(name)
+			return "", false, commandError{3, err}
+		}
+		publicKey, err = generateDeployKey(secrets)
+		if err != nil {
+			os.Remove(name)
+			return "", false, commandError{3, err}
+		}
 	}
-	secrets, err := secretsDir(dir, config)
+	// A Makefile already there is the app's own, and is left as it is.
+	if exists(filepath.Join(dir, makefileName)) {
+		return publicKey, false, nil
+	}
+	err = os.WriteFile(filepath.Join(dir, makefileName), []byte(goMakefile), 0644)
 	if err != nil {
-		os.Remove(name)
-		return "", commandError{3, err}
+		return publicKey, false, err
 	}
-	publicKey, err := generateDeployKey(secrets)
-	if err != nil {
-		os.Remove(name)
-		return "", commandError{3, err}
-	}
-	return publicKey, nil
+	return publicKey, true, nil
 }
 
 func findApp(dir string) (string, appConfig, error) {
@@ -154,13 +167,9 @@ func findApp(dir string) (string, appConfig, error) {
 				err := checkService(dir, config)
 				return dir, config, err
 			}
-			if err := checkApp(dir); err != nil {
+			err := checkRuntime(dir)
+			if err != nil {
 				return "", config, err
-			}
-			if config.Build.GOOS != "linux" || config.Build.GOARCH != "amd64" ||
-				!filepath.IsLocal(config.Build.Package) ||
-				(config.Build.Package != "." && !strings.HasPrefix(config.Build.Package, "./")) {
-				return "", config, fmt.Errorf("%s requires linux/amd64 and a relative build package", configName)
 			}
 			return dir, config, nil
 		}
@@ -168,7 +177,8 @@ func findApp(dir string) (string, appConfig, error) {
 			return "", config, err
 		}
 		parent := filepath.Dir(dir)
-		if parent == dir || exists(filepath.Join(dir, "go.mod")) {
+		// The search stops at the root of the repository.
+		if parent == dir || exists(filepath.Join(dir, ".git")) {
 			return "", config, fmt.Errorf("not inside a GoHost app: no %s found", configName)
 		}
 		dir = parent
@@ -188,9 +198,9 @@ func secretsDir(dir string, config appConfig) (string, error) {
 	return operator.Dir()
 }
 
-// checkService checks the folder of a background service, which ghost signs
-// a prebuilt executable for. It has no Go code of its own, no health path,
-// and no config: a service gets an empty environment.
+// checkService checks the folder of a background service, which runs beside
+// the node's app. It has no health path and no config: a service gets an
+// empty environment.
 func checkService(dir string, config appConfig) error {
 	if config.Kind != kindService {
 		return fmt.Errorf("%s: kind must be %q or left out", configName, kindService)
@@ -198,9 +208,6 @@ func checkService(dir string, config appConfig) error {
 	err := checkRuntime(dir)
 	if err != nil {
 		return err
-	}
-	if config.Binary == "" || !filepath.IsLocal(config.Binary) {
-		return fmt.Errorf("%s: a service needs \"binary\", the path of its executable inside %s", configName, dir)
 	}
 	if config.Health.Path != "" {
 		return fmt.Errorf("%s: a service has no health path; its health timeout is how long it must stay up", configName)
@@ -220,27 +227,6 @@ func checkRuntime(dir string) error {
 		return fmt.Errorf("the GoHost runtime and repository root cannot be used as an app")
 	}
 	return nil
-}
-
-func checkApp(dir string) error {
-	err := checkRuntime(dir)
-	if err != nil {
-		return err
-	}
-	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
-	if err != nil {
-		return err
-	}
-	for _, file := range files {
-		if strings.HasSuffix(file, "_test.go") {
-			continue
-		}
-		parsed, err := parser.ParseFile(token.NewFileSet(), file, nil, parser.PackageClauseOnly)
-		if err == nil && parsed.Name.Name == "main" {
-			return nil
-		}
-	}
-	return fmt.Errorf("%s has no main package at its root", dir)
 }
 
 func exists(path string) bool {

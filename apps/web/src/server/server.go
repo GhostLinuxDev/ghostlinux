@@ -60,7 +60,7 @@ func newHTTPServer() *http.Server {
 
 // appListener listens on the loopback port in PORT, which GoHost sets and
 // forwards requests to. Without PORT it listens on port 8080 of this
-// machine, for ghost run.
+// machine, for go run.
 func appListener() (net.Listener, error) {
 	port := os.Getenv("PORT")
 	if port == "" {

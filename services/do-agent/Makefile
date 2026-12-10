@@ -1,15 +1,16 @@
 # DigitalOcean's metrics agent, deployed to a node as a background service.
-# make builds bin/app from this pinned release of the agent's source, and
-# ghost deploy, run in this folder, signs it and puts it on a node.
+# ghost deploy, run in this folder, runs make ghost-build, which builds bin/app
+# from this pinned release of the agent's source, then signs it and puts it on
+# a node.
 
 VERSION ?= 3.18.17
 SHA256 ?= b5f3af1678ae4456ff5bddeb68aebe0fc49f4b1478f54929067a1ff0b253d0b2
 ARCHIVE = build/do-agent-$(VERSION).tar.gz
 SOURCE = build/do-agent-$(VERSION)
 
-.PHONY: build clean
+.PHONY: ghost-build clean
 
-build: bin/app
+ghost-build: bin/app
 
 $(ARCHIVE):
 	mkdir -p build
