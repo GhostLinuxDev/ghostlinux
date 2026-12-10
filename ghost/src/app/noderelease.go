@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime/debug"
 	"slices"
@@ -53,11 +54,12 @@ func isNodeFile(name string) bool {
 	return name == "bzImage" || name == "initramfs-node.cpio.gz" || (strings.HasPrefix(name, "gohost-linux-") && strings.HasSuffix(name, ".img"))
 }
 
-// verifyRelease checks that the files make release-hashes built in the
-// checkout at root are those CI built for the release's tag, and signs their
-// manifest with the deploy key. The checkout must be at the tag, with no
-// change to a tracked file.
-func verifyRelease(root, secrets string, version release.Version, oldestGhost string, host releaseHost, out io.Writer) error {
+// verifyRelease builds the release's files in the checkout at root with
+// build, checks that they are those CI built for the release's tag, and signs
+// their manifest with the deploy key. The checkout must be at the tag, with no
+// change to a tracked file. CI's build is fetched first, so a release CI has
+// not built stops verify before the longer build here.
+func verifyRelease(root, secrets string, version release.Version, oldestGhost string, build func() error, host releaseHost, out io.Writer) error {
 	tag := version.Tag()
 	commit, err := gitOutput(root, "rev-parse", "--verify", "--quiet", tag+"^{commit}")
 	if err != nil {
@@ -69,7 +71,7 @@ func verifyRelease(root, secrets string, version release.Version, oldestGhost st
 		return err
 	}
 	if strings.TrimSpace(head) != commit {
-		return fmt.Errorf("the checkout is not at %s; check it out and run make release-hashes first", tag)
+		return fmt.Errorf("the checkout is not at %s; check it out first", tag)
 	}
 	changed, err := gitOutput(root, "status", "--porcelain", "--untracked-files=no")
 	if err != nil {
@@ -90,10 +92,6 @@ func verifyRelease(root, secrets string, version release.Version, oldestGhost st
 		oldestGhost = strings.TrimSpace(described)
 	}
 
-	local, err := readReleaseHashes(filepath.Join(root, releaseHashesLog), filepath.Join(root, releaseOutput))
-	if err != nil {
-		return fmt.Errorf("the local build: %w; run make release-hashes", err)
-	}
 	ci, err := os.MkdirTemp("", "ghost-release-")
 	if err != nil {
 		return err
@@ -106,6 +104,15 @@ func verifyRelease(root, secrets string, version release.Version, oldestGhost st
 	built, err := readReleaseHashes(filepath.Join(ci, "log", "release-hashes.log"), filepath.Join(ci, "release"))
 	if err != nil {
 		return fmt.Errorf("CI's build: %w", err)
+	}
+	fmt.Fprintf(out, "Building %s here with make release-hashes, to compare with CI's build.\n", tag)
+	err = build()
+	if err != nil {
+		return err
+	}
+	local, err := readReleaseHashes(filepath.Join(root, releaseHashesLog), filepath.Join(root, releaseOutput))
+	if err != nil {
+		return fmt.Errorf("the local build: %w", err)
 	}
 	err = sameHashes(local, built)
 	if err != nil {
@@ -429,7 +436,7 @@ func releaseCommand(subcommand string, args []string, options releaseOptions) er
 	host := githubReleases{dir: root}
 	switch subcommand {
 	case "verify":
-		err = verifyRelease(root, secrets, version, options.ghost, host, os.Stdout)
+		err = verifyRelease(root, secrets, version, options.ghost, makeReleaseHashes(root), host, os.Stdout)
 	case "publish":
 		err = publishRelease(root, secrets, version, channel, host, os.Stdout)
 	case "promote":
@@ -441,6 +448,24 @@ func releaseCommand(subcommand string, args []string, options releaseOptions) er
 		return commandError{3, err}
 	}
 	return nil
+}
+
+// makeReleaseHashes returns a build that runs make release-hashes in the
+// checkout at root, which builds a release's files into output/release and
+// their hashes into output/log/release-hashes.log. Its output is shown as it
+// runs.
+func makeReleaseHashes(root string) func() error {
+	return func() error {
+		cmd := exec.Command("make", "release-hashes")
+		cmd.Dir = root
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+		err := cmd.Run()
+		if err != nil {
+			return fmt.Errorf("make release-hashes: %w", err)
+		}
+		return nil
+	}
 }
 
 // fetchRelease downloads into dir the files of release version that replace

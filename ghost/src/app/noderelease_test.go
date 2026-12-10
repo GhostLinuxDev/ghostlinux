@@ -63,6 +63,15 @@ func (g *fakeGitHub) publish(tag string, files []string, replace bool) error {
 	return nil
 }
 
+// buildRelease stands for make release-hashes in the checkout at root: it
+// writes the files in builtFiles as the release's build, and counts its runs.
+func buildRelease(root string, runs *int) func() error {
+	return func() error {
+		*runs++
+		return writeReleaseBuild(filepath.Join(root, "output"), builtFiles)
+	}
+}
+
 // writeReleaseBuild writes files as make release-hashes leaves them under
 // dir: release/ and log/release-hashes.log.
 func writeReleaseBuild(dir string, files map[string][]byte) error {
@@ -164,10 +173,8 @@ func TestRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = writeReleaseBuild(filepath.Join(root, "output"), builtFiles)
-	if err != nil {
-		t.Fatal(err)
-	}
+	builds := 0
+	built := buildRelease(root, &builds)
 	github := newFakeGitHub()
 	keyring, err := operatorKeyring(secrets)
 	if err != nil {
@@ -180,23 +187,37 @@ func TestRelease(t *testing.T) {
 	different := maps.Clone(builtFiles)
 	different["initramfs-node.cpio.gz"] = []byte("another initramfs")
 	github.builds["r2026.12.2"] = different
-	err = verifyRelease(root, secrets, version, "", github, &out)
+	err = verifyRelease(root, secrets, version, "", built, github, &out)
 	if err == nil || !strings.Contains(err.Error(), "initramfs-node.cpio.gz") || exists(manifestPath) {
 		t.Fatalf("verified a build that differs from CI's: %v", err)
 	}
-	// Nor is a release with no tag.
+	// Nor is a release with no tag, which is not built.
+	builds = 0
 	other, _ := release.ParseVersion("2026.12.3")
-	err = verifyRelease(root, secrets, other, "", github, &out)
-	if err == nil || !strings.Contains(err.Error(), "no tag") {
-		t.Fatalf("verified a release with no tag: %v", err)
+	err = verifyRelease(root, secrets, other, "", built, github, &out)
+	if err == nil || !strings.Contains(err.Error(), "no tag") || builds != 0 {
+		t.Fatalf("verified a release with no tag: %v, %d builds", err, builds)
+	}
+	// A release CI has not built is not built here either.
+	delete(github.builds, "r2026.12.2")
+	err = verifyRelease(root, secrets, version, "", built, github, &out)
+	if err == nil || !strings.Contains(err.Error(), "no CI build") || builds != 0 {
+		t.Fatalf("verified a release CI has not built: %v, %d builds", err, builds)
+	}
+	// A build here that fails stops verify.
+	github.builds["r2026.12.2"] = builtFiles
+	failed := func() error { return fmt.Errorf("make release-hashes: exit status 2") }
+	err = verifyRelease(root, secrets, version, "", failed, github, &out)
+	if err == nil || !strings.Contains(err.Error(), "exit status 2") || exists(manifestPath) {
+		t.Fatalf("verified after a failed build: %v", err)
 	}
 
 	// The same build is signed, with the node's files only and the newest v
 	// tag as the oldest ghost.
 	github.builds["r2026.12.2"] = builtFiles
-	err = verifyRelease(root, secrets, version, "", github, &out)
-	if err != nil {
-		t.Fatal(err)
+	err = verifyRelease(root, secrets, version, "", built, github, &out)
+	if err != nil || builds != 1 {
+		t.Fatalf("verify: %v, %d builds", err, builds)
 	}
 	data, err := os.ReadFile(manifestPath)
 	if err != nil {
@@ -283,10 +304,8 @@ func TestRelease(t *testing.T) {
 func TestVerifyReleaseAtTag(t *testing.T) {
 	root, secrets := releaseCheckout(t)
 	version, _ := release.ParseVersion("2026.12.2")
-	err := writeReleaseBuild(filepath.Join(root, "output"), builtFiles)
-	if err != nil {
-		t.Fatal(err)
-	}
+	builds := 0
+	built := buildRelease(root, &builds)
 	github := newFakeGitHub()
 	github.builds["r2026.12.2"] = builtFiles
 	cmd := exec.Command("git", "checkout", "--quiet", "v0.1.0")
@@ -295,9 +314,9 @@ func TestVerifyReleaseAtTag(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v: %s", err, output)
 	}
-	err = verifyRelease(root, secrets, version, "", github, &strings.Builder{})
-	if err == nil || !strings.Contains(err.Error(), "not at r2026.12.2") {
-		t.Fatalf("verified a checkout not at the tag: %v", err)
+	err = verifyRelease(root, secrets, version, "", built, github, &strings.Builder{})
+	if err == nil || !strings.Contains(err.Error(), "not at r2026.12.2") || builds != 0 {
+		t.Fatalf("verified a checkout not at the tag: %v, %d builds", err, builds)
 	}
 }
 
@@ -327,14 +346,12 @@ func slicesOf(files map[string][]byte) []string {
 func TestFetchRelease(t *testing.T) {
 	root, secrets := releaseCheckout(t)
 	version, _ := release.ParseVersion("2026.12.2")
-	err := writeReleaseBuild(filepath.Join(root, "output"), builtFiles)
-	if err != nil {
-		t.Fatal(err)
-	}
+	builds := 0
+	built := buildRelease(root, &builds)
 	github := newFakeGitHub()
 	github.builds["r2026.12.2"] = builtFiles
 	var out strings.Builder
-	err = verifyRelease(root, secrets, version, "", github, &out)
+	err := verifyRelease(root, secrets, version, "", built, github, &out)
 	if err == nil {
 		err = publishRelease(root, secrets, version, release.Testing, github, &out)
 	}

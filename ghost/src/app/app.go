@@ -27,8 +27,8 @@ Commands:
               ghost keys remove <label or fingerprint> signs one without it.
   credentials Create the ingress certificates, if missing.
   release     For the project's releases, run in the ghostlinux checkout at a release's tag.
-              ghost release verify <version> checks that the files make release-hashes built
-              are those CI built, and signs their manifest with the deploy key.
+              ghost release verify <version> builds the release with make release-hashes,
+              checks its files are those CI built, and signs their manifest with the deploy key.
               ghost release publish <version> attaches them to the tag's release on GitHub,
               then points the testing channel at it.
               ghost release promote <channel> <version> points a channel at a published release.
