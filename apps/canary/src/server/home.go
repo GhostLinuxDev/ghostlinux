@@ -1,11 +1,15 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
@@ -20,6 +24,10 @@ type appInfo struct {
 	Config string `json:"config,omitempty"`
 	// Root says what the app's root holds now, for GoHost's checks.
 	Root string `json:"root"`
+	// Helpers is what each helper in /helpers printed when the app ran it,
+	// as name=line, in order of name and separated by "; ", for GoHost's
+	// checks.
+	Helpers string `json:"helpers,omitempty"`
 }
 
 var homeInfo appInfo
@@ -30,7 +38,35 @@ func infoHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	info := homeInfo
 	info.Root = describeRoot()
+	info.Helpers = runHelpers(r.Context())
 	json.NewEncoder(w).Encode(info)
+}
+
+// helpersDir is where GoHost puts the helpers an app lists in ghost.json.
+const helpersDir = "/helpers"
+
+// runHelpers runs each helper GoHost gave the app, with no arguments and an
+// empty environment, and returns the first line each printed, or why it did
+// not run, as name=line. An app that lists no helpers has none.
+func runHelpers(ctx context.Context) string {
+	entries, err := os.ReadDir(helpersDir)
+	if err != nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	var helpers []string
+	for _, entry := range entries {
+		cmd := exec.CommandContext(ctx, filepath.Join(helpersDir, entry.Name()))
+		cmd.Env = []string{}
+		output, err := cmd.Output()
+		line, _, _ := strings.Cut(string(output), "\n")
+		if err != nil {
+			line = "error: " + err.Error()
+		}
+		helpers = append(helpers, entry.Name()+"="+line)
+	}
+	return strings.Join(helpers, "; ")
 }
 
 // describeRoot says whether the app's config file, /proc and GoHost's own

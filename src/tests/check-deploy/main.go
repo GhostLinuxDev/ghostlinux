@@ -202,6 +202,14 @@ type checker struct {
 	// serviceRelease is the service release left running, with the label it
 	// prints, and servicePrevious the one kept for rollback.
 	serviceRelease, serviceLabel, servicePrevious string
+	// helperDir is the helper's folder, and helperSource the Go package its
+	// executable is built from.
+	helperDir, helperSource string
+	// helpers are the helpers the app's ghost.json lists, once set, and
+	// helperRelease and helperLabel the helper release the node has selected
+	// and the label it prints.
+	helpers                    []string
+	helperRelease, helperLabel string
 	// groups are the groups of checks to run beside the essential ones.
 	groups map[string]bool
 	// unclaimed is an image that carries no key list, which the claim group
@@ -245,6 +253,8 @@ func run(ctx context.Context, image, keyList, unclaimed string, groups map[strin
 		// The service's source must be inside the module to build.
 		serviceDir:    filepath.Join(temp, serviceName),
 		serviceSource: filepath.Join(temp, serviceName+"-source"),
+		helperDir:     filepath.Join(temp, helperName),
+		helperSource:  filepath.Join(temp, helperName+"-source"),
 		nonce:         strconv.FormatInt(time.Now().UnixNano(), 36),
 		groups:        groups,
 		unclaimed:     unclaimed,
@@ -349,6 +359,10 @@ func (c *checker) prepare(image string) error {
 	if err != nil {
 		return err
 	}
+	err = c.prepareHelper()
+	if err != nil {
+		return err
+	}
 	if c.groups[groupUpgrade] {
 		err = c.startFeed()
 		if err != nil {
@@ -391,6 +405,10 @@ func (c *checker) scenario() (err error) {
 		return fmt.Errorf("first deploy: %w", err)
 	}
 	c.step("ok  first deploy is running")
+	err = c.checkHelperDeploy(first)
+	if err != nil {
+		return fmt.Errorf("helper: %w", err)
+	}
 	// The node got its private address with its first settings.
 	if err := c.expectOnPrivate(first); err != nil {
 		return err
@@ -405,6 +423,10 @@ func (c *checker) scenario() (err error) {
 		return fmt.Errorf("second deploy: %w", err)
 	}
 	c.step("ok  second deploy is running and only two releases are kept")
+	err = c.checkHelper()
+	if err != nil {
+		return fmt.Errorf("helper: %w", err)
+	}
 
 	err = c.checkService()
 	if err != nil {
@@ -463,6 +485,11 @@ func (c *checker) scenario() (err error) {
 	if err != nil {
 		return err
 	}
+	err = c.expectHelper()
+	if err != nil {
+		return fmt.Errorf("helper after restart: %w", err)
+	}
+	c.step("ok  app found its helper again after a restart")
 
 	if c.groups[groupUpgrade] {
 		err = c.upgradeSystem(current, previous)
@@ -536,13 +563,17 @@ func (c *checker) configure(ldflags, health string) error {
 		node["update_urls"] = []string{feedURL}
 		node["update_ca"] = c.feedCA
 	}
-	data, err := json.MarshalIndent(map[string]any{
+	config := map[string]any{
 		"schema":  1,
 		"name":    appName,
 		"hosts":   map[string]any{hostName: node},
 		"secrets": c.secrets,
 		"health":  map[string]string{"path": health, "timeout": cmp.Or(c.healthTimeout, healthTimeout)},
-	}, "", "  ")
+	}
+	if len(c.helpers) != 0 {
+		config["helpers"] = c.helpers
+	}
+	data, err := json.MarshalIndent(config, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -758,6 +789,8 @@ type appHome struct {
 	AppVersion string `json:"app_version"`
 	Config     string `json:"config"`
 	Root       string `json:"root"`
+	// Helpers is what each helper printed when the app ran it, as name=line.
+	Helpers string `json:"helpers"`
 }
 
 // appVersionOn asks for it through the local port that QEMU forwards to one of
