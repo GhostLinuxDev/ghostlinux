@@ -60,7 +60,7 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 	clock := newBootClock(deploy.ReadStopping(releaseMount))
 	clock.times.Disk = clock.stage()
 	// A node may have to look up its collector or Let's Encrypt.
-	err = prepareSystem(true)
+	err = prepareSystem()
 	if err != nil {
 		log.Printf("GoHost init: %v", err)
 	}

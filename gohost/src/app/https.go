@@ -13,15 +13,12 @@ import (
 	"syscall"
 )
 
-// prepareSystem mounts /proc and, when dns is set, writes the resolvers DHCP
-// supplied to /etc/resolv.conf.
-func prepareSystem(dns bool) error {
+// prepareSystem mounts /proc and writes the resolvers DHCP supplied to
+// /etc/resolv.conf.
+func prepareSystem() error {
 	err := syscall.Mount("proc", "/proc", "proc", syscall.MS_NOSUID|syscall.MS_NODEV|syscall.MS_NOEXEC, "")
 	if err != nil {
 		return fmt.Errorf("mount proc: %w", err)
-	}
-	if !dns {
-		return nil
 	}
 	err = configureDNS()
 	if err != nil {

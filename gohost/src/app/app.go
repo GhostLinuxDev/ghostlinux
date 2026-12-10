@@ -6,7 +6,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -21,8 +20,6 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/events"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/logbuffer"
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/contact"
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/identity"
 )
 
 const (
@@ -115,19 +112,7 @@ func runApp(ctx context.Context, stop context.CancelFunc, output io.Writer) {
 	if ip := guestIPv4(); ip != "" {
 		os.Setenv("GOHOST_APP_IPV4", ip)
 	}
-	appPort := ""
-	// GOHOST_HTTPS on the kernel command line asks for HTTPS. Nothing sets it
-	// since make run went.
-	if host := os.Getenv("GOHOST_HTTPS"); host != "" {
-		port, err := startHTTPS(ctx, host)
-		if err != nil {
-			log.Printf("GoHost init: HTTPS setup failed: %v", err)
-			<-ctx.Done()
-			return
-		}
-		appPort = port
-	}
-	supervise(ctx, appPort, output)
+	supervise(ctx, output)
 }
 
 // halt stops the node for good: it leaves the boot disk clean, then powers
@@ -148,33 +133,6 @@ func halt(what string, command int) {
 	}
 }
 
-// startHTTPS serves public HTTPS for the app built into an image with no
-// disk, and returns the loopback port the app must listen on. With nowhere
-// to keep a key, it makes one for this boot.
-func startHTTPS(ctx context.Context, host string) (string, error) {
-	if net.ParseIP(host) == nil {
-		return "", errors.New("an image with no disk serves HTTPS on an IP address only")
-	}
-	err := prepareSystem(false)
-	if err != nil {
-		return "", err
-	}
-	node, err = identity.Temporary()
-	if err != nil {
-		return "", err
-	}
-	port, err := freeLoopbackPort()
-	if err != nil {
-		return "", err
-	}
-	routes, err := startProxy(ctx, contact.Config{Host: host}, node.GetCertificate)
-	if err != nil {
-		return "", err
-	}
-	routes.Route(loopback(port))
-	return port, nil
-}
-
 // freeLoopbackPort picks a port for an app process to listen on. Each process
 // gets its own, so a candidate can start beside the running release.
 func freeLoopbackPort() (string, error) {
@@ -190,14 +148,10 @@ func loopback(port string) string {
 	return net.JoinHostPort("127.0.0.1", port)
 }
 
-// supervise runs the app built into the image. With appPort, the app listens
-// on that loopback port, which GoHost forwards requests to.
-func supervise(ctx context.Context, appPort string, output io.Writer) {
+// supervise runs the app built into the image.
+func supervise(ctx context.Context, output io.Writer) {
 	for ctx.Err() == nil {
 		app := exec.Command("/app/app")
-		if appPort != "" {
-			app.Env = append(os.Environ(), "PORT="+appPort)
-		}
 		app.Dir = "/app"
 		app.Stdout = os.Stdout
 		app.Stderr = os.Stderr

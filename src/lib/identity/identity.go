@@ -70,23 +70,6 @@ func Load(dir string) (*Node, error) {
 	return node, nil
 }
 
-// Temporary returns an identity held in memory, for an image that boots
-// without a disk. Its key is new at every boot, it serves a self-signed
-// certificate, and it cannot be enrolled.
-func Temporary() (*Node, error) {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return nil, err
-	}
-	node := &Node{key: key}
-	selfSigned, err := node.selfSigned()
-	if err != nil {
-		return nil, err
-	}
-	node.serving.Store(selfSigned)
-	return node, nil
-}
-
 // loadKey reads the node's key, or makes and stores one.
 func loadKey(path string) (*ecdsa.PrivateKey, error) {
 	data, err := os.ReadFile(path)
@@ -159,9 +142,6 @@ func (n *Node) Request() ([]byte, error) {
 // serving it. It refuses a chain whose first certificate is for another key,
 // is a CA, or is not valid now.
 func (n *Node) Install(chain []byte) error {
-	if n.dir == "" {
-		return errors.New("this node keeps no identity, so it cannot be enrolled")
-	}
 	certificate, err := n.pair(chain)
 	if err != nil {
 		return err

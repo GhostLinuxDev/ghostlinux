@@ -152,26 +152,3 @@ func TestNodeIdentity(t *testing.T) {
 		t.Fatalf("with a damaged certificate: %v", err)
 	}
 }
-
-func TestTemporaryIdentity(t *testing.T) {
-	node, err := Temporary()
-	if err != nil {
-		t.Fatal(err)
-	}
-	first := serving(t, node)
-	if Fingerprint(first.PublicKey) != node.Fingerprint() || node.Enrolled() {
-		t.Fatal("a temporary identity does not serve its own key, unenrolled")
-	}
-	other, err := Temporary()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if other.Fingerprint() == node.Fingerprint() {
-		t.Fatal("two temporary identities share a key")
-	}
-	// It has nowhere to keep a certificate.
-	err = node.Install(newAuthority(t).sign(t, &node.key.PublicKey, nil))
-	if err == nil || !strings.Contains(err.Error(), "cannot be enrolled") || node.Enrolled() {
-		t.Fatalf("install on a temporary identity: %v", err)
-	}
-}
