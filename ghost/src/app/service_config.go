@@ -97,16 +97,10 @@ func (client *deployClient) sendConfig(ctx context.Context, dir string) ([]byte,
 	return data, reply.Pending, nil
 }
 
-// errOldImage means the host gave no one-time value to sign for.
-var errOldImage = errors.New("the host runs an image from before signed deploy intents; it needs a new GoHost image")
-
 // authorize returns the request body that activates release with the config
 // serviceConfig: a deploy intent for the host's one-time value, signed with
 // the deploy key.
 func authorize(dir string, config appConfig, nonce, release string, serviceConfig []byte) (intent.Signed, error) {
-	if nonce == "" {
-		return intent.Signed{}, errOldImage
-	}
 	secrets, err := secretsDir(dir, config)
 	if err != nil {
 		return intent.Signed{}, commandError{3, err}

@@ -132,6 +132,26 @@ func deployTLSConfig(secrets, host string) (*tls.Config, *hostVerifier, error) {
 	return &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}, verifier, nil
 }
 
+// errOldImage refuses a node whose GoHost is older than release 2026.12.3,
+// the oldest this ghost works with. A node from before it gives no update
+// client's status, and one from before signed deploy intents no one-time value.
+var errOldImage = errors.New("the node runs a GoHost from before release 2026.12.3: upgrade it with the ghost of that release, using ghost upgrade --release 2026.12.3, or put a new image on it")
+
+// status returns the host's status, and refuses a node too old for this
+// ghost. A background service's status is its own and has no update client,
+// but its node gives a one-time value for it as for the app.
+func (client *deployClient) status(ctx context.Context) (deployStatus, error) {
+	var status deployStatus
+	err := client.request(ctx, http.MethodGet, "/v1/status", "", nil, &status)
+	if err != nil {
+		return status, err
+	}
+	if status.Nonce == "" || client.service == "" && status.Updates == nil {
+		return status, errOldImage
+	}
+	return status, nil
+}
+
 // request calls the deploy API. A client for a background service calls the
 // service's own routes, which mirror the app's under /v1/services/{name}.
 func (client *deployClient) request(ctx context.Context, method, path, contentType string, body io.Reader, result any) error {

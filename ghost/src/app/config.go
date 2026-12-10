@@ -195,43 +195,7 @@ func secretsDir(dir string, config appConfig) (string, error) {
 		}
 		return filepath.Join(dir, config.Secrets), nil
 	}
-	secrets, err := operator.Dir()
-	if err != nil {
-		return "", err
-	}
-	err = checkOldSecrets(dir, secrets)
-	if err != nil {
-		return "", err
-	}
-	return secrets, nil
-}
-
-// oldSecretsFolders are the folders ghost kept in gohost/secrets at the Go
-// module root before it kept them in the operator's config folder.
-var oldSecretsFolders = []string{"deploy", "host-ca", "host", "ingress"}
-
-// checkOldSecrets refuses to go on while credentials are still in
-// gohost/secrets at the Go module root above dir, where ghost kept them
-// before, and says how to move them to secrets.
-func checkOldSecrets(dir, secrets string) error {
-	for root := dir; ; root = filepath.Dir(root) {
-		if exists(filepath.Join(root, "go.mod")) {
-			old := filepath.Join(root, "gohost", "secrets")
-			var found []string
-			for _, folder := range oldSecretsFolders {
-				if exists(filepath.Join(old, folder)) {
-					found = append(found, filepath.Join(old, folder))
-				}
-			}
-			if len(found) == 0 {
-				return nil
-			}
-			return fmt.Errorf("ghost's credentials now live in %s, not %s. Move them with: mkdir -p %s && mv %s %s/", secrets, old, secrets, strings.Join(found, " "), secrets)
-		}
-		if filepath.Dir(root) == root {
-			return nil
-		}
-	}
+	return operator.Dir()
 }
 
 // checkService checks the folder of a background service, which ghost signs

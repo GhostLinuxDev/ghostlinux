@@ -66,3 +66,9 @@ func nodeCertificate(t *testing.T, deploy ed25519.PrivateKey, names ...string) t
 	}
 	return tls.Certificate{Certificate: [][]byte{certificate.Raw}, PrivateKey: key, Leaf: certificate}
 }
+
+// noUpdates stands for the update client every GoHost this ghost works with
+// has, for a fake node with no updates to report.
+func noUpdates() any {
+	return map[string]any{}
+}

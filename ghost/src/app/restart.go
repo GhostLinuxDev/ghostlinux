@@ -50,15 +50,12 @@ type restartTimes struct {
 
 // measureRestart works out how long a node took to restart. elapsed is from
 // the node agreeing to restart to its answer with the status after.
-func measureRestart(elapsed time.Duration, after deployStatus) (restartTimes, bool) {
-	if after.Boot == nil || after.UptimeMS == nil {
-		return restartTimes{}, false
-	}
-	boot, uptime := *after.Boot, *after.UptimeMS
+func measureRestart(elapsed time.Duration, after deployStatus) restartTimes {
+	boot, uptime := after.Boot, after.UptimeMS
 	// The node answered some time after its deploy API was ready.
 	total := elapsed.Milliseconds() - (uptime - boot.ready())
 	before := total - nodeRestartDelay.Milliseconds() - boot.Stopping - boot.ready()
-	return restartTimes{Total: total, BeforeKernel: max(before, 0), bootTimes: boot}, true
+	return restartTimes{Total: total, BeforeKernel: max(before, 0), bootTimes: boot}
 }
 
 // String gives the times for a person to read.
@@ -86,9 +83,6 @@ type restartResult struct {
 // restartPoll is how often ghost asks a restarting node for its status. It
 // is short, as the node's own clock times everything but the wait.
 var restartPoll = 200 * time.Millisecond
-
-// errNoRestart is returned for a host whose GoHost came before ghost restart.
-var errNoRestart = errors.New("this node's GoHost cannot restart on request; run ghost upgrade gohost first")
 
 // restart restarts each host in turn, waits for it to come back running the
 // release it ran, and says how long it took. It stops at the first host
@@ -142,20 +136,13 @@ func restartHost(dir string, config appConfig, host string, options deployOption
 	defer client.http.CloseIdleConnections()
 	ctx, cancel := context.WithTimeout(context.Background(), options.timeout)
 	defer cancel()
-	var before deployStatus
-	err = client.request(ctx, http.MethodGet, "/v1/status", "", nil, &before)
+	before, err := client.status(ctx)
 	if err != nil {
 		return result, err
 	}
 	err = servesApp(host, before.App, config.Name)
 	if err != nil {
 		return result, err
-	}
-	if before.UptimeMS == nil {
-		return result, errNoRestart
-	}
-	if before.Nonce == "" {
-		return result, errOldImage
 	}
 	secrets, err := secretsDir(dir, config)
 	if err != nil {
@@ -181,11 +168,11 @@ func restartHost(dir string, config appConfig, host string, options deployOption
 		return result, err
 	}
 	agreed := time.Now()
-	after, err := waitForRestart(ctx, client, agreed, restartPoll, func(deployStatus) bool { return true })
+	after, err := waitForRestart(ctx, client, agreed, restartPoll)
 	if err != nil {
 		return result, commandError{5, fmt.Errorf("the node agreed to restart, but did not come back within %s: %w", options.timeout, err)}
 	}
-	result.Times, _ = measureRestart(time.Since(agreed), after)
+	result.Times = measureRestart(time.Since(agreed), after)
 	if after.Current != before.Current {
 		return result, fmt.Errorf("the node restarted, but runs release %s where it ran %s: %s",
 			orNone(after.Current), orNone(before.Current), after.StartupError)
@@ -194,10 +181,8 @@ func restartHost(dir string, config appConfig, host string, options deployOption
 }
 
 // waitForRestart asks the node for its status until it answers from a boot
-// that started after since and done accepts the status, and returns it. A
-// node from before ghost restart gives no uptime, and is taken to have
-// restarted when done accepts it.
-func waitForRestart(ctx context.Context, client *deployClient, since time.Time, poll time.Duration, done func(deployStatus) bool) (deployStatus, error) {
+// that started after since, and returns it.
+func waitForRestart(ctx context.Context, client *deployClient, since time.Time, poll time.Duration) (deployStatus, error) {
 	// The node is away while it restarts, so a failed request is no news.
 	ticker := time.NewTicker(poll)
 	defer ticker.Stop()
@@ -219,12 +204,11 @@ func waitForRestart(ctx context.Context, client *deployClient, since time.Time, 
 		// down to the millisecond, so the uptime is rounded up here.
 		elapsed := time.Since(since)
 		var after deployStatus
-		last = client.request(ctx, http.MethodGet, "/v1/status", "", nil, &after)
+		after, last = client.status(ctx)
 		if last != nil {
 			continue
 		}
-		restarted := after.UptimeMS == nil || time.Duration(*after.UptimeMS+1)*time.Millisecond <= elapsed
-		if restarted && done(after) {
+		if time.Duration(after.UptimeMS+1)*time.Millisecond <= elapsed {
 			return after, nil
 		}
 	}

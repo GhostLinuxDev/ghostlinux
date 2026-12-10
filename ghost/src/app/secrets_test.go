@@ -3,7 +3,6 @@ package app
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -32,30 +31,6 @@ func TestSecretsDir(t *testing.T) {
 		}
 	}
 
-	// Credentials left in gohost/secrets at the module root stop ghost, with
-	// the command that moves them. Other files there do not.
-	old := filepath.Join(root, "gohost", "secrets")
-	if err := os.MkdirAll(old, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(old, ".DS_Store"), nil, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := secretsDir(app, appConfig{}); err != nil {
-		t.Errorf("secretsDir with no credentials left behind: %v", err)
-	}
-	if err := os.Mkdir(filepath.Join(old, "deploy"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	_, err := secretsDir(app, appConfig{})
-	if err == nil || !strings.Contains(err.Error(), "mv "+filepath.Join(old, "deploy")+" "+filepath.Join(config, "ghost")) {
-		t.Errorf("secretsDir with a deploy folder left behind = %v; want the command that moves it", err)
-	}
-	// A secrets setting is used as it is.
-	got, err := secretsDir(app, appConfig{Secrets: "/opt/keys"})
-	if err != nil || got != "/opt/keys" {
-		t.Errorf("secretsDir with a setting and old credentials = %q, %v", got, err)
-	}
 }
 
 func TestFindAppUsesGhostConfig(t *testing.T) {

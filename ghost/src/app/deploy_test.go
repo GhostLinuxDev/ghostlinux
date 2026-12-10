@@ -8,7 +8,6 @@ import (
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -91,7 +90,7 @@ func TestDeployOverMTLS(t *testing.T) {
 		switch r.Method + " " + r.URL.Path {
 		case "GET /v1/status":
 			statusRequests.Add(1)
-			status := deployStatus{App: "demo", Current: "v1", Nonce: nonce}
+			status := deployStatus{App: "demo", Current: "v1", Nonce: nonce, Updates: &nodeUpdates{}}
 			if activated.Load() {
 				status.Current = hash
 				status.Selected = hash
@@ -196,14 +195,10 @@ func TestDeployOverMTLS(t *testing.T) {
 	}
 }
 
-// A host that gives no one-time value runs an image too old to deploy to.
-func TestAuthorizeNeedsOneTimeValue(t *testing.T) {
+// Signing needs the deploy key.
+func TestAuthorizeNeedsKey(t *testing.T) {
 	config := appConfig{Name: "demo", Secrets: "missing", Health: health{Path: "/health", Timeout: "15s"}}
-	_, err := authorize(t.TempDir(), config, "", "v1", nil)
-	if !errors.Is(err, errOldImage) {
-		t.Fatalf("no one-time value: %v", err)
-	}
-	_, err = authorize(t.TempDir(), config, "one-time value", "v1", nil)
+	_, err := authorize(t.TempDir(), config, "one-time value", "v1", nil)
 	if exitCode(err) != 3 {
 		t.Fatalf("signing without a key: %v", err)
 	}

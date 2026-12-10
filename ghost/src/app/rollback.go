@@ -27,8 +27,8 @@ func rollback(dir string, config appConfig, options deployOptions, target string
 	ctx, cancel := context.WithTimeout(context.Background(), options.timeout)
 	defer cancel()
 
-	var before deployStatus
-	if err := client.request(ctx, http.MethodGet, "/v1/status", "", nil, &before); err != nil {
+	before, err := client.status(ctx)
+	if err != nil {
 		return err
 	}
 	err = servesApp(host, before.App, config.Name)
@@ -81,8 +81,8 @@ func rollback(dir string, config appConfig, options deployOptions, target string
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		var after deployStatus
-		if err := client.request(ctx, http.MethodGet, "/v1/status", "", nil, &after); err != nil {
+		after, err := client.status(ctx)
+		if err != nil {
 			return err
 		}
 		err = servesApp(host, after.App, config.Name)

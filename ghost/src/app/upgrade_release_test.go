@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/tls"
+	"errors"
 	"net"
 	"net/http"
 	"os"
@@ -127,6 +128,7 @@ func TestUpgradeWholeRelease(t *testing.T) {
 		handler := api.Handler()
 		live.Store(&handler)
 	}
+	withClient.Store(true)
 	boot()
 	pipes := &pipeListener{conns: make(chan net.Conn), closed: make(chan struct{})}
 	serverTLS := &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: node.GetCertificate}
@@ -154,17 +156,9 @@ func TestUpgradeWholeRelease(t *testing.T) {
 		{name: intent.ComponentKernel, data: kernel, hash: release.HashFile(kernel)},
 	}
 
-	// A GoHost with no update client is sent nothing.
-	_, taken, err := upgradeReleaseHost(dir, config, "test", whole, files, options)
-	if err != nil || taken {
-		t.Fatalf("an old GoHost: taken %v: %v", taken, err)
-	}
-
-	withClient.Store(true)
-	boot()
-	result, taken, err := upgradeReleaseHost(dir, config, "test", whole, files, options)
-	if err != nil || !taken || !result.Restarted || result.Kernel != release.HashFile(kernel) || result.Initramfs != release.HashFile(initramfs) {
-		t.Fatalf("upgrade: taken %v, %+v: %v", taken, result, err)
+	result, err := upgradeReleaseHost(dir, config, "test", whole, files, options)
+	if err != nil || !result.Restarted || result.Kernel != release.HashFile(kernel) || result.Initramfs != release.HashFile(initramfs) {
+		t.Fatalf("upgrade: %+v: %v", result, err)
 	}
 	current, err := os.ReadFile(filepath.Join(store, "boot", "bzImage"))
 	if err != nil || !bytes.Equal(current, kernel) {
@@ -172,8 +166,17 @@ func TestUpgradeWholeRelease(t *testing.T) {
 	}
 
 	// The node now runs the release, so sending it again changes nothing.
-	result, taken, err = upgradeReleaseHost(dir, config, "test", whole, files, options)
-	if err != nil || !taken || result.Restarted {
-		t.Fatalf("again: taken %v, %+v: %v", taken, result, err)
+	result, err = upgradeReleaseHost(dir, config, "test", whole, files, options)
+	if err != nil || result.Restarted {
+		t.Fatalf("again: %+v: %v", result, err)
+	}
+
+	// A GoHost with no update client is too old for this ghost, and is sent
+	// nothing.
+	withClient.Store(false)
+	boot()
+	_, err = upgradeReleaseHost(dir, config, "test", whole, files, options)
+	if !errors.Is(err, errOldImage) {
+		t.Fatalf("an old GoHost: %v", err)
 	}
 }

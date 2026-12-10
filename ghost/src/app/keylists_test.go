@@ -59,7 +59,7 @@ func TestGiveKeyList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	api := &hostapi.Server{Root: store, Keyring: keyring, Identity: node,
+	api := &hostapi.Server{Root: store, Keyring: keyring, Identity: node, Updates: noUpdates,
 		Configure: func(settings.Node) error { return nil },
 		Services: &hostapi.Services{Root: filepath.Join(store, "services"), Keyring: keyring,
 			New: func(string) hostapi.Service { return &fakeService{} }}}

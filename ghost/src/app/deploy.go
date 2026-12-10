@@ -63,10 +63,9 @@ type deployStatus struct {
 	// KernelRelease is the release the running kernel gives, such as 7.3.7.
 	KernelRelease string `json:"kernel_release,omitempty"`
 	// Boot says how long the node's last boot took, stage by stage, and
-	// UptimeMS how long its kernel has run. A GoHost from before ghost
-	// restart gives neither.
-	Boot     *bootTimes `json:"boot,omitempty"`
-	UptimeMS *int64     `json:"uptime_ms,omitempty"`
+	// UptimeMS how long its kernel has run. A service's status gives neither.
+	Boot     bootTimes `json:"boot,omitzero"`
+	UptimeMS int64     `json:"uptime_ms,omitempty"`
 	// Nonce is the host's one-time value for a deploy intent.
 	Nonce string `json:"nonce,omitempty"`
 	// KeyLists is the version of each key list the node holds, by name. A
@@ -84,8 +83,8 @@ type deployStatus struct {
 	// Releases are the IDs of the releases the host keeps, sorted. ghost
 	// status adds them from the host's list of releases.
 	Releases []string `json:"releases,omitempty"`
-	// Updates is what the node's update client knows. A GoHost from before
-	// automatic upgrades gives none, and cannot take a whole release.
+	// Updates is what the node's update client knows. A service's status
+	// gives none.
 	Updates *nodeUpdates `json:"updates,omitempty"`
 }
 
@@ -275,7 +274,8 @@ func deployTo(dir string, config appConfig, host string, files releaseFiles, man
 	defer client.http.CloseIdleConnections()
 	ctx, cancel := context.WithTimeout(context.Background(), options.timeout)
 	defer cancel()
-	if err := client.request(ctx, http.MethodGet, "/v1/status", "", nil, &status); err != nil {
+	status, err = client.status(ctx)
+	if err != nil {
 		return status, err
 	}
 	err = servesApp(host, status.App, config.Name)
@@ -374,8 +374,8 @@ func deployTo(dir string, config appConfig, host string, files releaseFiles, man
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		status = deployStatus{}
-		if err := client.request(ctx, http.MethodGet, "/v1/status", "", nil, &status); err != nil {
+		status, err = client.status(ctx)
+		if err != nil {
 			return status, err
 		}
 		status.Nonce = ""

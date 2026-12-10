@@ -236,7 +236,7 @@ func TestEnrol(t *testing.T) {
 	var configured []settings.Node
 	agent := &fakeService{}
 	keyring := bakedKeyring(t, giveKeyList(t, filepath.Join(dir, "credentials")))
-	api := &hostapi.Server{Root: store, Keyring: keyring, Identity: node,
+	api := &hostapi.Server{Root: store, Keyring: keyring, Identity: node, Updates: noUpdates,
 		Configure: func(node settings.Node) error {
 			configured = append(configured, node)
 			return nil

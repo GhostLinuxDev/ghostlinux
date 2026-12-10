@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/x509"
 	"fmt"
-	"net/http"
 	"os"
 	"path/filepath"
 	"time"
@@ -34,7 +33,7 @@ func daysLeft(certificate *x509.Certificate, now time.Time) int {
 // renewal that fails is reported and the deploy carries on. A renewal uses up
 // the host's one-time value, so renew returns the host's status afterwards.
 func (client *deployClient) renew(ctx context.Context, dir string, config appConfig, host string, status deployStatus, quiet bool) (deployStatus, error) {
-	if !(renewalDue(client.peer, time.Now()) || client.reissueDue(dir, config)) || status.Nonce == "" {
+	if !(renewalDue(client.peer, time.Now()) || client.reissueDue(dir, config)) {
 		return status, nil
 	}
 	expires := client.peer.NotAfter
@@ -47,8 +46,7 @@ func (client *deployClient) renew(ctx context.Context, dir string, config appCon
 	// Connect again, to see the host serve the certificate and to read its
 	// next one-time value.
 	client.http.CloseIdleConnections()
-	status = deployStatus{}
-	err = client.request(ctx, http.MethodGet, "/v1/status", "", nil, &status)
+	status, err = client.status(ctx)
 	if err != nil {
 		return status, err
 	}

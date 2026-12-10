@@ -50,6 +50,8 @@ func TestUpgrade(t *testing.T) {
 	keyring := bakedKeyring(t, giveKeyList(t, filepath.Dir(credentials)))
 	bootFile := filepath.Join(store, "boot", "initramfs.cpio.gz")
 	write(bootFile, []byte("\x1f\x8bfirst"))
+	kernelFile := filepath.Join(store, "boot", "bzImage")
+	write(kernelFile, bzImage("first"))
 	node, err := identity.Load(filepath.Join(store, "identity"))
 	if err != nil {
 		t.Fatal(err)
@@ -82,7 +84,8 @@ func TestUpgrade(t *testing.T) {
 			try = ""
 		}
 		api := &hostapi.Server{Root: store, Keyring: keyring, Identity: node, GoHost: gohost,
-			Configure: func(settings.Node) error { return nil }, Uptime: func() time.Duration { return time.Since(started) }}
+			Configure: func(settings.Node) error { return nil }, Uptime: func() time.Duration { return time.Since(started) },
+			Updates: noUpdates}
 		stored, err := settings.Load(filepath.Join(store, hostapi.SettingsFile))
 		if err == nil {
 			api.App = stored.App
@@ -91,12 +94,9 @@ func TestUpgrade(t *testing.T) {
 		if err != nil {
 			t.Error(err)
 		}
-		// A node's first GoHost here does not report its kernel.
-		if gohost != "first gohost" {
-			api.Kernel, err = hostapi.BootedKernel(store, try)
-			if err != nil {
-				t.Error(err)
-			}
+		api.Kernel, err = hostapi.BootedKernel(store, try)
+		if err != nil {
+			t.Error(err)
 		}
 		api.Restart = func() {
 			restarts.Add(1)
@@ -173,16 +173,8 @@ func TestUpgrade(t *testing.T) {
 		t.Fatalf("a refused upgrade changed the node: %q, %v, %d restarts", stored, err, restarts.Load())
 	}
 
-	// Before GoHost reports the kernel it booted, it cannot replace it.
-	kernelFile := filepath.Join(store, "boot", "bzImage")
-	firstKernel := bzImage("first")
-	write(kernelFile, firstKernel)
 	nextKernel := filepath.Join(dir, "bzImage")
 	write(nextKernel, bzImage("second"))
-	err = upgrade(dir, config, options, "kernel", nextKernel, "")
-	if !errors.Is(err, errNoKernelUpgrade) || restarts.Load() != 0 {
-		t.Fatalf("replaced the kernel on a node that does not report it: %v", err)
-	}
 
 	err = upgrade(dir, config, options, "gohost", next, "")
 	if err != nil {

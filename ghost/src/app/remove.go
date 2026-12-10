@@ -33,17 +33,13 @@ func removeService(dir string, config appConfig, options deployOptions) error {
 	ctx, cancel := context.WithTimeout(context.Background(), options.timeout)
 	defer cancel()
 
-	var status deployStatus
-	err = client.request(ctx, http.MethodGet, "/v1/status", "", nil, &status)
+	status, err := client.status(ctx)
 	if err != nil {
 		return err
 	}
 	err = servesApp(host, status.App, config.Name)
 	if err != nil {
 		return err
-	}
-	if status.Nonce == "" {
-		return errOldImage
 	}
 	secrets, err := secretsDir(dir, config)
 	if err != nil {

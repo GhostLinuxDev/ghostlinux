@@ -69,8 +69,7 @@ func enrol(dir string, config appConfig, options deployOptions, enrolment enrolO
 		return err
 	}
 	defer client.http.CloseIdleConnections()
-	var status deployStatus
-	err = client.request(ctx, http.MethodGet, "/v1/status", "", nil, &status)
+	status, err := client.status(ctx)
 	pinned := ""
 	var unverified *tls.CertificateVerificationError
 	if errors.As(err, &unverified) {
@@ -80,7 +79,7 @@ func enrol(dir string, config appConfig, options deployOptions, enrolment enrolO
 		}
 		client.http.CloseIdleConnections()
 		client.pin(pinned)
-		err = client.request(ctx, http.MethodGet, "/v1/status", "", nil, &status)
+		status, err = client.status(ctx)
 	}
 	if err != nil {
 		return err
@@ -88,9 +87,6 @@ func enrol(dir string, config appConfig, options deployOptions, enrolment enrolO
 	// A new node runs no app until this command gives it its settings.
 	if status.App != "" && status.App != config.Name {
 		return fmt.Errorf("target serves app %q; expected %q", status.App, config.Name)
-	}
-	if status.Nonce == "" {
-		return fmt.Errorf("%s runs an image from before node identities; it needs a newer GoHost image", host)
 	}
 
 	gohost, err := readGohostConfig(dir)
@@ -106,9 +102,6 @@ func enrol(dir string, config appConfig, options deployOptions, enrolment enrolO
 		return err
 	}
 	given, err := client.giveRoots(ctx, secrets, status)
-	if err != nil && strings.Contains(err.Error(), "404 Not Found") {
-		return fmt.Errorf("the host took its certificate, but its GoHost is from before key lists: upgrade it with ghost upgrade, then enrol it again (%w)", err)
-	}
 	if err != nil {
 		return fmt.Errorf("the host took its certificate, but not the key list: %w", err)
 	}
@@ -120,7 +113,7 @@ func enrol(dir string, config appConfig, options deployOptions, enrolment enrolO
 		return err
 	}
 	defer verified.http.CloseIdleConnections()
-	err = verified.request(ctx, http.MethodGet, "/v1/status", "", nil, &status)
+	status, err = verified.status(ctx)
 	if err != nil {
 		return fmt.Errorf("the host took the certificate but could not then be verified: %w", err)
 	}
