@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -138,7 +139,7 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 	store.Handshakes = failedHandshakes
 	updates := &update.Client{
 		Dir:     filepath.Join(releaseMount, updatesDir),
-		HTTP:    &http.Client{Timeout: 5 * time.Minute},
+		NewHTTP: updateClient,
 		Keyring: keyring,
 		Settings: func() settings.Node {
 			node := nodeSettings.Load()
@@ -512,4 +513,21 @@ func healthTransport(address string) *http.Transport {
 		ResponseHeaderTimeout: 10 * time.Second,
 		IdleConnTimeout:       90 * time.Second,
 	}
+}
+
+// updateClient returns the HTTP client the update client fetches with: the
+// public CAs, and the node's update CA if its settings give one.
+func updateClient(node settings.Node) (*http.Client, error) {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	if node.UpdateCA != "" {
+		roots, err := x509.SystemCertPool()
+		if err != nil {
+			roots = x509.NewCertPool()
+		}
+		if !roots.AppendCertsFromPEM([]byte(node.UpdateCA)) {
+			return nil, errors.New("the update CA holds no certificate")
+		}
+		transport.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+	}
+	return &http.Client{Timeout: 5 * time.Minute, Transport: transport}, nil
 }

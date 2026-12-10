@@ -160,6 +160,17 @@ func nodeSettings(secrets string, config appConfig, target deployHost, gohost ma
 	}
 	node := settings.Node{App: config.Name, Name: target.Name, LogURL: logURL, Private: target.Private, Debug: target.Debug,
 		UpdateChannel: target.UpdateChannel, UpdateWindow: target.UpdateWindow, UpdateURLs: target.UpdateURLs}
+	if target.UpdateCA != "" {
+		path := target.UpdateCA
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(secrets, path)
+		}
+		ca, err := os.ReadFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("read the update CA: %w", err)
+		}
+		node.UpdateCA = string(ca)
+	}
 	if target.Ingress {
 		if target.HTTPS != "" || len(target.RedirectFrom) != 0 {
 			return nil, errors.New("a host takes \"ingress\", or \"https\" and \"redirect_from\", not both")

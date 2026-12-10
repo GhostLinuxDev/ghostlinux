@@ -48,6 +48,9 @@ const (
 	maxManifest    = 256 << 10
 	// maxBootFile bounds a kernel or initramfs, as an upload's is bounded.
 	maxBootFile = 16 << 20
+	// FirstCheck is how long after boot the client first checks, once the
+	// node's network and app are up.
+	FirstCheck = 10 * time.Second
 	// CheckEvery is how often the client checks its channel.
 	CheckEvery = 24 * time.Hour
 	// tick is how often the client looks at the clock.
@@ -67,8 +70,10 @@ type Booted struct {
 type Client struct {
 	// Dir is the client's folder on the boot disk.
 	Dir string
-	// HTTP fetches the files.
-	HTTP *http.Client
+	// HTTP fetches the files. With NewHTTP set, each check replaces it with
+	// one made for the node's settings then, which may name a CA.
+	HTTP    *http.Client
+	NewHTTP func(settings.Node) (*http.Client, error)
 	// Keyring holds the key lists whose keys may sign releases.
 	Keyring *keys.Keyring
 	// Settings returns the node's current settings.
@@ -158,12 +163,18 @@ func (c *Client) newer(version release.Version) bool {
 	return !ok || version.Compare(running) > 0
 }
 
-// Run checks the channel soon after boot and then once a day, and installs a
-// staged release in the window, until ctx ends.
+// Run checks the channel FirstCheck after boot and then once a day, and
+// installs a staged release in the window, until ctx ends. A restart is
+// how to make a node check now.
 func (c *Client) Run(ctx context.Context) {
-	c.mu.Lock()
-	c.nextCheck = c.Now().Add(10*time.Minute + rand.N(20*time.Minute))
-	c.mu.Unlock()
+	first := time.NewTimer(FirstCheck)
+	defer first.Stop()
+	select {
+	case <-ctx.Done():
+		return
+	case <-first.C:
+		c.Tick(ctx)
+	}
 	ticker := time.NewTicker(tick)
 	defer ticker.Stop()
 	for {
@@ -211,6 +222,13 @@ func (c *Client) Tick(ctx context.Context) {
 // that is newer than the node runs.
 func (c *Client) Check(ctx context.Context, node settings.Node) error {
 	channel := node.Channel()
+	if c.NewHTTP != nil {
+		client, err := c.NewHTTP(node)
+		if err != nil {
+			return err
+		}
+		c.HTTP = client
+	}
 	c.mu.Lock()
 	c.state.LastCheck = c.Now()
 	last := c.state.Revisions[channel]

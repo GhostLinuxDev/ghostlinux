@@ -71,6 +71,13 @@ type Node struct {
 	// each laid out as GitHub's release download URLs are. With none, it
 	// fetches from DefaultUpdateURL.
 	UpdateURLs []string `json:"update_urls,omitempty"`
+	// UpdateCA, in PEM, is a private CA the node trusts for its update URLs
+	// as well as the public ones. It is for the checks' local feed, which
+	// can have no public certificate, and is empty on a real node, which
+	// fetches from servers with public ones. A release is trusted by its
+	// signature, not by where it came from, so a wrong CA can only hold
+	// updates back.
+	UpdateCA string `json:"update_ca,omitempty"`
 }
 
 // The channels a node can follow, and the one that turns automatic
@@ -336,6 +343,9 @@ func (n Node) checkUpdates() error {
 		if err != nil {
 			return err
 		}
+	}
+	if n.UpdateCA != "" && !validCA(n.UpdateCA) {
+		return errors.New("the update CA is not a PEM certificate")
 	}
 	if len(n.UpdateURLs) > MaxUpdateURLs {
 		return fmt.Errorf("a node tries at most %d update URLs", MaxUpdateURLs)

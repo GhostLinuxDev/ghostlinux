@@ -81,6 +81,10 @@ type deployHost struct {
 	// UpdateURLs are where it fetches releases, in order, in place of the
 	// project's GitHub releases.
 	UpdateURLs []string `json:"update_urls,omitempty"`
+	// UpdateCA is a file holding a private CA, in PEM, that the node trusts
+	// for its update URLs, relative to the secrets folder or absolute. Only
+	// the checks' local feed needs one.
+	UpdateCA string `json:"update_ca,omitempty"`
 }
 
 type buildConfig struct {

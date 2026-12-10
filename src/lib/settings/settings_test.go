@@ -165,6 +165,16 @@ func TestUpdateSettings(t *testing.T) {
 	if parsed.Channel() != ChannelTesting || parsed.Window().String() != "wed 22:30" || parsed.URLs()[0] != node.UpdateURLs[0] {
 		t.Fatalf("parsed %+v", parsed)
 	}
+	node.UpdateCA = "not a certificate"
+	_, err = node.Encode()
+	if err == nil {
+		t.Error("encoded an update CA that is not PEM")
+	}
+	node.UpdateCA = testCA(t)
+	_, err = node.Encode()
+	if err != nil {
+		t.Error(err)
+	}
 	if base.Channel() != ChannelStable || base.URLs()[0] != DefaultUpdateURL {
 		t.Fatalf("defaults: %s %v", base.Channel(), base.URLs())
 	}
