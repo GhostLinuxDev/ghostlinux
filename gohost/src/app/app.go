@@ -153,6 +153,7 @@ func supervise(ctx context.Context, output io.Writer) {
 	for ctx.Err() == nil {
 		app := exec.Command("/app/app")
 		app.Dir = "/app"
+		app.Env = appEnvironment("")
 		app.Stdout = os.Stdout
 		app.Stderr = os.Stderr
 		if os.Getenv("GOHOST_APP_DEBUG") == "1" {

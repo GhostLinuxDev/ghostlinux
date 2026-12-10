@@ -464,7 +464,7 @@ func launchApp(id, config string, console io.Writer) (*live.Process, error) {
 	}
 	address := loopback(port)
 	cmd := exec.Command("/init", args...)
-	cmd.Env = append(os.Environ(), "PORT="+port)
+	cmd.Env = appEnvironment(port)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWNS}
 	// Routine app output goes to the console only. The last lines are kept so
 	// that an unexpected exit or a rejected release can report them.
