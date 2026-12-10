@@ -9,8 +9,8 @@
 // is left to -extended.
 //
 // With -extended it also checks a rejected release, rollback and pruning
-// through ghost, the proxy's confinement, upgrades GoHost and the kernel,
-// each with a restart, upgrades from a local release feed and its refusals,
+// through ghost, the proxy's confinement, an upgrade of the kernel and GoHost
+// together, upgrades from a local release feed and its refusals,
 // and checks what goes wrong, for a large change: a
 // service release rejected and rolled back, a crashing release, recovery
 // from a bad boot by rollback and by deploy, interrupted uploads, a power
@@ -429,23 +429,11 @@ func (c *checker) scenario() (err error) {
 	}
 
 	if c.extended {
-		err = c.upgradeGoHost(current, previous)
+		err = c.upgradeSystem(current, previous)
 		if err != nil {
-			return fmt.Errorf("upgrade GoHost: %w", err)
+			return fmt.Errorf("upgrade the kernel and GoHost: %w", err)
 		}
-		c.step("ok  node restarted into an upgraded GoHost with its release running")
-
-		err = c.upgradeKernel(current, previous)
-		if err != nil {
-			return fmt.Errorf("upgrade the kernel: %w", err)
-		}
-		c.step("ok  node restarted from a new kernel with its release running")
-
-		err = c.failGoHostUpgrade(current, previous)
-		if err != nil {
-			return fmt.Errorf("upgrade to a GoHost that cannot boot: %w", err)
-		}
-		c.step("ok  a GoHost that could not boot fell back to the one the node had, with its release running")
+		c.step("ok  node restarted on a new kernel and GoHost, sent together, with its release running")
 
 		err = c.checkUpdates(current, previous)
 		if err != nil {

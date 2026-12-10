@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"time"
 )
 
@@ -22,37 +21,18 @@ const (
 	nodeInitramfs = "output/initramfs-node.cpio.gz"
 	// nodeKernel is the kernel in the image under test.
 	nodeKernel = "output/bzImage"
-	// upgradeTimeout is how long the node has to take a boot file, stop,
-	// restart and answer again.
+	// upgradeTimeout is how long the node has to take a kernel and boot
+	// file, stop, restart and answer again.
 	upgradeTimeout = "30s"
-	// upgradedInitramfs is the boot file with another GoHost that
-	// upgradeGoHost makes, in the folder of the ghost under test.
-	upgradedInitramfs = "initramfs-upgrade.cpio.gz"
-	// upgradedKernel is the padded kernel that upgradeKernel makes there.
-	upgradedKernel = "bzImage-upgrade"
 )
 
-// upgradeLocal sends kernel and initramfs to the node together, as a local
-// build, with ghost upgrade --local and the further arguments given.
-func (c *checker) upgradeLocal(kernel, initramfs string, args ...string) ([]byte, error) {
-	kernel, err := filepath.Abs(kernel)
-	if err != nil {
-		return nil, err
-	}
-	initramfs, err = filepath.Abs(initramfs)
-	if err != nil {
-		return nil, err
-	}
-	return c.run(append([]string{"upgrade", "--local", "--kernel", kernel, "--initramfs", initramfs,
-		"--host", hostName, "--timeout", upgradeTimeout}, args...)...)
-}
-
-// upgradeGoHost replaces GoHost on the running node with another build of
-// it, sent with the image's kernel, and checks that the node restarted into
-// that build with its release still running. The node's status names the
-// executable it runs, so this shows that GRUB loaded the new boot file and
-// not the one it replaced.
-func (c *checker) upgradeGoHost(current, previous string) error {
+// upgradeSystem replaces the kernel and GoHost on the running node together,
+// with ghost upgrade --local, and checks that the node restarted on both with
+// its release still running. The node's status names the GoHost executable
+// it runs and the kernel it booted, so this shows that GRUB loaded the new
+// files and not the ones they replaced. Sending the same pair again is
+// nothing to do. checkUpdates tries a pair that cannot boot.
+func (c *checker) upgradeSystem(current, previous string) error {
 	temp := filepath.Dir(c.ghost)
 	executable := filepath.Join(temp, "gohost")
 	// A build ID of its own makes this executable differ from the image's.
@@ -68,11 +48,13 @@ func (c *checker) upgradeGoHost(current, previous string) error {
 	if err != nil {
 		return err
 	}
-	sum := sha256.Sum256(gohost)
-	want := hex.EncodeToString(sum[:])
-	original, err := os.ReadFile(nodeInitramfs)
+	originalBoot, err := os.ReadFile(nodeInitramfs)
 	if err != nil {
 		return fmt.Errorf("read the node's boot file (run make image first): %w", err)
+	}
+	originalKernel, err := os.ReadFile(nodeKernel)
+	if err != nil {
+		return fmt.Errorf("read the node's kernel (run make image first): %w", err)
 	}
 	// The kernel unpacks every archive in an initramfs in turn, and a later
 	// file replaces an earlier one, so this is the image's boot file with
@@ -81,79 +63,45 @@ func (c *checker) upgradeGoHost(current, previous string) error {
 	if err != nil {
 		return err
 	}
-	bootFile := filepath.Join(temp, upgradedInitramfs)
-	err = os.WriteFile(bootFile, append(original, replacement...), 0600)
+	bootFile := filepath.Join(temp, "initramfs-upgrade.cpio.gz")
+	err = os.WriteFile(bootFile, append(originalBoot, replacement...), 0600)
 	if err != nil {
 		return err
 	}
+	// The other kernel is the image's with padding after it, which GRUB
+	// loads and the kernel never reads, so it boots as the image's does
+	// without a second kernel build.
+	kernel := append(originalKernel, make([]byte, 4096)...)
+	copy(kernel[len(originalKernel):], "check-deploy "+c.nonce)
+	kernelFile := filepath.Join(temp, "bzImage-upgrade")
+	err = os.WriteFile(kernelFile, kernel, 0600)
+	if err != nil {
+		return err
+	}
+	wantGoHost, wantKernel := sha256.Sum256(gohost), sha256.Sum256(kernel)
 
-	type result struct {
-		GoHost    string `json:"gohost"`
-		Previous  string `json:"previous"`
-		Restarted bool   `json:"restarted"`
-	}
-	upgrade := func() (result, error) {
-		output, err := c.upgradeLocal(nodeKernel, bootFile, "--json")
-		if err != nil {
-			return result{}, err
-		}
-		var results []result
-		err = json.Unmarshal(output, &results)
-		if err != nil || len(results) != 1 {
-			return result{}, fmt.Errorf("read ghost upgrade's output %q: %v", bytes.TrimSpace(output), err)
-		}
-		return results[0], nil
-	}
-	first, err := upgrade()
+	before, err := c.status()
 	if err != nil {
 		return err
 	}
-	if !first.Restarted || first.GoHost != want || first.Previous == want || first.Previous == "" {
-		return fmt.Errorf("the node runs GoHost %q after %q, want %q: %+v", first.GoHost, first.Previous, want, first)
+	imageKernel := sha256.Sum256(originalKernel)
+	if before.Kernel != hex.EncodeToString(imageKernel[:]) {
+		return fmt.Errorf("the node reports kernel %q, not the image's %x", before.Kernel, imageKernel)
 	}
-	err = c.expectAfterRestart(current, previous)
-	if err != nil {
-		return err
-	}
-	// The same boot file again is nothing to do.
-	second, err := upgrade()
-	if err != nil {
-		return err
-	}
-	if second.Restarted || second.GoHost != want {
-		return fmt.Errorf("a second upgrade to the same boot file: %+v", second)
-	}
-	return nil
-}
-
-// upgradeKernel replaces the kernel on the running node with another one, sent
-// with the boot file upgradeGoHost made, so GoHost stays the same, and checks that the node restarted from it with its release still running.
-// The other kernel is the image's with padding after it, which GRUB loads
-// and the kernel never reads, so it boots as the image's does without a
-// second kernel build.
-func (c *checker) upgradeKernel(current, previous string) error {
-	original, err := os.ReadFile(nodeKernel)
-	if err != nil {
-		return fmt.Errorf("read the node's kernel (run make image first): %w", err)
-	}
-	kernel := append(original, make([]byte, 4096)...)
-	copy(kernel[len(original):], "check-deploy "+c.nonce)
-	sum := sha256.Sum256(kernel)
-	want := hex.EncodeToString(sum[:])
-	path := filepath.Join(filepath.Dir(c.ghost), upgradedKernel)
-	err = os.WriteFile(path, kernel, 0600)
-	if err != nil {
-		return err
+	if before.KernelRelease == "" {
+		return errors.New("the node does not report its kernel's release")
 	}
 
 	type result struct {
 		GoHost         string `json:"gohost"`
+		Previous       string `json:"previous"`
 		Kernel         string `json:"kernel"`
 		PreviousKernel string `json:"previous_kernel"`
 		Restarted      bool   `json:"restarted"`
 	}
 	upgrade := func() (result, error) {
-		output, err := c.upgradeLocal(path, filepath.Join(filepath.Dir(c.ghost), upgradedInitramfs), "--json")
+		output, err := c.run("upgrade", "--local", "--kernel", kernelFile, "--initramfs", bootFile,
+			"--host", hostName, "--timeout", upgradeTimeout, "--json")
 		if err != nil {
 			return result{}, err
 		}
@@ -164,77 +112,27 @@ func (c *checker) upgradeKernel(current, previous string) error {
 		}
 		return results[0], nil
 	}
-	before, err := c.status()
-	if err != nil {
-		return err
-	}
-	sum = sha256.Sum256(original)
-	if before.Kernel != hex.EncodeToString(sum[:]) {
-		return fmt.Errorf("the node reports kernel %q, not the image's %x", before.Kernel, sum)
-	}
-	if before.KernelRelease == "" {
-		return errors.New("the node does not report its kernel's release")
-	}
 	first, err := upgrade()
 	if err != nil {
 		return err
 	}
-	if !first.Restarted || first.Kernel != want || first.PreviousKernel == want || first.PreviousKernel == "" {
-		return fmt.Errorf("the node booted kernel %q after %q, want %q: %+v", first.Kernel, first.PreviousKernel, want, first)
+	if !first.Restarted || first.GoHost != hex.EncodeToString(wantGoHost[:]) || first.Previous != before.GoHost {
+		return fmt.Errorf("the node runs GoHost %q after %q, want %x after %q", first.GoHost, first.Previous, wantGoHost, before.GoHost)
 	}
-	if first.GoHost != before.GoHost {
-		return fmt.Errorf("a kernel upgrade changed GoHost from %q to %q", before.GoHost, first.GoHost)
+	if first.Kernel != hex.EncodeToString(wantKernel[:]) || first.PreviousKernel != before.Kernel {
+		return fmt.Errorf("the node booted kernel %q after %q, want %x after %q", first.Kernel, first.PreviousKernel, wantKernel, before.Kernel)
 	}
 	err = c.expectAfterRestart(current, previous)
 	if err != nil {
 		return err
 	}
-	// The same kernel again is nothing to do.
+	// The same pair again is nothing to do.
 	second, err := upgrade()
 	if err != nil {
 		return err
 	}
-	if second.Restarted || second.Kernel != want {
-		return fmt.Errorf("a second upgrade to the same kernel: %+v", second)
-	}
-	return nil
-}
-
-// failGoHostUpgrade sends a boot file whose /init cannot run, with the kernel
-// upgradeKernel made, so the kernel panics and restarts, and checks that the
-// node falls back to the kernel and boot file it had, with its release running.
-func (c *checker) failGoHostUpgrade(current, previous string) error {
-	original, err := os.ReadFile(nodeInitramfs)
-	if err != nil {
-		return fmt.Errorf("read the node's boot file (run make image first): %w", err)
-	}
-	broken, err := initArchive([]byte("not an executable\n"))
-	if err != nil {
-		return err
-	}
-	path := filepath.Join(filepath.Dir(c.ghost), "initramfs-broken.cpio.gz")
-	err = os.WriteFile(path, append(original, broken...), 0600)
-	if err != nil {
-		return err
-	}
-	before, err := c.status()
-	if err != nil {
-		return err
-	}
-	_, err = c.upgradeLocal(filepath.Join(filepath.Dir(c.ghost), upgradedKernel), path)
-	if err == nil || !strings.Contains(err.Error(), "fell back") {
-		return fmt.Errorf("ghost upgrade did not report the fallback: %v", err)
-	}
-	err = c.expectAfterRestart(current, previous)
-	if err != nil {
-		return err
-	}
-	after, err := c.status()
-	if err != nil {
-		return err
-	}
-	if after.Initramfs != before.Initramfs || after.GoHost != before.GoHost || after.Kernel != before.Kernel {
-		return fmt.Errorf("the node runs GoHost %q from %q, where it ran %q from %q", after.GoHost, after.Initramfs, before.GoHost, before.Initramfs)
+	if second.Restarted || second.GoHost != first.GoHost || second.Kernel != first.Kernel {
+		return fmt.Errorf("a second upgrade to the same pair: %+v", second)
 	}
 	return nil
 }

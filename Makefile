@@ -253,7 +253,7 @@ stop-image:
 
 # Exercise releases on a copy of the disk image from make image.
 # check-deploy shows each feature working once. check-deploy-extended adds
-# GoHost and kernel upgrades, failures, recovery, interrupted uploads and
+# upgrades of the kernel and GoHost, failures, recovery, interrupted uploads and
 # races, for a large change.
 check-deploy:
 	cd "$(GOHOST)" && go run ./src/tests/check-deploy -keys "$(abspath $(NODE_LIST))" "images/gohost-linux-$(LINUX_VERSION).img"

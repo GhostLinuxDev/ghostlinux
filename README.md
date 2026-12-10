@@ -195,7 +195,7 @@ Finds the latest stable Linux release on kernel.org, checks it against kernel.or
 
 - `make check` and `make check-dhcp` boot the canary app with a fixed address and with DHCP, and check that it answers over HTTP.
 - `make check-deploy` runs a copy of the image through enrolment, deploys, a background service, a restart and a clean power off.
-- `make check-deploy-extended` adds rejected releases, rollback, GoHost and kernel upgrades, failures and recovery, for a large change.
+- `make check-deploy-extended` adds rejected releases, rollback, an upgrade of the kernel and GoHost together, failures and recovery, for a large change.
 - `make check-nodes` boots two copies of the image as app nodes, to check node settings.
 - `make check-reproducible` builds everything twice, the second time from nothing, and fails if any hash differs.
 
@@ -209,7 +209,7 @@ Boots a copy of the image in QEMU on free ports, so the image is unchanged and a
 
 ### make check-deploy-extended
 
-Adds what goes wrong, for a large change such as to activation, uploads or boot: a rejected release and service release, rollback and pruning, GoHost and kernel upgrades each with a restart, a crashing release, recovery from a bad boot by rollback and by deploy, interrupted uploads, a power cut, and a crash during a slow health check. The upload cases need a deploy key with no passphrase, and the crash and slow cases use `crashAfter` and `startDelay` in `apps/canary/main.go`.
+Adds what goes wrong, for a large change such as to activation, uploads or boot: a rejected release and service release, rollback and pruning, an upgrade of the kernel and GoHost together with one restart, a crashing release, recovery from a bad boot by rollback and by deploy, interrupted uploads, a power cut, and a crash during a slow health check. The upload cases need a deploy key with no passphrase, and the crash and slow cases use `crashAfter` and `startDelay` in `apps/canary/main.go`.
 
 ### make check-nodes
 
