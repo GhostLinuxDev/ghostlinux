@@ -30,6 +30,7 @@
 
 - `ghost/`: the CLI tool used by humans to manage upgrades and deploys
 - `gohost/`: the PID 1 runtime which coordinates the processes on the server.
+- `apps/web/`: the website at ghostlinux.dev, and the update files nodes fetch through updates.ghostlinux.dev
 - `apps/canary/`: the canary app: it serves its version at /, checks use it, and a node of it follows the testing channel
 - `services/do-agent/` is a background service for stats on DO droplets, deployed with `ghost deploy`.
 - `src/build/`: the kernel and image build.
