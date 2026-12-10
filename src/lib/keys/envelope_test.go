@@ -63,3 +63,67 @@ func TestReadableEnvelope(t *testing.T) {
 		t.Fatal("wrote a payload readably that would not read back as signed")
 	}
 }
+
+// TestReadableKeyList checks that a key list written readably names its keys
+// by fingerprint, holds them in full only in the block at the end, and
+// reads back as signed, and that a key in the block that does not match its
+// fingerprint, or a missing one, is refused.
+func TestReadableKeyList(t *testing.T) {
+	root := hybridKey(t, "r")
+	deploy := edSigner("d")
+	envelope, err := SignList(List{Name: "operator", Version: 1, Keys: []Entry{
+		{Key: root.Public(), Label: "root", Scopes: []string{ScopeRoot}},
+		{Key: deploy.Public(), Label: "deploy", Scopes: DeployScopes},
+	}}, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := envelope.Readable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	signedPart, block, _ := strings.Cut(text, `"keys": {`+"\n")
+	if strings.Contains(signedPart, root.Public().String()) || strings.Contains(signedPart, deploy.Public().String()) {
+		t.Fatalf("a full key is above the block of keys:\n%s", signedPart)
+	}
+	if !strings.Contains(signedPart, `"key": "`+root.Public().Fingerprint()+`"`) || strings.Count(block, root.Public().String()) != 1 || strings.Count(block, deploy.Public().String()) != 1 {
+		t.Fatalf("keys not named by fingerprint and held once in the block:\n%s", text)
+	}
+	var read Envelope
+	err = json.Unmarshal(data, &read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(read.Payload, envelope.Payload) || !read.Key.Equal(root.Public()) {
+		t.Fatal("did not read back the list as signed")
+	}
+	_, err = read.Open(KeyListPrefix, func(PublicKey) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	other := edSigner("o").Public().String()
+	swapped := strings.Replace(text, deploy.Public().String(), other, 1)
+	err = json.Unmarshal([]byte(swapped), &read)
+	if err == nil {
+		t.Fatal("took a key in the block that does not match its fingerprint")
+	}
+	var file map[string]any
+	err = json.Unmarshal(data, &file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(file["keys"].(map[string]any), deploy.Public().Fingerprint())
+	missing, err := json.Marshal(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = json.Unmarshal(missing, &read)
+	if err == nil {
+		_, err = read.Open(KeyListPrefix, func(PublicKey) error { return nil })
+	}
+	if err == nil {
+		t.Fatal("opened a list with a key missing from the block")
+	}
+}
