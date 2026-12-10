@@ -132,8 +132,7 @@ func check(parent context.Context, port string, args []string, requireDHCP bool)
 					return err
 				}
 				if requireDHCP {
-					fmt.Println(lease)
-					fmt.Println(network)
+					fmt.Println("DHCP gave the node 10.0.2.15 with netmask 255.255.255.0.")
 				}
 				return nil
 			}

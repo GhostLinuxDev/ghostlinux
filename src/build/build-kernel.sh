@@ -34,15 +34,22 @@ if [ "${1:-}" = image ]; then
 	# and the public keys that say whose deploys to accept. What a node is
 	# arrives with ghost enrol, and its app with ghost deploy.
 	if [ ! -s /gohost/output/initramfs-node.cpio.gz ]; then
-		echo "An image needs the deploy public key, ~/.config/ghost/deploy/key.pub. Run ghost init --keys, then build again." >&2
+		echo "An image needs the operator's signed key list: NODE_LIST, keys/operator.json by default, names no file." >&2
 		exit 1
 	fi
+	if [ ! -s /gohost/output/initramfs-unclaimed.cpio.gz ]; then
+		echo "No unclaimed initramfs in output. Run make build, which makes it." >&2
+		exit 1
+	fi
+	# build_image writes images/$2 from the node initramfs $1.
+	build_image() {
+	initramfs=$1
+	name=$2
 	work=$(mktemp -d)
-	trap 'rm -rf "$work"' EXIT
 	cd "$work"
 	mkdir -p root/boot/grub
 	cp /gohost/output/bzImage root/boot/
-	cp /gohost/output/initramfs-node.cpio.gz root/boot/initramfs.cpio.gz
+	cp "$initramfs" root/boot/initramfs.cpio.gz
 	cp /gohost/src/build/grub.cfg root/boot/grub/
 	cp -R /gohost/output/grub/i386-pc root/boot/grub/
 	# GRUB's environment block: 1024 bytes, with no value set.
@@ -83,14 +90,19 @@ if [ "${1:-}" = image ]; then
 	# Write only the boot code in sector 0 to preserve the MBR disk label.
 	dd if=/usr/lib/grub/i386-pc/boot.img of=disk.img bs=440 count=1 conv=notrunc status=none
 	dd if=core.img of=disk.img bs=512 seek=1 conv=notrunc status=none
-	name=gohost-linux-$version.img
 	cp disk.img "/gohost/images/$name.tmp"
 	cd /gohost/images
+	rm -rf "$work"
 	digest=$(sha256sum "$name.tmp")
 	printf '%s  %s\n' "${digest%% *}" "$name" > "$name.sha256.tmp"
 	mv "$name.tmp" "$name"
 	mv "$name.sha256.tmp" "$name.sha256"
 	printf 'Built images/%s and its SHA-256 checksum.\n' "$name"
+	}
+	build_image /gohost/output/initramfs-node.cpio.gz "gohost-linux-$version.img"
+	# An image with no roots, for make check-deploy-extended to claim. It is
+	# not a release file.
+	build_image /gohost/output/initramfs-unclaimed.cpio.gz "gohost-linux-$version-unclaimed.img"
 	exit 0
 fi
 
@@ -199,25 +211,19 @@ else
 	mv /gohost/output/gen_init_cpio.tmp /gohost/output/gen_init_cpio
 	printf '%s\n' "$kernel_hash" > /gohost/output/kernel.hash
 fi
-# Two initramfs files share the kernel. The first carries the canary app, for
-# make check and make check-dhcp, which boot with no disk. The second is a node's:
-# it carries no app, and the operator's signed key list.
+# Three initramfs files share the kernel. The first carries the canary app,
+# for make check and make check-dhcp, which boot with no disk. The others are
+# a node's, with no app. The node one carries the operator's signed key list,
+# so a new node trusts its roots at boot. The unclaimed one carries none, so a
+# new node waits to be claimed with the code on its console, as one public
+# image would; make check-deploy-extended claims one.
 /gohost/output/gen_init_cpio -t 0 /gohost/src/build/initramfs.list > /tmp/initramfs.cpio
 gzip -n -9 -c /tmp/initramfs.cpio > /gohost/output/initramfs.cpio.gz.tmp
 mv /gohost/output/initramfs.cpio.gz.tmp /gohost/output/initramfs.cpio.gz
 
-# The build sees no secrets. make mounts only the signed key list, NODE_LIST,
-# of public keys, which is all of the keys an image holds.
-key_list=/gohost/keys/keys.json
-rm -f /gohost/output/initramfs-node.cpio.gz
-if [ ! -s "$key_list" ]; then
-	echo "No node initramfs was built: there is no key list. NODE_LIST, keys/operator.json by default, names no file."
-	exit 0
-fi
-grep -v '^file /app/app ' /gohost/src/build/initramfs.list > /tmp/initramfs-node.list
-cat >> /tmp/initramfs-node.list <<EOF
+grep -v '^file /app/app ' /gohost/src/build/initramfs.list > /tmp/initramfs-unclaimed.list
+cat >> /tmp/initramfs-unclaimed.list <<EOF
 dir /run/private/deploy 0700 0 0
-file /run/private/deploy/keys.json $key_list 0400 0 0
 dir /grub 0755 0 0
 dir /grub/i386-pc 0755 0 0
 file /grub/grub.cfg /gohost/src/build/grub.cfg 0644 0 0
@@ -229,8 +235,22 @@ if ! ls /gohost/output/grub/i386-pc/*.mod > /dev/null 2>&1; then
 	exit 1
 fi
 for module in /gohost/output/grub/i386-pc/*.mod; do
-	printf 'file /grub/i386-pc/%s %s 0644 0 0\n' "$(basename "$module")" "$module" >> /tmp/initramfs-node.list
+	printf 'file /grub/i386-pc/%s %s 0644 0 0\n' "$(basename "$module")" "$module" >> /tmp/initramfs-unclaimed.list
 done
+/gohost/output/gen_init_cpio -t 0 /tmp/initramfs-unclaimed.list > /tmp/initramfs-unclaimed.cpio
+gzip -n -9 -c /tmp/initramfs-unclaimed.cpio > /gohost/output/initramfs-unclaimed.cpio.gz.tmp
+mv /gohost/output/initramfs-unclaimed.cpio.gz.tmp /gohost/output/initramfs-unclaimed.cpio.gz
+
+# The build sees no secrets. make mounts only the signed key list, NODE_LIST,
+# of public keys, which is all of the keys an image holds.
+key_list=/gohost/keys/keys.json
+rm -f /gohost/output/initramfs-node.cpio.gz
+if [ ! -s "$key_list" ]; then
+	echo "No node initramfs was built: there is no key list. NODE_LIST, keys/operator.json by default, names no file."
+	exit 0
+fi
+cp /tmp/initramfs-unclaimed.list /tmp/initramfs-node.list
+printf 'file /run/private/deploy/keys.json %s 0400 0 0\n' "$key_list" >> /tmp/initramfs-node.list
 /gohost/output/gen_init_cpio -t 0 /tmp/initramfs-node.list > /tmp/initramfs-node.cpio
 gzip -n -9 -c /tmp/initramfs-node.cpio > /gohost/output/initramfs-node.cpio.gz.tmp
 mv /gohost/output/initramfs-node.cpio.gz.tmp /gohost/output/initramfs-node.cpio.gz

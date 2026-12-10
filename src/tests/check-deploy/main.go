@@ -14,7 +14,8 @@
 // and checks what goes wrong, for a large change: a
 // service release rejected and rolled back, a crashing release, recovery
 // from a bad boot by rollback and by deploy, interrupted uploads, a power
-// cut and a crash during a slow health check.
+// cut and a crash during a slow health check, and claims a node from an image
+// that carries no key list with the code on its console.
 package main
 
 import (
@@ -92,9 +93,10 @@ const (
 func main() {
 	extended := flag.Bool("extended", false, "also check failures, recovery, interrupted uploads and races")
 	keyList := flag.String("keys", defaultKeyList, "the signed key list the image was built with")
+	unclaimed := flag.String("unclaimed", "", "an image that carries no key list, which -extended claims with the code on its console")
 	flag.Parse()
-	if flag.NArg() != 1 {
-		fmt.Fprintln(os.Stderr, "Usage: check-deploy [-extended] [-keys LIST] IMAGE")
+	if flag.NArg() != 1 || *extended && *unclaimed == "" {
+		fmt.Fprintln(os.Stderr, "Usage: check-deploy [-keys LIST] IMAGE\n       check-deploy -extended [-keys LIST] -unclaimed IMAGE IMAGE")
 		os.Exit(1)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -103,7 +105,7 @@ func main() {
 	if *extended {
 		name += " -extended"
 	}
-	err := run(ctx, flag.Arg(0), *keyList, *extended)
+	err := run(ctx, flag.Arg(0), *keyList, *unclaimed, *extended)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%s failed: %v\nSee %s and %s/check-deploy-boot*.log\n", name, err, ghostLog, logDir)
 		os.Exit(1)
@@ -170,9 +172,14 @@ type checker struct {
 	// extended runs the checks of failures, recovery and races as well as
 	// the essential ones.
 	extended bool
+	// unclaimed is an image that carries no key list, which the extended
+	// checks claim. claim is set on the checker for its node, which enrols by
+	// claiming it with the code on its console.
+	unclaimed string
+	claim     bool
 }
 
-func run(ctx context.Context, image, keyList string, extended bool) (err error) {
+func run(ctx context.Context, image, keyList, unclaimed string, extended bool) (err error) {
 	info, err := os.Stat(image)
 	if err != nil {
 		return fmt.Errorf("open image (run make image first): %w", err)
@@ -208,6 +215,7 @@ func run(ctx context.Context, image, keyList string, extended bool) (err error) 
 		serviceSource: filepath.Join(temp, serviceName+"-source"),
 		nonce:         strconv.FormatInt(time.Now().UnixNano(), 36),
 		extended:      extended,
+		unclaimed:     unclaimed,
 	}
 	c.step("Checking %s, built %s. The image itself is not changed.", image, info.ModTime().Format(time.DateTime))
 	if err := c.prepare(image); err != nil {
@@ -452,7 +460,11 @@ func (c *checker) scenario() (err error) {
 	if !c.extended {
 		return nil
 	}
-	return c.checkRecovery(current, previous)
+	err = c.checkRecovery(current, previous)
+	if err != nil {
+		return err
+	}
+	return c.checkClaim(c.unclaimed)
 }
 
 // checkRejectionAndRollback deploys a release that fails its health check,
@@ -1148,7 +1160,7 @@ func (c *checker) boot(number int, serving bool) (*machine, error) {
 			_, err = ready.appVersion()
 		}
 		if err == nil {
-			c.step("ok  boot %d is ready", number)
+			fmt.Fprintf(c.log, "ok  boot %d is ready\n", number)
 			return vm, nil
 		}
 		select {
@@ -1174,6 +1186,9 @@ var nodeKey = regexp.MustCompile(`GoHost identity: node key (SHA256:[A-Za-z0-9+/
 // before ghost will talk to it. The fingerprint comes from the console, where
 // a person would read it. ghost signs its certificate with the deploy key.
 func (c *checker) enrol(vm *machine) error {
+	if c.claim {
+		return c.claimNode(vm)
+	}
 	console, err := os.ReadFile(vm.console)
 	if err != nil {
 		return err
@@ -1193,7 +1208,8 @@ func (c *checker) enrol(vm *machine) error {
 		return fmt.Errorf("the new node did not apply its settings: %s", bytes.TrimSpace(output))
 	}
 	c.enrolled = true
-	c.step("ok  node enrolled with key %s and told to run %s", found[1], appName)
+	fmt.Fprintf(c.log, "node key %s\n", found[1])
+	c.step("ok  node enrolled and told to run %s", appName)
 	return nil
 }
 

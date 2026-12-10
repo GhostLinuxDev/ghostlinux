@@ -160,7 +160,8 @@ func (c *checker) enrol(n *node) error {
 	if !bytes.Contains(output, []byte(`"settings":"applied"`)) {
 		return fmt.Errorf("%s did not apply its settings: %s", n.name, bytes.TrimSpace(output))
 	}
-	c.step("ok  %s enrolled from %s/ with key %s", n.name, n.service.name, found[1])
+	fmt.Fprintf(c.log, "%s key %s\n", n.name, found[1])
+	c.step("ok  %s enrolled from %s/", n.name, n.service.name)
 	return nil
 }
 

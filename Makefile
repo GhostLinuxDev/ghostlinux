@@ -104,6 +104,7 @@ build: build-app
 	docker run --rm --platform linux/amd64 -e LINUX_VERSION -e LINUX_SHA256 $(BUILD_MOUNTS) gohost-kernel-builder sh /gohost/src/build/build-kernel.sh
 	chmod 600 "$(GOHOST)/output/initramfs.cpio.gz"
 	@if [ -f "$(GOHOST)/output/initramfs-node.cpio.gz" ]; then chmod 600 "$(GOHOST)/output/initramfs-node.cpio.gz"; fi
+	chmod 600 "$(GOHOST)/output/initramfs-unclaimed.cpio.gz"
 
 IMAGE_LOG = $(GOHOST)/output/log/gohost-image.log
 
@@ -121,7 +122,7 @@ image:
 image-build: build
 	$(BIOS_BUILDER)
 	docker run --rm --platform linux/amd64 -e LINUX_VERSION -e SOURCE_DATE_EPOCH $(BUILD_MOUNTS) gohost-bios-builder sh /gohost/src/build/build-kernel.sh image
-	chmod 600 "$(IMAGE_BUILT)"
+	chmod 600 "$(IMAGE_BUILT)" "$(IMAGE_UNCLAIMED)"
 
 # release-hashes builds the image and ghost for each platform it is released
 # for, and prints the SHA-256 of each file a release would hold. The same
@@ -197,6 +198,9 @@ IMAGE_HTTP_PORT ?= 8480
 IMAGE_DEPLOY_PORT ?= 44678
 IMAGE_NAME ?= image
 IMAGE_BUILT = $(GOHOST)/images/gohost-linux-$(LINUX_VERSION).img
+# make image also builds an image that carries no key list, whose nodes wait
+# to be claimed with the code on their console. It is no release file.
+IMAGE_UNCLAIMED = $(GOHOST)/images/gohost-linux-$(LINUX_VERSION)-unclaimed.img
 IMAGE_FILE ?= $(GOHOST)/output/node-$(IMAGE_NAME).img
 # A new node's disk is the image extended to a sparse 128 MiB, which GoHost
 # grows into at its first boot, as on a droplet.
@@ -255,7 +259,7 @@ check-deploy:
 	cd "$(GOHOST)" && go run ./src/tests/check-deploy -keys "$(abspath $(NODE_LIST))" "images/gohost-linux-$(LINUX_VERSION).img"
 
 check-deploy-extended:
-	cd "$(GOHOST)" && go run ./src/tests/check-deploy -extended -keys "$(abspath $(NODE_LIST))" "images/gohost-linux-$(LINUX_VERSION).img"
+	cd "$(GOHOST)" && go run ./src/tests/check-deploy -extended -keys "$(abspath $(NODE_LIST))" -unclaimed "images/gohost-linux-$(LINUX_VERSION)-unclaimed.img" "images/gohost-linux-$(LINUX_VERSION).img"
 
 # check-nodes boots two copies of the image as app nodes.
 check-nodes:
