@@ -229,8 +229,10 @@ func (c *Client) Check(ctx context.Context, node settings.Node) error {
 		}
 		c.HTTP = client
 	}
+	// The check is recorded when it ends, with the time it started, so
+	// that a check under way is not taken for one that failed.
+	started := c.Now()
 	c.mu.Lock()
-	c.state.LastCheck = c.Now()
 	last := c.state.Revisions[channel]
 	c.mu.Unlock()
 
@@ -241,10 +243,16 @@ func (c *Client) Check(ctx context.Context, node settings.Node) error {
 			failures = append(failures, fmt.Errorf("%s: %w", base, err))
 			continue
 		}
-		return c.follow(ctx, base, named)
+		err = c.follow(ctx, base, named, started)
+		c.mu.Lock()
+		c.state.LastCheck = started
+		saveErr := saveState(c.Dir, c.state)
+		c.mu.Unlock()
+		return errors.Join(err, saveErr)
 	}
 	err := errors.Join(failures...)
 	c.mu.Lock()
+	c.state.LastCheck = started
 	c.state.Failures++
 	failed := c.state.Failures
 	saveErr := saveState(c.Dir, c.state)
@@ -282,13 +290,13 @@ func (c *Client) fetchChannel(ctx context.Context, base, channel string, last ui
 // follow records the channel file's revision, discards a staged release the
 // channel no longer leads to, and stages the release it names when that is
 // newer than the node runs.
-func (c *Client) follow(ctx context.Context, base string, named *release.Channel) error {
+func (c *Client) follow(ctx context.Context, base string, named *release.Channel, started time.Time) error {
 	c.mu.Lock()
 	if c.state.Revisions == nil {
 		c.state.Revisions = map[string]uint64{}
 	}
 	c.state.Revisions[named.Channel] = named.Revision
-	c.state.LastSuccess, c.state.Failures = c.Now(), 0
+	c.state.LastSuccess, c.state.Failures = started, 0
 	version := named.Version
 	c.state.Newest = &version
 	staged := c.state.Staged

@@ -19,7 +19,7 @@ type State struct {
 	// Revisions is the last revision taken for each channel, so that an
 	// older channel file is never taken again.
 	Revisions map[string]uint64 `json:"revisions,omitempty"`
-	// LastCheck is when the client last asked for its channel's file, and
+	// LastCheck is when the client last began a check that has ended, and
 	// LastSuccess when it last got one it could take.
 	LastCheck   time.Time `json:"last_check,omitzero"`
 	LastSuccess time.Time `json:"last_success,omitzero"`

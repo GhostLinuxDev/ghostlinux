@@ -406,3 +406,51 @@ func write(t *testing.T, path, text string) {
 		t.Fatal(err)
 	}
 }
+
+// during is a RoundTripper that calls a function before each request.
+type during struct {
+	next   http.RoundTripper
+	before func(*http.Request)
+}
+
+func (d during) RoundTrip(r *http.Request) (*http.Response, error) {
+	d.before(r)
+	return d.next.RoundTrip(r)
+}
+
+// TestCheckTimes checks that a check is recorded only when it ends, so that
+// one under way does not look failed, and that a check that got a channel
+// file it could take is a success at the time it started.
+func TestCheckTimes(t *testing.T) {
+	p := newProject(t)
+	p.publish("2026.12.2", p.signer)
+	p.point("stable", 1, "2026.12.2", p.signer)
+	n := newNode(t, p, t.TempDir(), imageBoot)
+	var midway []Status
+	n.HTTP = &http.Client{Transport: during{p.feed, func(r *http.Request) {
+		n.now = n.now.Add(time.Second)
+		midway = append(midway, n.Status())
+	}}}
+	started := n.now
+	err := n.Check(context.Background(), n.Settings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range midway {
+		if !s.LastCheck.IsZero() {
+			t.Fatalf("a check under way was recorded: %+v", s)
+		}
+	}
+	s := n.Status()
+	if !s.LastCheck.Equal(started) || !s.LastSuccess.Equal(started) {
+		t.Fatalf("a check that began at %s: %+v", started, s)
+	}
+
+	// A check that gets no channel file is recorded as failed.
+	delete(p.feed, base+"/channels/stable.json")
+	err = n.Check(context.Background(), n.Settings())
+	s = n.Status()
+	if err == nil || !s.LastSuccess.Before(s.LastCheck) {
+		t.Fatalf("a failed check: %+v: %v", s, err)
+	}
+}
