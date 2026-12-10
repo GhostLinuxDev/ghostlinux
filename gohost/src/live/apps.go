@@ -339,6 +339,40 @@ func (m *Apps) restart(exited *app) (bool, error) {
 	return true, nil
 }
 
+// Restart replaces the active app with a new process of the same release,
+// as after an exit and with no health check, and stops the old one once its
+// requests have finished. It does nothing when no app is active.
+func (m *Apps) Restart() error {
+	old, err := m.replaceActive()
+	if err != nil || old == nil {
+		return err
+	}
+	m.restarts.Add(1)
+	events.Send(events.Event{Level: events.LevelInfo, Event: "supervisor.app_restarted",
+		Message: "App restarted", Release: old.id})
+	m.drain(old)
+	return nil
+}
+
+// replaceActive starts the active release again and returns the app it
+// replaced, or nil when none is active.
+func (m *Apps) replaceActive() (*app, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.route.RLock()
+	current := m.active
+	m.route.RUnlock()
+	if current == nil || m.ctx.Err() != nil {
+		return nil, nil
+	}
+	next, err := m.launch(current.id, false)
+	if err != nil {
+		return nil, err
+	}
+	next.crashes = current.crashes
+	return m.swap(next), nil
+}
+
 func (m *Apps) isActive(candidate *app) bool {
 	m.route.RLock()
 	defer m.route.RUnlock()

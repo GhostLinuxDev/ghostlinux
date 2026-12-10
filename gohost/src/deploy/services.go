@@ -2,7 +2,9 @@ package deploy
 
 import (
 	"crypto/ed25519"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log"
 	"net/http"
@@ -36,9 +38,15 @@ type Service interface {
 // own, named after it, with the same layout as the app's, and is deployed,
 // rolled back and removed through its own routes under /v1/services/{name}.
 // A service has no config, no port and no health path.
+//
+// A node's helpers are kept the same way, in a Services of kind KindHelper
+// with a root of its own and routes under /v1/helpers/{name}.
 type Services struct {
 	// Root holds one store per service.
 	Root string
+	// Kind is KindHelper for the node's helpers, and KindService or empty
+	// for its background services.
+	Kind string
 	// Keys are the image's deploy keys, used when there is no Keyring.
 	Keys    []ed25519.PublicKey
 	Keyring *keys.Keyring
@@ -67,9 +75,17 @@ type serviceStore struct {
 // Without a limit, requests for made-up names would fill memory.
 const maxEmptyStores = 10
 
+// kind is the kind of release these stores hold.
+func (s *Services) kind() string {
+	if s.Kind == "" {
+		return KindService
+	}
+	return s.Kind
+}
+
 // Boot starts the selected release of every service on the disk. A service
 // whose release cannot start reports why in its status until a deploy or a
-// rollback succeeds.
+// rollback succeeds. Starting a helper only checks its release.
 func (s *Services) Boot() {
 	entries, err := os.ReadDir(s.Root)
 	if err != nil {
@@ -92,11 +108,11 @@ func (s *Services) Boot() {
 			// A removal or a first upload that never finished.
 			bootErr = nil
 		} else if bootErr == nil {
-			log.Printf("GoHost services: starting %s release %s", name, id)
+			log.Printf("GoHost %ss: starting %s release %s", s.kind(), name, id)
 			bootErr = run.Start(id)
 		}
 		if bootErr != nil {
-			log.Printf("GoHost services: %s did not start: %v", name, bootErr)
+			log.Printf("GoHost %ss: %s did not start: %v", s.kind(), name, bootErr)
 		}
 		s.add(name, run, bootErr)
 	}
@@ -117,11 +133,15 @@ func (s *Services) add(name string, run Service, bootErr error) *serviceStore {
 		s.stores = map[string]*serviceStore{}
 	}
 	server := &Server{
-		Root: filepath.Join(s.Root, name), App: name, Kind: KindService, Keys: s.Keys, Keyring: s.Keyring,
+		Root: filepath.Join(s.Root, name), App: name, Kind: s.kind(), Keys: s.Keys, Keyring: s.Keyring,
 		Activate: func(id, _ string, settle time.Duration, persist func() error) error {
 			return run.Activate(id, settle, persist)
 		},
-		Restarts: run.Restarts, Logs: run.Logs, BootError: bootErr,
+		BootError: bootErr,
+	}
+	// A helper is no process, so its status has no restarts and no output.
+	if s.kind() != KindHelper {
+		server.Restarts, server.Logs = run.Restarts, run.Logs
 	}
 	server.prepare()
 	s.added++
@@ -197,13 +217,105 @@ func (s *Services) current() map[string]string {
 }
 
 func (s *Services) routes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /v1/services/{name}/status", s.serve((*Server).status))
-	mux.HandleFunc("GET /v1/services/{name}/releases", s.serve((*Server).list))
-	mux.HandleFunc("PUT /v1/services/{name}/releases/{sha256}", s.serve((*Server).upload))
-	mux.HandleFunc("POST /v1/services/{name}/releases/{sha256}/activate", s.serve((*Server).activate))
-	mux.HandleFunc("POST /v1/services/{name}/rollback", s.serve((*Server).rollback))
-	mux.HandleFunc("DELETE /v1/services/{name}", s.serve(s.remove))
+	base := "/v1/" + s.kind() + "s/{name}"
+	mux.HandleFunc("GET "+base+"/status", s.serve((*Server).status))
+	mux.HandleFunc("GET "+base+"/releases", s.serve((*Server).list))
+	mux.HandleFunc("PUT "+base+"/releases/{sha256}", s.serve((*Server).upload))
+	mux.HandleFunc("POST "+base+"/releases/{sha256}/activate", s.serve((*Server).activate))
+	mux.HandleFunc("POST "+base+"/rollback", s.serve((*Server).rollback))
+	mux.HandleFunc("DELETE "+base, s.serve(s.remove))
 }
+
+// has reports whether the node has a release of the service called name to
+// run.
+func (s *Services) has(name string) bool {
+	s.mu.Lock()
+	store := s.stores[name]
+	s.mu.Unlock()
+	if store == nil {
+		return false
+	}
+	store.server.mu.Lock()
+	defer store.server.mu.Unlock()
+	return store.server.running != ""
+}
+
+// missingHelper returns the first of helpers, which an app's release lists,
+// that the node has no release of, or "" when it has them all.
+func (s *Server) missingHelper(helpers []string) string {
+	for _, name := range helpers {
+		if s.Helpers == nil || !s.Helpers.has(name) {
+			return name
+		}
+	}
+	return ""
+}
+
+// ListsHelper reports whether the app's running release lists the helper
+// called name in its manifest, which was checked when the release started.
+func (s *Server) ListsHelper(name string) bool {
+	s.mu.Lock()
+	running := s.running
+	s.mu.Unlock()
+	if running == "" {
+		return false
+	}
+	data, err := os.ReadFile(filepath.Join(s.Root, "releases", running, "manifest.json"))
+	if err != nil {
+		return false
+	}
+	var manifest struct {
+		Helpers []string `json:"helpers"`
+	}
+	err = json.Unmarshal(data, &manifest)
+	if err != nil {
+		return false
+	}
+	for _, helper := range manifest.Helpers {
+		if helper == name {
+			return true
+		}
+	}
+	return false
+}
+
+// helper is the Service of a helper, which is stored and never run.
+type helper struct {
+	root    string
+	trust   Trust
+	changed func()
+}
+
+// NewHelper returns the Service of the helper called name, whose store is at
+// root. Starting or activating a release only checks it against trust and
+// selects it. changed is called once an activation has selected another
+// release, so that an app which lists the helper can be started again on it.
+func NewHelper(root string, trust Trust, changed func()) Service {
+	return &helper{root: root, trust: trust, changed: changed}
+}
+
+func (h *helper) Start(id string) error {
+	return h.trust.Verify(h.root, id)
+}
+
+func (h *helper) Activate(id string, _ time.Duration, persist func() error) error {
+	err := h.trust.Verify(h.root, id)
+	if err != nil {
+		return fmt.Errorf("verify release %s: %w", id, err)
+	}
+	err = persist()
+	if err != nil {
+		return err
+	}
+	if h.changed != nil {
+		h.changed()
+	}
+	return nil
+}
+
+func (h *helper) Stop()            {}
+func (h *helper) Restarts() uint64 { return 0 }
+func (h *helper) Logs() []string   { return nil }
 
 // serve finds the service a request names and passes it to handler.
 func (s *Services) serve(handler func(*Server, http.ResponseWriter, *http.Request)) http.HandlerFunc {
@@ -231,6 +343,11 @@ func (s *Services) remove(server *Server, w http.ResponseWriter, r *http.Request
 	}
 	if !signed.Remove || signed.Release != "" {
 		fail(w, 403, "intent", "deploy intent does not ask for a removal")
+		return
+	}
+	// Read before mu is taken: the node's status takes its own lock first.
+	if s.kind() == KindHelper && s.node.ListsHelper(server.App) {
+		fail(w, 409, "helper_in_use", "the app's running release lists this helper: deploy a release of the app without it first")
 		return
 	}
 	if !uploading.TryLock() {
@@ -266,10 +383,10 @@ func (s *Services) remove(server *Server, w http.ResponseWriter, r *http.Request
 		err = nil
 	}
 	if err != nil {
-		log.Printf("GoHost services: remove %s: %v", server.App, err)
+		log.Printf("GoHost %ss: remove %s: %v", s.kind(), server.App, err)
 		fail(w, 500, "storage", "the service was stopped, but its releases could not all be deleted")
 		return
 	}
-	log.Printf("GoHost services: removed %s", server.App)
+	log.Printf("GoHost %ss: removed %s", s.kind(), server.App)
 	writeJSON(w, 200, map[string]bool{"removed": true})
 }

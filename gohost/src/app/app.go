@@ -34,12 +34,15 @@ var recentLogs = logbuffer.New(200)
 // Run boots the node and runs it until it powers off. GoHost also starts
 // itself with arguments, to confine a release before running it.
 func Run() {
-	if len(os.Args) >= 3 && len(os.Args) <= 4 && os.Args[1] == "--release-app" {
+	if len(os.Args) >= 3 && os.Args[1] == "--release-app" {
+		// The release, its config folder or "" for none, then its helpers.
 		config := ""
-		if len(os.Args) == 4 {
+		var helpers []string
+		if len(os.Args) >= 4 {
 			config = os.Args[3]
+			helpers = os.Args[4:]
 		}
-		err := execVolumeApp(os.Args[2], config)
+		err := execVolumeApp(os.Args[2], config, helpers)
 		if err != nil {
 			log.Fatal(err)
 		}

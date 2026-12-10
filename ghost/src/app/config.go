@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/operator"
@@ -13,6 +14,17 @@ import (
 // kindService marks a background service in ghost.json, in its release
 // manifest and in its deploy intents.
 const kindService = "service"
+
+// kindHelper marks a helper in the same places: a release a node stores and
+// never starts, which an app that lists it in "helpers" may run at
+// /helpers/<name>.
+const kindHelper = "helper"
+
+// maxHelpers is how many helpers an app may list, which a node enforces.
+const maxHelpers = 8
+
+// helperName is the form of a helper's name, which is a service's.
+var helperName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
 // configName is ghost's config file, relative to the app folder. Its
 // presence marks a folder as a GoHost app.
@@ -41,10 +53,14 @@ type appConfig struct {
 	Schema int    `json:"schema"`
 	Name   string `json:"name"`
 	// Kind is "service" for a background service, which runs beside the
-	// node's app with no port and no health path. It is empty for the app.
-	Kind   string                `json:"kind,omitempty"`
-	Health health                `json:"health"`
-	Hosts  map[string]deployHost `json:"hosts,omitempty"`
+	// node's app with no port and no health path, and "helper" for a helper,
+	// which never runs by itself. It is empty for the app.
+	Kind string `json:"kind,omitempty"`
+	// Helpers names the helpers the app runs, each deployed to the node from
+	// a folder of its own. Only the app may list any.
+	Helpers []string              `json:"helpers,omitempty"`
+	Health  health                `json:"health"`
+	Hosts   map[string]deployHost `json:"hosts,omitempty"`
 	// Secrets is the folder holding ghost's credentials, relative to the app
 	// folder or absolute. It defaults to the operator's config folder,
 	// ~/.config/ghost.
@@ -168,6 +184,10 @@ func findApp(dir string) (string, appConfig, error) {
 			if err != nil {
 				return "", config, err
 			}
+			err = checkHelpers(config.Helpers)
+			if err != nil {
+				return "", config, err
+			}
 			return dir, config, nil
 		}
 		if !os.IsNotExist(err) {
@@ -195,24 +215,62 @@ func secretsDir(dir string, config appConfig) (string, error) {
 	return operator.Dir()
 }
 
+// background reports whether the folder is a background service's or a
+// helper's, and not the node's app. Each is deployed to a store of its own
+// on the node, with no config, no health path and none of the node's
+// settings.
+func (config appConfig) background() bool {
+	return config.Kind != ""
+}
+
+// what names the kind of thing the folder holds, for messages.
+func (config appConfig) what() string {
+	switch config.Kind {
+	case kindService:
+		return "background service"
+	case kindHelper:
+		return "helper"
+	}
+	return "app"
+}
+
 // checkService checks the folder of a background service, which runs beside
-// the node's app. It has no health path and no config: a service gets an
-// empty environment.
+// the node's app, or of a helper, which the app runs. Neither has a health
+// path or a config: a service gets an empty environment, and a helper the
+// one the app gives it.
 func checkService(dir string, config appConfig) error {
-	if config.Kind != kindService {
-		return fmt.Errorf("%s: kind must be %q or left out", configName, kindService)
+	if config.Kind != kindService && config.Kind != kindHelper {
+		return fmt.Errorf("%s: kind must be %q, %q or left out", configName, kindService, kindHelper)
 	}
 	err := checkRuntime(dir)
 	if err != nil {
 		return err
 	}
+	if len(config.Helpers) != 0 {
+		return fmt.Errorf("%s: only the node's app may list helpers", configName)
+	}
 	if config.Health.Path != "" {
-		return fmt.Errorf("%s: a service has no health path; its health timeout is how long it must stay up", configName)
+		return fmt.Errorf("%s: a %s has no health path", configName, config.Kind)
 	}
 	for _, name := range []string{serviceConfigName, oldServiceConfigName} {
 		if exists(filepath.Join(dir, name)) {
-			return fmt.Errorf("a service takes no config, so remove %s", filepath.Join(dir, name))
+			return fmt.Errorf("a %s takes no config, so remove %s", config.Kind, filepath.Join(dir, name))
 		}
+	}
+	return nil
+}
+
+// checkHelpers checks the helpers an app lists in ghost.json.
+func checkHelpers(helpers []string) error {
+	if len(helpers) > maxHelpers {
+		return fmt.Errorf("%s: an app may list at most %d helpers", configName, maxHelpers)
+	}
+	seen := map[string]bool{}
+	for _, name := range helpers {
+		if !helperName.MatchString(name) || seen[name] {
+			return fmt.Errorf("%s: helpers must be the names of helpers, each listed once", configName)
+		}
+		seen[name] = true
 	}
 	return nil
 }

@@ -39,12 +39,16 @@ type Server struct {
 	// through appName, or with mu held. For a background service's store it
 	// is the service's name.
 	App string
-	// Kind is KindService for a background service's store and empty for the
-	// node's HTTP app.
+	// Kind is KindService for a background service's store, KindHelper for a
+	// helper's, and empty for the node's HTTP app.
 	Kind string
 	// Services are the node's background services. Only the app's store has
 	// them, and without them the API has no service routes.
 	Services *Services
+	// Helpers are the node's helpers, which the app's releases may list and
+	// run. Only the app's store has them, and without them the API has no
+	// helper routes and takes no app release that lists one.
+	Helpers *Services
 	// Configure applies a node's first settings, which arrive after boot.
 	Configure func(settings.Node) error
 	// Keys are the deploy public keys the image carries, used when there is
@@ -164,6 +168,11 @@ var digest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // health path, which runs beside the node's one HTTP app.
 const KindService = "service"
 
+// KindHelper marks a helper: a release that GoHost stores as it stores a
+// service's and never starts. An app release that lists it in its manifest
+// finds its executable at /helpers/<name> and may run it, as the app's user.
+const KindHelper = "helper"
+
 // uploading allows one upload at a time on the node, to the app or to any
 // service. Each is held in memory, so this bounds what uploads can use.
 var uploading sync.Mutex
@@ -197,6 +206,10 @@ func (s *Server) Handler() http.Handler {
 		s.Services.node = s
 		s.Services.routes(mux)
 	}
+	if s.Helpers != nil {
+		s.Helpers.node = s
+		s.Helpers.routes(mux)
+	}
 	return s.claimGate(mux)
 }
 
@@ -227,9 +240,10 @@ func (s *Server) prepare() {
 	}
 }
 
-// maxRelease is the largest executable the store accepts.
+// maxRelease is the largest executable the store accepts. A helper's may be
+// as large as a service's.
 func (s *Server) maxRelease() int64 {
-	if s.Kind == KindService {
+	if s.Kind != "" {
 		return maxServiceUpload
 	}
 	return maxUpload
@@ -374,6 +388,9 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	if s.Services != nil {
 		result["services"] = s.Services.current()
 	}
+	if s.Helpers != nil {
+		result["helpers"] = s.Helpers.current()
+	}
 	disk, err := diskSpace(s.Root)
 	if err == nil {
 		// The app's store is the whole boot disk, so its status also says
@@ -442,11 +459,11 @@ func diskUsage(root string) ([]diskPart, error) {
 }
 
 // diskPartName names the part of the boot disk that the path rel, relative
-// to the store, is in.
+// to the store, is in: helpers holds every helper's releases.
 func diskPartName(rel string) string {
 	first, _, _ := strings.Cut(filepath.ToSlash(rel), "/")
 	switch first {
-	case "boot", "releases", "services":
+	case "boot", "releases", "services", "helpers":
 		return first
 	}
 	return "other"

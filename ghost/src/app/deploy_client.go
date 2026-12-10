@@ -27,9 +27,10 @@ type deployClient struct {
 	baseURL string
 	http    *http.Client
 	verbose bool
-	// service is the background service this client deploys, or empty for
-	// the node's app.
+	// service is the background service or helper this client deploys, or
+	// empty for the node's app, and kind is its kind.
 	service string
+	kind    string
 	// peer is the certificate the host last presented.
 	peer *x509.Certificate
 }
@@ -59,8 +60,8 @@ func newDeployClient(dir string, app appConfig, host, address string, verbose bo
 		},
 		verbose: verbose,
 	}
-	if app.Kind == kindService {
-		client.service = app.Name
+	if app.background() {
+		client.service, client.kind = app.Name, app.Kind
 	}
 	// ghost checks the host's certificate itself, since a deploy key that
 	// signs one is no CA that Go's checks know.
@@ -155,7 +156,7 @@ func (client *deployClient) status(ctx context.Context) (deployStatus, error) {
 // service's own routes, which mirror the app's under /v1/services/{name}.
 func (client *deployClient) request(ctx context.Context, method, path, contentType string, body io.Reader, result any) error {
 	if client.service != "" && path != "/v1/identity" && path != "/v1/keys" && path != "/v1/claim" {
-		path = "/v1/services/" + client.service + strings.TrimPrefix(path, "/v1")
+		path = "/v1/" + client.kind + "s/" + client.service + strings.TrimPrefix(path, "/v1")
 	}
 	req, err := http.NewRequestWithContext(ctx, method, client.baseURL+path, body)
 	if err != nil {

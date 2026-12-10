@@ -1,0 +1,217 @@
+package deploy
+
+import (
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
+)
+
+// helperNode returns a set-up node with real helper stores, and a count of
+// the times a helper's selected release changed.
+func helperNode(t *testing.T) (*Server, http.Handler, *int) {
+	t.Helper()
+	keys := []ed25519.PublicKey{testKey.Public().(ed25519.PublicKey)}
+	changed := new(int)
+	helpers := &Services{Root: filepath.Join(t.TempDir(), "helpers"), Kind: KindHelper, Keys: keys}
+	helpers.New = func(name string) Service {
+		trust := Trust{App: name, Kind: KindHelper, Keys: keys}
+		return NewHelper(filepath.Join(helpers.Root, name), trust, func() { *changed++ })
+	}
+	err := os.MkdirAll(helpers.Root, 0755)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node := &Server{Root: brokenStore(t, goodRelease+"\n\n"), App: "demo", Keys: keys, Activate: succeed, Helpers: helpers}
+	return node, node.Handler(), changed
+}
+
+// manifestWithHelpers returns the manifest of a release that lists helpers,
+// and its ID.
+func manifestWithHelpers(app, kind string, binary []byte, helpers ...string) ([]byte, string) {
+	sum := sha256.Sum256(binary)
+	id := hex.EncodeToString(sum[:])
+	manifest := map[string]any{"schema": 1, "app": app, "sha256": id, "size": len(binary), "helpers": helpers}
+	if kind != "" {
+		manifest["kind"] = kind
+	}
+	// Marshalling a map of these values cannot fail.
+	data, _ := json.Marshal(manifest)
+	return data, id
+}
+
+// helperIntent returns a signed intent for the helper's current one-time value.
+func helperIntent(t *testing.T, handler http.Handler, name string, request intent.Intent) string {
+	t.Helper()
+	w := call(t, handler, http.MethodGet, "/v1/helpers/"+name+"/status", "")
+	var status struct {
+		Nonce string `json:"nonce"`
+	}
+	err := json.Unmarshal(w.Body.Bytes(), &status)
+	if err != nil || status.Nonce == "" {
+		t.Fatalf("helper status has no one-time value: %d %s", w.Code, w.Body)
+	}
+	request.Nonce = status.Nonce
+	request.Config = intent.ConfigHash(nil)
+	return signedBody(t, testKey, request)
+}
+
+func TestHelperDeployAndRemove(t *testing.T) {
+	node, handler, changed := helperNode(t)
+	upload := func(path string, binary, manifest []byte) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, uploadRequest(t, path, binary, manifest))
+		return w
+	}
+	app := []byte("the app")
+	appManifest, appID := manifestWithHelpers("demo", "", app, "git")
+
+	// An app release that lists a helper the node lacks is refused by name.
+	w := upload("/v1/releases/"+appID, app, appManifest)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "helper git") {
+		t.Fatalf("app release with a missing helper: %d %s", w.Code, w.Body)
+	}
+
+	binary := []byte("git itself")
+	base := "/v1/helpers/git"
+	manifest, id := manifestFor("git", KindHelper, binary)
+	// A service's release is no helper, and a helper lists no helpers.
+	serviceManifest, _ := manifestFor("git", KindService, binary)
+	nested, _ := manifestWithHelpers("git", KindHelper, binary, "other")
+	for name, wrong := range map[string][]byte{"service release": serviceManifest, "helper with helpers": nested} {
+		w = upload(base+"/releases/"+id, binary, wrong)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("%s as a helper: %d %s", name, w.Code, w.Body)
+		}
+	}
+	w = upload(base+"/releases/"+id, binary, manifest)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("upload: %d %s", w.Code, w.Body)
+	}
+	// Uploaded and not yet selected, it is not there for an app to list.
+	w = upload("/v1/releases/"+appID, app, appManifest)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("app release with an unselected helper: %d %s", w.Code, w.Body)
+	}
+
+	activate := base + "/releases/" + id + "/activate"
+	valid := intent.Intent{App: "git", Kind: KindHelper, Release: id, HealthTimeout: "1s"}
+	asService := valid
+	asService.Kind = KindService
+	w = call(t, handler, http.MethodPost, activate, helperIntent(t, handler, "git", asService))
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("service intent for a helper: %d %s", w.Code, w.Body)
+	}
+	w = call(t, handler, http.MethodPost, activate, helperIntent(t, handler, "git", valid))
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("activate: %d %s", w.Code, w.Body)
+	}
+	helperStatus := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.URL.Path = base + "/status"
+		handler.ServeHTTP(w, r)
+	})
+	status := settled(t, helperStatus)
+	if status.Current != id || *changed != 1 {
+		t.Fatalf("after activation: %+v, changed %d times", status, *changed)
+	}
+	// A helper is no process: its status has no restarts and no output.
+	w = call(t, handler, http.MethodGet, base+"/status", "")
+	body := w.Body.String()
+	if !strings.Contains(body, `"kind":"helper"`) || strings.Contains(body, `"restarts"`) || strings.Contains(body, `"logs"`) {
+		t.Fatalf("helper status: %s", body)
+	}
+	w = call(t, handler, http.MethodGet, "/v1/status", "")
+	if !strings.Contains(w.Body.String(), `"helpers":{"git":"`+id+`"}`) {
+		t.Fatalf("node status does not list the helper: %s", w.Body)
+	}
+
+	// The node now takes the app's release, whose signed manifest names the
+	// helper to mount.
+	w = upload("/v1/releases/"+appID, app, appManifest)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("app release with its helper: %d %s", w.Code, w.Body)
+	}
+	listed, err := Trust{App: "demo", Keys: node.Keys}.Helpers(node.Root, appID)
+	if err != nil || fmt.Sprint(listed) != "[git]" {
+		t.Fatalf("the release's helpers: %v, %v", listed, err)
+	}
+	if node.ListsHelper("git") {
+		t.Fatal("the running release lists no helper yet")
+	}
+
+	// While the app's running release lists the helper, it cannot be removed.
+	node.mu.Lock()
+	was := node.running
+	node.running = appID
+	node.mu.Unlock()
+	removal := intent.Intent{App: "git", Kind: KindHelper, Remove: true}
+	w = call(t, handler, http.MethodDelete, base, helperIntent(t, handler, "git", removal))
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "helper_in_use") {
+		t.Fatalf("remove a helper in use: %d %s", w.Code, w.Body)
+	}
+	node.mu.Lock()
+	node.running = was
+	node.mu.Unlock()
+	w = call(t, handler, http.MethodDelete, base, helperIntent(t, handler, "git", removal))
+	if w.Code != http.StatusOK {
+		t.Fatalf("remove: %d %s", w.Code, w.Body)
+	}
+	_, err = os.Stat(filepath.Join(node.Helpers.Root, "git"))
+	if !os.IsNotExist(err) {
+		t.Fatalf("the helper's store is still there: %v", err)
+	}
+	if *changed != 1 {
+		t.Fatalf("a removal is no new release: changed %d times", *changed)
+	}
+}
+
+// A helper's release that changed on the disk is not selected.
+func TestHelperActivationChecksTheRelease(t *testing.T) {
+	keys := []ed25519.PublicKey{testKey.Public().(ed25519.PublicKey)}
+	root := t.TempDir()
+	binary := []byte("git itself")
+	manifest, id := manifestFor("git", KindHelper, binary)
+	dir := filepath.Join(root, "releases", id)
+	err := os.MkdirAll(dir, 0755)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string][]byte{"app": binary, "manifest.json": manifest, "manifest.sig": ed25519.Sign(testKey, manifest)}
+	for name, data := range files {
+		err = os.WriteFile(filepath.Join(dir, name), data, 0755)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	saved, changed := 0, 0
+	run := NewHelper(root, Trust{App: "git", Kind: KindHelper, Keys: keys}, func() { changed++ })
+	persist := func() error {
+		saved++
+		return nil
+	}
+	err = run.Activate(id, 0, persist)
+	if err != nil || saved != 1 || changed != 1 {
+		t.Fatalf("activate: %v, saved %d, changed %d", err, saved, changed)
+	}
+	err = os.WriteFile(filepath.Join(dir, "app"), []byte("something else"), 0755)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = run.Activate(id, 0, persist)
+	if err == nil || saved != 1 || changed != 1 {
+		t.Fatalf("a changed release: %v, saved %d, changed %d", err, saved, changed)
+	}
+	err = run.Start(id)
+	if err == nil {
+		t.Fatal("a changed release passed its check at boot")
+	}
+}

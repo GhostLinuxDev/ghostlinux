@@ -31,12 +31,12 @@ const (
 
 // uploadTimeout is how long a client has to send an app release. A full
 // upload fits at about 1.1 Mbit/s. It replaces the server's shorter timeouts.
-// A service has twice as long for twice the size.
+// A service or a helper has twice as long for twice the size.
 var uploadTimeout = 2 * time.Minute
 
 // uploadWait is how long a client has to send a release to this store.
 func (s *Server) uploadWait() time.Duration {
-	if s.Kind == KindService {
+	if s.Kind != "" {
 		return 2 * uploadTimeout
 	}
 	return uploadTimeout
@@ -71,17 +71,29 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var manifest struct {
-		Schema int    `json:"schema"`
-		App    string `json:"app"`
-		Kind   string `json:"kind"`
-		SHA256 string `json:"sha256"`
-		Size   int64  `json:"size"`
+		Schema  int      `json:"schema"`
+		App     string   `json:"app"`
+		Kind    string   `json:"kind"`
+		SHA256  string   `json:"sha256"`
+		Size    int64    `json:"size"`
+		Helpers []string `json:"helpers"`
 	}
 	sum := sha256.Sum256(files["app"])
 	if err := json.Unmarshal(files["manifest"], &manifest); err != nil ||
 		manifest.Schema != 1 || manifest.App != app || manifest.Kind != s.Kind || manifest.SHA256 != id ||
 		manifest.Size <= 0 || manifest.Size != int64(len(files["app"])) || hex.EncodeToString(sum[:]) != id {
 		fail(w, 400, "manifest", "manifest does not match the binary, app, kind, or release ID")
+		return
+	}
+	err := checkHelpers(s.Kind, manifest.Helpers)
+	if err != nil {
+		fail(w, 400, "manifest", err.Error())
+		return
+	}
+	// Refused here, with the helper's name, and not when the release starts.
+	missing := s.missingHelper(manifest.Helpers)
+	if missing != "" {
+		fail(w, 409, "helper_missing", fmt.Sprintf("the release lists the helper %s, which this node does not have: deploy the helper first", missing))
 		return
 	}
 	s.mu.Lock()
@@ -94,7 +106,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		fail(w, 409, "activation_busy", "wait for the current activation before uploading another release")
 		return
 	}
-	if s.Kind == KindService {
+	if s.Kind != "" {
 		err := s.makeRoom()
 		if err != nil {
 			log.Printf("GoHost deploy: make room for %s release %s: %v", s.App, id, err)
@@ -148,8 +160,8 @@ func readFields(w http.ResponseWriter, r *http.Request, limits map[string]int64,
 	}
 }
 
-// makeRoom deletes every release of a background service but the one it
-// runs, before another is uploaded. A service keeps at most two releases on
+// makeRoom deletes every release of a background service or a helper but
+// its live one, before another is uploaded. Each keeps at most two releases on
 // the disk, its live one and one other, which is the new upload until it is
 // activated and the previous release after that. The caller holds mu.
 func (s *Server) makeRoom() error {

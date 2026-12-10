@@ -108,8 +108,8 @@ func upgrade(dir string, config appConfig, options deployOptions, choice upgrade
 			return commandError{2, err}
 		}
 	}
-	if config.Kind == kindService {
-		return commandError{2, fmt.Errorf("run ghost upgrade from the folder of the node's app, not of a background service")}
+	if config.background() {
+		return commandError{2, fmt.Errorf("run ghost upgrade from the folder of the node's app, not of a %s", config.what())}
 	}
 	hosts, err := targetHosts(config, options.host)
 	if err != nil {

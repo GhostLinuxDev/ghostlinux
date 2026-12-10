@@ -25,6 +25,9 @@ import (
 // app's, on the boot disk.
 var servicesDir = filepath.Join(releaseMount, "services")
 
+// helpersDir holds one release store per helper, in the same way.
+var helpersDir = filepath.Join(releaseMount, "helpers")
+
 // serviceUsers gives each background service a user of its own, kept until
 // the node restarts.
 var serviceUsers uids.Services
@@ -197,5 +200,5 @@ func execServiceRelease(name, id, user string) error {
 	if err != nil {
 		return fmt.Errorf("start service %s: %w", name, err)
 	}
-	return execRelease(filepath.Join(servicesDir, name, "releases", id), "", uid)
+	return execRelease(filepath.Join(servicesDir, name, "releases", id), "", uid, nil)
 }

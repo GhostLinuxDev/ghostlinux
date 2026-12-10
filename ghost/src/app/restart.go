@@ -88,8 +88,8 @@ var restartPoll = 200 * time.Millisecond
 // release it ran, and says how long it took. It stops at the first host
 // that fails.
 func restart(dir string, config appConfig, options deployOptions) error {
-	if config.Kind == kindService {
-		return commandError{2, fmt.Errorf("run ghost restart from the folder of the node's app, not of a background service")}
+	if config.background() {
+		return commandError{2, fmt.Errorf("run ghost restart from the folder of the node's app, not of a %s", config.what())}
 	}
 	names, err := targetHosts(config, options.host)
 	if err != nil {

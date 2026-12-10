@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -34,7 +35,8 @@ type deployOptions struct {
 
 type deployStatus struct {
 	App string `json:"app"`
-	// Kind is "service" in a background service's status.
+	// Kind is "service" in a background service's status and "helper" in a
+	// helper's.
 	Kind     string  `json:"kind,omitempty"`
 	Current  string  `json:"current"`
 	Previous string  `json:"previous"`
@@ -54,6 +56,9 @@ type deployStatus struct {
 	// Services are the node's background services and their running
 	// releases, in the app's status.
 	Services map[string]string `json:"services,omitempty"`
+	// Helpers are the node's helpers and their selected releases, in the
+	// app's status.
+	Helpers map[string]string `json:"helpers,omitempty"`
 	// GoHost is the SHA-256 of the GoHost executable the node runs,
 	// Initramfs of the boot file it started from, and Kernel of the kernel
 	// it booted. A background service's status has none of them.
@@ -217,7 +222,7 @@ func deploy(dir string, config appConfig, options deployOptions) error {
 	var deployErr error
 	// A release is tagged once, when every host named is running it. A deploy
 	// only to nodes on this machine is a test, and is not tagged.
-	live := !options.dryRun && config.Kind != kindService && manifest.VCSRevision != "" && !onThisMachine(config, names)
+	live := !options.dryRun && !config.background() && manifest.VCSRevision != "" && !onThisMachine(config, names)
 	for i, name := range names {
 		status, err := deployTo(dir, config, name, files, manifest, options)
 		if status.Current != manifest.SHA256 || status.Activation.State == "pending_restart" {
@@ -292,7 +297,7 @@ func deployTo(dir string, config appConfig, host string, files releaseFiles, man
 		return status, err
 	}
 	// A renewal sends the node's settings, which only the app's folder has.
-	if options.dryRun || config.Kind == kindService {
+	if options.dryRun || config.background() {
 		client.warnBeforeExpiry(host)
 	} else {
 		status, err = client.renew(ctx, dir, config, host, status, options.asJSON)
@@ -307,8 +312,8 @@ func deployTo(dir string, config appConfig, host string, files releaseFiles, man
 		fmt.Printf("%s current release: %s\n", host, orNone(status.Current))
 		if status.StartupError != "" {
 			what := "app"
-			if config.Kind == kindService {
-				what = "service " + config.Name
+			if config.background() {
+				what = config.Kind + " " + config.Name
 			}
 			fmt.Printf("%s has no running %s: %s\n", host, what, terminal.Clean(status.StartupError))
 		}
@@ -318,7 +323,7 @@ func deployTo(dir string, config appConfig, host string, files releaseFiles, man
 	status.Nonce = ""
 	configPending := false
 	var serviceConfig []byte
-	if !options.dryRun && config.Kind != kindService {
+	if !options.dryRun && !config.background() {
 		serviceConfig, configPending, err = client.sendConfig(ctx, dir)
 		if err != nil {
 			return status, err
@@ -374,7 +379,9 @@ func deployTo(dir string, config appConfig, host string, files releaseFiles, man
 		return status, err
 	}
 	if !options.asJSON {
-		if config.Kind == kindService {
+		if config.Kind == kindHelper {
+			fmt.Printf("%s: selecting helper %s, which restarts an app that lists it\n", host, config.Name)
+		} else if config.Kind == kindService {
 			fmt.Printf("%s: waiting for service %s to stay up for %s\n", host, config.Name, config.Health.Timeout)
 		} else {
 			fmt.Printf("%s: waiting for %s to pass its health check at %s, for up to %s\n", host, config.Name, config.Health.Path, config.Health.Timeout)
@@ -406,13 +413,14 @@ func deployTo(dir string, config appConfig, host string, files releaseFiles, man
 
 // withHealth fills in the default health check and checks it. A background
 // service has no path, and its timeout is how long it must stay up after it
-// starts, 10s unless ghost.json says otherwise, up to a minute.
+// starts, 10s unless ghost.json says otherwise, up to a minute. A helper's
+// intent has the same form, though it never runs.
 func withHealth(config appConfig) (appConfig, error) {
-	if config.Kind == kindService {
+	if config.background() {
 		config.Health.Timeout = cmp.Or(config.Health.Timeout, "10s")
 		timeout, err := time.ParseDuration(config.Health.Timeout)
 		if err != nil || timeout <= 0 || timeout > time.Minute {
-			return config, commandError{2, fmt.Errorf("a service's health timeout in %s must be at most 60s", configName)}
+			return config, commandError{2, fmt.Errorf("a %s's health timeout in %s must be at most 60s", config.Kind, configName)}
 		}
 		return config, nil
 	}
@@ -446,7 +454,7 @@ func readRelease(bin string, config appConfig) (releaseFiles, releaseManifest, e
 		return files, manifest, fmt.Errorf("decode release manifest: %w", err)
 	}
 	sum := sha256.Sum256(files.binary)
-	if manifest.Schema != 1 || manifest.App != config.Name || manifest.Kind != config.Kind || manifest.Size != int64(len(files.binary)) ||
+	if manifest.Schema != 1 || manifest.App != config.Name || manifest.Kind != config.Kind || !slices.Equal(manifest.Helpers, config.Helpers) || manifest.Size != int64(len(files.binary)) ||
 		manifest.SHA256 != hex.EncodeToString(sum[:]) || len(files.signature) != ed25519.SignatureSize {
 		return files, manifest, fmt.Errorf("signed artifacts do not match the app and manifest; run ghost build")
 	}

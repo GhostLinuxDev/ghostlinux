@@ -20,7 +20,8 @@ import (
 type Trust struct {
 	// App is the name of the service the host runs.
 	App string
-	// Kind is KindService for a background service, and empty for the app.
+	// Kind is KindService for a background service, KindHelper for a helper,
+	// and empty for the app.
 	Kind string
 	// Keys are the deploy public keys the image carries, used when there is
 	// no Keyring.
@@ -42,37 +43,78 @@ func (t Trust) startKeys() []ed25519.PublicKey {
 // manifest signed by one of the host's keys, for this app, which matches the
 // executable.
 func (t Trust) Verify(root, id string) error {
+	_, err := t.Helpers(root, id)
+	return err
+}
+
+// Helpers checks the release id in the store at root as Verify does, and
+// returns the helpers its signed manifest lists, which only an app's may.
+func (t Trust) Helpers(root, id string) ([]string, error) {
 	if !releaseID.MatchString(id) {
-		return errors.New("invalid release ID")
+		return nil, errors.New("invalid release ID")
 	}
 	dir := filepath.Join(root, "releases", id)
 	manifest, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
 	if err != nil {
-		return fmt.Errorf("release manifest: %w", err)
+		return nil, fmt.Errorf("release manifest: %w", err)
 	}
 	signature, err := os.ReadFile(filepath.Join(dir, "manifest.sig"))
 	if err != nil {
-		return fmt.Errorf("release signature: %w", err)
+		return nil, fmt.Errorf("release signature: %w", err)
 	}
 	if !signedBy(t.startKeys(), manifest, signature) {
-		return errors.New("release signature could not be verified")
+		return nil, errors.New("release signature could not be verified")
 	}
 	var signed struct {
-		Schema int    `json:"schema"`
-		App    string `json:"app"`
-		Kind   string `json:"kind"`
-		SHA256 string `json:"sha256"`
-		Size   int64  `json:"size"`
+		Schema  int      `json:"schema"`
+		App     string   `json:"app"`
+		Kind    string   `json:"kind"`
+		SHA256  string   `json:"sha256"`
+		Size    int64    `json:"size"`
+		Helpers []string `json:"helpers"`
 	}
 	err = json.Unmarshal(manifest, &signed)
 	if err != nil || signed.Schema != 1 || signed.App != t.App || signed.Kind != t.Kind || signed.SHA256 != id || signed.Size <= 0 {
-		return errors.New("manifest does not match the app, its kind or the release ID")
+		return nil, errors.New("manifest does not match the app, its kind or the release ID")
+	}
+	err = checkHelpers(t.Kind, signed.Helpers)
+	if err != nil {
+		return nil, err
 	}
 	limit := int64(maxUpload)
-	if t.Kind == KindService {
+	if t.Kind != "" {
 		limit = maxServiceUpload
 	}
-	return verifyExecutable(dir, signed.SHA256, signed.Size, limit)
+	err = verifyExecutable(dir, signed.SHA256, signed.Size, limit)
+	if err != nil {
+		return nil, err
+	}
+	return signed.Helpers, nil
+}
+
+// MaxHelpers is how many helpers an app release may list.
+const MaxHelpers = 8
+
+// checkHelpers checks the helpers a manifest of kind lists. Only the app's
+// may list any: a service or a helper runs none.
+func checkHelpers(kind string, helpers []string) error {
+	if len(helpers) == 0 {
+		return nil
+	}
+	if kind != "" {
+		return errors.New("only an app's release may list helpers")
+	}
+	if len(helpers) > MaxHelpers {
+		return fmt.Errorf("a release may list at most %d helpers", MaxHelpers)
+	}
+	seen := map[string]bool{}
+	for _, name := range helpers {
+		if !releaseID.MatchString(name) || seen[name] {
+			return errors.New("the manifest's helpers must be service names, each listed once")
+		}
+		seen[name] = true
+	}
+	return nil
 }
 
 // verifyExecutable checks the size and hash of a release's executable.

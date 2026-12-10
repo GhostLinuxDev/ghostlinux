@@ -16,8 +16,8 @@ import (
 // A release runs in a root of its own, which holds only what it needs: its
 // release, its config for a moment after it starts, the CA certificates, the
 // DNS resolvers and /dev/null. A background service also gets /proc and an
-// empty /sys. Nothing else on the node, such as other releases or GoHost's
-// own files, is there to be reached.
+// empty /sys, and an app the helpers its release lists. Nothing else on the
+// node, such as other releases or GoHost's own files, is there to be reached.
 
 const (
 	// configDir holds GoHost's copy of each process's config, in a folder of
@@ -93,11 +93,14 @@ func checkConfigDir(dir string) error {
 
 // enterReleaseRoot builds the release's root and makes it /. The release in
 // src is at /app, and the config folder, if config is not empty, at
-// appConfigDir. A service also gets /proc and an empty /sys. The caller is
-// root, in a mount namespace of its own whose mounts are private.
+// appConfigDir. A service also gets /proc and an empty /sys. Each of
+// helpers, a helper's executable by its name, is at /helpers/<name>: a
+// helper keeps its name there because some tools, such as git, find
+// themselves by it. The caller is root, in a mount namespace of its own
+// whose mounts are private.
 //
 // The release cannot leave it: it keeps no capabilities.
-func enterReleaseRoot(src, config string, service bool) error {
+func enterReleaseRoot(src, config string, service bool, helpers map[string]string) error {
 	err := os.MkdirAll(releaseRoot, 0700)
 	if err != nil {
 		return err
@@ -113,6 +116,9 @@ func enterReleaseRoot(src, config string, service bool) error {
 	if service {
 		dirs = append(dirs, "proc", "sys")
 	}
+	if len(helpers) != 0 {
+		dirs = append(dirs, "helpers")
+	}
 	for _, dir := range dirs {
 		err = os.MkdirAll(filepath.Join(releaseRoot, dir), 0755)
 		if err != nil {
@@ -124,6 +130,19 @@ func enterReleaseRoot(src, config string, service bool) error {
 	err = bindReadOnly(src, "app", protect)
 	if err != nil {
 		return fmt.Errorf("mount release: %w", err)
+	}
+	// Like /app, a helper is mounted without MS_NOEXEC, so that the release
+	// can run it.
+	for name, executable := range helpers {
+		target := filepath.Join("helpers", name)
+		err = os.WriteFile(filepath.Join(releaseRoot, target), nil, 0555)
+		if err != nil {
+			return fmt.Errorf("mount helper %s: %w", name, err)
+		}
+		err = bindReadOnly(executable, target, protect)
+		if err != nil {
+			return fmt.Errorf("mount helper %s: %w", name, err)
+		}
 	}
 	if config != "" {
 		err = bindReadOnly(config, "run/config", protect|syscall.MS_NOEXEC)

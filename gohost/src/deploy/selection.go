@@ -78,16 +78,17 @@ func (s *Server) readIntent(w http.ResponseWriter, r *http.Request) (intent.Inte
 
 // checkActivation checks the parts of an intent that only an activation or a
 // rollback uses: its health check. A background service has no health path,
-// and its timeout is how long it must stay up.
+// and its timeout is how long it must stay up. A helper never runs, and its
+// intent has the same form as a service's.
 func (s *Server) checkActivation(w http.ResponseWriter, signed intent.Intent) bool {
 	if signed.Remove {
 		fail(w, 403, "intent", "deploy intent asks for a removal")
 		return false
 	}
 	duration, err := time.ParseDuration(signed.HealthTimeout)
-	if s.Kind == KindService {
+	if s.Kind != "" {
 		if signed.HealthPath != "" || err != nil || duration <= 0 || duration > time.Minute {
-			fail(w, 400, "invalid_health", "a background service has no health path, and must stay up for at most 60s")
+			fail(w, 400, "invalid_health", "a background service or a helper has no health path, and a timeout of at most 60s")
 			return false
 		}
 		return true

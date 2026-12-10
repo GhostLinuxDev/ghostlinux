@@ -15,8 +15,8 @@ import (
 // releases. The host needs a deploy intent, signed with the release signing
 // key, that names the service and asks for its removal.
 func removeService(dir string, config appConfig, options deployOptions) error {
-	if config.Kind != kindService {
-		return commandError{2, fmt.Errorf("ghost remove is for background services; %s is the node's app", config.Name)}
+	if !config.background() {
+		return commandError{2, fmt.Errorf("ghost remove is for background services and helpers; %s is the node's app", config.Name)}
 	}
 	// Removing deletes a service's releases, so it never acts on every host.
 	if options.host == "" {
@@ -54,7 +54,7 @@ func removeService(dir string, config appConfig, options deployOptions) error {
 		return commandError{3, err}
 	}
 	signed, err := intent.Sign(key, intent.Intent{
-		App: config.Name, Kind: kindService, Remove: true, Config: intent.ConfigHash(nil), Nonce: status.Nonce,
+		App: config.Name, Kind: config.Kind, Remove: true, Config: intent.ConfigHash(nil), Nonce: status.Nonce,
 	})
 	if err != nil {
 		return err

@@ -85,8 +85,8 @@ func hostStatusOf(dir string, config appConfig, host string, options deployOptio
 		return status, nil
 	}
 	kind := ""
-	if status.Kind == kindService {
-		kind = "service "
+	if status.Kind == kindService || status.Kind == kindHelper {
+		kind = status.Kind + " "
 	}
 	fmt.Printf("%s%s on %s (%s)\n", kind, status.App, host, target.Address)
 	fmt.Printf("  Running:   %s\n", orNone(status.Current))
@@ -168,6 +168,14 @@ func hostStatusOf(dir string, config appConfig, host string, options deployOptio
 	sort.Strings(names)
 	for _, name := range names {
 		fmt.Printf("  Service:   %s %s\n", name, status.Services[name])
+	}
+	names = names[:0]
+	for name := range status.Helpers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		fmt.Printf("  Helper:    %s %s\n", name, status.Helpers[name])
 	}
 	printLogs(os.Stdout, status.Logs, resultLogLines)
 	return status, nil

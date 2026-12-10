@@ -102,7 +102,7 @@ func rollbackHost(dir string, config appConfig, host string, options deployOptio
 	// The release starts with the config in this folder, as a deploy's does.
 	// A background service has none.
 	var serviceConfig []byte
-	if config.Kind != kindService {
+	if !config.background() {
 		serviceConfig, _, err = client.sendConfig(ctx, dir)
 		if err != nil {
 			return none, err

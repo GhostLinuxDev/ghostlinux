@@ -100,6 +100,11 @@ func useReleaseStore(device string) error {
 	if err != nil && !errors.Is(err, os.ErrExist) {
 		return fmt.Errorf("create services directory: %w", err)
 	}
+	// So does each helper.
+	err = os.Mkdir(helpersDir, 0755)
+	if err != nil && !errors.Is(err, os.ErrExist) {
+		return fmt.Errorf("create helpers directory: %w", err)
+	}
 	return nil
 }
 

@@ -41,7 +41,8 @@ Commands:
   rollback    Activate an earlier release on GoHost.
   status      Show the running release, rollback history, activation state, and where
               the local build is.
-  remove      Stop a background service on GoHost and delete its releases. It needs --host.
+  remove      Stop a background service on GoHost, or take a helper off it, and delete
+              its releases. It needs --host.
   upgrade     Replace the kernel and GoHost on each host together, and restart the node,
               which keeps them only if its app starts again on them. ghost upgrade sends
               the release the hosts' channel names, and --release <version> another, from

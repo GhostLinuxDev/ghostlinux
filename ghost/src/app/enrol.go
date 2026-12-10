@@ -50,8 +50,8 @@ type hostIdentity struct {
 // first time ghost shows the fingerprint of the key the host presents. The
 // user checks it against the one on the host's console, as with SSH.
 func enrol(dir string, config appConfig, options deployOptions, enrolment enrolOptions) error {
-	if config.Kind == kindService {
-		return commandError{2, fmt.Errorf("%s is a background service; run ghost enrol in the folder of the node's app", config.Name)}
+	if config.background() {
+		return commandError{2, fmt.Errorf("%s is a %s; run ghost enrol in the folder of the node's app", config.Name, config.what())}
 	}
 	// Each host has its own key to check and its own settings.
 	if options.host == "" {

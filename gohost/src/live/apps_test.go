@@ -268,3 +268,32 @@ func TestShutdownDuringHealthCheck(t *testing.T) {
 		t.Fatalf("still serving %q", serving(apps))
 	}
 }
+
+// A restart for a new helper release starts the same release again, moves
+// requests to it and stops the old process, which is not then restarted.
+func TestRestartReplacesTheActiveApp(t *testing.T) {
+	apps, l, first, _ := booted(t)
+	err := apps.Restart()
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := l.next(t)
+	if second.id != "v1" || second == first {
+		t.Fatalf("restart started %q", second.id)
+	}
+	wait(t, first.stopped, "the old process to stop")
+	if apps.Restarts() != 1 || serving(apps) != "v1" {
+		t.Fatalf("after restart: %d restarts, serving %s", apps.Restarts(), serving(apps))
+	}
+	select {
+	case extra := <-l.started:
+		t.Fatalf("the stopped process was restarted as %s", extra.id)
+	case <-time.After(50 * time.Millisecond):
+	}
+	// The new process is watched as any active app is.
+	second.exit()
+	third := l.next(t)
+	if third.id != "v1" {
+		t.Fatalf("after the new process exited, %q started", third.id)
+	}
+}

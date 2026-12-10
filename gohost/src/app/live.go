@@ -31,6 +31,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/update"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/contact"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
 )
 
@@ -73,13 +74,25 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 		if name := appName.Load(); name != nil {
 			trust.App = *name
 		}
-		err := trust.Verify(releaseMount, id)
+		listed, err := trust.Helpers(releaseMount, id)
 		if err != nil {
 			return nil, fmt.Errorf("verify release %s: %w", id, err)
 		}
-		return launchApp(id, deploy.ConfigPath(releaseMount, candidate), output)
+		helpers, err := selectHelpers(listed, keyring)
+		if err != nil {
+			return nil, fmt.Errorf("start release %s: %w", id, err)
+		}
+		return launchApp(id, deploy.ConfigPath(releaseMount, candidate), helpers, output)
 	})
 	defer apps.Shutdown()
+	// store is the app's release store, made below.
+	var store *deploy.Server
+	helpers := &deploy.Services{Root: helpersDir, Kind: deploy.KindHelper, Keyring: keyring, New: func(name string) deploy.Service {
+		trust := deploy.Trust{App: name, Kind: deploy.KindHelper, Keyring: keyring}
+		return deploy.NewHelper(filepath.Join(helpersDir, name), trust, func() {
+			restartForHelper(store, apps, name)
+		})
+	}}
 	services := &deploy.Services{Root: servicesDir, Keyring: keyring, New: func(name string) deploy.Service {
 		return newService(ctx, name, keyring, output)
 	}}
@@ -121,10 +134,11 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 			log.Printf("GoHost init: no app is running: %v", bootErr)
 		}
 		services.Boot()
+		helpers.Boot()
 	}
 	clock.times.App = clock.stage()
-	store := &deploy.Server{Root: releaseMount, App: app, Configure: configure, Keyring: keyring, Activate: apps.Activate,
-		Restarts: apps.Restarts, Logs: recentLogs.Lines, BootError: bootErr, Services: services}
+	store = &deploy.Server{Root: releaseMount, App: app, Configure: configure, Keyring: keyring, Activate: apps.Activate,
+		Restarts: apps.Restarts, Logs: recentLogs.Lines, BootError: bootErr, Services: services, Helpers: helpers}
 	store.Claim = newClaim(keyring, output)
 	running := <-booted
 	store.GoHost, store.Initramfs, store.Kernel = running.gohost, running.initramfs, running.kernel
@@ -338,6 +352,46 @@ func applySettings(ctx context.Context, stop context.CancelFunc, output io.Write
 	return nil
 }
 
+// selectHelpers returns the release to mount for each helper an app's
+// release lists, as name:release, after checking it as a service's release
+// is checked at every start. An app does not start without a helper it lists.
+func selectHelpers(listed []string, keyring *keys.Keyring) ([]string, error) {
+	var helpers []string
+	for _, name := range listed {
+		root := filepath.Join(helpersDir, name)
+		id, err := deploy.Selected(root)
+		if errors.Is(err, deploy.ErrNoRelease) {
+			return nil, fmt.Errorf("the release lists the helper %s, which this node does not have", name)
+		}
+		if err == nil {
+			trust := deploy.Trust{App: name, Kind: deploy.KindHelper, Keyring: keyring}
+			err = trust.Verify(root, id)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("helper %s: %w", name, err)
+		}
+		helpers = append(helpers, name+":"+id)
+	}
+	return helpers, nil
+}
+
+// restartForHelper starts the app again when its running release lists the
+// helper called name, which has a new release selected, so that the app
+// runs that one. The app has no health check here: a helper that breaks it
+// is put right with ghost rollback, run for the helper.
+func restartForHelper(store *deploy.Server, apps *live.Apps, name string) {
+	if store == nil || !store.ListsHelper(name) {
+		return
+	}
+	log.Printf("GoHost helpers: restarting the app for a new release of %s", name)
+	err := apps.Restart()
+	if err != nil {
+		log.Printf("GoHost helpers: the app did not restart for %s: %v", name, err)
+		events.Send(events.Event{Level: events.LevelError, Event: "supervisor.app_restart_failed",
+			Message: "App did not restart for a new helper release", Attributes: events.ErrorAttributes(err)})
+	}
+}
+
 // bootRelease starts the selected release.
 func bootRelease(apps *live.Apps) error {
 	id, err := deploy.Selected(releaseMount)
@@ -365,25 +419,42 @@ func bootRelease(apps *live.Apps) error {
 // exits unexpectedly or is rejected.
 const exitOutputLines = 12
 
-func execVolumeApp(id, config string) error {
+// execVolumeApp runs in the child that starts an app's release. helpers are
+// the helper releases its supervisor chose for it, each as name:release.
+func execVolumeApp(id, config string, helpers []string) error {
 	if !releaseID.MatchString(id) {
 		return fmt.Errorf("invalid release ID")
 	}
-	return execRelease(filepath.Join(releaseMount, "releases", id), config, uids.App)
+	if len(helpers) > deploy.MaxHelpers {
+		return fmt.Errorf("too many helpers")
+	}
+	mounts := map[string]string{}
+	for _, helper := range helpers {
+		name, release, found := strings.Cut(helper, ":")
+		if !found || !releaseID.MatchString(name) || !releaseID.MatchString(release) || mounts[name] != "" {
+			return fmt.Errorf("invalid helper %q", helper)
+		}
+		mounts[name] = filepath.Join(helpersDir, name, "releases", release, "app")
+	}
+	return execRelease(filepath.Join(releaseMount, "releases", id), config, uids.App, mounts)
 }
 
 // execRelease runs as root in a new mount namespace and becomes the release
 // in src, as the user and group uid, in a root of its own with the release
 // read-only at /app and the config folder config, when that is not empty, at
-// /run/config. It returns an error, and the release does not start, unless uid is the app's
+// /run/config, and each of helpers, by name, at /helpers/<name>. It returns
+// an error, and the release does not start, unless uid is the app's
 // user or one for a service, and the process has become that user and no
 // other, in a root that holds nothing it should not.
-func execRelease(src, config string, uid int) error {
+func execRelease(src, config string, uid int, helpers map[string]string) error {
 	service := uid != uids.App
 	if service {
 		err := uids.CheckService(uid)
 		if err != nil {
 			return err
+		}
+		if len(helpers) != 0 {
+			return errors.New("a service runs no helpers")
 		}
 	}
 	if config != "" {
@@ -396,7 +467,7 @@ func execRelease(src, config string, uid int) error {
 	if err != nil {
 		return fmt.Errorf("make child mount namespace private: %w", err)
 	}
-	err = enterReleaseRoot(src, config, service)
+	err = enterReleaseRoot(src, config, service, helpers)
 	if err != nil {
 		return err
 	}
@@ -437,9 +508,8 @@ func becomeUser(uid int) error {
 // that is not empty, which the release may read for configLife after it
 // starts. The app listens on a loopback port of its own, passed in PORT, so it
 // needs no code for GoHost and a candidate can start beside the running
-// release.
-func launchApp(id, config string, console io.Writer) (*live.Process, error) {
-	args := []string{"--release-app", id}
+// release. helpers are the helper releases it may run, each as name:release.
+func launchApp(id, config string, helpers []string, console io.Writer) (*live.Process, error) {
 	staged := ""
 	if config != "" {
 		var err error
@@ -447,8 +517,10 @@ func launchApp(id, config string, console io.Writer) (*live.Process, error) {
 		if err != nil {
 			return nil, fmt.Errorf("provide app config: %w", err)
 		}
-		args = append(args, staged)
 	}
+	// The config folder is always given, empty for none, so that the helpers
+	// follow it.
+	args := append([]string{"--release-app", id, staged}, helpers...)
 	port, err := freeLoopbackPort()
 	if err != nil {
 		os.RemoveAll(staged)

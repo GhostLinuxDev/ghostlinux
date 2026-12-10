@@ -19,9 +19,11 @@ import (
 )
 
 type releaseManifest struct {
-	Schema      int       `json:"schema"`
-	App         string    `json:"app"`
-	Kind        string    `json:"kind,omitempty"`
+	Schema int    `json:"schema"`
+	App    string `json:"app"`
+	Kind   string `json:"kind,omitempty"`
+	// Helpers are the helpers an app's release may run on a node.
+	Helpers     []string  `json:"helpers,omitempty"`
 	SHA256      string    `json:"sha256"`
 	Size        int64     `json:"size"`
 	GoVersion   string    `json:"go_version,omitempty"`
@@ -135,6 +137,7 @@ func makeRelease(dir string, config appConfig, binary string, verbose bool) (rel
 		return manifest, err
 	}
 	manifest.Kind = config.Kind
+	manifest.Helpers = config.Helpers
 	manifest.VCSRevision, err = gitRevision(dir)
 	if err != nil {
 		return manifest, err
