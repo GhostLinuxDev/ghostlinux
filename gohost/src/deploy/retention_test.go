@@ -25,7 +25,7 @@ func TestPruneOnlyAfterVerifiedActivation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(root, "selection"), []byte("v3\nv2\nv1\n"), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "selection"), []byte("v3\nv2\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	s := &Server{
@@ -89,5 +89,12 @@ func TestPruneOnlyAfterVerifiedActivation(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(root, "releases", id)); !os.IsNotExist(err) {
 			t.Fatalf("expected %s to be pruned: %v", id, err)
 		}
+	}
+	// A selection keeps two releases, not three.
+	if err := os.WriteFile(filepath.Join(root, "selection"), []byte(good+"\nv3\nv2\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.selection(); err == nil {
+		t.Fatal("read a selection of three releases")
 	}
 }

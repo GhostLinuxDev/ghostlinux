@@ -275,22 +275,16 @@ func fail(w http.ResponseWriter, status int, code, message string) {
 	writeJSON(w, status, map[string]string{"code": code, "error": message})
 }
 
-// selection reads the current and previous release. Files written by
-// images that kept a third, older release are still accepted; that entry is
-// ignored and dropped at the next activation.
+// selection reads the current release and the previous one, which is empty
+// before a second activation.
 func (s *Server) selection() (string, string, error) {
 	data, err := os.ReadFile(filepath.Join(s.Root, "selection"))
 	if err != nil {
 		return "", "", err
 	}
 	lines := strings.Split(string(data), "\n")
-	if len(lines) < 3 || len(lines) > 4 || lines[len(lines)-1] != "" || !releaseID.MatchString(lines[0]) {
+	if len(lines) != 3 || lines[2] != "" || !releaseID.MatchString(lines[0]) || lines[1] != "" && !releaseID.MatchString(lines[1]) {
 		return "", "", errors.New("invalid release selection")
-	}
-	for _, id := range lines[1 : len(lines)-1] {
-		if id != "" && !releaseID.MatchString(id) {
-			return "", "", errors.New("invalid release selection")
-		}
 	}
 	return lines[0], lines[1], nil
 }
