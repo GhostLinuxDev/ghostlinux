@@ -58,3 +58,36 @@ jobs:
           for target in darwin/arm64 linux/amd64; do
             GOOS=${target%/*} GOARCH=${target#*/} CGO_ENABLED=0 go build -trimpath -mod=readonly -o /dev/null ./ghost
           done
+
+  # builders builds the images the release build runs in and keeps their
+  # layers in the Actions cache, for release-hashes to read on a tag. It runs
+  # only on a push to main, as a pull request's cache is its own.
+  builders:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The docker CLI reaches the Actions cache with the job's runtime token,
+      # which only a JavaScript action sees, so this hands it to the steps after it.
+      - name: Cache access for Docker
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            for (const name of ['ACTIONS_RUNTIME_TOKEN', 'ACTIONS_CACHE_URL', 'ACTIONS_RESULTS_URL', 'ACTIONS_CACHE_SERVICE_V2']) {
+              const value = process.env[name]
+              if (value) {
+                core.exportVariable(name, value)
+              }
+            }
+
+      # Docker's own builder cannot use the Actions cache, so docker build
+      # runs in a buildx builder, which loads each image into Docker as usual.
+      - name: Docker builder
+        run: docker buildx create --name gohost --driver docker-container --driver-opt default-load=true --use
+
+      - name: Build images
+        run: make builders DOCKER_CACHE=gha DOCKER_CACHE_SAVE=1

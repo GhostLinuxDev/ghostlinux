@@ -37,7 +37,7 @@ LINUX_SHA256 ?= 92e118f37ec9971bb20f91144cc5907fac4af7899f60109681ce2462e0e22eec
 export LINUX_VERSION LINUX_SHA256
 export UPGRADE_MAKE = $(MAKE)
 
-.PHONY: build build-app ghost image image-build release-hashes check-reproducible start-image stop-image check check-dhcp check-deploy check-deploy-extended check-nodes check-all upgrade-kernel
+.PHONY: build build-app ghost image image-build release-hashes check-reproducible builders start-image stop-image check check-dhcp check-deploy check-deploy-extended check-nodes check-all upgrade-kernel
 
 # The canary app goes into the initramfs that make check and make check-dhcp boot with
 # no disk. An image carries no app.
@@ -72,6 +72,20 @@ NODE_LIST ?= $(GOHOST)/keys/operator.json
 # The build containers see only what they read, read-only, and output/ and
 # images/, which they write. No secret and no .env is in their view. The
 # signed key list, of public keys only, is mounted read-only on its own.
+# DOCKER_CACHE names a buildx cache backend, gha in CI, that the builder images
+# read their layers from, and with DOCKER_CACHE_SAVE=1 write them to, each
+# image under its own scope. The Mac sets neither and uses Docker's own cache.
+comma := ,
+docker_cache = $(if $(DOCKER_CACHE),--cache-from type=$(DOCKER_CACHE)$(comma)scope=$(1)$(if $(DOCKER_CACHE_SAVE), --cache-to type=$(DOCKER_CACHE)$(comma)mode=max$(comma)scope=$(1)))
+BIOS_BUILDER = docker build --platform linux/amd64 --target bios-image $(call docker_cache,gohost-bios-builder) -t gohost-bios-builder "$(GOHOST)/src/build"
+KERNEL_BUILDER = docker build --platform linux/amd64 $(call docker_cache,gohost-kernel-builder) -t gohost-kernel-builder "$(GOHOST)/src/build"
+
+# builders builds the two images the build runs in, and nothing else, so CI
+# can keep their layers in its cache.
+builders:
+	$(BIOS_BUILDER)
+	$(KERNEL_BUILDER)
+
 BUILD_MOUNTS = -v "$(GOHOST)/src/build:/gohost/src/build:ro" \
 	-v "$(GOHOST)/gohost/bin:/gohost/gohost/bin:ro" \
 	-v "$(GOHOST)/apps/canary/bin:/gohost/apps/canary/bin:ro" \
@@ -84,9 +98,9 @@ build: build-app
 	cd "$(GOHOST)" && GOTMPDIR="$(GOHOST)/output/tmp" GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-s -w' -o gohost/bin/app ./gohost
 	cd "$(GOHOST)" && GOTMPDIR="$(GOHOST)/output/tmp" GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-s -w' -o gohost/bin/proxy ./gohost/proxy
 	# GRUB's modules come from the image builder, which has the PC GRUB.
-	docker build --platform linux/amd64 --target bios-image -t gohost-bios-builder "$(GOHOST)/src/build"
+	$(BIOS_BUILDER)
 	docker run --rm --platform linux/amd64 -e LINUX_VERSION $(BUILD_MOUNTS) gohost-bios-builder sh /gohost/src/build/build-kernel.sh grub
-	docker build --platform linux/amd64 -t gohost-kernel-builder "$(GOHOST)/src/build"
+	$(KERNEL_BUILDER)
 	docker run --rm --platform linux/amd64 -e LINUX_VERSION -e LINUX_SHA256 $(BUILD_MOUNTS) gohost-kernel-builder sh /gohost/src/build/build-kernel.sh
 	chmod 600 "$(GOHOST)/output/initramfs.cpio.gz"
 	@if [ -f "$(GOHOST)/output/initramfs-node.cpio.gz" ]; then chmod 600 "$(GOHOST)/output/initramfs-node.cpio.gz"; fi
@@ -105,7 +119,7 @@ image:
 	fi
 
 image-build: build
-	docker build --platform linux/amd64 --target bios-image -t gohost-bios-builder "$(GOHOST)/src/build"
+	$(BIOS_BUILDER)
 	docker run --rm --platform linux/amd64 -e LINUX_VERSION -e SOURCE_DATE_EPOCH $(BUILD_MOUNTS) gohost-bios-builder sh /gohost/src/build/build-kernel.sh image
 	chmod 600 "$(IMAGE_BUILT)"
 

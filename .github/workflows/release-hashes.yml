@@ -37,13 +37,35 @@ jobs:
           go-version-file: go.mod
           cache: false
 
+      # The build images' layers come from the Actions cache, which check
+      # fills on each push to main: a tag's run can read main's cache. The
+      # docker CLI reaches that cache with the job's runtime token, which only
+      # a JavaScript action sees, so this hands it to the steps after it.
+      - name: Cache access for Docker
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            for (const name of ['ACTIONS_RUNTIME_TOKEN', 'ACTIONS_CACHE_URL', 'ACTIONS_RESULTS_URL', 'ACTIONS_CACHE_SERVICE_V2']) {
+              const value = process.env[name]
+              if (value) {
+                core.exportVariable(name, value)
+              }
+            }
+
+      # Docker's own builder cannot use the Actions cache, so docker build
+      # runs in a buildx builder, which loads each image into Docker as usual.
+      - name: Docker builder
+        run: docker buildx create --name gohost --driver docker-container --driver-opt default-load=true --use
+
       # The build containers run as root and write output/ as root, as Docker
       # does on Linux, so make runs as root too. Git refuses a checkout owned by
       # another user, so the commit time is read here and passed on.
+      # DOCKER_CONFIG keeps root's docker on the builder made above.
       - name: Build
         run: |
           export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
-          sudo --preserve-env=SOURCE_DATE_EPOCH,GOTOOLCHAIN,GOPROXY,GOFLAGS env "PATH=$PATH" make release-hashes
+          export DOCKER_CONFIG="$HOME/.docker"
+          sudo --preserve-env=SOURCE_DATE_EPOCH,GOTOOLCHAIN,GOPROXY,GOFLAGS,DOCKER_CONFIG,ACTIONS_RUNTIME_TOKEN,ACTIONS_CACHE_URL,ACTIONS_RESULTS_URL,ACTIONS_CACHE_SERVICE_V2 env "PATH=$PATH" make release-hashes DOCKER_CACHE=gha
           sudo chown -R "$(id -u):$(id -g)" output
 
       - name: Hashes
