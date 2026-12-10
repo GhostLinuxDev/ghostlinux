@@ -22,6 +22,7 @@ Commands:
   root        ghost root new [label] makes a root key, sealed with a passphrase, and signs
               the first version of the key list with it, naming the deploy key.
               ghost root add <label> makes another root and adds it to the list.
+              ghost root remove <label or fingerprint> signs one without that root.
   keys        Show the key list. ghost keys add <key or .pub file> signs the next version
               with a key added, by default with the scopes of a deploy key.
               ghost keys remove <label or fingerprint> signs one without it.
@@ -33,6 +34,7 @@ Commands:
               then points the testing channel at it.
               ghost release promote <channel> <version> points a channel at a published release.
   enrol       Sign a certificate for a host's own key, or renew it. It needs --host.
+              With --rekey the host makes a new key and switches to it.
   build       Run make ghost-build, which must write a static Linux executable to bin/app,
               and sign its release manifest.
   deploy      Upload a signed release and activate it on GoHost.

@@ -183,21 +183,33 @@ func addKey(secrets, text string, options keyOptions, out io.Writer) error {
 }
 
 // removeKey signs the next version of the list without the key that match
-// names, by its label, fingerprint or text.
-func removeKey(secrets, match string, options keyOptions, out io.Writer) error {
+// names, by its label, fingerprint or text. With root it removes only a
+// root, which ghost root remove does, and without it only a key that is not
+// one.
+func removeKey(secrets, match string, root bool, options keyOptions, out io.Writer) error {
 	current, err := readOwnKeyList(secrets)
 	if err != nil {
 		return err
 	}
 	next := nextVersion(current)
-	var removed []keys.Entry
+	var removed, other []keys.Entry
 	next.Keys = slices.DeleteFunc(next.Keys, func(e keys.Entry) bool {
-		if e.Label == match || e.Key.Fingerprint() == match || e.Key.String() == match {
-			removed = append(removed, e)
-			return true
+		if e.Label != match && e.Key.Fingerprint() != match && e.Key.String() != match {
+			return false
 		}
-		return false
+		if slices.Contains(e.Scopes, keys.ScopeRoot) != root {
+			other = append(other, e)
+			return false
+		}
+		removed = append(removed, e)
+		return true
 	})
+	if len(removed) == 0 && len(other) != 0 && !root {
+		return fmt.Errorf("%q is a root: remove it with ghost root remove", match)
+	}
+	if len(removed) == 0 && len(other) != 0 && root {
+		return fmt.Errorf("%q is not a root: remove it with ghost keys remove", match)
+	}
 	if len(removed) != 1 {
 		return fmt.Errorf("%d keys in the list match %q", len(removed), match)
 	}
@@ -214,6 +226,9 @@ func removeKey(secrets, match string, options keyOptions, out io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(out, "Removed %s from version %d of the key list\n", removed[0].Key.Fingerprint(), next.Version)
+	if root {
+		fmt.Fprintf(out, "Nodes stop trusting it once they take this version. Its sealed key is kept: delete it once every node has.\n")
+	}
 	return nil
 }
 
@@ -565,6 +580,11 @@ func keyCommand(command, subcommand string, args []string, options keyOptions) e
 			return commandError{2, errors.New("ghost root add needs a label for the new root")}
 		}
 		err = addRoot(secrets, argument, options, out)
+	case "root remove":
+		if argument == "" {
+			return commandError{2, errors.New("ghost root remove needs the root's label or fingerprint")}
+		}
+		err = removeKey(secrets, argument, true, options, out)
 	case "keys ":
 		if argument != "" {
 			return commandError{2, fmt.Errorf("unexpected argument %q", argument)}
@@ -579,7 +599,7 @@ func keyCommand(command, subcommand string, args []string, options keyOptions) e
 		if argument == "" {
 			return commandError{2, errors.New("ghost keys remove needs a key's label or fingerprint")}
 		}
-		err = removeKey(secrets, argument, options, out)
+		err = removeKey(secrets, argument, false, options, out)
 	default:
 		return commandError{2, fmt.Errorf("unknown command ghost %s %s", command, subcommand)}
 	}
