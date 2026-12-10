@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ghost Linux</title>
+<meta name="description" content="A Linux distribution for running Go servers with a minimal footprint.">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main>
+<h1>Ghost Linux</h1>
+<p class="tagline">Reducing Linux to a well-debugged set of device drivers.</p>
+
+<p>Ghost Linux is a minimal Linux server distribution. It minimises attack surface by taking almost everything out of linux; there is no userland shell, no package manager, no systemd, and no ssh. The kernel is built with only the options a virtual server needs, listed in <a href="https://github.com/GhostLinuxDev/ghostlinux/blob/main/src/build/kernel.config">kernel.config</a></p>
+
+<p>This reduced attack surface makes Ghost Linux more secure by default. See how Ghost Linux compares to Debian for recent <a href="/linux/cves">Linux CVEs</a></p>
+
+<p>GoHost is a small init deamon running as the first process, PID 1, and supervises everything else on the node. Other services on the machine are run at a lower privilege level with a read-only filesystem, including your app. A built-in proxy for terminating TLS and rate limiting requests sits in front of your app and GoHost takes care of signed updates for the system and app, so your app can focus on the things it does best.</p>
+
+<p>System updates are applied automatically within a weekly window controlled by the node itself. This ensures that the system remains secure and up-to-date without requiring manual intervention from the operator. Instead of updating your apps with ssh or a package manager, you can use the <code>ghost</code> cli over mutual tls or a ci pipeline to deploy signed releases to the node.</p>
+
+<h2>Releases</h2>
+<p>Releases are listed in <a href="/releases.json">releases.json</a></p>
+<dl class="releases">
+<dt>Stable</dt><dd>{{if .Stable}}{{.Stable}}{{else}}none yet{{end}}</dd><dd>Most nodes</dd>
+<dt>Testing</dt><dd>{{if .Testing}}{{.Testing}}{{else}}none yet{{end}}</dd><dd>Canary nodes</dd>
+</dl>
+
+<h2>Links</h2>
+<ul>
+<li><a href="https://github.com/GhostLinuxDev/ghostlinux">Source code on GitHub</a></li>
+<li><a href="https://github.com/GhostLinuxDev/ghostlinux/releases">Releases on GitHub</a></li>
+<li><a href="https://github.com/GhostLinuxDev/ghostlinux/blob/main/SECURITY.md">Security</a></li>
+<li><a href="/linux/cves">Linux CVEs compared with Debian</a></li>
+<li><a href="https://github.com/GhostLinuxDev/ghostlinux/blob/main/src/build/kernel.config">Current Kernel build configuration</a></li>
+</ul>
+</main>
+</body>
+</html>

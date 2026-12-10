@@ -9,11 +9,14 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/apps/web/src/updates"
 )
 
-//go:embed home.html
+//go:embed views/home.html
 var homeSource string
 
 //go:embed style.css
 var style []byte
+
+//go:embed views/cves.html
+var cvesPage []byte
 
 var homeTemplate = template.Must(template.New("home").Parse(homeSource))
 
@@ -43,6 +46,15 @@ func HandleHome(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "public, max-age=60")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 	w.Write(out.Bytes())
+}
+
+// HandleLinuxCVEs serves the page that compares the CVEs that apply to Ghost
+// Linux with those that apply to a Debian cloud server.
+func HandleLinuxCVEs(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+	w.Write(cvesPage)
 }
 
 // HandleStyle serves the home page's stylesheet.

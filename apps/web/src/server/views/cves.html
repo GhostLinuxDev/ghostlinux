@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Linux CVEs - Ghost Linux</title>
+<meta name="description" content="The CVEs that apply to Ghost Linux compared with a Debian 13 cloud server.">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main>
+<p><a href="/">Ghost Linux</a></p>
+<h1>Linux CVEs</h1>
+<p class="tagline">December 2026, from 1 to 10 December.</p>
+
+<p>So far in 2026, <b>11,147</b> Linux kernel CVEs have been published, nearly twice as many as in all of 2025. 575 are rated Critical and 3,492 High, and many of the rest have yet to be scored (<a href="https://linuxcvetracker.com/cve-statistics/2026/">Linux CVE Tracker</a>, from NVD). Most are in code your app doesn't need running. This page counts the CVEs that apply to a Ghost Linux node and to a stock Debian 13 cloud server over December, so the two can be compared.</p>
+
+<table class="cves">
+<thead>
+<tr><th></th><th>Debian 13 cloud</th><th>Ghost Linux</th></tr>
+</thead>
+<tbody>
+<tr><td>Kernel CVEs</td><td>521</td><td>135</td></tr>
+<tr><td>Kernel CVEs applicable</td><td>437</td><td>133</td></tr>
+<tr><td>Kernel CVEs still open</td><td>87</td><td>0</td></tr>
+<tr><td>Userland CVEs</td><td>23</td><td>0</td></tr>
+<tr><td>Userland CVEs applicable</td><td>20</td><td>0</td></tr>
+<tr><td>Userland CVEs still open</td><td>15</td><td>0</td></tr>
+</tbody>
+<tfoot>
+<tr><td>Total CVEs</td><td>544</td><td>135</td></tr>
+<tr><td>Total applicable</td><td>457</td><td>133</td></tr>
+<tr><td>Total still open</td><td>102</td><td>0</td></tr>
+</tfoot>
+</table>
+
+<h2>What the rows count</h2>
+<dl class="terms">
+<dt>CVEs</dt><dd>The bug is in code the system builds or installs. For the kernel, the code is compiled in, or built as a module, under that system's kernel config.</dd>
+<dt>Applicable</dt><dd>The bug is present in the version the system runs.</dd>
+<dt>Still open</dt><dd>Applicable, and no fix has been released for Debian 13 or for the kernel Ghost Linux runs.</dd>
+</dl>
+
+<p>The Debian server is Debian 13's official generic cloud image, built on 9 December, with its 6.12.121 cloud kernel. Ghost Linux runs Linux 7.3.8, built with only the options in <a href="https://github.com/GhostLinuxDev/ghostlinux/blob/main/src/build/kernel.config">kernel.config</a>. Ubuntu's counts for the month are close to Debian's.</p>
+
+<h2>Examples that don't apply to Ghost Linux</h2>
+<p>Each of these applies to the Debian cloud server. Those marked open had no fix for Debian 13 on 10 December.</p>
+<ul class="examples">
+<li><a href="https://www.cve.org/CVERecord?id=CVE-2026-143506">CVE-2026-143506</a>, kernel, CVSS 8.8, open. The SMB client lets a server grow a write request. Ghost Linux doesn't build the SMB client.</li>
+<li><a href="https://www.cve.org/CVERecord?id=CVE-2026-143060">CVE-2026-143060</a>, kernel, CVSS 8.1, open. The in-kernel SMB server, ksmbd, checks access lists out of order. Ghost Linux doesn't build ksmbd.</li>
+<li><a href="https://www.cve.org/CVERecord?id=CVE-2026-143471">CVE-2026-143471</a>, kernel, CVSS 7.8, open. A race in IPVS, the kernel's load balancer, when connections are deleted. Ghost Linux doesn't build netfilter or IPVS.</li>
+<li><a href="https://www.cve.org/CVERecord?id=CVE-2026-143188">CVE-2026-143188</a>, kernel, CVSS 7.5, open. Kernel TLS can be kept busy by a stream of empty records. Ghost Linux doesn't build kernel TLS: Go handles TLS itself.</li>
+<li><a href="https://www.cve.org/CVERecord?id=CVE-2026-143324">CVE-2026-143324</a>, kernel, open. A BPF arena can be mapped across a boundary it must not cross. Ghost Linux doesn't build the BPF system call, so programs can't make BPF maps.</li>
+<li><a href="https://www.cve.org/CVERecord?id=CVE-2026-122155">CVE-2026-122155</a>, cloud-init, CVSS 8.5, open. On OpenStack, any local user can read the administrator password and become root. Ghost Linux has no cloud-init.</li>
+<li><a href="https://www.cve.org/CVERecord?id=CVE-2026-136270">CVE-2026-136270</a>, glibc, CVSS 7.8, fixed. An environment variable passed to setuid programs allows privilege escalation. Ghost Linux has no glibc and no setuid programs.</li>
+<li><a href="https://www.cve.org/CVERecord?id=CVE-2026-141595">CVE-2026-141595</a>, expat, CVSS 7.5, open. A crafted XML document makes the parser slow to a crawl. Ghost Linux has no expat.</li>
+<li><a href="https://www.cve.org/CVERecord?id=CVE-2026-120666">CVE-2026-120666</a>, OpenSSL, CVSS 6.5, fixed. AES-SIV can leave data out of authentication while reporting success. Ghost Linux has no OpenSSL.</li>
+</ul>
+
+<h2>Sources</h2>
+<p>CVEs and their publish dates come from <a href="https://nvd.nist.gov/">NVD</a>. Debian's status for each CVE comes from the <a href="https://security-tracker.debian.org/tracker/">Debian security tracker</a>. For each kernel CVE, the kernel's own <a href="https://git.kernel.org/pub/scm/linux/security/vulns.git">CVE records</a> name the source files the fix changed and the versions it was fixed in, and the kernel's Makefiles say whether each config compiles those files. Some CVEs published in the last few days are not yet filed under a Debian package, so the newest counts may grow.</p>
+</main>
+</body>
+</html>

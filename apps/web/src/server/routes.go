@@ -13,6 +13,7 @@ func routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", HandleHome)
 	mux.HandleFunc("GET /style.css", HandleStyle)
+	mux.HandleFunc("GET /linux/cves", HandleLinuxCVEs)
 	mux.HandleFunc("GET /health", HandleHealth)
 	updates.Register(mux)
 	return logRequests(mux)
