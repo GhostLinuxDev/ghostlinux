@@ -80,9 +80,10 @@ type Server struct {
 	// signed statement asks. Without it the API has no route for replacing
 	// the node's system or restarting it.
 	Restart func()
-	// Release checks a project release that ghost upgrade sends, its
-	// manifest and its files, and records that the node is about to try it,
-	// returning its version. Without it the API has no route for releases.
+	// Release checks a project release or local build that ghost upgrade
+	// sends, its manifest and its files, and records that the node is about
+	// to try it, returning its name, such as release 2026.12.4. Without it
+	// the API has no route for replacing the node's system.
 	Release func(manifest, kernel, initramfs []byte) (string, error)
 	// Updates reports what the update client knows, for status.
 	Updates func() any
@@ -187,7 +188,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /v1/identity", s.putIdentity)
 	mux.HandleFunc("POST /v1/identity/rekey", s.rekey)
 	if s.Restart != nil {
-		mux.HandleFunc("PUT /v1/system/{component}", s.upgrade)
 		if s.Release != nil {
 			mux.HandleFunc("PUT /v1/system/release", s.upgradeRelease)
 		}

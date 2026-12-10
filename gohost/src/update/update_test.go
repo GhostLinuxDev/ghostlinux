@@ -363,9 +363,9 @@ func TestPush(t *testing.T) {
 	if err == nil {
 		t.Fatal("took an initramfs that does not match the manifest")
 	}
-	v, err := n.Push(manifest, kernel, initramfs)
-	if err != nil || v.String() != "2026.12.2" {
-		t.Fatalf("push: %s %v", v, err)
+	name, err := n.Push(manifest, kernel, initramfs)
+	if err != nil || name != "release 2026.12.2" {
+		t.Fatalf("push: %s %v", name, err)
 	}
 	n.tried = [][]byte{kernel, initramfs}
 	n = n.boot(t, p, true)
@@ -381,6 +381,85 @@ func TestPush(t *testing.T) {
 	_, err = n.Push(older, kernel, initramfs)
 	if err == nil {
 		t.Fatal("took an older release")
+	}
+}
+
+// localBuild signs a manifest for a local build of kernel and initramfs.
+func (p *project) localBuild(build string, kernel, initramfs []byte) []byte {
+	p.t.Helper()
+	data, err := release.SignManifest(release.Manifest{Build: build, Ghost: "v0.1.0", Files: []release.File{
+		{Name: KernelFile, SHA256: release.HashFile(kernel), Size: int64(len(kernel))},
+		{Name: InitramfsFile, SHA256: release.HashFile(initramfs), Size: int64(len(initramfs))},
+	}}, p.signer)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	return data
+}
+
+// TestPushLocalBuild takes a local build whatever release the node runs, and
+// then any release, from ghost upgrade or the channel, in its place. A build
+// that does not boot is not remembered as failed.
+func TestPushLocalBuild(t *testing.T) {
+	p := newProject(t)
+	n := newNode(t, p, t.TempDir(), imageBoot)
+	manifest := p.publish("2026.12.2", p.signer)
+	kernel, initramfs := files("2026.12.2")
+	_, err := n.Push(manifest, kernel, initramfs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.tried = [][]byte{kernel, initramfs}
+	n = n.boot(t, p, true)
+
+	// A local build replaces the release, though it has no version.
+	kernel, initramfs = []byte("kernel local"), []byte("initramfs local")
+	build := p.localBuild("local-1", kernel, initramfs)
+	_, err = n.Push(build, kernel, []byte("initramfs other"))
+	if err == nil {
+		t.Fatal("took an initramfs that does not match the build's manifest")
+	}
+	name, err := n.Push(build, kernel, initramfs)
+	if err != nil || name != "build local-1" {
+		t.Fatalf("push a build: %s %v", name, err)
+	}
+	n.tried = [][]byte{kernel, initramfs}
+	n = n.boot(t, p, true)
+	status := n.Status()
+	if _, ok := n.Running(); ok || status.Running != nil || status.Build != "local-1" {
+		t.Fatalf("after the build: %+v", status)
+	}
+	// The same build again is taken: a local build is never refused as old.
+	_, err = n.Push(build, kernel, initramfs)
+	if err != nil {
+		t.Fatalf("the same build again: %v", err)
+	}
+	n.state.Trying = nil
+
+	// One that does not boot leaves the node on the build it had, and no
+	// release marked as failed.
+	kernel, initramfs = []byte("kernel bad"), []byte("initramfs bad")
+	_, err = n.Push(p.localBuild("local-2", kernel, initramfs), kernel, initramfs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n = n.boot(t, p, false)
+	status = n.Status()
+	if status.Build != "local-1" || status.Failed != nil {
+		t.Fatalf("after a build that did not boot: %+v", status)
+	}
+
+	// Any release replaces a build, even the one the node ran before it.
+	kernel, initramfs = files("2026.12.2")
+	_, err = n.Push(manifest, kernel, initramfs)
+	if err != nil {
+		t.Fatalf("a release in place of a build: %v", err)
+	}
+	n.tried = [][]byte{kernel, initramfs}
+	n = n.boot(t, p, true)
+	status = n.Status()
+	if status.Running == nil || status.Running.String() != "2026.12.2" || status.Build != "" {
+		t.Fatalf("after the release: %+v", status)
 	}
 }
 

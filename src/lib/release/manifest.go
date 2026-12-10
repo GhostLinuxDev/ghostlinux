@@ -13,8 +13,14 @@ import (
 
 // A Manifest lists a release's files. A node trusts a file only when its
 // SHA-256 and size are in a manifest signed by a key that may sign releases.
+// A project release has a version. A local build, which ghost upgrade --local
+// sends from what make image built, has a build name in its place.
 type Manifest struct {
-	Version Version `json:"version"`
+	Version Version `json:"version,omitzero"`
+	// Build names a local build, such as local-3f2a9c81d0e4. It has no
+	// version, so a node takes it whatever it runs, and any release
+	// replaces it.
+	Build string `json:"build,omitempty"`
 	// Ghost is the oldest ghost, vMAJOR.MINOR.PATCH, that can enrol and
 	// upgrade nodes running this release.
 	Ghost string `json:"ghost"`
@@ -32,12 +38,15 @@ type File struct {
 	Size   int64  `json:"size"`
 }
 
-// Validate checks that the manifest is well formed: a version, the oldest
-// ghost, and at least one file, each named once with a plain name, a SHA-256
-// and a size.
+// Validate checks that the manifest is well formed: a version or a build
+// name but not both, the oldest ghost, and at least one file, each named once
+// with a plain name, a SHA-256 and a size.
 func (m *Manifest) Validate() error {
-	if m.Version.IsZero() {
-		return errors.New("the manifest has no version")
+	if m.Version.IsZero() == (m.Build == "") {
+		return errors.New("the manifest needs a version or a build name, not both")
+	}
+	if m.Build != "" && !validBuild(m.Build) {
+		return fmt.Errorf("the manifest's build name %q is invalid", m.Build)
 	}
 	_, err := parseGhost(m.Ghost)
 	if err != nil {
@@ -65,6 +74,29 @@ func (m *Manifest) Validate() error {
 	return nil
 }
 
+// validBuild reports whether name is a build name: up to 64 letters, digits,
+// dots, dashes and underscores.
+func validBuild(name string) bool {
+	if len(name) > 64 {
+		return false
+	}
+	for _, c := range name {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+// Name names what the manifest lists, for a person to read: release
+// 2026.12.4, or build local-3f2a9c81d0e4.
+func (m *Manifest) Name() string {
+	if m.Build != "" {
+		return "build " + m.Build
+	}
+	return "release " + m.Version.String()
+}
+
 // File returns the manifest's entry for name.
 func (m *Manifest) File(name string) (File, bool) {
 	for _, file := range m.Files {
@@ -81,7 +113,7 @@ func (m *Manifest) File(name string) (File, bool) {
 func (m *Manifest) Check(name string, r io.Reader) error {
 	file, found := m.File(name)
 	if !found {
-		return fmt.Errorf("release %s has no file %s", m.Version, name)
+		return fmt.Errorf("%s has no file %s", m.Name(), name)
 	}
 	hash := sha256.New()
 	n, err := io.Copy(hash, io.LimitReader(r, file.Size+1))
@@ -89,10 +121,10 @@ func (m *Manifest) Check(name string, r io.Reader) error {
 		return fmt.Errorf("reading %s: %w", name, err)
 	}
 	if n != file.Size {
-		return fmt.Errorf("%s of release %s is not %d bytes", name, m.Version, file.Size)
+		return fmt.Errorf("%s of %s is not %d bytes", name, m.Name(), file.Size)
 	}
 	if hex.EncodeToString(hash.Sum(nil)) != file.SHA256 {
-		return fmt.Errorf("%s of release %s does not match its SHA-256", name, m.Version)
+		return fmt.Errorf("%s of %s does not match its SHA-256", name, m.Name())
 	}
 	return nil
 }
@@ -105,7 +137,7 @@ func (m *Manifest) AllowsGhost(version string) error {
 		return err
 	}
 	if c < 0 {
-		return fmt.Errorf("release %s needs ghost %s or later, not %s", m.Version, m.Ghost, version)
+		return fmt.Errorf("%s needs ghost %s or later, not %s", m.Name(), m.Ghost, version)
 	}
 	return nil
 }

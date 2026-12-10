@@ -123,26 +123,31 @@ func (c *Client) Open(kept bool) error {
 		if c.state.Staged != nil && c.state.Staged.Version.Compare(trying.Version) <= 0 {
 			c.discardStaged()
 		}
-		log.Printf("GoHost update: now running release %s", trying.Version)
+		log.Printf("GoHost update: now running %s", trying.name())
 		events.Send(events.Event{Level: events.LevelInfo, Event: "gohost.upgraded",
-			Message:    "Upgraded to release " + trying.Version.String(),
-			Attributes: events.Attributes(map[string]any{"version": trying.Version.String()})})
+			Message:    "Upgraded to " + trying.name(),
+			Attributes: events.Attributes(trying.attributes())})
 	} else {
-		failed := trying.Version
-		c.state.Failed = &failed
-		if c.state.Staged != nil && c.state.Staged.Version == failed {
-			c.discardStaged()
+		// A local build that failed is not remembered: only a release can
+		// come again through the channel.
+		if trying.Build == "" {
+			failed := trying.Version
+			c.state.Failed = &failed
+			if c.state.Staged != nil && c.state.Staged.Version == failed {
+				c.discardStaged()
+			}
 		}
-		log.Printf("GoHost update: release %s did not run, so the node fell back to the files it had", failed)
+		log.Printf("GoHost update: %s did not run, so the node fell back to the files it had", trying.name())
 		events.Send(events.Event{Level: events.LevelError, Event: "gohost.upgrade_fell_back",
-			Message:    "Release " + failed.String() + " did not run, so the node fell back",
-			Attributes: events.Attributes(map[string]any{"version": failed.String()})})
+			Message:    "The upgrade to " + trying.name() + " did not run, so the node fell back",
+			Attributes: events.Attributes(trying.attributes())})
 	}
 	return saveState(c.Dir, c.state)
 }
 
 // Running returns the release the node runs, or false when it runs files
-// that no release it installed gave it, such as an image's.
+// that no release it installed gave it, such as an image's or a local
+// build's.
 func (c *Client) Running() (release.Version, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -150,14 +155,25 @@ func (c *Client) Running() (release.Version, bool) {
 }
 
 func (c *Client) running() (release.Version, bool) {
-	installed := c.state.Installed
-	if installed == nil || installed.Kernel != c.Booted.Kernel || installed.Initramfs != c.Booted.Initramfs {
+	installed := c.installed()
+	if installed == nil || installed.Build != "" {
 		return release.Version{}, false
 	}
 	return installed.Version, true
 }
 
+// installed returns the release or build the node booted, or nil when it
+// runs files that none it installed gave it.
+func (c *Client) installed() *Installed {
+	installed := c.state.Installed
+	if installed == nil || installed.Kernel != c.Booted.Kernel || installed.Initramfs != c.Booted.Initramfs {
+		return nil
+	}
+	return installed
+}
+
 // newer reports whether version is newer than the release the node runs.
+// Any release is newer than an image's files or a local build.
 func (c *Client) newer(version release.Version) bool {
 	running, ok := c.running()
 	return !ok || version.Compare(running) > 0
@@ -419,35 +435,37 @@ func (c *Client) readStaged(staged *Staged) (kernel, initramfs []byte, err error
 	return files[KernelFile], files[InitramfsFile], nil
 }
 
-// Push installs a release ghost upgrade sent, as one fetched would be, apart
-// from the channel: its manifest must be signed by a key that may sign
-// releases, it must be newer than the release the node runs, and the files
-// must match it. It records the release as being tried, and returns nil if
-// the caller may put the files in place and restart.
-func (c *Client) Push(manifestData, kernel, initramfs []byte) (release.Version, error) {
+// Push installs a release or a local build that ghost upgrade sent, as one
+// fetched would be, apart from the channel: its manifest must be signed by a
+// key that may sign releases, and the files must match it. A release must be
+// newer than the one the node runs. A local build is taken whatever the node
+// runs. It records the release or build as being tried, and returns its name,
+// such as release 2026.12.4, if the caller may put the files in place and
+// restart.
+func (c *Client) Push(manifestData, kernel, initramfs []byte) (string, error) {
 	manifest, err := release.OpenManifest(manifestData, c.Keyring)
 	if err != nil {
-		return release.Version{}, err
+		return "", err
 	}
 	for name, body := range map[string][]byte{KernelFile: kernel, InitramfsFile: initramfs} {
 		err = manifest.Check(name, bytes.NewReader(body))
 		if err != nil {
-			return release.Version{}, err
+			return "", err
 		}
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.newer(manifest.Version) {
+	if manifest.Build == "" && !c.newer(manifest.Version) {
 		running, _ := c.running()
-		return release.Version{}, fmt.Errorf("the node runs release %s, which is not older than %s", running, manifest.Version)
+		return "", fmt.Errorf("the node runs release %s, which is not older than %s", running, manifest.Version)
 	}
-	return manifest.Version, c.recordTrying(manifest.Version, kernel, initramfs)
+	return manifest.Name(), c.recordTrying(Installed{Version: manifest.Version, Build: manifest.Build}, kernel, initramfs)
 }
 
 // try records the release as being tried and asks the node to boot it.
 func (c *Client) try(version release.Version, kernel, initramfs []byte) error {
 	c.mu.Lock()
-	err := c.recordTrying(version, kernel, initramfs)
+	err := c.recordTrying(Installed{Version: version}, kernel, initramfs)
 	c.mu.Unlock()
 	if err != nil {
 		return err
@@ -468,8 +486,11 @@ func (c *Client) try(version release.Version, kernel, initramfs []byte) error {
 	return nil
 }
 
-func (c *Client) recordTrying(version release.Version, kernel, initramfs []byte) error {
-	c.state.Trying = &Installed{Version: version, Kernel: release.HashFile(kernel), Initramfs: release.HashFile(initramfs)}
+// recordTrying records trying, a release or a build, as being tried with
+// kernel and initramfs.
+func (c *Client) recordTrying(trying Installed, kernel, initramfs []byte) error {
+	trying.Kernel, trying.Initramfs = release.HashFile(kernel), release.HashFile(initramfs)
+	c.state.Trying = &trying
 	return saveState(c.Dir, c.state)
 }
 
@@ -510,9 +531,11 @@ func (c *Client) get(ctx context.Context, url string, limit int64) ([]byte, erro
 
 // Status is what the client tells ghost status.
 type Status struct {
-	Channel   string           `json:"channel"`
-	Window    string           `json:"window"`
-	Running   *release.Version `json:"running,omitempty"`
+	Channel string           `json:"channel"`
+	Window  string           `json:"window"`
+	Running *release.Version `json:"running,omitempty"`
+	// Build is the local build the node runs, in place of a release.
+	Build     string           `json:"build,omitempty"`
 	Newest    *release.Version `json:"newest,omitempty"`
 	Staged    *release.Version `json:"staged,omitempty"`
 	Failed    *release.Version `json:"failed,omitempty"`
@@ -530,6 +553,9 @@ func (c *Client) Status() Status {
 		LastCheck: c.state.LastCheck, LastSuccess: c.state.LastSuccess}
 	if running, ok := c.running(); ok {
 		status.Running = &running
+	}
+	if installed := c.installed(); installed != nil {
+		status.Build = installed.Build
 	}
 	if c.state.Staged != nil {
 		staged := c.state.Staged.Version

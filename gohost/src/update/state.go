@@ -47,11 +47,29 @@ type Staged struct {
 	Manifest string `json:"manifest"`
 }
 
-// Installed is a release on the boot disk.
+// Installed is a release on the boot disk, or a local build that ghost
+// upgrade --local sent, which has a build name and no version.
 type Installed struct {
-	Version   release.Version `json:"version"`
+	Version   release.Version `json:"version,omitzero"`
+	Build     string          `json:"build,omitempty"`
 	Kernel    string          `json:"kernel"`
 	Initramfs string          `json:"initramfs"`
+}
+
+// name names the release or build for a person to read.
+func (i Installed) name() string {
+	if i.Build != "" {
+		return "build " + i.Build
+	}
+	return "release " + i.Version.String()
+}
+
+// attributes are the release or build, for an event.
+func (i Installed) attributes() map[string]any {
+	if i.Build != "" {
+		return map[string]any{"build": i.Build}
+	}
+	return map[string]any{"version": i.Version.String()}
 }
 
 func loadState(dir string) (State, error) {

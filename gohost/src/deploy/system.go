@@ -189,83 +189,6 @@ func fileHash(path string) (string, error) {
 	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
-// upgrade stores a new boot file for GoHost's initramfs or the kernel, and
-// restarts the node to try it once. A statement signed for this host's
-// one-time value names the component and the file, so the upload cannot be
-// replayed, sent to another host, put in place of another component or
-// passed off as an app's release. The node keeps its current file until it
-// is up on the new one; if the new one does not boot, the next boot runs the
-// current one.
-func (s *Server) upgrade(w http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("component")
-	component, ok := bootComponents[name]
-	if !ok {
-		fail(w, 404, "component", "this node can replace gohost or kernel and nothing else")
-		return
-	}
-	if !uploading.TryLock() {
-		fail(w, 409, "upload_busy", "another upload is in progress; try again when it has finished")
-		return
-	}
-	defer uploading.Unlock()
-	extendUploadDeadlines(w, uploadTimeout)
-	r.Body = http.MaxBytesReader(w, r.Body, maxSystemUpload+maxUploadFields)
-	files, ok := readFields(w, r, map[string]int64{"file": maxSystemUpload, "statement": 4096}, uploadTimeout)
-	if !ok {
-		return
-	}
-	file := files["file"]
-	var request intent.Signed
-	err := json.Unmarshal(files["statement"], &request)
-	if err != nil || len(file) == 0 {
-		fail(w, 400, "multipart", "expected a system file and its signed statement")
-		return
-	}
-	statement, err := s.verifySystem(request)
-	if err != nil {
-		fail(w, 403, "statement", err.Error())
-		return
-	}
-	sum := sha256.Sum256(file)
-	if statement.Component != name || statement.SHA256 != hex.EncodeToString(sum[:]) || statement.Size != int64(len(file)) {
-		fail(w, 400, "statement", "system update statement does not match the file or the component")
-		return
-	}
-	if !component.looksRight(file) {
-		fail(w, 400, "file", "expected "+component.kind+" for "+name)
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.restarting {
-		failRestarting(w)
-		return
-	}
-	if s.result.State == "activating" {
-		fail(w, 409, "activation_busy", "wait for the current activation before replacing the node's system")
-		return
-	}
-	if !s.useNonce(statement.Nonce) {
-		fail(w, 403, "statement", "system update statement was not signed for this host's current one-time value; read the status and sign again")
-		return
-	}
-	// GRUB boots the new file once. If it does not come up, the next boot
-	// runs the current one.
-	err = s.tryFiles(name, map[string][]byte{component.try: file})
-	if errors.Is(err, syscall.ENOSPC) {
-		fail(w, 507, "storage", "the boot disk has no room for the system file")
-		return
-	}
-	if err != nil {
-		log.Printf("GoHost deploy: store system file %s: %v", statement.SHA256, err)
-		fail(w, 500, "storage", "could not store the system file")
-		return
-	}
-	log.Printf("GoHost deploy: stored %s boot file %s; restarting to run it", name, statement.SHA256)
-	writeJSON(w, http.StatusAccepted, map[string]string{"component": name, "sha256": statement.SHA256})
-	time.AfterFunc(restartDelay, s.Restart)
-}
-
 // tryFiles writes files, by their paths on the boot disk, and sets GRUB to
 // boot them once as try, and marks the node as restarting. Call it with
 // uploading and s.mu held.
@@ -323,11 +246,15 @@ func (s *Server) TryRelease(kernel, initramfs []byte) error {
 // maxManifestUpload bounds a release's manifest.
 const maxManifestUpload = 256 << 10
 
-// upgradeRelease installs a project release that ghost upgrade sends: its
-// signed manifest, its kernel and its initramfs, which the node boots once
-// together. A statement signed for this host's one-time value names the
-// manifest, and Release checks the manifest's own signature, that the
-// release is newer than the node runs, and the files against it.
+// upgradeRelease installs a project release or a local build that ghost
+// upgrade sends: its signed manifest, its kernel and its initramfs, which the
+// node boots once together. It is the only way to replace a node's system: the
+// kernel and GoHost are built and tested as a pair, and go together. A
+// statement signed for this host's one-time value names the manifest, so the
+// upload cannot be replayed or sent to another host, and Release checks the
+// manifest's own signature, that a release is newer than the node runs, and
+// the files against it. The node keeps its current files until it is up on
+// the new ones; if they do not boot, the next boot runs the current ones.
 func (s *Server) upgradeRelease(w http.ResponseWriter, r *http.Request) {
 	if !uploading.TryLock() {
 		fail(w, 409, "upload_busy", "another upload is in progress; try again when it has finished")
@@ -376,7 +303,7 @@ func (s *Server) upgradeRelease(w http.ResponseWriter, r *http.Request) {
 		fail(w, 403, "statement", "system update statement was not signed for this host's current one-time value; read the status and sign again")
 		return
 	}
-	version, err := s.Release(manifest, kernel, initramfs)
+	name, err := s.Release(manifest, kernel, initramfs)
 	if err != nil {
 		fail(w, 400, "release", err.Error())
 		return
@@ -387,12 +314,12 @@ func (s *Server) upgradeRelease(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		log.Printf("GoHost deploy: store release %s: %v", version, err)
+		log.Printf("GoHost deploy: store %s: %v", name, err)
 		fail(w, 500, "storage", "could not store the release")
 		return
 	}
-	log.Printf("GoHost deploy: stored release %s; restarting to run it", version)
-	writeJSON(w, http.StatusAccepted, map[string]string{"component": intent.ComponentRelease, "version": version})
+	log.Printf("GoHost deploy: stored %s; restarting to run it", name)
+	writeJSON(w, http.StatusAccepted, map[string]string{"component": intent.ComponentRelease, "release": name})
 	time.AfterFunc(restartDelay, s.Restart)
 }
 

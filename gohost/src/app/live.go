@@ -153,10 +153,7 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 		Booted: update.Booted{Kernel: running.kernel, Initramfs: running.initramfs},
 		Try:    store.TryRelease,
 	}
-	store.Release = func(manifest, kernel, initramfs []byte) (string, error) {
-		version, err := updates.Push(manifest, kernel, initramfs)
-		return version.String(), err
-	}
+	store.Release = updates.Push
 	store.Updates = func() any { return updates.Status() }
 	// A node that reaches its deploy API on a new file keeps it, before the
 	// API takes an upload that could replace that file. One that does not

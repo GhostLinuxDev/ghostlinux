@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 )
@@ -72,285 +71,9 @@ func systemNode(t *testing.T) (*Server, http.Handler, chan struct{}) {
 	return s, s.Handler(), restarts
 }
 
-// systemUpload returns an upload of file to GoHost's route, with a statement
-// signed by key. A zero field of statement is filled in to match the file and
-// the host.
-func systemUpload(t *testing.T, s *Server, key ed25519.PrivateKey, file []byte, statement intent.System) *http.Request {
-	t.Helper()
-	return componentUpload(t, s, intent.ComponentGoHost, key, file, statement)
-}
-
-// componentUpload returns an upload of file to the route for component, with
-// a statement signed by key that names component unless it names another.
-func componentUpload(t *testing.T, s *Server, component string, key ed25519.PrivateKey, file []byte, statement intent.System) *http.Request {
-	t.Helper()
-	sum := sha256.Sum256(file)
-	if statement.Component == "" {
-		statement.Component = component
-	}
-	if statement.SHA256 == "" {
-		statement.SHA256 = hex.EncodeToString(sum[:])
-	}
-	if statement.Size == 0 {
-		statement.Size = int64(len(file))
-	}
-	if statement.Nonce == "" {
-		statement.Nonce = statusNonce(t, s)
-	}
-	signed, err := intent.SignSystem(key, statement)
-	if err != nil {
-		t.Fatal(err)
-	}
-	encoded, err := json.Marshal(signed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var body bytes.Buffer
-	writer := multipart.NewWriter(&body)
-	for _, field := range []struct {
-		name string
-		data []byte
-	}{{"file", file}, {"statement", encoded}} {
-		part, err := writer.CreateFormFile(field.name, field.name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		part.Write(field.data)
-	}
-	writer.Close()
-	r := httptest.NewRequest(http.MethodPut, "/v1/system/"+component, &body)
-	r.Header.Set("Content-Type", writer.FormDataContentType())
-	return r
-}
-
-func TestUpgradeReplacesBootFile(t *testing.T) {
-	s, handler, restarts := systemNode(t)
-	first := s.Initramfs
-	leftovers, err := filepath.Glob(filepath.Join(s.Root, filepath.Dir(bootFile), upgradePrefix+"*"))
-	if err != nil || len(leftovers) != 0 {
-		t.Fatalf("abandoned system files remain: %v, %v", leftovers, err)
-	}
-	var status struct {
-		GoHost    string `json:"gohost"`
-		Initramfs string `json:"initramfs"`
-	}
-	w := call(t, handler, http.MethodGet, "/v1/status", "")
-	err = json.Unmarshal(w.Body.Bytes(), &status)
-	if err != nil || status.GoHost != "running" || status.Initramfs != first {
-		t.Fatalf("status names the system as %+v: %v", status, err)
-	}
-
-	// Each of these leaves the boot file alone and the node running.
-	other := ed25519.NewKeyFromSeed([]byte(strings.Repeat("k", ed25519.SeedSize)))
-	next := initramfs("second")
-	for name, test := range map[string]struct {
-		request *http.Request
-		want    int
-	}{
-		"another key":       {systemUpload(t, s, other, next, intent.System{}), 403},
-		"another file":      {systemUpload(t, s, testKey, next, intent.System{SHA256: strings.Repeat("a", 64)}), 400},
-		"another size":      {systemUpload(t, s, testKey, next, intent.System{Size: 1}), 400},
-		"another component": {systemUpload(t, s, testKey, next, intent.System{Component: "kernel"}), 400},
-		"an old value":      {systemUpload(t, s, testKey, next, intent.System{Nonce: "used before"}), 403},
-		"not an initramfs":  {systemUpload(t, s, testKey, []byte("an app"), intent.System{}), 400},
-		"a kernel":          {systemUpload(t, s, testKey, bzImage("second"), intent.System{}), 400},
-	} {
-		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, test.request)
-		if w.Code != test.want {
-			t.Errorf("%s: %d %s, want %d", name, w.Code, w.Body, test.want)
-		}
-	}
-	w = call(t, handler, http.MethodPut, "/v1/system/grub", "")
-	if w.Code != 404 {
-		t.Errorf("an unknown component: %d %s", w.Code, w.Body)
-	}
-	// A release's manifest and signature are no statement.
-	manifest, _ := manifestFor("demo", "", next)
-	w = httptest.NewRecorder()
-	handler.ServeHTTP(w, uploadRequest(t, "/v1/system/gohost", next, manifest))
-	if w.Code != 400 {
-		t.Errorf("a release sent as a system file: %d %s", w.Code, w.Body)
-	}
-	unchanged, err := BootedSystem(s.Root, "")
-	if err != nil || unchanged != first || len(restarts) != 0 {
-		t.Fatalf("a refused upload changed the boot file or restarted the node: %s, %v, %d restarts", unchanged, err, len(restarts))
-	}
-
-	request := systemUpload(t, s, testKey, next, intent.System{})
-	sent := new(bytes.Buffer)
-	sent.ReadFrom(request.Body)
-	send := func() *httptest.ResponseRecorder {
-		r := httptest.NewRequest(http.MethodPut, "/v1/system/gohost", bytes.NewReader(sent.Bytes()))
-		r.Header = request.Header
-		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, r)
-		return w
-	}
-	w = send()
-	if w.Code != http.StatusAccepted {
-		t.Fatalf("upgrade: %d %s", w.Code, w.Body)
-	}
-	select {
-	case <-restarts:
-	case <-time.After(time.Second):
-		t.Fatal("the node was not told to restart")
-	}
-	// The new file waits beside the current one for GRUB to try it once.
-	expectTry(t, s.Root, intent.ComponentGoHost, next, initramfs("first"))
-	leftovers, err = filepath.Glob(filepath.Join(s.Root, filepath.Dir(bootFile), ".*"))
-	if err != nil || len(leftovers) != 0 {
-		t.Fatalf("temporary files remain beside the boot file: %v, %v", leftovers, err)
-	}
-	// What the node runs does not change until it restarts.
-	w = call(t, handler, http.MethodGet, "/v1/status", "")
-	err = json.Unmarshal(w.Body.Bytes(), &status)
-	if err != nil || status.Initramfs != first {
-		t.Fatalf("status before the restart names %+v: %v", status, err)
-	}
-
-	// Nothing else starts once the node is restarting.
-	w = send()
-	if w.Code != 409 || !strings.Contains(w.Body.String(), "restarting") {
-		t.Errorf("a second upgrade: %d %s", w.Code, w.Body)
-	}
-	w = call(t, handler, http.MethodPost, "/v1/releases/"+newRelease+"/activate", signedIntent(t, s, newRelease))
-	if w.Code != 409 || !strings.Contains(w.Body.String(), "restarting") {
-		t.Errorf("an activation during the restart: %d %s", w.Code, w.Body)
-	}
-	if len(restarts) != 0 {
-		t.Error("the node was told to restart twice")
-	}
-}
-
-// A used statement does not work again, here on a node that did restart.
-func TestUpgradeStatementWorksOnce(t *testing.T) {
-	s, handler, restarts := systemNode(t)
-	next := initramfs("second")
-	request := systemUpload(t, s, testKey, next, intent.System{})
-	sent := new(bytes.Buffer)
-	sent.ReadFrom(request.Body)
-	send := func() int {
-		r := httptest.NewRequest(http.MethodPut, "/v1/system/gohost", bytes.NewReader(sent.Bytes()))
-		r.Header = request.Header
-		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, r)
-		return w.Code
-	}
-	if code := send(); code != http.StatusAccepted {
-		t.Fatalf("upgrade: %d", code)
-	}
-	<-restarts
-	// The restarted node has no memory of the first one.
-	s.mu.Lock()
-	s.restarting = false
-	s.mu.Unlock()
-	statusNonce(t, s)
-	if code := send(); code != 403 {
-		t.Fatalf("a replayed upgrade: %d", code)
-	}
-}
-
-// Without a way to restart, a store has no system route.
-func TestNoUpgradeWithoutRestart(t *testing.T) {
-	s := &Server{Root: brokenStore(t, goodRelease+"\n\n"), App: "demo", Activate: succeed}
-	w := call(t, s.Handler(), http.MethodPut, "/v1/system/gohost", "")
-	if w.Code != 404 && w.Code != 405 {
-		t.Fatalf("system route without a restart: %d", w.Code)
-	}
-}
-
-func TestUpgradeReplacesKernel(t *testing.T) {
-	s, handler, restarts := systemNode(t)
-	firstKernel, firstInitramfs := s.Kernel, s.Initramfs
-	var status struct {
-		Initramfs     string `json:"initramfs"`
-		Kernel        string `json:"kernel"`
-		KernelRelease string `json:"kernel_release"`
-	}
-	w := call(t, handler, http.MethodGet, "/v1/status", "")
-	err := json.Unmarshal(w.Body.Bytes(), &status)
-	if err != nil || status.Kernel != firstKernel || status.Initramfs != firstInitramfs || status.Kernel == status.Initramfs || status.KernelRelease != "7.3.7" {
-		t.Fatalf("status names the system as %+v: %v", status, err)
-	}
-
-	// Each of these leaves both boot files alone and the node running.
-	next := bzImage("second")
-	for name, test := range map[string]struct {
-		request *http.Request
-		want    int
-	}{
-		"a statement for gohost": {componentUpload(t, s, intent.ComponentKernel, testKey, next, intent.System{Component: intent.ComponentGoHost}), 400},
-		"another file":           {componentUpload(t, s, intent.ComponentKernel, testKey, next, intent.System{SHA256: strings.Repeat("a", 64)}), 400},
-		"another size":           {componentUpload(t, s, intent.ComponentKernel, testKey, next, intent.System{Size: 1}), 400},
-		"an initramfs":           {componentUpload(t, s, intent.ComponentKernel, testKey, initramfs("second"), intent.System{}), 400},
-		"a short file":           {componentUpload(t, s, intent.ComponentKernel, testKey, []byte("HdrS"), intent.System{}), 400},
-		"an old value":           {componentUpload(t, s, intent.ComponentKernel, testKey, next, intent.System{Nonce: "used before"}), 403},
-	} {
-		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, test.request)
-		if w.Code != test.want {
-			t.Errorf("%s: %d %s, want %d", name, w.Code, w.Body, test.want)
-		}
-	}
-	kernel, err := BootedKernel(s.Root, "")
-	if err != nil || kernel != firstKernel || len(restarts) != 0 {
-		t.Fatalf("a refused upload changed the kernel or restarted the node: %s, %v, %d restarts", kernel, err, len(restarts))
-	}
-
-	w = httptest.NewRecorder()
-	handler.ServeHTTP(w, componentUpload(t, s, intent.ComponentKernel, testKey, next, intent.System{}))
-	if w.Code != http.StatusAccepted {
-		t.Fatalf("upgrade: %d %s", w.Code, w.Body)
-	}
-	select {
-	case <-restarts:
-	case <-time.After(time.Second):
-		t.Fatal("the node was not told to restart")
-	}
-	expectTry(t, s.Root, intent.ComponentKernel, next, bzImage("first"))
-	unchanged, err := BootedSystem(s.Root, "")
-	if err != nil || unchanged != firstInitramfs {
-		t.Fatalf("a kernel upgrade changed the initramfs: %s, %v", unchanged, err)
-	}
-	leftovers, err := filepath.Glob(filepath.Join(s.Root, filepath.Dir(kernelFile), ".*"))
-	if err != nil || len(leftovers) != 0 {
-		t.Fatalf("temporary files remain beside the kernel: %v, %v", leftovers, err)
-	}
-	// What the node runs does not change until it restarts.
-	w = call(t, handler, http.MethodGet, "/v1/status", "")
-	err = json.Unmarshal(w.Body.Bytes(), &status)
-	if err != nil || status.Kernel != firstKernel {
-		t.Fatalf("status before the restart names %+v: %v", status, err)
-	}
-	w = httptest.NewRecorder()
-	handler.ServeHTTP(w, systemUpload(t, s, testKey, initramfs("third"), intent.System{Nonce: "any"}))
-	if w.Code != 409 || !strings.Contains(w.Body.String(), "restarting") {
-		t.Errorf("a GoHost upgrade during the restart: %d %s", w.Code, w.Body)
-	}
-}
-
-// expectTry checks that the disk at root holds next as the file GRUB tries
-// once for component, that current is still the current file, and that
-// GRUB's environment block asks for the try.
-func expectTry(t *testing.T, root, component string, next, current []byte) {
-	t.Helper()
-	part := bootComponents[component]
-	tried, err := os.ReadFile(filepath.Join(root, part.try))
-	if err != nil || !bytes.Equal(tried, next) {
-		t.Fatalf("the new %s was not stored to try: %v", component, err)
-	}
-	kept, err := os.ReadFile(filepath.Join(root, part.path))
-	if err != nil || !bytes.Equal(kept, current) {
-		t.Fatalf("the current %s changed before the new one booted: %v", component, err)
-	}
-	env, err := os.ReadFile(filepath.Join(root, grubEnvFile))
-	if err != nil || len(env) != 1024 || !bytes.HasPrefix(env, []byte("# GRUB Environment Block\ntry="+component+"\n#")) {
-		t.Fatalf("GRUB's environment block is %q: %v", env, err)
-	}
-}
-
 // A node that comes up on a new file keeps it, and reports it at that boot.
+// GoHost tries only releases now, but a node may boot with one file tried
+// that an older GoHost stored.
 func TestConfirmTry(t *testing.T) {
 	for _, test := range []struct {
 		component     string
@@ -359,13 +82,11 @@ func TestConfirmTry(t *testing.T) {
 		{intent.ComponentGoHost, initramfs("first"), initramfs("second")},
 		{intent.ComponentKernel, bzImage("first"), bzImage("second")},
 	} {
-		s, handler, restarts := systemNode(t)
-		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, componentUpload(t, s, test.component, testKey, test.next, intent.System{}))
-		if w.Code != http.StatusAccepted {
-			t.Fatalf("%s: upgrade: %d %s", test.component, w.Code, w.Body)
+		s, _, _ := systemNode(t)
+		err := s.tryFiles(test.component, map[string][]byte{bootComponents[test.component].try: test.next})
+		if err != nil {
+			t.Fatal(err)
 		}
-		<-restarts
 
 		// GRUB boots the new file, and GoHost hashes the one it booted.
 		sum := sha256.Sum256(test.next)
@@ -464,7 +185,8 @@ func TestInstallBootLoader(t *testing.T) {
 }
 
 // releaseUpload returns an upload of a release to its route, with a statement
-// signed by key for the manifest, filled in as componentUpload fills one.
+// signed by key for the manifest. A zero field of statement is filled in to
+// match the manifest and the host.
 func releaseUpload(t *testing.T, s *Server, key ed25519.PrivateKey, manifest, kernel, initramfs []byte, statement intent.System) *http.Request {
 	t.Helper()
 	sum := sha256.Sum256(manifest)
@@ -522,13 +244,18 @@ func TestUpgradeRelease(t *testing.T) {
 	handler := s.Handler()
 
 	// Each of these leaves the boot files alone and the node running.
+	other := ed25519.NewKeyFromSeed([]byte(strings.Repeat("k", ed25519.SeedSize)))
 	for name, test := range map[string]struct {
 		request *http.Request
 		want    int
 	}{
+		"another key":            {releaseUpload(t, s, other, manifest, kernel, next, intent.System{}), 403},
 		"a statement for gohost": {releaseUpload(t, s, testKey, manifest, kernel, next, intent.System{Component: intent.ComponentGoHost}), 400},
 		"another manifest":       {releaseUpload(t, s, testKey, manifest, kernel, next, intent.System{SHA256: strings.Repeat("a", 64)}), 400},
+		"another size":           {releaseUpload(t, s, testKey, manifest, kernel, next, intent.System{Size: 1}), 400},
 		"swapped files":          {releaseUpload(t, s, testKey, manifest, next, kernel, intent.System{}), 400},
+		"no kernel":              {releaseUpload(t, s, testKey, manifest, nil, next, intent.System{}), 400},
+		"a short kernel":         {releaseUpload(t, s, testKey, manifest, []byte("HdrS"), next, intent.System{}), 400},
 		"an old value":           {releaseUpload(t, s, testKey, manifest, kernel, next, intent.System{Nonce: "used before"}), 403},
 		"an older release":       {releaseUpload(t, s, testKey, []byte(`{"old":1}`), kernel, next, intent.System{}), 400},
 	} {
@@ -538,16 +265,53 @@ func TestUpgradeRelease(t *testing.T) {
 			t.Errorf("%s: %d %s, want %d", name, w.Code, w.Body, test.want)
 		}
 	}
+	// The kernel and GoHost go only together.
+	for _, component := range []string{intent.ComponentGoHost, intent.ComponentKernel} {
+		w := call(t, handler, http.MethodPut, "/v1/system/"+component, "")
+		if w.Code != 404 && w.Code != 405 {
+			t.Errorf("a %s route: %d %s", component, w.Code, w.Body)
+		}
+	}
 	if len(restarts) != 0 || checked != nil {
 		t.Fatal("a refused release restarted the node or was taken")
 	}
 
-	w := httptest.NewRecorder()
-	handler.ServeHTTP(w, releaseUpload(t, s, testKey, manifest, kernel, next, intent.System{}))
+	request := releaseUpload(t, s, testKey, manifest, kernel, next, intent.System{})
+	sent := new(bytes.Buffer)
+	sent.ReadFrom(request.Body)
+	send := func() *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPut, "/v1/system/release", bytes.NewReader(sent.Bytes()))
+		r.Header = request.Header
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w
+	}
+	w := send()
 	if w.Code != http.StatusAccepted || !strings.Contains(w.Body.String(), "2026.12.2") {
 		t.Fatalf("upgrade: %d %s", w.Code, w.Body)
 	}
 	<-restarts
+	// Nothing else starts once the node is restarting.
+	w = send()
+	if w.Code != 409 || !strings.Contains(w.Body.String(), "restarting") {
+		t.Errorf("a second upgrade: %d %s", w.Code, w.Body)
+	}
+	w = call(t, handler, http.MethodPost, "/v1/releases/"+newRelease+"/activate", signedIntent(t, s, newRelease))
+	if w.Code != 409 || !strings.Contains(w.Body.String(), "restarting") {
+		t.Errorf("an activation during the restart: %d %s", w.Code, w.Body)
+	}
+	// A used statement does not work again, here once the node is up.
+	s.mu.Lock()
+	s.restarting = false
+	s.mu.Unlock()
+	statusNonce(t, s)
+	w = send()
+	if w.Code != 403 {
+		t.Errorf("a replayed upgrade: %d %s", w.Code, w.Body)
+	}
+	if len(restarts) != 0 {
+		t.Error("the node was told to restart twice")
+	}
 	if !bytes.Equal(checked[1], kernel) || !bytes.Equal(checked[2], next) {
 		t.Fatal("Release did not check the files sent")
 	}
