@@ -8,7 +8,8 @@ import (
 )
 
 // seal marshals value and signs it as the type that prefix names, and
-// returns the file to publish: the envelope as JSON.
+// returns the file to publish: the envelope as JSON, with what was signed
+// readable in it.
 func seal(prefix string, value any, signer keys.Signer) ([]byte, error) {
 	payload, err := json.Marshal(value)
 	if err != nil {
@@ -18,7 +19,7 @@ func seal(prefix string, value any, signer keys.Signer) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return json.MarshalIndent(envelope, "", "  ")
+	return envelope.Readable()
 }
 
 // open reads a published file of the type that prefix names into value, if

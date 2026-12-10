@@ -446,7 +446,7 @@ func writeKeyList(secrets string, envelope keys.Envelope, replace bool) error {
 	if err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(envelope, "", "  ")
+	data, err := envelope.Readable()
 	if err != nil {
 		return err
 	}

@@ -1,6 +1,8 @@
 package keys
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -16,10 +18,79 @@ const (
 
 // An Envelope is a signed payload that names the key that signed it, so that
 // a node finds the key at once and ghost can say who signed.
+//
+// Marshalled with encoding/json it holds the payload in base64, as nodes
+// have always read it. A file for people to read is written with Readable,
+// which holds the payload as JSON under "signed". Both are read.
 type Envelope struct {
 	Payload   []byte    `json:"payload"`
 	Key       PublicKey `json:"key"`
 	Signature []byte    `json:"signature"`
+}
+
+// readable is an envelope as Readable writes it.
+type readable struct {
+	Signed    json.RawMessage `json:"signed"`
+	Key       PublicKey       `json:"key"`
+	Signature []byte          `json:"signature"`
+}
+
+// Readable returns the envelope as indented JSON, with the payload as JSON
+// under "signed", so that people can read what was signed. The signature
+// covers the payload with no spaces between its tokens: indenting it, or
+// any change to its spaces, leaves it valid, but any other change does not.
+func (e Envelope) Readable() ([]byte, error) {
+	if !compact(e.Payload) {
+		return nil, errors.New("only a compact JSON payload can be written readably")
+	}
+	// The payload is written as it is: escaping <, > or & for HTML would
+	// change the bytes that were signed.
+	var out bytes.Buffer
+	encoder := json.NewEncoder(&out)
+	encoder.SetEscapeHTML(false)
+	encoder.SetIndent("", "  ")
+	err := encoder.Encode(readable{Signed: e.Payload, Key: e.Key, Signature: e.Signature})
+	if err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(out.Bytes(), []byte("\n")), nil
+}
+
+// UnmarshalJSON reads an envelope in either form: with the payload as JSON
+// under "signed", or in base64 under "payload".
+func (e *Envelope) UnmarshalJSON(data []byte) error {
+	var fields struct {
+		Signed    json.RawMessage `json:"signed"`
+		Payload   []byte          `json:"payload"`
+		Key       PublicKey       `json:"key"`
+		Signature []byte          `json:"signature"`
+	}
+	err := json.Unmarshal(data, &fields)
+	if err != nil {
+		return err
+	}
+	payload := fields.Payload
+	if len(fields.Signed) != 0 {
+		if len(fields.Payload) != 0 {
+			return errors.New("an envelope holds its payload once, as signed or as payload")
+		}
+		var signed bytes.Buffer
+		err = json.Compact(&signed, fields.Signed)
+		if err != nil {
+			return err
+		}
+		payload = signed.Bytes()
+	}
+	*e = Envelope{Payload: payload, Key: fields.Key, Signature: fields.Signature}
+	return nil
+}
+
+// compact reports whether payload is JSON with no spaces between its
+// tokens, as json.Marshal writes it.
+func compact(payload []byte) bool {
+	var out bytes.Buffer
+	err := json.Compact(&out, payload)
+	return err == nil && bytes.Equal(out.Bytes(), payload)
 }
 
 // Seal signs payload as the type that prefix names.

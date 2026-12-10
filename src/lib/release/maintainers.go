@@ -26,7 +26,7 @@ func SignMaintainers(list keys.List, root keys.Signer) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return json.MarshalIndent(envelope, "", "  ")
+	return envelope.Readable()
 }
 
 // InstallMaintainers gives keyring the maintainer list in data, signed by
