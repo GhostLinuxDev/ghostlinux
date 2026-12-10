@@ -42,14 +42,17 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	if err := check(ctx, args[0], args[1:], *requireDHCP); err != nil {
+	err = check(ctx, args[0], args[1:], *requireDHCP)
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	fmt.Println(bootMessage)
-	fmt.Println(appMessage)
-	fmt.Printf("QEMU stayed up for %s.\n", uptime)
-	fmt.Println("GET / returned HTTP 200 with the app's hostname, IPv4 address, and version.")
+	// One line on success: the console is printed only when the check fails.
+	if *requireDHCP {
+		fmt.Printf("ok  booted with 10.0.2.15/24 from DHCP, stayed up %s, and the app answered GET /info\n", uptime)
+		return
+	}
+	fmt.Printf("ok  booted, stayed up %s, and the app answered GET /info\n", uptime)
 }
 
 func check(parent context.Context, port string, args []string, requireDHCP bool) (err error) {
@@ -128,13 +131,7 @@ func check(parent context.Context, port string, args []string, requireDHCP bool)
 				if requireDHCP && (lease == "" || network == "") {
 					return errors.New("QEMU boot log did not show the expected DHCP lease and netmask")
 				}
-				if err := checkHTTP(ctx, port); err != nil {
-					return err
-				}
-				if requireDHCP {
-					fmt.Println("DHCP gave the node 10.0.2.15 with netmask 255.255.255.0.")
-				}
-				return nil
+				return checkHTTP(ctx, port)
 			}
 			return fmt.Errorf("GoHost init and the unprivileged app were not ready within %s", bootTimeout)
 		}
@@ -154,11 +151,11 @@ func checkHTTP(ctx context.Context, port string) error {
 	}
 	response, err := client.Do(request)
 	if err != nil {
-		return fmt.Errorf("GET / failed: %w", err)
+		return fmt.Errorf("GET /info failed: %w", err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("GET / returned HTTP %d, expected 200", response.StatusCode)
+		return fmt.Errorf("GET /info returned HTTP %d, expected 200", response.StatusCode)
 	}
 	var info struct {
 		Hostname   string `json:"hostname"`
@@ -166,11 +163,11 @@ func checkHTTP(ctx context.Context, port string) error {
 		AppVersion string `json:"app_version"`
 	}
 	if err := json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&info); err != nil {
-		return fmt.Errorf("decode GET / response: %w", err)
+		return fmt.Errorf("decode GET /info response: %w", err)
 	}
 	digest, err := hex.DecodeString(info.AppVersion)
 	if info.Hostname == "" || info.IP != "10.0.2.15" || err != nil || len(digest) != 32 {
-		return fmt.Errorf("GET / returned unexpected app info: %+v", info)
+		return fmt.Errorf("GET /info returned unexpected app info: %+v", info)
 	}
 	return nil
 }
