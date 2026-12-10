@@ -317,11 +317,10 @@ func applySettings(ctx context.Context, stop context.CancelFunc, output io.Write
 	if ip := guestIPv4(); ip != "" {
 		os.Setenv("GOHOST_APP_IPV4", ip)
 	}
-	// The node's certificate is the one its deploy API serves. An app node
-	// always serves it, and so does a public node reached by IP address.
-	// Every other gets Let's Encrypt's.
+	// A node reached by IP address serves the certificate its deploy API
+	// serves. Every other gets Let's Encrypt's.
 	var certificate func(*tls.ClientHelloInfo) (*tls.Certificate, error)
-	if node.Ingress || net.ParseIP(node.HTTPS) != nil {
+	if net.ParseIP(node.HTTPS) != nil {
 		certificate = nodeCertificate()
 	} else {
 		err := useTLSCache()
@@ -330,7 +329,7 @@ func applySettings(ctx context.Context, stop context.CancelFunc, output io.Write
 		}
 		certificate = certs.Certificates(node.HTTPS, node.RedirectFrom)
 	}
-	config := contact.Config{Host: node.HTTPS, Redirects: node.RedirectFrom, Ingress: node.Ingress, IngressCA: node.IngressCA, Local: events.Local(node.LogURL)}
+	config := contact.Config{Host: node.HTTPS, Redirects: node.RedirectFrom, Local: events.Local(node.LogURL)}
 	routes, err := startProxy(ctx, config, certificate)
 	if err != nil {
 		return fmt.Errorf("start the proxy: %w", err)

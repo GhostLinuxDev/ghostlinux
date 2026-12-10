@@ -77,15 +77,10 @@ func Setup(host string, redirects []string, certificate func(*tls.ClientHelloInf
 	return limit(&http.Server{Handler: guard(handler), TLSConfig: config}), nil
 }
 
-// forwardedHeaders are the headers ingress sets to describe the client.
-var forwardedHeaders = []string{"X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto"}
-
 // Proxy forwards requests to the app listening at address, on a loopback
-// port. With fromIngress, every
-// client is a verified ingress, so the app receives the forwarding headers
-// ingress sent, which describe the original client. Otherwise the proxy faces
-// the client itself and sets them.
-func Proxy(address string, fromIngress bool) *httputil.ReverseProxy {
+// port. The proxy faces the client itself, so it sets the forwarding headers
+// and ignores any the client sent.
+func Proxy(address string) *httputil.ReverseProxy {
 	upstream := &url.URL{Scheme: "http", Host: "app"}
 	debug := os.Getenv("GOHOST_APP_DEBUG") == "1"
 	return &httputil.ReverseProxy{
@@ -95,16 +90,7 @@ func Proxy(address string, fromIngress bool) *httputil.ReverseProxy {
 			}
 			r.SetURL(upstream)
 			r.Out.Host = r.In.Host
-			if !fromIngress {
-				r.SetXForwarded()
-				return
-			}
-			for _, name := range forwardedHeaders {
-				values := r.In.Header.Values(name)
-				if len(values) != 0 {
-					r.Out.Header[name] = values
-				}
-			}
+			r.SetXForwarded()
 		},
 		Transport:    Transport(address),
 		ErrorHandler: HandleAppError,

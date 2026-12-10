@@ -25,8 +25,7 @@ const (
 
 // LimitConnections returns a listener that holds open at most total
 // connections from listener, and at most perAddress of them from one
-// address. A perAddress of 0 sets no limit for an address, for a node whose
-// clients are a few ingress nodes. A connection past a limit is accepted and
+// address. A perAddress of 0 sets no limit for an address. A connection past a limit is accepted and
 // closed at once, before any TLS handshake, and one that is closed makes
 // room for another.
 func LimitConnections(listener net.Listener, total, perAddress int) net.Listener {

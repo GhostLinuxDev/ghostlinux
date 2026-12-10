@@ -5,7 +5,6 @@ package app
 import (
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"fmt"
 	"log"
@@ -58,28 +57,21 @@ func failedHandshakes() any {
 	return failed
 }
 
-// startProxy opens port 443 and, on a node that faces the public, port
-// 80, and runs the proxy that serves them until ctx is done. The
+// startProxy opens ports 443 and 80, and runs the proxy that serves them until ctx is done. The
 // proxy gets certificates from certificate, whose keys stay here.
 func startProxy(ctx context.Context, config contact.Config, certificate func(*tls.ClientHelloInfo) (*tls.Certificate, error)) (*proxyhost.Supervisor, error) {
 	if certificate == nil {
 		return nil, errors.New("the node has no certificate to serve")
 	}
-	if config.Ingress && !x509.NewCertPool().AppendCertsFromPEM([]byte(config.IngressCA)) {
-		return nil, errors.New("invalid ingress CA")
-	}
 	https, err := listenFile(":443")
 	if err != nil {
 		return nil, err
 	}
-	var plain *os.File
-	if !config.Ingress {
-		plain, err = listenFile(":80")
-		if err != nil {
-			log.Printf("GoHost HTTP: no redirect to HTTPS: %v", err)
-		} else {
-			config.Plain = true
-		}
+	plain, err := listenFile(":80")
+	if err != nil {
+		log.Printf("GoHost HTTP: no redirect to HTTPS: %v", err)
+	} else {
+		config.Plain = true
 	}
 	supervisor := proxyhost.NewSupervisor(config, certificate)
 	runningProxy.Store(supervisor)

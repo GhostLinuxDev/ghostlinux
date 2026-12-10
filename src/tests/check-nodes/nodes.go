@@ -17,8 +17,7 @@ type node struct {
 	// service is what the node is enrolled to run.
 	service *service
 	image   string
-	// names are the extra addresses in the node's certificate: the one an
-	// ingress proxy would reach the app node on.
+	// names are extra addresses for the node's certificate.
 	names                 string
 	httpsPort, deployPort int
 	boots                 int

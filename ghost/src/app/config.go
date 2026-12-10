@@ -63,9 +63,6 @@ type deployHost struct {
 	// RedirectFrom lists more hostnames pointed at the node, such as
 	// www.example.com, which it redirects to HTTPS.
 	RedirectFrom []string `json:"redirect_from,omitempty"`
-	// Ingress makes this an app node, which accepts requests from ingress
-	// only, in place of public HTTPS.
-	Ingress bool `json:"ingress,omitempty"`
 	// Name is the node's Linux hostname and its name on events.
 	Name string `json:"name,omitempty"`
 	// LogURL is where GoHost on the node posts its events.

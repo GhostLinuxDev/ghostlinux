@@ -88,10 +88,6 @@ type Config struct {
 	Host string `json:"host"`
 	// Redirects are the other hostnames sent to Host.
 	Redirects []string `json:"redirects,omitempty"`
-	// Ingress is set on an app node, which accepts only ingress, over mTLS,
-	// with a certificate signed by IngressCA.
-	Ingress   bool   `json:"ingress,omitempty"`
-	IngressCA string `json:"ingress_ca,omitempty"`
 	// Plain is set when GoHost passed a listener for port 80, which
 	// redirects to HTTPS.
 	Plain bool `json:"plain,omitempty"`

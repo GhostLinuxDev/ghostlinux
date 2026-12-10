@@ -20,7 +20,6 @@ The ghost command allows builds of simple apps, and deploys to multiple hosts, w
 
 - `init`: Create app configuration and optionally generate a deploy key.
 - `passphrase`: Set, change or remove the passphrase on the deploy key.
-- `credentials`: Create the ingress certificates, if missing.
 - `enrol`: Sign a certificate for a host's own key, or renew it. It needs `--host`.
 - `run`: Run an app locally for testing with a local config file.
 - `build`: Build the Linux app and sign its release manifest.
@@ -102,7 +101,6 @@ Operator keys live in `~/.config/ghost/`, outside the checkout. Images carry pub
 - **Deploy key** (`deploy/key`): one Ed25519 key that signs releases, deploys, upgrades and restarts, and identifies `ghost` to a node. An image carries the signed key list in `NODE_LIST`, by default the project's `keys/operator.json` in the checkout, and a node built with it trusts the keys in that list. `ghost root new` makes an operator's own list in `~/.config/ghost/keys/operator.json`: copy it to `keys/operator.json`, or set `NODE_LIST` to it, after changing it. `ghost init --keys` makes it, and `ghost passphrase` seals it; `GHOST_PASSPHRASE` gives the passphrase to unattended runs.
 - **Node key:** each node makes its own at first boot and keeps it on its disk. It never leaves the node.
 - **Node certificates:** `ghost enrol` signs a node's certificate for its key with the deploy key, after you check the key's fingerprint against the node's console. The certificate lasts 365 days, and `ghost deploy` renews it. `ghost` checks nodes against the deploy keys in the key list that may enrol, and a node serves HTTPS for an IP address with its certificate.
-- **Ingress certificates** (`ingress/` and `host/`): `ghost credentials` makes an ingress CA and a client certificate for the ingress proxy, which app nodes require. They last 730 days.
 - **Log keys** are kept with each app, as `LOGD_KEY` in its `secrets/gohost.env`. [Below](#nodes).
 - **Let's Encrypt** keys are made on the node and stay in its certificate cache.
 
@@ -150,7 +148,7 @@ When the VM's power button is pressed, GoHost stops restarting the app, sends it
 
 Upload the image as a custom image with **Other** as its distribution. The distribution will run comfortably on the smallest size of Droplet with plenty of headroom.
 
-A single node can serve public HTTPS for its app. In a fleet, each node runs one app: an ingress node runs an ingress proxy, which shares requests between app nodes over mTLS with the client certificate from `ghost credentials`, and each app node checks it with its own certificate.
+Each node runs one app and serves public HTTPS for it. Several nodes can run the same app, each enrolled with its own host entry.
 
 A node serves HTTPS for the address in its host entry, with a certificate `ghost enrol` signs with the deploy key. No browser or `curl` knows that key, so `ghost status` is what checks it; test the app with `curl --insecure https://203.0.113.10/`. For a hostname, set `"https": "www.example.com"` in the host entry and run `ghost enrol`, point the hostname's A record at the Droplet, remove any stale AAAA record, and open the site: Let's Encrypt issues the certificate over port 443, and GoHost caches it on the boot disk. Port 80 only redirects to HTTPS. GoHost filters no inbound traffic, so an app must listen on loopback only.
 
@@ -197,7 +195,7 @@ Finds the latest stable Linux release on kernel.org, checks it against kernel.or
 - `make check-deploy` runs a copy of the image through enrolment, deploys, a background service, a restart and a clean power off.
 - `make check-upgrade`, `make check-recovery` and `make check-claim` each add one group of checks to `make check-deploy`, for one kind of change.
 - `make check-deploy-extended` runs every group, for a large change.
-- `make check-nodes` boots two copies of the image as app nodes, to check node settings.
+- `make check-nodes` boots two copies of the image as nodes of one app, to check node settings.
 - `make check-reproducible` builds everything twice, the second time from nothing, and fails if any hash differs.
 
 ### make check and make check-dhcp
@@ -222,7 +220,7 @@ Runs the essential checks and every group, for a large change such as to activat
 
 ### make check-nodes
 
-Boots two copies of the image and makes them app nodes behind an ingress proxy, with `"ingress": true` and `ghost enrol` alone. It checks that they refuse a client with no certificate and answer `503` to the ingress certificate until the first deploy, that one `ghost deploy` reaches both, each answering under its own name, and that one keeps serving while the other restarts with its settings and release. It needs the ingress certificates from `ghost credentials`, which it presents as a proxy would, and checks the nodes' certificates against the deploy key. Output goes to `output/log/check-nodes.log`, and each node's console to `output/log/check-nodes-<name>-boot<n>.log`. It does not cover Let's Encrypt.
+Boots two copies of the image and makes them nodes of one app with `ghost enrol` alone. It checks that they answer `503` until the first deploy, that one `ghost deploy` reaches both, each answering under its own name, and that one keeps serving while the other restarts with its settings and release. It checks the nodes' certificates against the deploy key. Output goes to `output/log/check-nodes.log`, and each node's console to `output/log/check-nodes-<name>-boot<n>.log`. It does not cover Let's Encrypt.
 
 ### make check-reproducible
 

@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
 	"strings"
 	"testing"
 )
@@ -16,7 +17,7 @@ func TestProxyForwardsToTheAppPort(t *testing.T) {
 	}))
 	t.Cleanup(app.Close)
 
-	proxy := Proxy(app.Listener.Addr().String(), false)
+	proxy := Proxy(app.Listener.Addr().String())
 	t.Cleanup(proxy.Transport.(*http.Transport).CloseIdleConnections)
 	request := httptest.NewRequest(http.MethodGet, "https://ghost.example/health", nil)
 	w := httptest.NewRecorder()
@@ -29,7 +30,7 @@ func TestProxyForwardsToTheAppPort(t *testing.T) {
 
 func TestProxyReportsMissingApp(t *testing.T) {
 	// Nothing listens on port 1.
-	proxy := Proxy("127.0.0.1:1", false)
+	proxy := Proxy("127.0.0.1:1")
 	var logged bytes.Buffer
 	defer log.SetOutput(log.Writer())
 	log.SetOutput(&logged)
@@ -41,5 +42,19 @@ func TestProxyReportsMissingApp(t *testing.T) {
 	line := logged.String()
 	if !strings.Contains(line, "Proxy HTTPS: the app did not answer a \"GET\" request") || strings.Contains(line, "path") {
 		t.Errorf("logged %q", line)
+	}
+}
+
+// The proxy faces the client, so it ignores what the client claims to be
+// forwarding for.
+func TestForwardedHeaders(t *testing.T) {
+	in := httptest.NewRequest(http.MethodGet, "https://app.test/", nil)
+	in.Header.Set("X-Forwarded-For", "203.0.113.9")
+	out := in.Clone(in.Context())
+	out.Header.Del("X-Forwarded-For")
+	Proxy("127.0.0.1:1").Rewrite(&httputil.ProxyRequest{In: in, Out: out})
+	got := out.Header.Get("X-Forwarded-For")
+	if got != "192.0.2.1" {
+		t.Errorf("X-Forwarded-For = %q, want the client's own address, 192.0.2.1", got)
 	}
 }

@@ -55,33 +55,21 @@ func Run(ctx context.Context, in io.Reader, out io.Writer, https net.Listener, p
 		}
 	})
 	c := newClient(p)
-	routes := newRouter(config.Ingress, func(address string) {
+	routes := newRouter(func(address string) {
 		err := p.Send(contact.Message{Op: contact.OpDrained, Address: address})
 		if err != nil {
 			log.Printf("Proxy HTTPS: say %s has drained: %v", address, err)
 		}
 	})
 
-	var public *http.Server
-	if config.Ingress {
-		public, err = server.SetupMutual(c.GetCertificate, []byte(config.IngressCA), routes)
-	} else {
-		public, err = server.Setup(config.Host, config.Redirects, c.GetCertificate, routes)
-	}
+	public, err := server.Setup(config.Host, config.Redirects, c.GetCertificate, routes)
 	if err != nil {
 		return err
 	}
-	if config.Ingress {
-		// Every connection comes from a few ingress nodes, so only the total
-		// is limited.
-		https = server.LimitConnections(https, server.MaxConnections, 0)
-		log.Print("Proxy HTTPS: serving ingress over mTLS on port 443")
-	} else {
-		https = server.LimitConnections(https, server.MaxConnections, server.MaxConnectionsPerAddress)
-		log.Printf("Proxy HTTPS: serving %s on port 443", config.Host)
-		if len(config.Redirects) != 0 {
-			log.Printf("Proxy HTTPS: redirecting %s to %s", strings.Join(config.Redirects, ", "), config.Host)
-		}
+	https = server.LimitConnections(https, server.MaxConnections, server.MaxConnectionsPerAddress)
+	log.Printf("Proxy HTTPS: serving %s on port 443", config.Host)
+	if len(config.Redirects) != 0 {
+		log.Printf("Proxy HTTPS: redirecting %s to %s", strings.Join(config.Redirects, ", "), config.Host)
 	}
 
 	// GoHost's messages. When it goes, so does the proxy.

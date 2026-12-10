@@ -115,7 +115,7 @@ func TestNodeSettingsHoldThePrivateAddress(t *testing.T) {
 	}
 }
 
-// The hostnames a host redirects reach the node, and an app node takes none.
+// The hostnames a host redirects reach the node.
 func TestNodeSettingsHoldTheRedirects(t *testing.T) {
 	secrets := t.TempDir()
 	target := deployHost{Address: "203.0.113.10:44678", HTTPS: "example.com", RedirectFrom: []string{"www.example.com"}}
@@ -129,11 +129,6 @@ func TestNodeSettingsHoldTheRedirects(t *testing.T) {
 	}
 	if len(node.RedirectFrom) != 1 || node.RedirectFrom[0] != "www.example.com" {
 		t.Errorf("the node redirects %q", node.RedirectFrom)
-	}
-	target = deployHost{Address: "10.0.0.1:44678", Ingress: true, RedirectFrom: []string{"www.example.com"}}
-	_, err = nodeSettings(secrets, appConfig{Name: "demo"}, target, nil)
-	if err == nil {
-		t.Error("an app node took hostnames to redirect")
 	}
 }
 

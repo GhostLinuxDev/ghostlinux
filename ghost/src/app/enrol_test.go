@@ -513,20 +513,3 @@ func TestRenewalDue(t *testing.T) {
 		t.Errorf("days left: %d", daysLeft(certificate, start.AddDate(0, 0, 90)))
 	}
 }
-
-func TestClientExpiryWarning(t *testing.T) {
-	expires := time.Date(2028, 11, 30, 0, 0, 0, 0, time.UTC)
-	certificate := &x509.Certificate{NotAfter: expires}
-	warning := clientExpiryWarning("ingress", certificate, expires.AddDate(0, 0, -clientWarningDays-1))
-	if warning != "" {
-		t.Errorf("warned early: %s", warning)
-	}
-	warning = clientExpiryWarning("ingress", certificate, expires.AddDate(0, 0, -45))
-	if !strings.Contains(warning, "the ingress client certificate expires in 45 days, on 30 November 2028") {
-		t.Errorf("warning before expiry: %s", warning)
-	}
-	warning = clientExpiryWarning("ingress", certificate, expires.AddDate(0, 0, 3))
-	if !strings.Contains(warning, "expired on 30 November 2028") {
-		t.Errorf("warning after expiry: %s", warning)
-	}
-}

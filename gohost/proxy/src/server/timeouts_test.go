@@ -18,11 +18,7 @@ func TestFrontendTimeouts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	appNode, err := SetupMutual(certificate, newAuthority(t, "ingress").pem, http.NotFoundHandler())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, server := range map[string]*http.Server{"an IP address": public, "a hostname": named, "an app node": appNode} {
+	for name, server := range map[string]*http.Server{"an IP address": public, "a hostname": named} {
 		if server.ReadHeaderTimeout != 5*time.Second || server.ReadTimeout != ReadTimeout ||
 			server.WriteTimeout != WriteTimeout || server.IdleTimeout != 90*time.Second || server.MaxHeaderBytes != 64<<10 {
 			t.Errorf("the server for %s: headers %s, read %s, write %s, idle %s, header bytes %d", name,

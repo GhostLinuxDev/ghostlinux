@@ -202,24 +202,13 @@ func nodeSettings(secrets string, config appConfig, target deployHost, gohost ma
 		}
 		node.UpdateCA = string(ca)
 	}
-	if target.Ingress {
-		if target.HTTPS != "" || len(target.RedirectFrom) != 0 {
-			return nil, errors.New("a host takes \"ingress\", or \"https\" and \"redirect_from\", not both")
-		}
-		ca, err := os.ReadFile(filepath.Join(secrets, "host", "ingress-ca.pem"))
+	node.HTTPS, node.RedirectFrom = target.HTTPS, target.RedirectFrom
+	if node.HTTPS == "" {
+		host, _, err := net.SplitHostPort(target.Address)
 		if err != nil {
-			return nil, fmt.Errorf("an app node needs the ingress CA's certificate; run ghost credentials: %w", err)
+			return nil, err
 		}
-		node.Ingress, node.IngressCA = true, string(ca)
-	} else {
-		node.HTTPS, node.RedirectFrom = target.HTTPS, target.RedirectFrom
-		if node.HTTPS == "" {
-			host, _, err := net.SplitHostPort(target.Address)
-			if err != nil {
-				return nil, err
-			}
-			node.HTTPS = host
-		}
+		node.HTTPS = host
 	}
 	if logURL != "" {
 		// Both are optional: a log URL may check no key, and one with a
@@ -372,7 +361,6 @@ func parseRequest(encoded string) (*x509.CertificateRequest, error) {
 
 // certificateNames returns the names for a host's certificate: the host in
 // its address, any extra names, and on renewal the names it already has.
-// App nodes need the address ingress reaches them on among the extra names.
 func certificateNames(address, extra string, renewing bool, current *x509.Certificate) ([]string, error) {
 	host, _, err := net.SplitHostPort(address)
 	if err != nil {

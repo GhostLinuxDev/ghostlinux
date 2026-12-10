@@ -34,16 +34,12 @@ type Node struct {
 	// fixed once set: a node changes app by being wiped.
 	App string `json:"app"`
 	// HTTPS is the hostname or IPv4 address the node serves to the public. A
-	// hostname gets a Let's Encrypt certificate. It is empty on an app node.
+	// hostname gets a Let's Encrypt certificate.
 	HTTPS string `json:"https,omitempty"`
 	// RedirectFrom lists more hostnames that reach the node. Each gets a
 	// Let's Encrypt certificate, and every request for one is redirected to
 	// HTTPS, which must be a hostname.
 	RedirectFrom []string `json:"redirect_from,omitempty"`
-	// Ingress makes this an app node, which accepts requests only from
-	// clients holding a certificate signed by IngressCA, in PEM.
-	Ingress   bool   `json:"ingress,omitempty"`
-	IngressCA string `json:"ingress_ca,omitempty"`
 	// Name is the Linux hostname, and the node's name on its events.
 	Name string `json:"name,omitempty"`
 	// LogURL is where GoHost posts its own events, which it prints in any
@@ -308,14 +304,6 @@ func (n Node) check() error {
 		return fmt.Errorf("an app's name may not end with %s", gohostEnding)
 	}
 	switch {
-	case n.Ingress && n.HTTPS != "":
-		return errors.New("an app node behind ingress serves no public address")
-	case n.Ingress:
-		if !validCA(n.IngressCA) {
-			return errors.New("an app node needs the ingress CA's certificate")
-		}
-	case n.IngressCA != "":
-		return errors.New("only an app node takes an ingress CA")
 	case net.ParseIP(n.HTTPS) != nil:
 		if net.ParseIP(n.HTTPS).To4() == nil {
 			return errors.New("the public address must be IPv4 or a hostname")
@@ -394,7 +382,7 @@ func (n Node) checkRedirects() error {
 	if len(n.RedirectFrom) == 0 {
 		return nil
 	}
-	if n.Ingress || net.ParseIP(n.HTTPS) != nil {
+	if net.ParseIP(n.HTTPS) != nil {
 		return errors.New("only a node whose public address is a hostname redirects other hostnames to it")
 	}
 	if len(n.RedirectFrom) > MaxRedirects {

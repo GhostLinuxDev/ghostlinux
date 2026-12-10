@@ -124,7 +124,6 @@ func deployTLSConfig(secrets, host string) (*tls.Config, *hostVerifier, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	warnClientExpiry(secrets)
 	verifier, err := newHostVerifier(secrets)
 	if err != nil {
 		return nil, nil, err

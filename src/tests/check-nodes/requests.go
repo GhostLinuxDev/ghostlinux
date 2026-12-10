@@ -2,7 +2,6 @@ package main
 
 import (
 	"crypto/ed25519"
-	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,11 +21,10 @@ type reply struct {
 	AppVersion string `json:"app_version"`
 }
 
-// get asks a node for the app over HTTPS. asIngress presents the client
-// certificate app nodes accept. Any HTTP status is a reply. Only a failed
+// get asks a node for the app over HTTPS. Any HTTP status is a reply. Only a failed
 // request is an error.
-func (c *checker) get(n *node, asIngress bool) (reply, error) {
-	status, body, err := c.request(n, http.MethodGet, "/info", asIngress)
+func (c *checker) get(n *node) (reply, error) {
+	status, body, err := c.request(n, http.MethodGet, "/info")
 	if err != nil {
 		return reply{}, err
 	}
@@ -44,7 +42,7 @@ func (c *checker) get(n *node, asIngress bool) (reply, error) {
 // request sends one HTTPS request to a node and returns the status and the
 // start of the body. The node's certificate must be signed by the deploy
 // key.
-func (c *checker) request(n *node, method, path string, asIngress bool) (int, []byte, error) {
+func (c *checker) request(n *node, method, path string) (int, []byte, error) {
 	seed, err := os.ReadFile(filepath.Join(c.secrets, "deploy", "key"))
 	if err != nil {
 		return 0, nil, err
@@ -53,13 +51,6 @@ func (c *checker) request(n *node, method, path string, asIngress bool) (int, []
 		return 0, nil, errors.New("the check needs a deploy key with no passphrase")
 	}
 	config := deploykey.NodeClient([]ed25519.PublicKey{ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)}, "127.0.0.1")
-	if asIngress {
-		certificate, err := tls.LoadX509KeyPair(filepath.Join(c.secrets, "ingress", "client-cert.pem"), filepath.Join(c.secrets, "ingress", "client-key.pem"))
-		if err != nil {
-			return 0, nil, fmt.Errorf("read the ingress client certificate: %w", err)
-		}
-		config.Certificates = []tls.Certificate{certificate}
-	}
 	// A new connection each time, so every request meets the node as it is now.
 	transport := &http.Transport{TLSClientConfig: config, DisableKeepAlives: true}
 	client := &http.Client{Timeout: 5 * time.Second, Transport: transport}

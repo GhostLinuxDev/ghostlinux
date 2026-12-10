@@ -145,7 +145,7 @@ func (b *blockingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 func TestRouterDrains(t *testing.T) {
 	transport := &blockingTransport{started: make(chan string, 1), release: make(chan struct{})}
 	drained := make(chan string, 10)
-	r := newRouter(false, func(address string) { drained <- address })
+	r := newRouter(func(address string) { drained <- address })
 	r.proxy = func(address string) *httputil.ReverseProxy {
 		target := &url.URL{Scheme: "http", Host: address}
 		return &httputil.ReverseProxy{

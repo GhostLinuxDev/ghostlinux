@@ -26,7 +26,6 @@ Commands:
   keys        Show the key list. ghost keys add <key or .pub file> signs the next version
               with a key added, by default with the scopes of a deploy key.
               ghost keys remove <label or fingerprint> signs one without it.
-  credentials Create the ingress certificates, if missing.
   release     For the project's releases, run in the ghostlinux checkout at a release's tag.
               ghost release verify <version> builds the release with make release-hashes,
               checks its files are those CI built, and signs their manifest with the deploy key.
@@ -164,7 +163,7 @@ func run(args []string, log *outputLog) error {
 		flags.StringVar(&releaseChoice.channel, "channel", release.Testing, "channel ghost release publish points at the release")
 	case "passphrase":
 		flags.BoolVar(&removeProtection, "remove", false, "store the key without a passphrase")
-	case "version", "credentials":
+	case "version":
 	default:
 		return commandError{2, fmt.Errorf("unknown command %q", command)}
 	}
@@ -239,9 +238,6 @@ func run(args []string, log *outputLog) error {
 	}
 	if command == "passphrase" {
 		return protectDeployKey(dir, config)
-	}
-	if command == "credentials" {
-		return makeCredentials(dir, config)
 	}
 	if command == "enrol" {
 		return enrol(dir, config, deployment, enrolment)

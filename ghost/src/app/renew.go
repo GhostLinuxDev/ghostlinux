@@ -5,13 +5,8 @@ import (
 	"crypto/x509"
 	"fmt"
 	"os"
-	"path/filepath"
 	"time"
 )
-
-// clientWarningDays is how long before a client certificate expires ghost
-// starts to warn. Replacing one means enrolling app nodes again, so it is early.
-const clientWarningDays = 60
 
 // renewalDue reports whether a host's certificate is past half its life,
 // which is when ghost deploy renews it.
@@ -77,37 +72,4 @@ func (client *deployClient) renewCertificate(ctx context.Context, dir string, co
 	// A renewal leaves the node's settings as they are.
 	_, _, certificate, _, err := client.installCertificate(ctx, secrets, config, issuer, config.Hosts[host].Address, "", nonce, "", false, nil)
 	return certificate, err
-}
-
-// clientExpiryWarning returns what to tell the user about a client
-// certificate that expires soon or has expired, or "" when it has longer.
-func clientExpiryWarning(title string, certificate *x509.Certificate, now time.Time) string {
-	left := daysLeft(certificate, now)
-	if left >= clientWarningDays {
-		return ""
-	}
-	when := fmt.Sprintf("expires in %d days, on %s", left, certificate.NotAfter.Format("2 January 2006"))
-	if now.After(certificate.NotAfter) {
-		when = "expired on " + certificate.NotAfter.Format("2 January 2006")
-	}
-	return fmt.Sprintf("ghost: the %s client certificate %s. It cannot be renewed: delete the %s credentials, run ghost credentials, enrol app nodes again and give the new certificate to the ingress proxy.",
-		title, when, title)
-}
-
-// warnedClients are the client certificates this command has warned about.
-var warnedClients = map[string]bool{}
-
-// warnClientExpiry warns once in a command when the ingress client
-// certificate is close to expiring. A missing one is no fault.
-func warnClientExpiry(secrets string) {
-	certificate, err := readCertificate(filepath.Join(secrets, ingressSet.certificate))
-	if err != nil {
-		return
-	}
-	warning := clientExpiryWarning(ingressSet.title, certificate, time.Now())
-	if warning == "" || warnedClients[ingressSet.title] {
-		return
-	}
-	warnedClients[ingressSet.title] = true
-	fmt.Fprintln(os.Stderr, warning)
 }

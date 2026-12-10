@@ -24,10 +24,10 @@ type router struct {
 	proxies  map[string]*httputil.ReverseProxy
 }
 
-func newRouter(fromIngress bool, drained func(string)) *router {
+func newRouter(drained func(string)) *router {
 	return &router{
 		proxy: func(address string) *httputil.ReverseProxy {
-			return server.Proxy(address, fromIngress)
+			return server.Proxy(address)
 		},
 		drained:  drained,
 		inFlight: map[string]int{},

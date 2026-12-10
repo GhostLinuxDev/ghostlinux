@@ -1,5 +1,5 @@
 // Package operator says where an operator's credentials live on this
-// machine: the deploy key, the roots and key list, and the ingress set. They are kept
+// machine: the deploy key, and the roots and key list. They are kept
 // apart from any checkout, so that no build or app folder holds them.
 package operator
 

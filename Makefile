@@ -275,7 +275,7 @@ check-claim:
 check-deploy-extended:
 	$(CHECK_DEPLOY) -check all $(CHECK_IMAGE)
 
-# check-nodes boots two copies of the image as app nodes.
+# check-nodes boots two copies of the image as nodes of one app.
 check-nodes:
 	cd "$(GOHOST)" && go run ./src/tests/check-nodes -keys "$(abspath $(NODE_LIST))" "images/gohost-linux-$(LINUX_VERSION).img"
 

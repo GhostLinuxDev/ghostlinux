@@ -58,7 +58,7 @@ func TestConfigureNamesOnlyTheCheckNodes(t *testing.T) {
 	}
 	for name, port := range map[string]string{"app-a": "1001", "app-b": "1002"} {
 		host := app.Hosts[name]
-		if host["address"] != "127.0.0.1:"+port || host["ingress"] != true || host["name"] != name {
+		if host["address"] != "127.0.0.1:"+port || host["name"] != name {
 			t.Fatalf("unexpected host entry for %s: %+v", name, host)
 		}
 	}

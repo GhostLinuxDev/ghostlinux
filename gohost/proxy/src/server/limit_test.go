@@ -109,7 +109,7 @@ func TestLimitConnectionsPerAddress(t *testing.T) {
 
 func TestLimitConnectionsInTotal(t *testing.T) {
 	source := &offers{queue: make(chan net.Conn, 16)}
-	// No limit for an address, as on a node behind ingress.
+	// No limit for an address.
 	listener := LimitConnections(source, 3, 0)
 	var held []net.Conn
 	for range 3 {
@@ -167,7 +167,7 @@ func TestTransportLimitsAppConnections(t *testing.T) {
 	if transport.MaxConnsPerHost != MaxAppConnections || MaxAppConnections <= 0 {
 		t.Fatalf("at most %d connections to the app, want %d", transport.MaxConnsPerHost, MaxAppConnections)
 	}
-	proxy, isTransport := Proxy("127.0.0.1:1", false).Transport.(*http.Transport)
+	proxy, isTransport := Proxy("127.0.0.1:1").Transport.(*http.Transport)
 	if !isTransport || proxy.MaxConnsPerHost != MaxAppConnections {
 		t.Fatal("the proxy's connections to the app are not limited")
 	}

@@ -1,6 +1,6 @@
 // Command check-nodes boots two copies of the image in QEMU and makes them
-// app nodes by ghost enrol alone. It checks the app nodes' mutual TLS, a deploy
-// of the app to both, and stopping and restarting one of them. Run it from the
+// nodes of one app by ghost enrol alone. It checks a deploy of the app to
+// both, and stopping and restarting one of them. Run it from the
 // repository root.
 package main
 
@@ -30,8 +30,8 @@ const (
 	// deployListening is what GoHost logs once the deploy API accepts
 	// connections.
 	deployListening = "GoHost deploy: serving mTLS"
-	// The addresses in the app nodes' certificates, which an ingress proxy
-	// would reach them on.
+	// Extra addresses for the nodes' certificates, which ghost enrol --names
+	// adds.
 	appAAddress = "10.0.2.110"
 	appBAddress = "10.0.2.111"
 )
@@ -62,7 +62,7 @@ type checker struct {
 	// app is the temporary copy of the canary app that ghost builds and
 	// deploys.
 	app service
-	// The two app nodes.
+	// The two nodes of the app.
 	appA, appB *node
 	nonce      string
 }
@@ -155,13 +155,9 @@ func (c *checker) setUpAppNodes() (string, error) {
 		if err != nil {
 			return "", err
 		}
-		// The node's first settings apply at once: it now wants a client
-		// certificate, and has nothing to serve.
-		_, err = c.get(n, false)
-		if err == nil {
-			return "", fmt.Errorf("%s answered a client with no certificate", n.name)
-		}
-		reply, err := c.get(n, true)
+		// The node's first settings apply at once: it serves HTTPS, and has
+		// nothing to serve yet.
+		reply, err := c.get(n)
 		if err != nil {
 			return "", err
 		}
@@ -169,14 +165,14 @@ func (c *checker) setUpAppNodes() (string, error) {
 			return "", fmt.Errorf("%s answered HTTP %d before its first deploy, want 503", n.name, reply.status)
 		}
 	}
-	c.step("ok  app nodes refuse a client with no certificate and answer 503 to ingress's")
+	c.step("ok  both nodes answer 503 before their first deploy")
 
 	release, err := c.deploy(&c.app)
 	if err != nil {
 		return "", err
 	}
 	for _, n := range []*node{c.appA, c.appB} {
-		reply, err := c.get(n, true)
+		reply, err := c.get(n)
 		if err != nil {
 			return "", err
 		}
@@ -184,21 +180,17 @@ func (c *checker) setUpAppNodes() (string, error) {
 		if reply.status != 200 || reply.Hostname != n.name || reply.AppVersion != release {
 			return "", fmt.Errorf("%s answered %+v, want release %s", n.name, reply, release)
 		}
-		_, err = c.get(n, false)
-		if err == nil {
-			return "", fmt.Errorf("%s answered a client with no certificate", n.name)
-		}
 	}
-	c.step("ok  one ghost deploy put the app on both app nodes, each under its own name")
+	c.step("ok  one ghost deploy put the app on both nodes, each under its own name")
 	return release, nil
 }
 
 // expectRelease waits until each node serves release, under its own name,
-// to a client with the ingress certificate.
+// over HTTPS.
 func (c *checker) expectRelease(release string, nodes ...*node) error {
 	for _, n := range nodes {
 		err := c.waitFor(n, func() error {
-			reply, err := c.get(n, true)
+			reply, err := c.get(n)
 			if err != nil {
 				return err
 			}
@@ -243,7 +235,7 @@ func (c *checker) restartAppNode(release string) error {
 	if err != nil {
 		return err
 	}
-	c.step("ok  one app node keeps serving with the other stopped")
+	c.step("ok  one node keeps serving with the other stopped")
 
 	err = c.boot(c.appB)
 	if err != nil {
@@ -253,16 +245,11 @@ func (c *checker) restartAppNode(release string) error {
 	if err != nil {
 		return err
 	}
-	// It is still an app node: its settings are on its disk.
-	_, err = c.get(c.appB, false)
-	if err == nil {
-		return fmt.Errorf("%s answered a client with no certificate after its restart", c.appB.name)
-	}
 	err = c.expectRelease(release, c.appB)
 	if err != nil {
 		return err
 	}
-	c.step("ok  the restarted app node kept its settings and release")
+	c.step("ok  the restarted node kept its settings and release")
 	return nil
 }
 

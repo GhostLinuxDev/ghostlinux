@@ -65,10 +65,9 @@ func (c *checker) prepare(temp, image string) error {
 
 // prepareSecrets gives ghost a secrets folder of its own for the check. It
 // holds copies of the operator's deploy key, of the key list the image was
-// built with, which must name that key, and of the ingress set, which the app
-// nodes are to accept. The operator's roots are never read.
+// built with, which must name that key. The operator's roots are never read.
 func (c *checker) prepareSecrets() error {
-	for _, dir := range []string{"", "deploy", "keys", "host", "ingress"} {
+	for _, dir := range []string{"", "deploy", "keys"} {
 		err := os.MkdirAll(filepath.Join(c.secrets, dir), 0700)
 		if err != nil {
 			return err
@@ -78,16 +77,10 @@ func (c *checker) prepareSecrets() error {
 	if err != nil {
 		return err
 	}
-	files := []string{
-		"deploy/key",
-		"host/ingress-ca.pem", "ingress/client-cert.pem", "ingress/client-key.pem",
-	}
-	for _, file := range files {
-		from := filepath.Join(credentials, file)
-		err := copyFile(filepath.Join(c.secrets, file), from)
-		if err != nil {
-			return fmt.Errorf("copy %s (run ghost credentials first): %w", from, err)
-		}
+	from := filepath.Join(credentials, "deploy", "key")
+	err = copyFile(filepath.Join(c.secrets, "deploy", "key"), from)
+	if err != nil {
+		return fmt.Errorf("copy the deploy key %s: %w", from, err)
 	}
 	err = copyFile(filepath.Join(c.secrets, "keys", "operator.json"), c.keyList)
 	if err != nil {
@@ -138,8 +131,6 @@ func (c *checker) hostEntries(s *service) map[string]any {
 		hosts[n.name] = map[string]any{
 			"address": net.JoinHostPort("127.0.0.1", strconv.Itoa(n.deployPort)),
 			"name":    n.name,
-			// An app node accepts requests from ingress only.
-			"ingress": true,
 		}
 	}
 	return hosts
