@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// reply is a node's answer to a request for the app's home page.
+// reply is a node's answer to a request for the app's /info.
 type reply struct {
 	status int
 	// Hostname is the name of the app node that answered.
@@ -26,7 +26,7 @@ type reply struct {
 // certificate app nodes accept. Any HTTP status is a reply. Only a failed
 // request is an error.
 func (c *checker) get(n *node, asIngress bool) (reply, error) {
-	status, body, err := c.request(n, http.MethodGet, "/", asIngress)
+	status, body, err := c.request(n, http.MethodGet, "/info", asIngress)
 	if err != nil {
 		return reply{}, err
 	}

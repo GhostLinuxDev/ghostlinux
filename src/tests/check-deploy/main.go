@@ -1040,7 +1040,7 @@ func (c *checker) expectReleaseRoot() error {
 	}
 }
 
-// appHome is what the app's home page reports.
+// appHome is what the app reports at /info.
 type appHome struct {
 	AppVersion string `json:"app_version"`
 	Config     string `json:"config"`
@@ -1054,7 +1054,7 @@ func (c *checker) appVersionOn(port int) (string, error) {
 	return home.AppVersion, err
 }
 
-// appHomeOn asks for the app's home page through the local port that QEMU
+// appHomeOn asks for the app's /info through the local port that QEMU
 // forwards to one of the node's addresses.
 func (c *checker) appHomeOn(port int) (appHome, error) {
 	var home appHome
@@ -1067,7 +1067,7 @@ func (c *checker) appHomeOn(port int) (appHome, error) {
 	transport := &http.Transport{TLSClientConfig: deploykey.NodeClient([]ed25519.PublicKey{public}, "127.0.0.1")}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Timeout: 3 * time.Second, Transport: transport}
-	request, err := http.NewRequestWithContext(c.ctx, http.MethodGet, fmt.Sprintf("https://127.0.0.1:%d/", port), nil)
+	request, err := http.NewRequestWithContext(c.ctx, http.MethodGet, fmt.Sprintf("https://127.0.0.1:%d/info", port), nil)
 	if err != nil {
 		return home, err
 	}

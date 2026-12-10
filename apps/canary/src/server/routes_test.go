@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -22,13 +23,20 @@ func TestRoutes(t *testing.T) {
 	}
 
 	w = httptest.NewRecorder()
-	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
+	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/info", nil))
 	var got appInfo
 	err := json.NewDecoder(w.Body).Decode(&got)
 	// The root is described afresh for each request.
 	info.Root = describeRoot()
 	if err != nil || w.Code != http.StatusOK || got != info {
-		t.Errorf("GET / = %d %+v (%v), want 200 %+v", w.Code, got, err, info)
+		t.Errorf("GET /info = %d %+v (%v), want 200 %+v", w.Code, got, err, info)
+	}
+
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
+	body := w.Body.String()
+	if w.Code != http.StatusOK || !strings.Contains(body, "GhostLinux") || !strings.Contains(body, "ghost-test") {
+		t.Errorf("GET / = %d %q, want 200 with the gopher's sign and the hostname", w.Code, body)
 	}
 
 	w = httptest.NewRecorder()

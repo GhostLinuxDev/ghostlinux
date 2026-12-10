@@ -9,6 +9,7 @@ import (
 func routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/{$}", homeHandler)
+	mux.HandleFunc("/info", infoHandler)
 	mux.HandleFunc("/health", healthHandler)
 	return logRequests(mux)
 }

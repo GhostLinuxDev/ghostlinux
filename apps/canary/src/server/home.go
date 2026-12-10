@@ -24,7 +24,8 @@ type appInfo struct {
 
 var homeInfo appInfo
 
-func homeHandler(w http.ResponseWriter, r *http.Request) {
+// infoHandler describes the app as JSON, for GoHost's checks.
+func infoHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	info := homeInfo

@@ -201,7 +201,7 @@ Finds the latest stable Linux release on kernel.org, checks it against kernel.or
 
 ### make check and make check-dhcp
 
-Boot the kernel with `output/initramfs.cpio.gz` and no disk, so GoHost runs the canary app built into it, as UID and GID 65534, and starts it again two seconds after any exit. `make check` gives the guest a fixed address, and `make check-dhcp` checks that DHCP gave it `10.0.2.15/24`. Each waits up to 30 seconds for the app to start, checks the UID and GID it logs, requests `/` over HTTP on 127.0.0.1:18081 for the app's identity JSON, and fails if the app exits in the next five seconds. Run them one at a time, since they share `CHECK_HTTP_PORT`.
+Boot the kernel with `output/initramfs.cpio.gz` and no disk, so GoHost runs the canary app built into it, as UID and GID 65534, and starts it again two seconds after any exit. `make check` gives the guest a fixed address, and `make check-dhcp` checks that DHCP gave it `10.0.2.15/24`. Each waits up to 30 seconds for the app to start, checks the UID and GID it logs, requests `/info` over HTTP on 127.0.0.1:18081 for the app's identity JSON, and fails if the app exits in the next five seconds. Run them one at a time, since they share `CHECK_HTTP_PORT`.
 
 ### make check-deploy
 
