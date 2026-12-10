@@ -29,17 +29,17 @@ func TestRunArguments(t *testing.T) {
 
 func TestRunEnvironment(t *testing.T) {
 	env := []string{"HOME=/home/me"}
-	got := runEnvironment(env, "/apps/demo", true)
-	want := []string{"HOME=/home/me", "GOHOST_CONFIG_FILE=/apps/demo/secrets/local.env"}
+	got := runEnvironment(env, "/apps/canary", true)
+	want := []string{"HOME=/home/me", "GOHOST_CONFIG_FILE=/apps/canary/secrets/local.env"}
 	if !slices.Equal(got, want) {
 		t.Errorf("with a secrets/local.env: got %q, want %q", got, want)
 	}
-	got = runEnvironment(env, "/apps/demo", false)
+	got = runEnvironment(env, "/apps/canary", false)
 	if !slices.Equal(got, env) {
 		t.Errorf("with no secrets/local.env: got %q, want %q", got, env)
 	}
 	named := []string{"GOHOST_CONFIG_FILE=/elsewhere/env"}
-	got = runEnvironment(named, "/apps/demo", true)
+	got = runEnvironment(named, "/apps/canary", true)
 	if !slices.Equal(got, named) {
 		t.Errorf("with a config file already named: got %q, want %q", got, named)
 	}

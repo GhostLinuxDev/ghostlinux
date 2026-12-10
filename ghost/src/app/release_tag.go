@@ -14,7 +14,7 @@ import (
 // releaseBranch is the branch whose commits are tagged as releases.
 const releaseBranch = "main"
 
-// ghostModule is the module of ghost's own repository, whose demo app is
+// ghostModule is the module of ghost's own repository, whose canary app is
 // deployed only to test GoHost, so its releases are not tagged.
 const ghostModule = "github.com/ghostlinuxdev/ghostlinux"
 

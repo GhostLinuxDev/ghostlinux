@@ -46,7 +46,7 @@ func Setup() (*Server, error) {
 	return &Server{http: newHTTPServer(), listener: listener, uid: uid, gid: gid}, nil
 }
 
-// The demo app's limits on one request. They are long, as
+// The canary app's limits on one request. They are long, as
 // an app that takes uploads would need, and within GoHost's own for port
 // 443, which no app can exceed. Each covers a whole request or response.
 const (

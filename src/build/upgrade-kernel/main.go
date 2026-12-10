@@ -251,7 +251,7 @@ func testAndPin(ctx context.Context, work, version, checksum string, source, pin
 		}
 	}()
 	fmt.Printf("Building and testing Linux %s…\n", version)
-	// The boot checks run the initramfs that carries the demo app, with no
+	// The boot checks run the initramfs that carries the canary app, with no
 	// disk.
 	if err := runMake(ctx, "build", "LINUX_VERSION="+version, "LINUX_SHA256="+checksum); err != nil {
 		return err

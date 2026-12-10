@@ -52,7 +52,7 @@ type checker struct {
 	log     io.Writer
 	secrets string // temporary credentials folder ghost uses
 	ghost   string
-	// app is the temporary copy of the demo app that ghost builds and
+	// app is the temporary copy of the canary app that ghost builds and
 	// deploys.
 	app service
 	// The two app nodes.

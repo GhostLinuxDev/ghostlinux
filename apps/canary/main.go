@@ -4,7 +4,7 @@ import (
 	"log"
 	"time"
 
-	"github.com/ghostlinuxdev/ghostlinux/apps/demo/src/server"
+	"github.com/ghostlinuxdev/ghostlinux/apps/canary/src/server"
 )
 
 // crashAfter makes a test release exit after a delay, to try GoHost's crash

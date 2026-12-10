@@ -197,7 +197,7 @@ else
 	mv /gohost/output/gen_init_cpio.tmp /gohost/output/gen_init_cpio
 	printf '%s\n' "$kernel_key" > /gohost/output/kernel.key
 fi
-# Two initramfs files share the kernel. The first carries the demo app, for
+# Two initramfs files share the kernel. The first carries the canary app, for
 # make check and make check-dhcp, which boot with no disk. The second is a node's:
 # it carries no app, and the operator's signed key list.
 /gohost/output/gen_init_cpio -t 0 /gohost/src/build/initramfs.list > /tmp/initramfs.cpio

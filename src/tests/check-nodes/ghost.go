@@ -16,7 +16,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/operator"
 )
 
-// service is a temporary copy of the demo app, with a ghost.json of its own
+// service is a temporary copy of the canary app, with a ghost.json of its own
 // that names only the check's nodes.
 type service struct {
 	name, dir string
@@ -30,7 +30,7 @@ func (c *checker) prepare(temp, image string) error {
 	if err != nil {
 		return err
 	}
-	err = copySource(c.app.dir, "apps/demo")
+	err = copySource(c.app.dir, "apps/canary")
 	if err != nil {
 		return err
 	}

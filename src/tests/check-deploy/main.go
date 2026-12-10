@@ -274,7 +274,7 @@ func (c *checker) prepare(image string) error {
 	if err != nil {
 		return err
 	}
-	sources, err := filepath.Glob("apps/demo/*.go")
+	sources, err := filepath.Glob("apps/canary/*.go")
 	if err != nil {
 		return err
 	}

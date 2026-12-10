@@ -72,7 +72,7 @@ Start Docker, then run `make build` from the project root.
 The make targets available are as follows:
 
 - `make ghost` builds the `ghost` command line tool for this machine and installs it in Go's bin folder.
-- `make build` builds GoHost, the demo app, the kernel and both initramfs files.
+- `make build` builds GoHost, the canary app, the kernel and both initramfs files.
 - `make image` does `make build`, then packs everything into the disk image every node boots, `output/gohost-linux-<version>.img`.
 - `make start-image` boots a copy of the disk image in QEMU in the background, as a node you can enrol and deploy to, for testing.
 - `make stop-image` shuts down the test node from `make start-image`.
@@ -152,7 +152,7 @@ A node serves HTTPS for the address in its host entry, with a certificate `ghost
 
 To debug, set `"debug": true` in the host entry before `ghost enrol`: the node prints its address, the app's output, and its certificate and HTTPS activity on the console. DigitalOcean's Recovery Console shows GRUB, the kernel, DHCP and GoHost. `nc -4 -vz -G 5 www.example.com 443` tests whether port 443 is reachable.
 
-To try a change to GoHost on the test Droplet, run `make image` and [`make check-deploy`](#make-check-deploy), then `ghost upgrade --host test` from `apps/demo/`, which sends GoHost and then the kernel and waits for the node to come back from each. A GoHost or kernel that does not come up falls back to the one the Droplet had. Rebuild the Droplet from the image only for a change to GRUB's boot code or the disk layout.
+To try a change to GoHost on the test Droplet, run `make image` and [`make check-deploy`](#make-check-deploy), then `ghost upgrade --host test` from `apps/canary/`, which sends GoHost and then the kernel and waits for the node to come back from each. A GoHost or kernel that does not come up falls back to the one the Droplet had. Rebuild the Droplet from the image only for a change to GRUB's boot code or the disk layout.
 
 
 ## Make Commands in detail
@@ -163,9 +163,9 @@ Builds `ghost` for this machine and installs it in Go's bin folder, with Go's ou
 
 ### make build
 
-Go cross-compiles GoHost from `gohost/` and the demo app from `apps/demo/` as static Linux x86-64 binaries; `make build-app` builds just the app. A Docker builder downloads the Linux release pinned in the Makefile, checks its SHA-256, and compiles the kernel. The build gives `src/build/kernel.config` to Linux's `allnoconfig`, so only the options named there, each with its reason, are turned on. The kernel works out the rest, and the build stops before compiling if the result differs from `src/build/kernel.expected`, printing the difference and the command that accepts it. The kernel is reused until the release, the compiler or those files change, so later builds only repack the initramfs. `output/log/kernel-option-lines.log` estimates how many source lines each option builds.
+Go cross-compiles GoHost from `gohost/` and the canary app from `apps/canary/` as static Linux x86-64 binaries; `make build-app` builds just the app. A Docker builder downloads the Linux release pinned in the Makefile, checks its SHA-256, and compiles the kernel. The build gives `src/build/kernel.config` to Linux's `allnoconfig`, so only the options named there, each with its reason, are turned on. The kernel works out the rest, and the build stops before compiling if the result differs from `src/build/kernel.expected`, printing the difference and the command that accepts it. The kernel is reused until the release, the compiler or those files change, so later builds only repack the initramfs. `output/log/kernel-option-lines.log` estimates how many source lines each option builds.
 
-It produces `output/bzImage` and two initramfs files: `initramfs.cpio.gz`, with the demo app, for `make check`, and `initramfs-node.cpio.gz`, for the image, with no app and the signed key list in `NODE_LIST`, by default `~/.config/ghost/keys/operator.json`. Both carry Debian's CA bundle for outbound TLS. The build files are in `src/build/`, the checks in `src/tests/`, `ghost` in `ghost/` and the shared libraries in `src/lib/`. Outputs go in `output/` and logs in `output/log/`, which Git ignores.
+It produces `output/bzImage` and two initramfs files: `initramfs.cpio.gz`, with the canary app, for `make check`, and `initramfs-node.cpio.gz`, for the image, with no app and the signed key list in `NODE_LIST`, by default `~/.config/ghost/keys/operator.json`. Both carry Debian's CA bundle for outbound TLS. The build files are in `src/build/`, the checks in `src/tests/`, `ghost` in `ghost/` and the shared libraries in `src/lib/`. Outputs go in `output/` and logs in `output/log/`, which Git ignores.
 
 ### make image
 
@@ -189,7 +189,7 @@ Finds the latest stable Linux release on kernel.org, checks it against kernel.or
 
 ## Make Tests
 
-- `make check` and `make check-dhcp` boot the demo app with a fixed address and with DHCP, and check that it answers over HTTP.
+- `make check` and `make check-dhcp` boot the canary app with a fixed address and with DHCP, and check that it answers over HTTP.
 - `make check-deploy` runs a copy of the image through enrolment, deploys, a background service, a restart and a clean power off.
 - `make check-deploy-extended` adds rejected releases, rollback, GoHost and kernel upgrades, failures and recovery, for a large change.
 - `make check-nodes` boots two copies of the image as app nodes, to check node settings.
@@ -197,15 +197,15 @@ Finds the latest stable Linux release on kernel.org, checks it against kernel.or
 
 ### make check and make check-dhcp
 
-Boot the kernel with `output/initramfs.cpio.gz` and no disk, so GoHost runs the demo app built into it, as UID and GID 65534, and starts it again two seconds after any exit. `make check` gives the guest a fixed address, and `make check-dhcp` checks that DHCP gave it `10.0.2.15/24`. Each waits up to 30 seconds for the app to start, checks the UID and GID it logs, requests `/` over HTTP on 127.0.0.1:18081 for the app's identity JSON, and fails if the app exits in the next five seconds. Run them one at a time, since they share `CHECK_HTTP_PORT`.
+Boot the kernel with `output/initramfs.cpio.gz` and no disk, so GoHost runs the canary app built into it, as UID and GID 65534, and starts it again two seconds after any exit. `make check` gives the guest a fixed address, and `make check-dhcp` checks that DHCP gave it `10.0.2.15/24`. Each waits up to 30 seconds for the app to start, checks the UID and GID it logs, requests `/` over HTTP on 127.0.0.1:18081 for the app's identity JSON, and fails if the app exits in the next five seconds. Run them one at a time, since they share `CHECK_HTTP_PORT`.
 
 ### make check-deploy
 
-Boots a copy of the image in QEMU on free ports, so the image is unchanged and a node from `make start-image` can keep running. It builds `ghost` and releases from a copy of `apps/demo/`, with the deploy key and key list the image was built with, and checks each feature once, requesting the app over HTTPS after each step: a new node with no settings until `ghost enrol`, and `503` until the first deploy; deploys, keeping the active and previous releases; the private address; a background service; changed settings; `ghost restart`, keeping everything; and a clean power off. It takes a minute or two. Output goes to `output/log/check-deploy.log`, and each boot's console to `output/log/check-deploy-boot1.log` onwards. If the deploy key has a passphrase, put it in `GHOST_PASSPHRASE` in `.env`.
+Boots a copy of the image in QEMU on free ports, so the image is unchanged and a node from `make start-image` can keep running. It builds `ghost` and releases from a copy of `apps/canary/`, with the deploy key and key list the image was built with, and checks each feature once, requesting the app over HTTPS after each step: a new node with no settings until `ghost enrol`, and `503` until the first deploy; deploys, keeping the active and previous releases; the private address; a background service; changed settings; `ghost restart`, keeping everything; and a clean power off. It takes a minute or two. Output goes to `output/log/check-deploy.log`, and each boot's console to `output/log/check-deploy-boot1.log` onwards. If the deploy key has a passphrase, put it in `GHOST_PASSPHRASE` in `.env`.
 
 ### make check-deploy-extended
 
-Adds what goes wrong, for a large change such as to activation, uploads or boot: a rejected release and service release, rollback and pruning, GoHost and kernel upgrades each with a restart, a crashing release, recovery from a bad boot by rollback and by deploy, interrupted uploads, a power cut, and a crash during a slow health check. The upload cases need a deploy key with no passphrase, and the crash and slow cases use `crashAfter` and `startDelay` in `apps/demo/main.go`.
+Adds what goes wrong, for a large change such as to activation, uploads or boot: a rejected release and service release, rollback and pruning, GoHost and kernel upgrades each with a restart, a crashing release, recovery from a bad boot by rollback and by deploy, interrupted uploads, a power cut, and a crash during a slow health check. The upload cases need a deploy key with no passphrase, and the crash and slow cases use `crashAfter` and `startDelay` in `apps/canary/main.go`.
 
 ### make check-nodes
 

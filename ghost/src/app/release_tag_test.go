@@ -101,7 +101,7 @@ func TestTagRelease(t *testing.T) {
 		t.Fatal("tagged a release built from an untracked folder")
 	}
 
-	// ghost's own repository, whose demo app is deployed only to test,
+	// ghost's own repository, whose canary app is deployed only to test,
 	// tags no releases.
 	err = os.WriteFile(filepath.Join(root, "go.mod"), []byte("module "+ghostModule+"\n\ngo 1.27.0\n"), 0644)
 	if err != nil {

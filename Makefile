@@ -39,11 +39,11 @@ export UPGRADE_MAKE = $(MAKE)
 
 .PHONY: build build-app ghost image image-build release-hashes check-reproducible start-image stop-image check check-dhcp check-deploy check-deploy-extended check-nodes check-all upgrade-kernel
 
-# The demo app goes into the initramfs that make check and make check-dhcp boot with
+# The canary app goes into the initramfs that make check and make check-dhcp boot with
 # no disk. An image carries no app.
 build-app:
-	mkdir -p "$(GOHOST)/output/tmp" "$(GOHOST)/apps/demo/bin"
-	cd "$(GOHOST)/apps/demo" && GOTMPDIR="$(GOHOST)/output/tmp" GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -mod=readonly -trimpath -buildvcs=false -ldflags='-s -w' -o bin/app .
+	mkdir -p "$(GOHOST)/output/tmp" "$(GOHOST)/apps/canary/bin"
+	cd "$(GOHOST)/apps/canary" && GOTMPDIR="$(GOHOST)/output/tmp" GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -mod=readonly -trimpath -buildvcs=false -ldflags='-s -w' -o bin/app .
 
 # Build ghost for this machine and install it where the shell finds it. The
 # Go output goes to its log, and only the result or the error is printed.
@@ -73,7 +73,7 @@ NODE_LIST ?= $(GHOST_CONFIG)/keys/operator.json
 # credentials only the signed key list goes in, copied to output/keys.
 BUILD_MOUNTS = -v "$(GOHOST)/src/build:/gohost/src/build:ro" \
 	-v "$(GOHOST)/gohost/bin:/gohost/gohost/bin:ro" \
-	-v "$(GOHOST)/apps/demo/bin:/gohost/apps/demo/bin:ro" \
+	-v "$(GOHOST)/apps/canary/bin:/gohost/apps/canary/bin:ro" \
 	-v "$(GOHOST)/output:/gohost/output"
 
 build: build-app
@@ -140,7 +140,7 @@ check-reproducible:
 		rm -f "$(GOHOST)/output/bzImage" "$(GOHOST)/output/gen_init_cpio" "$(GOHOST)/output/kernel.key" \
 			"$(GOHOST)/output/initramfs.cpio.gz" "$(GOHOST)/output/initramfs-node.cpio.gz" \
 			"$(GOHOST)/output/gohost-linux-$(LINUX_VERSION).img" "$(GOHOST)/output/grub/i386-pc/"*.mod \
-			"$(RELEASE_DIR)/"* "$(GOHOST)/gohost/bin/app" "$(GOHOST)/gohost/bin/proxy" "$(GOHOST)/apps/demo/bin/app" && \
+			"$(RELEASE_DIR)/"* "$(GOHOST)/gohost/bin/app" "$(GOHOST)/gohost/bin/proxy" "$(GOHOST)/apps/canary/bin/app" && \
 		GOCACHE="$(GOHOST)/output/tmp/go-cache-check" \
 			$(MAKE) --no-print-directory -f "$(GOHOST_TOP)" release-hashes; \
 	} > "$(REPRO_LOG)" 2>&1 || { tail -n 20 "$(REPRO_LOG)"; printf 'Build failed. See %s\n' "$(REPRO_LOG)"; exit 1; }

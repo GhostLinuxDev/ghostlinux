@@ -30,7 +30,7 @@
 
 - `ghost/`: the CLI tool used by humans to manage upgrades and deploys
 - `gohost/`: the PID 1 runtime which coordinates the processes on the server.
-- `apps/demo/`: the demo app used for testing
+- `apps/canary/`: the canary app: it serves its version at /, checks use it, and a node of it follows the testing channel
 - `services/do-agent/` is a background service for stats on DO droplets, deployed with `ghost deploy`.
 - `src/build/`: the kernel and image build.
 - `src/lib/`: shared Go libraries.

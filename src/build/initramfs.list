@@ -20,4 +20,4 @@ dir /sys 0555 0 0
 file /init /gohost/gohost/bin/app 0755 0 0
 file /proxy /gohost/gohost/bin/proxy 0755 0 0
 dir /app 0755 0 0
-file /app/app /gohost/apps/demo/bin/app 0755 0 0
+file /app/app /gohost/apps/canary/bin/app 0755 0 0
