@@ -34,14 +34,15 @@ func TestBoundary(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs go list")
 	}
-	for program, allowed := range map[string][]string{
-		"proxy":  {"proxy", "src/lib/"},
-		"gohost": {"gohost", "src/lib/"},
+	// The proxy's folder is inside GoHost's, so GoHost is also refused it.
+	for program, rule := range map[string]struct{ allowed, refused []string }{
+		"gohost/proxy": {allowed: []string{"gohost/proxy", "src/lib/"}},
+		"gohost":       {allowed: []string{"gohost", "src/lib/"}, refused: []string{"gohost/proxy"}},
 	} {
 		packages := dependencies(t, program)
 		contact := false
 		for _, p := range packages {
-			if !hasPrefix(p, allowed) {
+			if !hasPrefix(p, rule.allowed) || hasPrefix(p, rule.refused) {
 				t.Errorf("%s is built with %s", program, p)
 			}
 			contact = contact || p == "src/lib/contact"

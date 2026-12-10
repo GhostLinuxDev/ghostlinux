@@ -16,7 +16,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/ghostlinuxdev/ghostlinux/proxy/src/proxy"
+	"github.com/ghostlinuxdev/ghostlinux/gohost/proxy/src/proxy"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/contact"
 )
 

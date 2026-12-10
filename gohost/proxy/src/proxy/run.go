@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ghostlinuxdev/ghostlinux/proxy/src/server"
+	"github.com/ghostlinuxdev/ghostlinux/gohost/proxy/src/server"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/contact"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/handshakes"
 )

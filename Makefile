@@ -79,7 +79,7 @@ BUILD_MOUNTS = -v "$(GOHOST)/src/build:/gohost/src/build:ro" \
 build: build-app
 	mkdir -p "$(GOHOST)/output/tmp" "$(GOHOST)/output/log" "$(GOHOST)/output/keys" "$(GOHOST)/gohost/bin"
 	cd "$(GOHOST)" && GOTMPDIR="$(GOHOST)/output/tmp" GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-s -w' -o gohost/bin/app ./gohost
-	cd "$(GOHOST)" && GOTMPDIR="$(GOHOST)/output/tmp" GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-s -w' -o gohost/bin/proxy ./proxy
+	cd "$(GOHOST)" && GOTMPDIR="$(GOHOST)/output/tmp" GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-s -w' -o gohost/bin/proxy ./gohost/proxy
 	rm -f "$(GOHOST)/output/keys/deploy.pub" "$(GOHOST)/output/keys/keys.json"
 	@if [ -s "$(NODE_LIST)" ]; then cp "$(NODE_LIST)" "$(GOHOST)/output/keys/keys.json"; fi
 	# GRUB's modules come from the image builder, which has the PC GRUB.

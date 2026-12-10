@@ -5,7 +5,7 @@ import (
 	"net/http/httputil"
 	"sync"
 
-	"github.com/ghostlinuxdev/ghostlinux/proxy/src/server"
+	"github.com/ghostlinuxdev/ghostlinux/gohost/proxy/src/server"
 )
 
 // router sends each request to the release GoHost last named, and says when
