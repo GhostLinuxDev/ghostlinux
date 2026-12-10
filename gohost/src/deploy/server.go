@@ -53,7 +53,10 @@ type Server struct {
 	Keys []ed25519.PublicKey
 	// Keyring is what the node trusts: the image's keys until it is given a
 	// root, then its key lists, each key within its scopes.
-	Keyring      *keys.Keyring
+	Keyring *keys.Keyring
+	// Claim is the code of a node that holds no roots. Until the node is
+	// claimed with it, the API serves only claims, to any client.
+	Claim        *Claim
 	imageKeyring struct {
 		once    sync.Once
 		keyring *keys.Keyring
@@ -178,6 +181,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /v1/config", s.putConfig)
 	mux.HandleFunc("GET /v1/keys", s.keyLists)
 	mux.HandleFunc("PUT /v1/keys", s.putKeyList)
+	mux.HandleFunc("GET /v1/claim", s.claimOffer)
+	mux.HandleFunc("POST /v1/claim", s.takeClaim)
 	mux.HandleFunc("GET /v1/identity", s.identity)
 	mux.HandleFunc("PUT /v1/identity", s.putIdentity)
 	if s.Restart != nil {
@@ -191,7 +196,7 @@ func (s *Server) Handler() http.Handler {
 		s.Services.node = s
 		s.Services.routes(mux)
 	}
-	return mux
+	return s.claimGate(mux)
 }
 
 // prepare reads the store's state before it serves requests.

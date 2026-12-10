@@ -47,6 +47,17 @@ func (client *deployClient) giveRoots(ctx context.Context, secrets string, statu
 		}
 		return client.putKeyList(ctx, keyListRequest{List: envelope})
 	}
+	roots, err := enrollingRoots(secrets, list)
+	if err != nil {
+		return nil, err
+	}
+	return client.putKeyList(ctx, keyListRequest{List: envelope, Roots: roots, Scopes: keys.OperatorScopes})
+}
+
+// enrollingRoots returns the roots of list, the key list a node is to be
+// given, once it is known to let this machine's deploy key enrol, so that the
+// node does not shut it out.
+func enrollingRoots(secrets string, list *keys.List) ([]keys.PublicKey, error) {
 	deploy, err := loadDeployKey(secrets)
 	if err != nil {
 		return nil, err
@@ -61,7 +72,7 @@ func (client *deployClient) giveRoots(ctx context.Context, secrets string, statu
 			roots = append(roots, entry.Key)
 		}
 	}
-	return client.putKeyList(ctx, keyListRequest{List: envelope, Roots: roots, Scopes: keys.OperatorScopes})
+	return roots, nil
 }
 
 // updateKeyList sends a node that holds the operator's key list the version

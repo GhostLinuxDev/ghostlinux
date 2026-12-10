@@ -7,6 +7,8 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -99,7 +101,7 @@ func loadKeyring() *keys.Keyring {
 	}
 	versions := keyring.Versions()
 	if len(versions) == 0 {
-		log.Printf("GoHost init: no key list, so no key is trusted: build the image with the operator's key list")
+		log.Printf("GoHost init: no key list, so the node waits to be claimed with the code on its console")
 		return keyring
 	}
 	for name, version := range versions {
@@ -149,6 +151,25 @@ func takeImageList(keyring *keys.Keyring) error {
 	return nil
 }
 
+// newClaim returns the claim code of a node that holds no roots, which it
+// prints on the console alone: it is all it takes to claim the node, so it
+// goes neither to the logs status reports nor to a log URL. It returns nil
+// for a node that holds roots, or has no identity to be claimed by.
+func newClaim(keyring *keys.Keyring, console io.Writer) *deploy.Claim {
+	if keyring.HasRoots() || node == nil {
+		return nil
+	}
+	claim, err := deploy.NewClaim(node.Fingerprint(), func(code string) {
+		fmt.Fprintf(console, "GoHost claim: claim code %s. Claim this node with:\n  ghost enrol --host <host> --code %s\n", code, code)
+	})
+	if err != nil {
+		log.Printf("GoHost claim: no claim code: %v", err)
+		return nil
+	}
+	log.Print("GoHost claim: this node holds no roots: the console shows the code to claim it with")
+	return claim
+}
+
 // startDeployAPI serves the deploy API from store, for the node's app, which
 // has no name on a node with no settings yet, and for its background
 // services. It calls listening once the port is open, before it serves.
@@ -170,7 +191,7 @@ func startDeployAPI(ctx context.Context, store *deploy.Server, apps *live.Apps, 
 		IdleTimeout: 30 * time.Second,
 		ErrorLog:    handshakes.ErrorLog("deploy"),
 	}
-	deploykey.RequireAllowedClient(api.TLSConfig, store.Keyring.Client)
+	deploykey.RequireAllowedClient(api.TLSConfig, store.AllowClient)
 	listener, err := net.Listen("tcp4", ":44678")
 	if err != nil {
 		return err

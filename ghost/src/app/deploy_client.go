@@ -155,7 +155,7 @@ func (client *deployClient) status(ctx context.Context) (deployStatus, error) {
 // request calls the deploy API. A client for a background service calls the
 // service's own routes, which mirror the app's under /v1/services/{name}.
 func (client *deployClient) request(ctx context.Context, method, path, contentType string, body io.Reader, result any) error {
-	if client.service != "" && path != "/v1/identity" && path != "/v1/keys" {
+	if client.service != "" && path != "/v1/identity" && path != "/v1/keys" && path != "/v1/claim" {
 		path = "/v1/services/" + client.service + strings.TrimPrefix(path, "/v1")
 	}
 	req, err := http.NewRequestWithContext(ctx, method, client.baseURL+path, body)
@@ -189,9 +189,9 @@ func (client *deployClient) request(ctx context.Context, method, path, contentTy
 			Code  string `json:"code"`
 		}
 		if json.Unmarshal(data, &failure) == nil && failure.Error != "" {
-			return fmt.Errorf("%s %s: %s: %s", method, path, resp.Status, strings.TrimSpace(failure.Error))
+			return statusError{resp.StatusCode, fmt.Sprintf("%s %s: %s: %s", method, path, resp.Status, strings.TrimSpace(failure.Error))}
 		}
-		return fmt.Errorf("%s %s: %s", method, path, resp.Status)
+		return statusError{resp.StatusCode, fmt.Sprintf("%s %s: %s", method, path, resp.Status)}
 	}
 	if result == nil {
 		return nil
@@ -201,3 +201,12 @@ func (client *deployClient) request(ctx context.Context, method, path, contentTy
 	}
 	return nil
 }
+
+// statusError is a host's answer to a request that failed, with its HTTP
+// status.
+type statusError struct {
+	status  int
+	message string
+}
+
+func (e statusError) Error() string { return e.message }

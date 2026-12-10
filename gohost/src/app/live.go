@@ -125,6 +125,7 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 	clock.times.App = clock.stage()
 	store := &deploy.Server{Root: releaseMount, App: app, Configure: configure, Keyring: keyring, Activate: apps.Activate,
 		Restarts: apps.Restarts, Logs: recentLogs.Lines, BootError: bootErr, Services: services}
+	store.Claim = newClaim(keyring, output)
 	running := <-booted
 	store.GoHost, store.Initramfs, store.Kernel = running.gohost, running.initramfs, running.kernel
 	store.KernelRelease = kernelRelease()

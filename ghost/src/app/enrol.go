@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/claim"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/identity"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
@@ -27,6 +28,9 @@ type enrolOptions struct {
 	names string
 	// fingerprint is the node key the user read from the host's console.
 	fingerprint string
+	// code is the claim code the user read from the console of a node that
+	// holds no roots.
+	code string
 }
 
 // hostIdentity is the reply to GET /v1/identity.
@@ -57,6 +61,12 @@ func enrol(dir string, config appConfig, options deployOptions, enrolment enrolO
 	if options.timeout <= 0 {
 		return commandError{2, fmt.Errorf("--timeout must be positive")}
 	}
+	if enrolment.code != "" {
+		_, _, err := claim.Split(enrolment.code)
+		if err != nil {
+			return commandError{2, fmt.Errorf("--code: %w", err)}
+		}
+	}
 	secrets, err := secretsDir(dir, config)
 	if err != nil {
 		return commandError{3, err}
@@ -77,12 +87,16 @@ func enrol(dir string, config appConfig, options deployOptions, enrolment enrolO
 	pinned := ""
 	var unverified *tls.CertificateVerificationError
 	if errors.As(err, &unverified) {
-		pinned, err = confirmFingerprint(ctx, client, target.Address, enrolment.fingerprint)
+		pinned, err = presentedFingerprint(ctx, client, target.Address, enrolment.fingerprint)
 		if err != nil {
 			return err
 		}
 		client.http.CloseIdleConnections()
 		client.pin(pinned)
+		err = claimOrConfirm(ctx, client, host, secrets, pinned, enrolment)
+		if err != nil {
+			return err
+		}
 		status, err = client.status(ctx)
 	}
 	if err != nil {
@@ -268,10 +282,9 @@ func (client *deployClient) installCertificate(ctx context.Context, secrets stri
 	return requested, names, certificate, reply.Settings, nil
 }
 
-// confirmFingerprint returns the fingerprint of the key a host presents,
-// once it is known to be the node's: it matches expected, or the user has
-// compared it with the host's console and said yes.
-func confirmFingerprint(ctx context.Context, client *deployClient, address, expected string) (string, error) {
+// presentedFingerprint returns the fingerprint of the key a host presents,
+// which must be expected if it is not empty.
+func presentedFingerprint(ctx context.Context, client *deployClient, address, expected string) (string, error) {
 	config := client.http.Transport.(*http.Transport).TLSClientConfig.Clone()
 	config.InsecureSkipVerify = true
 	config.VerifyConnection = nil
@@ -290,25 +303,32 @@ func confirmFingerprint(ctx context.Context, client *deployClient, address, expe
 		return "", errors.New("the host presented no certificate")
 	}
 	fingerprint := identity.Fingerprint(presented[0].PublicKey)
+	if expected != "" && fingerprint != expected {
+		return "", fmt.Errorf("the host presents key %s, not %s", fingerprint, expected)
+	}
+	return fingerprint, nil
+}
+
+// confirmFingerprint returns nil once the key a host presents, with this
+// fingerprint, is known to be the node's: it was given with --fingerprint,
+// or the user has compared it with the host's console and said yes.
+func confirmFingerprint(fingerprint, expected string) error {
 	if expected != "" {
-		if fingerprint != expected {
-			return "", fmt.Errorf("the host presents key %s, not %s", fingerprint, expected)
-		}
-		return fingerprint, nil
+		return nil
 	}
 	answer, err := askLine(fmt.Sprintf("This host has no certificate from the deploy key. It presents the key\n  %s\n"+
 		"Its console shows the node's key on a line starting \"GoHost identity: node key\".\n"+
 		"Do they match? Type yes to enrol it: ", fingerprint))
 	if errors.Is(err, errNoTerminal) {
-		return "", fmt.Errorf("the host is not enrolled; pass the fingerprint from its console with --fingerprint: %w", err)
+		return fmt.Errorf("the host is not enrolled; pass the fingerprint from its console with --fingerprint: %w", err)
 	}
 	if err != nil {
-		return "", err
+		return err
 	}
 	if strings.TrimSpace(answer) != "yes" {
-		return "", errors.New("not enrolled: the fingerprint was not confirmed")
+		return errors.New("not enrolled: the fingerprint was not confirmed")
 	}
-	return fingerprint, nil
+	return nil
 }
 
 func parseRequest(encoded string) (*x509.CertificateRequest, error) {
