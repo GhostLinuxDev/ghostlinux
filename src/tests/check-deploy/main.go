@@ -49,7 +49,10 @@ const (
 	appName  = "app"
 	logDir   = "output/log"
 	ghostLog = logDir + "/check-deploy.log"
-	hostName = "check"
+	// defaultKeyList is the project's signed key list, which make image
+	// builds into an image unless NODE_LIST names another.
+	defaultKeyList = "keys/operator.json"
+	hostName       = "check"
 	// privateAddress is the node's address on its second network card, which
 	// QEMU puts on a network of its own.
 	privateNetwork = "10.99.0.0/24"
@@ -88,9 +91,10 @@ const (
 
 func main() {
 	extended := flag.Bool("extended", false, "also check failures, recovery, interrupted uploads and races")
+	keyList := flag.String("keys", defaultKeyList, "the signed key list the image was built with")
 	flag.Parse()
 	if flag.NArg() != 1 {
-		fmt.Fprintln(os.Stderr, "Usage: check-deploy [-extended] IMAGE")
+		fmt.Fprintln(os.Stderr, "Usage: check-deploy [-extended] [-keys LIST] IMAGE")
 		os.Exit(1)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -99,7 +103,7 @@ func main() {
 	if *extended {
 		name += " -extended"
 	}
-	err := run(ctx, flag.Arg(0), *extended)
+	err := run(ctx, flag.Arg(0), *keyList, *extended)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%s failed: %v\nSee %s and %s/check-deploy-boot*.log\n", name, err, ghostLog, logDir)
 		os.Exit(1)
@@ -134,6 +138,7 @@ type checker struct {
 	log        io.Writer
 	appDir     string // temporary app that ghost builds and deploys
 	secrets    string // temporary credentials folder ghost uses
+	keyList    string // the signed key list the image was built with
 	ghost      string
 	image      string // copy of the image under test
 	httpsPort  int
@@ -167,7 +172,7 @@ type checker struct {
 	extended bool
 }
 
-func run(ctx context.Context, image string, extended bool) (err error) {
+func run(ctx context.Context, image, keyList string, extended bool) (err error) {
 	info, err := os.Stat(image)
 	if err != nil {
 		return fmt.Errorf("open image (run make image first): %w", err)
@@ -195,6 +200,7 @@ func run(ctx context.Context, image string, extended bool) (err error) {
 		ctx: ctx, log: log,
 		appDir:  filepath.Join(temp, "app"),
 		secrets: filepath.Join(temp, "secrets"),
+		keyList: keyList,
 		ghost:   filepath.Join(temp, "ghost"),
 		image:   filepath.Join(temp, "disk.img"),
 		// The service's source must be inside the module to build.
@@ -211,8 +217,9 @@ func run(ctx context.Context, image string, extended bool) (err error) {
 }
 
 // prepareSecrets gives ghost a secrets folder of its own for the check. It
-// holds copies of the deploy key and the key list, which the image under test
-// was built with. The operator's roots are never read.
+// holds a copy of the operator's deploy key, and of the key list the image
+// under test was built with, which must name that key. The operator's roots
+// are never read.
 func (c *checker) prepareSecrets() error {
 	for _, dir := range []string{"", "deploy", "keys"} {
 		err := os.MkdirAll(filepath.Join(c.secrets, dir), 0700)
@@ -224,12 +231,14 @@ func (c *checker) prepareSecrets() error {
 	if err != nil {
 		return err
 	}
-	for _, file := range []string{"deploy/key", "keys/operator.json"} {
-		from := filepath.Join(credentials, file)
-		err = copyFile(filepath.Join(c.secrets, file), from)
-		if err != nil {
-			return fmt.Errorf("copy %s: %w", from, err)
-		}
+	from := filepath.Join(credentials, "deploy", "key")
+	err = copyFile(filepath.Join(c.secrets, "deploy", "key"), from)
+	if err != nil {
+		return fmt.Errorf("copy %s: %w", from, err)
+	}
+	err = copyFile(filepath.Join(c.secrets, "keys", "operator.json"), c.keyList)
+	if err != nil {
+		return fmt.Errorf("copy the key list %s: %w", c.keyList, err)
 	}
 	return nil
 }

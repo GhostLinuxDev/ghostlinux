@@ -64,9 +64,9 @@ func (c *checker) prepare(temp, image string) error {
 }
 
 // prepareSecrets gives ghost a secrets folder of its own for the check. It
-// holds copies of the deploy key and key list, which the image was built
-// with, and the ingress set, which the app nodes are to accept. The
-// operator's roots are never read.
+// holds copies of the operator's deploy key, of the key list the image was
+// built with, which must name that key, and of the ingress set, which the app
+// nodes are to accept. The operator's roots are never read.
 func (c *checker) prepareSecrets() error {
 	for _, dir := range []string{"", "deploy", "keys", "host", "ingress"} {
 		err := os.MkdirAll(filepath.Join(c.secrets, dir), 0700)
@@ -79,7 +79,7 @@ func (c *checker) prepareSecrets() error {
 		return err
 	}
 	files := []string{
-		"deploy/key", "keys/operator.json",
+		"deploy/key",
 		"host/ingress-ca.pem", "ingress/client-cert.pem", "ingress/client-key.pem",
 	}
 	for _, file := range files {
@@ -88,6 +88,10 @@ func (c *checker) prepareSecrets() error {
 		if err != nil {
 			return fmt.Errorf("copy %s (run ghost credentials first): %w", from, err)
 		}
+	}
+	err = copyFile(filepath.Join(c.secrets, "keys", "operator.json"), c.keyList)
+	if err != nil {
+		return fmt.Errorf("copy the key list %s: %w", c.keyList, err)
 	}
 	return nil
 }

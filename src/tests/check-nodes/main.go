@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -17,9 +18,12 @@ import (
 )
 
 const (
-	logDir      = "output/log"
-	ghostLog    = logDir + "/check-nodes.log"
-	bootTimeout = 2 * time.Minute
+	logDir   = "output/log"
+	ghostLog = logDir + "/check-nodes.log"
+	// defaultKeyList is the project's signed key list, which make image
+	// builds into an image unless NODE_LIST names another.
+	defaultKeyList = "keys/operator.json"
+	bootTimeout    = 2 * time.Minute
 	// healthTimeout is how long a release has to pass its health check.
 	healthTimeout = "15s"
 	stopTimeout   = 15 * time.Second
@@ -33,13 +37,15 @@ const (
 )
 
 func main() {
-	if len(os.Args) != 2 {
-		fmt.Fprintln(os.Stderr, "Usage: check-nodes IMAGE")
+	keyList := flag.String("keys", defaultKeyList, "the signed key list the image was built with")
+	flag.Parse()
+	if flag.NArg() != 1 {
+		fmt.Fprintln(os.Stderr, "Usage: check-nodes [-keys LIST] IMAGE")
 		os.Exit(1)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	err := run(ctx, os.Args[1])
+	err := run(ctx, flag.Arg(0), *keyList)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "check-nodes failed: %v\nSee %s and %s/check-nodes-*.log\n", err, ghostLog, logDir)
 		os.Exit(1)
@@ -51,6 +57,7 @@ type checker struct {
 	ctx     context.Context
 	log     io.Writer
 	secrets string // temporary credentials folder ghost uses
+	keyList string // the signed key list the image was built with
 	ghost   string
 	// app is the temporary copy of the canary app that ghost builds and
 	// deploys.
@@ -60,7 +67,7 @@ type checker struct {
 	nonce      string
 }
 
-func run(ctx context.Context, image string) error {
+func run(ctx context.Context, image, keyList string) error {
 	info, err := os.Stat(image)
 	if err != nil {
 		return fmt.Errorf("open image (run make image first): %w", err)
@@ -89,6 +96,7 @@ func run(ctx context.Context, image string) error {
 	c := &checker{
 		ctx: ctx, log: log,
 		secrets: filepath.Join(temp, "secrets"),
+		keyList: keyList,
 		ghost:   filepath.Join(temp, "ghost"),
 		app:     service{name: "app", dir: filepath.Join(temp, "app")},
 		nonce:   strconv.FormatInt(time.Now().UnixNano(), 36),

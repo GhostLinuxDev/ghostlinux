@@ -252,14 +252,14 @@ stop-image:
 # GoHost and kernel upgrades, failures, recovery, interrupted uploads and
 # races, for a large change.
 check-deploy:
-	cd "$(GOHOST)" && go run ./src/tests/check-deploy "images/gohost-linux-$(LINUX_VERSION).img"
+	cd "$(GOHOST)" && go run ./src/tests/check-deploy -keys "$(abspath $(NODE_LIST))" "images/gohost-linux-$(LINUX_VERSION).img"
 
 check-deploy-extended:
-	cd "$(GOHOST)" && go run ./src/tests/check-deploy -extended "images/gohost-linux-$(LINUX_VERSION).img"
+	cd "$(GOHOST)" && go run ./src/tests/check-deploy -extended -keys "$(abspath $(NODE_LIST))" "images/gohost-linux-$(LINUX_VERSION).img"
 
 # check-nodes boots two copies of the image as app nodes.
 check-nodes:
-	cd "$(GOHOST)" && go run ./src/tests/check-nodes "images/gohost-linux-$(LINUX_VERSION).img"
+	cd "$(GOHOST)" && go run ./src/tests/check-nodes -keys "$(abspath $(NODE_LIST))" "images/gohost-linux-$(LINUX_VERSION).img"
 
 check:
 	$(CHECK_BOOT) $(CHECK_HTTP_PORT) $(QEMU_BOOT) $(QEMU_STATIC),hostfwd=tcp:127.0.0.1:$(CHECK_HTTP_PORT)-10.0.2.15:8080
