@@ -15,15 +15,13 @@ func TestRoutes(t *testing.T) {
 	t.Cleanup(func() { homeInfo = previous })
 	handler := routes()
 
-	for _, path := range []string{"/health", "/healthz"} {
-		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
-		if w.Code != http.StatusOK || w.Body.String() != "ok\n" {
-			t.Errorf("GET %s = %d %q, want 200 \"ok\\n\"", path, w.Code, w.Body.String())
-		}
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/health", nil))
+	if w.Code != http.StatusOK || w.Body.String() != "ok\n" {
+		t.Errorf("GET /health = %d %q, want 200 \"ok\\n\"", w.Code, w.Body.String())
 	}
 
-	w := httptest.NewRecorder()
+	w = httptest.NewRecorder()
 	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
 	var got appInfo
 	err := json.NewDecoder(w.Body).Decode(&got)

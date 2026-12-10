@@ -10,7 +10,6 @@ func routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/{$}", homeHandler)
 	mux.HandleFunc("/health", healthHandler)
-	mux.HandleFunc("/healthz", healthHandler)
 	return logRequests(mux)
 }
 
@@ -18,7 +17,7 @@ func routes() http.Handler {
 // GoHost sends often.
 func logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/health" || r.URL.Path == "/healthz" {
+		if r.URL.Path == "/health" {
 			next.ServeHTTP(w, r)
 			return
 		}
