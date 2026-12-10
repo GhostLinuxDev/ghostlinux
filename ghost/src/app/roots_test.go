@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -300,4 +301,36 @@ func TestRootNeedsGoodDeployKey(t *testing.T) {
 	if err == nil || exists(filepath.Dir(rootKeyPath(secrets, "root"))) {
 		t.Fatalf("a bad deploy key: %v, root left %v", err, exists(filepath.Dir(rootKeyPath(secrets, "root"))))
 	}
+}
+
+// A root made with no one to type takes its passphrase from
+// GHOST_NEW_ROOT_PASSPHRASE, as make check-rotate does, and the deploy key's
+// passphrase is never taken for a new one.
+func TestNewRootPassphraseFromEnvironment(t *testing.T) {
+	secrets := filepath.Join(t.TempDir(), "secrets")
+	answers(t)
+	t.Setenv(newRootKey.variable, "new root passphrase")
+	err := makeRoot(secrets, "root", &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(rootKey.variable, "new root passphrase")
+	_, err = openSigningRoot(secrets, mustOwnList(t, secrets), keyOptions{})
+	if err != nil {
+		t.Fatalf("the root does not open with the passphrase it was made with: %v", err)
+	}
+	t.Setenv(deployKey.variable, "deploy passphrase")
+	_, err = deployKey.fresh()
+	if !errors.Is(err, errNoTerminal) {
+		t.Fatalf("a new deploy key passphrase came from the environment: %v", err)
+	}
+}
+
+func mustOwnList(t *testing.T, secrets string) *keys.List {
+	t.Helper()
+	list, err := readOwnKeyList(secrets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return list
 }

@@ -18,9 +18,12 @@ type sealedKey struct {
 	// in make check-deploy. Other programs run by the same user can read a
 	// process's environment, so prefer the prompt.
 	variable string
+	// made says the key is one ghost is making, so variable gives the
+	// passphrase to seal it with, which is not asked for twice.
+	made bool
 }
 
-var deployKey = sealedKey{"deploy key", "GHOST_PASSPHRASE"}
+var deployKey = sealedKey{"deploy key", "GHOST_PASSPHRASE", false}
 
 // errNoTerminal means there is nowhere to ask for a passphrase.
 var errNoTerminal = errors.New("there is no terminal to ask for a passphrase on")
@@ -40,8 +43,12 @@ func (k sealedKey) current() (string, error) {
 	return passphrase, err
 }
 
-// fresh asks twice for a passphrase to protect the key with.
+// fresh asks twice for a passphrase to protect the key with. A key being made
+// takes it from its variable, if that is set.
 func (k sealedKey) fresh() (string, error) {
+	if value := os.Getenv(k.variable); k.made && value != "" {
+		return value, nil
+	}
 	first, err := askPassphrase("New passphrase for the " + k.name + ": ")
 	if err != nil {
 		return "", err

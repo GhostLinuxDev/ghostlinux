@@ -37,7 +37,7 @@ LINUX_SHA256 ?= 92e118f37ec9971bb20f91144cc5907fac4af7899f60109681ce2462e0e22eec
 export LINUX_VERSION LINUX_SHA256
 export UPGRADE_MAKE = $(MAKE)
 
-.PHONY: build build-app ghost image image-build release-hashes check-reproducible builders start-image stop-image check check-dhcp check-deploy check-deploy-extended check-nodes check-all upgrade-kernel
+.PHONY: build build-app ghost image image-build release-hashes check-reproducible builders start-image stop-image check check-dhcp check-deploy check-deploy-extended check-nodes check-rotate check-all upgrade-kernel
 
 # The canary app goes into the initramfs that make check and make check-dhcp boot with
 # no disk. An image carries no app.
@@ -265,6 +265,12 @@ check-deploy-extended:
 check-nodes:
 	cd "$(GOHOST)" && go run ./src/tests/check-nodes -keys "$(abspath $(NODE_LIST))" "images/gohost-linux-$(LINUX_VERSION).img"
 
+# check-rotate boots two copies of the image with no key list, claims them with
+# roots and deploy keys of its own, and rotates every one of them. It reads
+# none of the operator's credentials.
+check-rotate:
+	cd "$(GOHOST)" && go run ./src/tests/check-rotate "images/gohost-linux-$(LINUX_VERSION)-unclaimed.img"
+
 check:
 	$(CHECK_BOOT) $(CHECK_HTTP_PORT) $(QEMU_BOOT) $(QEMU_STATIC),hostfwd=tcp:127.0.0.1:$(CHECK_HTTP_PORT)-10.0.2.15:8080
 
@@ -285,4 +291,6 @@ check-all:
 	@$(CHECK_ALL) check-deploy-extended
 	@echo "== check-nodes"
 	@$(CHECK_ALL) check-nodes
+	@echo "== check-rotate"
+	@$(CHECK_ALL) check-rotate
 	@echo "All checks passed."

@@ -22,10 +22,10 @@ import (
 // roots, when it is enrolled.
 const operatorList = "operator"
 
-var rootKey = sealedKey{"root key", "GHOST_ROOT_PASSPHRASE"}
+var rootKey = sealedKey{"root key", "GHOST_ROOT_PASSPHRASE", false}
 
 // newRootKey asks for the passphrase of a root ghost is making.
-var newRootKey = sealedKey{"new root key", "GHOST_NEW_ROOT_PASSPHRASE"}
+var newRootKey = sealedKey{"new root key", "GHOST_NEW_ROOT_PASSPHRASE", true}
 
 // validLabel is a root's label, which names its folder.
 var validLabel = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
