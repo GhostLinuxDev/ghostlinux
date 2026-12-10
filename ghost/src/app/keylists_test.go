@@ -62,7 +62,7 @@ func TestGiveKeyList(t *testing.T) {
 	api := &hostapi.Server{Root: store, Keyring: keyring, Identity: node, Updates: noUpdates,
 		Configure: func(settings.Node) error { return nil },
 		Services: &hostapi.Services{Root: filepath.Join(store, "services"), Keyring: keyring,
-			New: func(string) hostapi.Service { return &fakeService{} }}}
+			New: func(string, string) hostapi.Service { return &fakeService{} }}}
 	pipes := &pipeListener{conns: make(chan net.Conn), closed: make(chan struct{})}
 	serverTLS := &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: node.GetCertificate}
 	deploykey.RequireAllowedClient(serverTLS, keyring.Client)

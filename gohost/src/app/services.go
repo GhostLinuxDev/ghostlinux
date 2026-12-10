@@ -25,9 +25,6 @@ import (
 // app's, on the boot disk.
 var servicesDir = filepath.Join(releaseMount, "services")
 
-// helpersDir holds one release store per helper, in the same way.
-var helpersDir = filepath.Join(releaseMount, "helpers")
-
 // serviceUsers gives each background service a user of its own, kept until
 // the node restarts.
 var serviceUsers uids.Services

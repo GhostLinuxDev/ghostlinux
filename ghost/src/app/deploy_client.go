@@ -156,7 +156,10 @@ func (client *deployClient) status(ctx context.Context) (deployStatus, error) {
 // service's own routes, which mirror the app's under /v1/services/{name}.
 func (client *deployClient) request(ctx context.Context, method, path, contentType string, body io.Reader, result any) error {
 	if client.service != "" && path != "/v1/identity" && path != "/v1/keys" && path != "/v1/claim" {
-		path = "/v1/" + client.kind + "s/" + client.service + strings.TrimPrefix(path, "/v1")
+		// A helper is kept among the services. The kind makes an empty store
+		// on the node one of this kind, and has a node refuse a name that it
+		// holds as the other.
+		path = "/v1/services/" + client.service + strings.TrimPrefix(path, "/v1") + "?kind=" + client.kind
 	}
 	req, err := http.NewRequestWithContext(ctx, method, client.baseURL+path, body)
 	if err != nil {

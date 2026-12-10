@@ -242,7 +242,7 @@ func TestEnrol(t *testing.T) {
 			return nil
 		},
 		Services: &hostapi.Services{Root: filepath.Join(store, "services"), Keyring: keyring,
-			New: func(string) hostapi.Service { return agent }}}
+			New: func(string, string) hostapi.Service { return agent }}}
 	pipes := &pipeListener{conns: make(chan net.Conn), closed: make(chan struct{})}
 	serverTLS := &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: node.GetCertificate}
 	deploykey.RequireAllowedClient(serverTLS, keyring.Client)

@@ -95,15 +95,11 @@ func useReleaseStore(device string) error {
 	if err != nil || !info.IsDir() {
 		return fmt.Errorf("invalid release directory %s", releases)
 	}
-	// Each background service keeps its releases in a folder of its own here.
+	// Each background service and each helper keeps its releases in a folder
+	// of its own here.
 	err = os.Mkdir(servicesDir, 0755)
 	if err != nil && !errors.Is(err, os.ErrExist) {
 		return fmt.Errorf("create services directory: %w", err)
-	}
-	// So does each helper.
-	err = os.Mkdir(helpersDir, 0755)
-	if err != nil && !errors.Is(err, os.ErrExist) {
-		return fmt.Errorf("create helpers directory: %w", err)
 	}
 	return nil
 }

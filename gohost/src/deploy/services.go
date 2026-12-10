@@ -39,19 +39,19 @@ type Service interface {
 // rolled back and removed through its own routes under /v1/services/{name}.
 // A service has no config, no port and no health path.
 //
-// A node's helpers are kept the same way, in a Services of kind KindHelper
-// with a root of its own and routes under /v1/helpers/{name}.
+// A node's helpers are kept among them, each in a store of kind KindHelper.
+// A store's kind is that of the releases it holds. An empty store takes the
+// kind a client asks for, with ?kind= on its request, and is a service's
+// when the client names none.
 type Services struct {
 	// Root holds one store per service.
 	Root string
-	// Kind is KindHelper for the node's helpers, and KindService or empty
-	// for its background services.
-	Kind string
 	// Keys are the image's deploy keys, used when there is no Keyring.
 	Keys    []ed25519.PublicKey
 	Keyring *keys.Keyring
-	// New returns the service called name, running nothing yet.
-	New func(name string) Service
+	// New returns the service called name, of kind KindService or
+	// KindHelper, running nothing yet.
+	New func(name, kind string) Service
 
 	// node is the app's store, whose settings say whether the node is set up.
 	node *Server
@@ -75,12 +75,26 @@ type serviceStore struct {
 // Without a limit, requests for made-up names would fill memory.
 const maxEmptyStores = 10
 
-// kind is the kind of release these stores hold.
-func (s *Services) kind() string {
-	if s.Kind == "" {
+// storedKind returns the kind of the store at root, which its selected
+// release's manifest names. The manifest is checked, with its signature,
+// before the release is used, so a wrong answer here starts nothing.
+func storedKind(root string) string {
+	id, _ := Selected(root)
+	if id == "" {
 		return KindService
 	}
-	return s.Kind
+	data, err := os.ReadFile(filepath.Join(root, "releases", id, "manifest.json"))
+	if err != nil {
+		return KindService
+	}
+	var manifest struct {
+		Kind string `json:"kind"`
+	}
+	err = json.Unmarshal(data, &manifest)
+	if err != nil || manifest.Kind != KindHelper {
+		return KindService
+	}
+	return KindHelper
 }
 
 // Boot starts the selected release of every service on the disk. A service
@@ -101,20 +115,21 @@ func (s *Services) Boot() {
 		if !entry.IsDir() || !releaseID.MatchString(name) {
 			continue
 		}
-		run := s.New(name)
 		root := filepath.Join(s.Root, name)
+		kind := storedKind(root)
+		run := s.New(name, kind)
 		id, bootErr := Selected(root)
 		if errors.Is(bootErr, ErrNoRelease) {
 			// A removal or a first upload that never finished.
 			bootErr = nil
 		} else if bootErr == nil {
-			log.Printf("GoHost %ss: starting %s release %s", s.kind(), name, id)
+			log.Printf("GoHost services: starting %s %s release %s", kind, name, id)
 			bootErr = run.Start(id)
 		}
 		if bootErr != nil {
-			log.Printf("GoHost %ss: %s did not start: %v", s.kind(), name, bootErr)
+			log.Printf("GoHost services: %s did not start: %v", name, bootErr)
 		}
-		s.add(name, run, bootErr)
+		s.add(name, kind, run, bootErr)
 	}
 }
 
@@ -127,20 +142,20 @@ func (s *Services) Shutdown() {
 	}
 }
 
-// add makes the store for a service. The caller holds mu.
-func (s *Services) add(name string, run Service, bootErr error) *serviceStore {
+// add makes the store for a service or a helper. The caller holds mu.
+func (s *Services) add(name, kind string, run Service, bootErr error) *serviceStore {
 	if s.stores == nil {
 		s.stores = map[string]*serviceStore{}
 	}
 	server := &Server{
-		Root: filepath.Join(s.Root, name), App: name, Kind: s.kind(), Keys: s.Keys, Keyring: s.Keyring,
+		Root: filepath.Join(s.Root, name), App: name, Kind: kind, Keys: s.Keys, Keyring: s.Keyring,
 		Activate: func(id, _ string, settle time.Duration, persist func() error) error {
 			return run.Activate(id, settle, persist)
 		},
 		BootError: bootErr,
 	}
 	// A helper is no process, so its status has no restarts and no output.
-	if s.kind() != KindHelper {
+	if kind != KindHelper {
 		server.Restarts, server.Logs = run.Restarts, run.Logs
 	}
 	server.prepare()
@@ -183,20 +198,37 @@ func (s *Services) forgetEmpty() {
 	}
 }
 
-// store returns the store for a service, which need not exist on the disk.
-func (s *Services) store(name string) *serviceStore {
+// errOtherKind means a client asked for a store as one kind when it holds
+// releases of the other.
+var errOtherKind = errors.New("the name belongs to a store of another kind")
+
+// store returns the store for a service or a helper, which need not exist
+// on the disk. kind is the kind the client asked for, or "" for whatever
+// the store is. An empty store becomes that kind, and one that holds
+// releases of the other kind is refused.
+func (s *Services) store(name, kind string) (*serviceStore, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	store := s.stores[name]
-	if store == nil {
-		s.forgetEmpty()
-		store = s.add(name, s.New(name), nil)
+	if store != nil && kind != "" && store.server.Kind != kind {
+		if !store.server.empty() {
+			return nil, errOtherKind
+		}
+		delete(s.stores, name)
+		store = nil
 	}
-	return store
+	if store == nil {
+		if kind == "" {
+			kind = KindService
+		}
+		s.forgetEmpty()
+		store = s.add(name, kind, s.New(name, kind), nil)
+	}
+	return store, nil
 }
 
-// current returns the running release of each service that has one.
-func (s *Services) current() map[string]string {
+// current returns the running release of each service of kind that has one.
+func (s *Services) current(kind string) map[string]string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	running := map[string]string{}
@@ -208,7 +240,7 @@ func (s *Services) current() map[string]string {
 	for _, name := range names {
 		server := s.stores[name].server
 		server.mu.Lock()
-		if server.running != "" {
+		if server.Kind == kind && server.running != "" {
 			running[name] = server.running
 		}
 		server.mu.Unlock()
@@ -217,22 +249,21 @@ func (s *Services) current() map[string]string {
 }
 
 func (s *Services) routes(mux *http.ServeMux) {
-	base := "/v1/" + s.kind() + "s/{name}"
-	mux.HandleFunc("GET "+base+"/status", s.serve((*Server).status))
-	mux.HandleFunc("GET "+base+"/releases", s.serve((*Server).list))
-	mux.HandleFunc("PUT "+base+"/releases/{sha256}", s.serve((*Server).upload))
-	mux.HandleFunc("POST "+base+"/releases/{sha256}/activate", s.serve((*Server).activate))
-	mux.HandleFunc("POST "+base+"/rollback", s.serve((*Server).rollback))
-	mux.HandleFunc("DELETE "+base, s.serve(s.remove))
+	mux.HandleFunc("GET /v1/services/{name}/status", s.serve((*Server).status))
+	mux.HandleFunc("GET /v1/services/{name}/releases", s.serve((*Server).list))
+	mux.HandleFunc("PUT /v1/services/{name}/releases/{sha256}", s.serve((*Server).upload))
+	mux.HandleFunc("POST /v1/services/{name}/releases/{sha256}/activate", s.serve((*Server).activate))
+	mux.HandleFunc("POST /v1/services/{name}/rollback", s.serve((*Server).rollback))
+	mux.HandleFunc("DELETE /v1/services/{name}", s.serve(s.remove))
 }
 
-// has reports whether the node has a release of the service called name to
-// run.
-func (s *Services) has(name string) bool {
+// hasHelper reports whether the node has a selected release of the helper
+// called name.
+func (s *Services) hasHelper(name string) bool {
 	s.mu.Lock()
 	store := s.stores[name]
 	s.mu.Unlock()
-	if store == nil {
+	if store == nil || store.server.Kind != KindHelper {
 		return false
 	}
 	store.server.mu.Lock()
@@ -244,7 +275,7 @@ func (s *Services) has(name string) bool {
 // that the node has no release of, or "" when it has them all.
 func (s *Server) missingHelper(helpers []string) string {
 	for _, name := range helpers {
-		if s.Helpers == nil || !s.Helpers.has(name) {
+		if s.Services == nil || !s.Services.hasHelper(name) {
 			return name
 		}
 	}
@@ -330,7 +361,17 @@ func (s *Services) serve(handler func(*Server, http.ResponseWriter, *http.Reques
 			failNotSetUp(w)
 			return
 		}
-		handler(s.store(name).server, w, r)
+		kind := r.URL.Query().Get("kind")
+		if kind != "" && kind != KindService && kind != KindHelper {
+			fail(w, 400, "invalid_kind", "expected the kind service or helper")
+			return
+		}
+		store, err := s.store(name, kind)
+		if err != nil {
+			fail(w, 409, "other_kind", fmt.Sprintf("%s is not a %s on this node: a service and a helper cannot share a name", name, kind))
+			return
+		}
+		handler(store.server, w, r)
 	}
 }
 
@@ -346,7 +387,7 @@ func (s *Services) remove(server *Server, w http.ResponseWriter, r *http.Request
 		return
 	}
 	// Read before mu is taken: the node's status takes its own lock first.
-	if s.kind() == KindHelper && s.node.ListsHelper(server.App) {
+	if server.Kind == KindHelper && s.node.ListsHelper(server.App) {
 		fail(w, 409, "helper_in_use", "the app's running release lists this helper: deploy a release of the app without it first")
 		return
 	}
@@ -383,10 +424,10 @@ func (s *Services) remove(server *Server, w http.ResponseWriter, r *http.Request
 		err = nil
 	}
 	if err != nil {
-		log.Printf("GoHost %ss: remove %s: %v", s.kind(), server.App, err)
+		log.Printf("GoHost services: remove %s: %v", server.App, err)
 		fail(w, 500, "storage", "the service was stopped, but its releases could not all be deleted")
 		return
 	}
-	log.Printf("GoHost %ss: removed %s", s.kind(), server.App)
+	log.Printf("GoHost services: removed %s", server.App)
 	writeJSON(w, 200, map[string]bool{"removed": true})
 }

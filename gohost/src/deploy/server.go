@@ -42,13 +42,11 @@ type Server struct {
 	// Kind is KindService for a background service's store, KindHelper for a
 	// helper's, and empty for the node's HTTP app.
 	Kind string
-	// Services are the node's background services. Only the app's store has
-	// them, and without them the API has no service routes.
+	// Services are the node's background services and its helpers, which
+	// the app's releases may list and run. Only the app's store has them, and
+	// without them the API has no service routes and takes no app release
+	// that lists a helper.
 	Services *Services
-	// Helpers are the node's helpers, which the app's releases may list and
-	// run. Only the app's store has them, and without them the API has no
-	// helper routes and takes no app release that lists one.
-	Helpers *Services
 	// Configure applies a node's first settings, which arrive after boot.
 	Configure func(settings.Node) error
 	// Keys are the deploy public keys the image carries, used when there is
@@ -169,7 +167,7 @@ var digest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 const KindService = "service"
 
 // KindHelper marks a helper: a release that GoHost stores as it stores a
-// service's and never starts. An app release that lists it in its manifest
+// service's, among the services, and never starts. An app release that lists it in its manifest
 // finds its executable at /helpers/<name> and may run it, as the app's user.
 const KindHelper = "helper"
 
@@ -205,10 +203,6 @@ func (s *Server) Handler() http.Handler {
 	if s.Services != nil {
 		s.Services.node = s
 		s.Services.routes(mux)
-	}
-	if s.Helpers != nil {
-		s.Helpers.node = s
-		s.Helpers.routes(mux)
 	}
 	return s.claimGate(mux)
 }
@@ -386,10 +380,11 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		result["failed_handshakes"] = s.Handshakes()
 	}
 	if s.Services != nil {
-		result["services"] = s.Services.current()
-	}
-	if s.Helpers != nil {
-		result["helpers"] = s.Helpers.current()
+		result["services"] = s.Services.current(KindService)
+		helpers := s.Services.current(KindHelper)
+		if len(helpers) != 0 {
+			result["helpers"] = helpers
+		}
 	}
 	disk, err := diskSpace(s.Root)
 	if err == nil {
@@ -459,11 +454,11 @@ func diskUsage(root string) ([]diskPart, error) {
 }
 
 // diskPartName names the part of the boot disk that the path rel, relative
-// to the store, is in: helpers holds every helper's releases.
+// to the store, is in.
 func diskPartName(rel string) string {
 	first, _, _ := strings.Cut(filepath.ToSlash(rel), "/")
 	switch first {
-	case "boot", "releases", "services", "helpers":
+	case "boot", "releases", "services":
 		return first
 	}
 	return "other"

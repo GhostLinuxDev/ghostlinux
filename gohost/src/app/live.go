@@ -87,13 +87,14 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 	defer apps.Shutdown()
 	// store is the app's release store, made below.
 	var store *deploy.Server
-	helpers := &deploy.Services{Root: helpersDir, Kind: deploy.KindHelper, Keyring: keyring, New: func(name string) deploy.Service {
-		trust := deploy.Trust{App: name, Kind: deploy.KindHelper, Keyring: keyring}
-		return deploy.NewHelper(filepath.Join(helpersDir, name), trust, func() {
-			restartForHelper(store, apps, name)
-		})
-	}}
-	services := &deploy.Services{Root: servicesDir, Keyring: keyring, New: func(name string) deploy.Service {
+	services := &deploy.Services{Root: servicesDir, Keyring: keyring, New: func(name, kind string) deploy.Service {
+		// A helper is kept among the services and never run.
+		if kind == deploy.KindHelper {
+			trust := deploy.Trust{App: name, Kind: deploy.KindHelper, Keyring: keyring}
+			return deploy.NewHelper(filepath.Join(servicesDir, name), trust, func() {
+				restartForHelper(store, apps, name)
+			})
+		}
 		return newService(ctx, name, keyring, output)
 	}}
 	defer services.Shutdown()
@@ -134,11 +135,10 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 			log.Printf("GoHost init: no app is running: %v", bootErr)
 		}
 		services.Boot()
-		helpers.Boot()
 	}
 	clock.times.App = clock.stage()
 	store = &deploy.Server{Root: releaseMount, App: app, Configure: configure, Keyring: keyring, Activate: apps.Activate,
-		Restarts: apps.Restarts, Logs: recentLogs.Lines, BootError: bootErr, Services: services, Helpers: helpers}
+		Restarts: apps.Restarts, Logs: recentLogs.Lines, BootError: bootErr, Services: services}
 	store.Claim = newClaim(keyring, output)
 	running := <-booted
 	store.GoHost, store.Initramfs, store.Kernel = running.gohost, running.initramfs, running.kernel
@@ -358,7 +358,9 @@ func applySettings(ctx context.Context, stop context.CancelFunc, output io.Write
 func selectHelpers(listed []string, keyring *keys.Keyring) ([]string, error) {
 	var helpers []string
 	for _, name := range listed {
-		root := filepath.Join(helpersDir, name)
+		// A helper's store is among the services', and its signed manifest
+		// says that it is a helper: a service is never mounted as one.
+		root := filepath.Join(servicesDir, name)
 		id, err := deploy.Selected(root)
 		if errors.Is(err, deploy.ErrNoRelease) {
 			return nil, fmt.Errorf("the release lists the helper %s, which this node does not have", name)
@@ -383,10 +385,10 @@ func restartForHelper(store *deploy.Server, apps *live.Apps, name string) {
 	if store == nil || !store.ListsHelper(name) {
 		return
 	}
-	log.Printf("GoHost helpers: restarting the app for a new release of %s", name)
+	log.Printf("GoHost services: restarting the app for a new release of the helper %s", name)
 	err := apps.Restart()
 	if err != nil {
-		log.Printf("GoHost helpers: the app did not restart for %s: %v", name, err)
+		log.Printf("GoHost services: the app did not restart for the helper %s: %v", name, err)
 		events.Send(events.Event{Level: events.LevelError, Event: "supervisor.app_restart_failed",
 			Message: "App did not restart for a new helper release", Attributes: events.ErrorAttributes(err)})
 	}
@@ -434,7 +436,7 @@ func execVolumeApp(id, config string, helpers []string) error {
 		if !found || !releaseID.MatchString(name) || !releaseID.MatchString(release) || mounts[name] != "" {
 			return fmt.Errorf("invalid helper %q", helper)
 		}
-		mounts[name] = filepath.Join(helpersDir, name, "releases", release, "app")
+		mounts[name] = filepath.Join(servicesDir, name, "releases", release, "app")
 	}
 	return execRelease(filepath.Join(releaseMount, "releases", id), config, uids.App, mounts)
 }

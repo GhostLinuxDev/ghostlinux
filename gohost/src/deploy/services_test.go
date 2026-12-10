@@ -95,7 +95,7 @@ func serviceNode(t *testing.T) (*Server, http.Handler, map[string]*fakeService) 
 	services := &Services{
 		Root: filepath.Join(t.TempDir(), "services"),
 		Keys: []ed25519.PublicKey{testKey.Public().(ed25519.PublicKey)},
-		New: func(name string) Service {
+		New: func(name, _ string) Service {
 			fake := &fakeService{}
 			fakes[name] = fake
 			return fake
@@ -251,7 +251,7 @@ func TestFailedServiceActivationKeepsSelection(t *testing.T) {
 }
 
 func TestServicesNeedSettings(t *testing.T) {
-	services := &Services{Root: t.TempDir(), New: func(string) Service { return &fakeService{} }}
+	services := &Services{Root: t.TempDir(), New: func(string, string) Service { return &fakeService{} }}
 	node := &Server{Root: brokenStore(t, goodRelease+"\n\n"), Services: services}
 	w := call(t, node.Handler(), http.MethodGet, "/v1/services/agent/status", "")
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "not_set_up") {
@@ -270,7 +270,7 @@ func TestServicesBoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	fakes := map[string]*fakeService{}
-	services := &Services{Root: root, New: func(name string) Service {
+	services := &Services{Root: root, New: func(name, _ string) Service {
 		fakes[name] = &fakeService{}
 		return fakes[name]
 	}}
@@ -278,7 +278,7 @@ func TestServicesBoot(t *testing.T) {
 	if len(fakes) != 2 || len(fakes["agent"].started) != 1 || fakes["agent"].started[0] != id || len(fakes["idle"].started) != 0 {
 		t.Fatalf("boot started %+v", fakes)
 	}
-	running := services.current()
+	running := services.current(KindService)
 	if len(running) != 1 || running["agent"] != id {
 		t.Fatalf("running after boot: %v", running)
 	}

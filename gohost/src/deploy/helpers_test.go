@@ -22,16 +22,19 @@ func helperNode(t *testing.T) (*Server, http.Handler, *int) {
 	t.Helper()
 	keys := []ed25519.PublicKey{testKey.Public().(ed25519.PublicKey)}
 	changed := new(int)
-	helpers := &Services{Root: filepath.Join(t.TempDir(), "helpers"), Kind: KindHelper, Keys: keys}
-	helpers.New = func(name string) Service {
+	services := &Services{Root: filepath.Join(t.TempDir(), "services"), Keys: keys}
+	services.New = func(name, kind string) Service {
+		if kind != KindHelper {
+			return &fakeService{}
+		}
 		trust := Trust{App: name, Kind: KindHelper, Keys: keys}
-		return NewHelper(filepath.Join(helpers.Root, name), trust, func() { *changed++ })
+		return NewHelper(filepath.Join(services.Root, name), trust, func() { *changed++ })
 	}
-	err := os.MkdirAll(helpers.Root, 0755)
+	err := os.MkdirAll(services.Root, 0755)
 	if err != nil {
 		t.Fatal(err)
 	}
-	node := &Server{Root: brokenStore(t, goodRelease+"\n\n"), App: "demo", Keys: keys, Activate: succeed, Helpers: helpers}
+	node := &Server{Root: brokenStore(t, goodRelease+"\n\n"), App: "demo", Keys: keys, Activate: succeed, Services: services}
 	return node, node.Handler(), changed
 }
 
@@ -52,7 +55,7 @@ func manifestWithHelpers(app, kind string, binary []byte, helpers ...string) ([]
 // helperIntent returns a signed intent for the helper's current one-time value.
 func helperIntent(t *testing.T, handler http.Handler, name string, request intent.Intent) string {
 	t.Helper()
-	w := call(t, handler, http.MethodGet, "/v1/helpers/"+name+"/status", "")
+	w := call(t, handler, http.MethodGet, "/v1/services/"+name+"/status?kind=helper", "")
 	var status struct {
 		Nonce string `json:"nonce"`
 	}
@@ -82,18 +85,19 @@ func TestHelperDeployAndRemove(t *testing.T) {
 	}
 
 	binary := []byte("git itself")
-	base := "/v1/helpers/git"
+	base := "/v1/services/git"
+	asHelper := "?kind=helper"
 	manifest, id := manifestFor("git", KindHelper, binary)
 	// A service's release is no helper, and a helper lists no helpers.
 	serviceManifest, _ := manifestFor("git", KindService, binary)
 	nested, _ := manifestWithHelpers("git", KindHelper, binary, "other")
 	for name, wrong := range map[string][]byte{"service release": serviceManifest, "helper with helpers": nested} {
-		w = upload(base+"/releases/"+id, binary, wrong)
+		w = upload(base+"/releases/"+id+asHelper, binary, wrong)
 		if w.Code != http.StatusBadRequest {
 			t.Fatalf("%s as a helper: %d %s", name, w.Code, w.Body)
 		}
 	}
-	w = upload(base+"/releases/"+id, binary, manifest)
+	w = upload(base+"/releases/"+id+asHelper, binary, manifest)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("upload: %d %s", w.Code, w.Body)
 	}
@@ -103,6 +107,16 @@ func TestHelperDeployAndRemove(t *testing.T) {
 		t.Fatalf("app release with an unselected helper: %d %s", w.Code, w.Body)
 	}
 
+	// The store now holds a helper's release, so the name is no service's,
+	// and a client that names no kind finds the helper.
+	w = call(t, handler, http.MethodGet, base+"/status?kind=service", "")
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "other_kind") {
+		t.Fatalf("a helper's store asked for as a service: %d %s", w.Code, w.Body)
+	}
+	w = call(t, handler, http.MethodGet, base+"/status?kind=tool", "")
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("an unknown kind: %d %s", w.Code, w.Body)
+	}
 	activate := base + "/releases/" + id + "/activate"
 	valid := intent.Intent{App: "git", Kind: KindHelper, Release: id, HealthTimeout: "1s"}
 	asService := valid
@@ -130,8 +144,16 @@ func TestHelperDeployAndRemove(t *testing.T) {
 		t.Fatalf("helper status: %s", body)
 	}
 	w = call(t, handler, http.MethodGet, "/v1/status", "")
-	if !strings.Contains(w.Body.String(), `"helpers":{"git":"`+id+`"}`) {
+	if !strings.Contains(w.Body.String(), `"helpers":{"git":"`+id+`"}`) || !strings.Contains(w.Body.String(), `"services":{}`) {
 		t.Fatalf("node status does not list the helper: %s", w.Body)
+	}
+
+	// After a restart the store is a helper's again, from what is on the disk.
+	rebooted := &Services{Root: node.Services.Root, Keys: node.Keys, New: node.Services.New}
+	rebooted.Boot()
+	if rebooted.current(KindHelper)["git"] != id || len(rebooted.current(KindService)) != 0 || *changed != 1 {
+		t.Fatalf("after a restart: helpers %v, services %v, changed %d times",
+			rebooted.current(KindHelper), rebooted.current(KindService), *changed)
 	}
 
 	// The node now takes the app's release, whose signed manifest names the
@@ -165,7 +187,7 @@ func TestHelperDeployAndRemove(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("remove: %d %s", w.Code, w.Body)
 	}
-	_, err = os.Stat(filepath.Join(node.Helpers.Root, "git"))
+	_, err = os.Stat(filepath.Join(node.Services.Root, "git"))
 	if !os.IsNotExist(err) {
 		t.Fatalf("the helper's store is still there: %v", err)
 	}

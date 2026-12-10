@@ -15,9 +15,9 @@ import (
 // manifest and in its deploy intents.
 const kindService = "service"
 
-// kindHelper marks a helper in the same places: a release a node stores and
-// never starts, which an app that lists it in "helpers" may run at
-// /helpers/<name>.
+// kindHelper marks a helper in the same places: a release a node stores
+// among its services and never starts, which an app that lists it in
+// "helpers" may run at /helpers/<name>.
 const kindHelper = "helper"
 
 // maxHelpers is how many helpers an app may list, which a node enforces.
