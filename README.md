@@ -195,7 +195,8 @@ Finds the latest stable Linux release on kernel.org, checks it against kernel.or
 
 - `make check` and `make check-dhcp` boot the canary app with a fixed address and with DHCP, and check that it answers over HTTP.
 - `make check-deploy` runs a copy of the image through enrolment, deploys, a background service, a restart and a clean power off.
-- `make check-deploy-extended` adds rejected releases, rollback, an upgrade of the kernel and GoHost together, failures and recovery, for a large change.
+- `make check-upgrade`, `make check-recovery` and `make check-claim` each add one group of checks to `make check-deploy`, for one kind of change.
+- `make check-deploy-extended` runs every group, for a large change.
 - `make check-nodes` boots two copies of the image as app nodes, to check node settings.
 - `make check-reproducible` builds everything twice, the second time from nothing, and fails if any hash differs.
 
@@ -205,11 +206,19 @@ Boot the kernel with `output/initramfs.cpio.gz` and no disk, so GoHost runs the 
 
 ### make check-deploy
 
-Boots a copy of the image in QEMU on free ports, so the image is unchanged and a node from `make start-image` can keep running. It builds `ghost` and releases from a copy of `apps/canary/`, with the deploy key and key list the image was built with, and checks each feature once, requesting the app over HTTPS after each step: a new node with no settings until `ghost enrol`, and `503` until the first deploy; deploys, keeping the active and previous releases; the private address; a background service; changed settings; `ghost restart`, keeping everything; and a clean power off. It takes a minute or two. Output goes to `output/log/check-deploy.log`, and each boot's console to `output/log/check-deploy-boot1.log` onwards. If the deploy key has a passphrase, put it in `GHOST_PASSPHRASE` in `.env`.
+Boots a copy of the image in QEMU on free ports, so the image is unchanged and a node from `make start-image` can keep running. It builds `ghost` and releases from a copy of `apps/canary/`, with the deploy key and key list the image was built with, and checks each feature once, requesting the app over HTTPS after each step: a new node with no settings until `ghost enrol`, and `503` until the first deploy; deploys, keeping the active and previous releases; the private address; a background service; the proxy's confinement; changed settings; `ghost restart` through the new grub.cfg, keeping everything; and a clean power off. It takes a minute or two. Output goes to `output/log/check-deploy.log`, and each boot's console to `output/log/check-deploy-boot1.log` onwards. If the deploy key has a passphrase, put it in `GHOST_PASSPHRASE` in `.env`.
+
+### make check-upgrade, check-recovery and check-claim
+
+Each runs `make check-deploy` with one group of checks added, through `-check`, so a change is checked by the group it touches:
+
+- `make check-upgrade`, for a change to boot, GRUB, the system upload or the update client: an upgrade of the kernel and GoHost together with `ghost upgrade --local` and one restart, and upgrades from a local release feed and its refusals, including a release that cannot boot and is rolled back.
+- `make check-recovery`, for a change to activation or uploads: a rejected release and service release, rollback and pruning, a crashing release, recovery from a bad boot by rollback and by deploy, interrupted uploads, a power cut, and a crash during a slow health check. The upload cases need a deploy key with no passphrase, and the crash and slow cases use `crashAfter` and `startDelay` in `apps/canary/main.go`.
+- `make check-claim`, for a change to claiming or enrolment: boots the unclaimed image and claims it with the code on its console. It runs alone, without the essential checks.
 
 ### make check-deploy-extended
 
-Adds what goes wrong, for a large change such as to activation, uploads or boot: a rejected release and service release, rollback and pruning, an upgrade of the kernel and GoHost together with one restart, a crashing release, recovery from a bad boot by rollback and by deploy, interrupted uploads, a power cut, and a crash during a slow health check. The upload cases need a deploy key with no passphrase, and the crash and slow cases use `crashAfter` and `startDelay` in `apps/canary/main.go`.
+Runs the essential checks and every group, for a large change such as to activation, uploads or boot.
 
 ### make check-nodes
 

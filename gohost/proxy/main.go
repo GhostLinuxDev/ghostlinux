@@ -60,7 +60,7 @@ func fileListener(fd uintptr, name string) (net.Listener, error) {
 }
 
 // reportConfinement logs the user, groups and root the proxy runs with, for
-// make check-deploy-extended to compare with what GoHost should have given
+// make check-deploy to compare with what GoHost should have given
 // it, and refuses to run as root.
 func reportConfinement() error {
 	uid, gid := os.Getuid(), os.Getgid()

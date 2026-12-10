@@ -3,19 +3,25 @@
 //
 // The essential checks show each feature working once on the real image: a
 // new node with no settings and no release, enrolment, deploys, the private
-// address, a background service, changed settings, ghost restart with the
-// time it took, everything kept across that restart, and a clean power off.
-// What the unit tests already show, such as rejected releases and rollback,
-// is left to -extended.
+// address, a background service, the proxy's confinement, changed settings,
+// ghost restart with the time it took through the new grub.cfg, everything
+// kept across that restart, and a clean power off. What the unit tests
+// already show is left to the groups that -check names, each for a kind of
+// change, run after the essential checks:
 //
-// With -extended it also checks a rejected release, rollback and pruning
-// through ghost, the proxy's confinement, an upgrade of the kernel and GoHost
-// together, upgrades from a local release feed and its refusals,
-// and checks what goes wrong, for a large change: a
-// service release rejected and rolled back, a crashing release, recovery
-// from a bad boot by rollback and by deploy, interrupted uploads, a power
-// cut and a crash during a slow health check, and claims a node from an image
-// that carries no key list with the code on its console.
+//   - upgrade: the kernel and GoHost upgraded together with ghost upgrade,
+//     and upgrades from a local release feed and its refusals, including a
+//     release that cannot boot. For a change to boot, GRUB, the system
+//     upload or the update client.
+//   - recovery: a rejected release and service release, rollback and
+//     pruning through ghost, a crashing release, recovery from a bad boot by
+//     rollback and by deploy, interrupted uploads, a power cut and a crash
+//     during a slow health check. For a change to activation or uploads.
+//   - claim: a node from an image that carries no key list, claimed with the
+//     code on its console. For a change to claiming or enrolment. Alone, it
+//     runs without the essential checks.
+//
+// -check all runs every group.
 package main
 
 import (
@@ -80,32 +86,59 @@ const (
 	deployListening = "GoHost deploy: serving mTLS"
 )
 
-// The slow health check case. The candidate takes longer to start than the
-// running release takes to crash and restart, even after one earlier crash,
-// so a restart falls inside the check. GoHost's fixed restart delays of 2s
-// then 4s, and its switch back after three crashes in a minute, set these.
+// The groups of checks that -check can name, beside the essential ones.
 const (
-	activeCrashAfter  = "4s"
-	slowStartDelay    = "12s"
-	slowHealthTimeout = "15s"
+	groupUpgrade  = "upgrade"
+	groupRecovery = "recovery"
+	groupClaim    = "claim"
 )
 
+var allGroups = []string{groupUpgrade, groupRecovery, groupClaim}
+
+// parseGroups reads -check: groups separated by commas, or all, or nothing
+// for the essential checks alone.
+func parseGroups(text string) (map[string]bool, error) {
+	groups := map[string]bool{}
+	if text == "" {
+		return groups, nil
+	}
+	for _, name := range strings.Split(text, ",") {
+		name = strings.TrimSpace(name)
+		switch {
+		case name == "all":
+			for _, group := range allGroups {
+				groups[group] = true
+			}
+		case slices.Contains(allGroups, name):
+			groups[name] = true
+		default:
+			return nil, fmt.Errorf("no group of checks %q: choose from %s, or all", name, strings.Join(allGroups, ", "))
+		}
+	}
+	return groups, nil
+}
+
 func main() {
-	extended := flag.Bool("extended", false, "also check failures, recovery, interrupted uploads and races")
+	check := flag.String("check", "", "groups of checks to run beside the essential ones, separated by commas: "+strings.Join(allGroups, ", ")+", or all")
 	keyList := flag.String("keys", defaultKeyList, "the signed key list the image was built with")
-	unclaimed := flag.String("unclaimed", "", "an image that carries no key list, which -extended claims with the code on its console")
+	unclaimed := flag.String("unclaimed", "", "an image that carries no key list, which the claim group claims with the code on its console")
 	flag.Parse()
-	if flag.NArg() != 1 || *extended && *unclaimed == "" {
-		fmt.Fprintln(os.Stderr, "Usage: check-deploy [-keys LIST] IMAGE\n       check-deploy -extended [-keys LIST] -unclaimed IMAGE IMAGE")
+	groups, err := parseGroups(*check)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	if flag.NArg() != 1 || groups[groupClaim] && *unclaimed == "" {
+		fmt.Fprintln(os.Stderr, "Usage: check-deploy [-check GROUPS] [-keys LIST] [-unclaimed IMAGE] IMAGE\n       The claim group needs -unclaimed.")
 		os.Exit(1)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	name := "check-deploy"
-	if *extended {
-		name += " -extended"
+	if *check != "" {
+		name += " -check " + *check
 	}
-	err := run(ctx, flag.Arg(0), *keyList, *unclaimed, *extended)
+	err = run(ctx, flag.Arg(0), *keyList, *unclaimed, groups)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%s failed: %v\nSee %s and %s/check-deploy-boot*.log\n", name, err, ghostLog, logDir)
 		os.Exit(1)
@@ -169,17 +202,16 @@ type checker struct {
 	// serviceRelease is the service release left running, with the label it
 	// prints, and servicePrevious the one kept for rollback.
 	serviceRelease, serviceLabel, servicePrevious string
-	// extended runs the checks of failures, recovery and races as well as
-	// the essential ones.
-	extended bool
-	// unclaimed is an image that carries no key list, which the extended
-	// checks claim. claim is set on the checker for its node, which enrols by
+	// groups are the groups of checks to run beside the essential ones.
+	groups map[string]bool
+	// unclaimed is an image that carries no key list, which the claim group
+	// claims. claim is set on the checker for its node, which enrols by
 	// claiming it with the code on its console.
 	unclaimed string
 	claim     bool
 }
 
-func run(ctx context.Context, image, keyList, unclaimed string, extended bool) (err error) {
+func run(ctx context.Context, image, keyList, unclaimed string, groups map[string]bool) (err error) {
 	info, err := os.Stat(image)
 	if err != nil {
 		return fmt.Errorf("open image (run make image first): %w", err)
@@ -214,7 +246,7 @@ func run(ctx context.Context, image, keyList, unclaimed string, extended bool) (
 		serviceDir:    filepath.Join(temp, serviceName),
 		serviceSource: filepath.Join(temp, serviceName+"-source"),
 		nonce:         strconv.FormatInt(time.Now().UnixNano(), 36),
-		extended:      extended,
+		groups:        groups,
 		unclaimed:     unclaimed,
 	}
 	c.step("Checking %s, built %s. The image itself is not changed.", image, info.ModTime().Format(time.DateTime))
@@ -317,7 +349,7 @@ func (c *checker) prepare(image string) error {
 	if err != nil {
 		return err
 	}
-	if c.extended {
+	if c.groups[groupUpgrade] {
 		err = c.startFeed()
 		if err != nil {
 			return err
@@ -327,7 +359,12 @@ func (c *checker) prepare(image string) error {
 	return c.configure("", healthPath)
 }
 
+// scenario runs the essential checks and the groups chosen. The claim group
+// alone needs nothing from the essential checks, so it runs without them.
 func (c *checker) scenario() (err error) {
+	if len(c.groups) == 1 && c.groups[groupClaim] {
+		return c.checkClaim(c.unclaimed)
+	}
 	// The image carries no app and no settings. Enrolling the node tells it
 	// what it is, and then it has nothing to serve.
 	vm, err := c.boot(1, false)
@@ -374,7 +411,7 @@ func (c *checker) scenario() (err error) {
 		return err
 	}
 	current, previous := second, first
-	if c.extended {
+	if c.groups[groupRecovery] {
 		err = c.checkServiceRollback()
 		if err != nil {
 			return err
@@ -390,13 +427,12 @@ func (c *checker) scenario() (err error) {
 		return err
 	}
 	c.step("ok  app read its config at startup, the config was then removed, and its root has no /proc or GoHost files")
-	if c.extended {
-		err = expectConfinedProxy(vm.console)
-		if err != nil {
-			return err
-		}
-		c.step("ok  the proxy runs as its own user, unable to gain privileges, in a root that holds only /proxy")
+	// The proxy reports how it runs on the console, so this costs no time.
+	err = expectConfinedProxy(vm.console)
+	if err != nil {
+		return err
 	}
+	c.step("ok  the proxy runs as its own user, unable to gain privileges, in a root that holds only /proxy")
 
 	// A running node keeps the settings it started with.
 	c.nodeName = "check-node"
@@ -428,7 +464,7 @@ func (c *checker) scenario() (err error) {
 		return err
 	}
 
-	if c.extended {
+	if c.groups[groupUpgrade] {
 		err = c.upgradeSystem(current, previous)
 		if err != nil {
 			return fmt.Errorf("upgrade the kernel and GoHost: %w", err)
@@ -445,280 +481,16 @@ func (c *checker) scenario() (err error) {
 		return err
 	}
 	c.step("ok  image powered off cleanly")
-	if !c.extended {
-		return nil
+	if c.groups[groupRecovery] {
+		err = c.checkRecovery(current, previous)
+		if err != nil {
+			return err
+		}
 	}
-	err = c.checkRecovery(current, previous)
-	if err != nil {
-		return err
+	if c.groups[groupClaim] {
+		return c.checkClaim(c.unclaimed)
 	}
-	return c.checkClaim(c.unclaimed)
-}
-
-// checkRejectionAndRollback deploys a release that fails its health check,
-// rolls back, deploys a crashing release and then a good one, with second
-// running and first kept to start. It returns the good release, which runs
-// with first kept.
-func (c *checker) checkRejectionAndRollback(second, first string) (string, error) {
-	c.healthTimeout = rejectHealthTimeout
-	bad, err := c.deploy("", "/missing")
-	c.healthTimeout = ""
-	if err == nil {
-		return "", errors.New("a release with a failing health check was accepted")
-	}
-	if bad == "" {
-		return "", err
-	}
-	state, err := c.status()
-	if err != nil {
-		return "", err
-	}
-	if state.Activation.SHA256 != bad || !strings.Contains(state.Activation.Error, "404") {
-		return "", fmt.Errorf("rejected release reported %+v", state.Activation)
-	}
-	if err := c.expect(second, first, "rolled_back"); err != nil {
-		return "", fmt.Errorf("rejected release: %w", err)
-	}
-	c.step("ok  failing health check was rejected")
-
-	if err := c.configure("", healthPath); err != nil {
-		return "", err
-	}
-	if _, err := c.run("rollback", "--host", hostName); err != nil {
-		return "", err
-	}
-	if err := errors.Join(c.expect(first, second, "active"), c.expectReleases(first, second)); err != nil {
-		return "", fmt.Errorf("rollback: %w", err)
-	}
-	c.step("ok  rollback switched back and removed the rejected release")
-
-	err = c.checkCrashingRelease(first)
-	if err != nil {
-		return "", err
-	}
-
-	// After a crashing release, this deploy also removes it.
-	last, err := c.deploy("", healthPath)
-	if err != nil {
-		return "", err
-	}
-	if err := errors.Join(c.expect(last, first, "active"), c.expectReleases(last, first)); err != nil {
-		return "", fmt.Errorf("deploy after the rollback: %w", err)
-	}
-	c.step("ok  deploy after the rollback is running and keeps the release it replaced")
-	return last, nil
-}
-
-// checkCrashingRelease deploys a release that crashes after passing its
-// health check, and checks that GoHost puts previous back.
-func (c *checker) checkCrashingRelease(previous string) error {
-	crashing, err := c.deploy("-X main.crashAfter="+crashAfter, healthPath)
-	if err != nil {
-		return err
-	}
-	err = c.waitForRevert(crashing)
-	if err != nil {
-		return err
-	}
-	err = c.expect(previous, "", "rolled_back")
-	if err != nil {
-		return fmt.Errorf("crashing release: %w", err)
-	}
-	c.step("ok  crashing release was replaced by the previous one")
 	return nil
-}
-
-// checkRecovery boots the powered-off image, running last with first kept,
-// with a missing release and a damaged selection, cuts uploads off and
-// power with them, and crashes a release during a slow health check.
-func (c *checker) checkRecovery(last, first string) (err error) {
-	// The image is not running, so its selection can be changed safely.
-	err = selectMissingRelease(c.image, last, first)
-	if err != nil {
-		return err
-	}
-	vm, err := c.boot(2, false)
-	if err != nil {
-		return err
-	}
-	defer func() { vm.kill() }()
-	err = c.recoverByRollback(first)
-	if err != nil {
-		return fmt.Errorf("recovery by rollback: %w", err)
-	}
-	c.step("ok  rollback recovered a missing release without a restart")
-	err = vm.shutdown()
-	if err != nil {
-		return err
-	}
-
-	err = damageSelection(c.image, first, "")
-	if err != nil {
-		return err
-	}
-	vm, err = c.boot(3, false)
-	if err != nil {
-		return err
-	}
-	err = c.expectUnavailable("selection")
-	if err != nil {
-		return fmt.Errorf("bad selection: %w", err)
-	}
-	c.step("ok  bad selection was reported and HTTPS answered 503")
-
-	recovered, err := c.deploy("", healthPath)
-	if err != nil {
-		return err
-	}
-	if err := errors.Join(c.expect(recovered, "", "active"), c.expectReleases(recovered)); err != nil {
-		return fmt.Errorf("deploy after the bad selection: %w", err)
-	}
-	c.step("ok  deploy recovered the image without a restart")
-
-	// The interrupted uploads must leave both retained releases alone.
-	current, err := c.deploy("", healthPath)
-	if err != nil {
-		return err
-	}
-	interrupted, err := c.buildRelease("", healthPath)
-	if err != nil {
-		return err
-	}
-	err = c.dropUpload(interrupted)
-	if err != nil {
-		return fmt.Errorf("cut upload: %w", err)
-	}
-	err = errors.Join(c.expect(current, recovered, "active"), c.expectReleases(current, recovered))
-	if err != nil {
-		return fmt.Errorf("after the cut upload: %w", err)
-	}
-	c.step("ok  cut upload was rejected and both releases remain")
-
-	upload, _, err := c.startUpload(interrupted)
-	if err != nil {
-		return fmt.Errorf("upload before the power cut: %w", err)
-	}
-	defer upload.Close()
-	// Give the host time to receive what was sent.
-	err = c.pause(300 * time.Millisecond)
-	if err != nil {
-		return err
-	}
-	// Stopping QEMU without a shutdown is a power cut.
-	vm.kill()
-	vm, err = c.boot(4, true)
-	if err != nil {
-		return err
-	}
-	err = errors.Join(c.expect(current, recovered, "active"), c.expectReleases(current, recovered))
-	if err != nil {
-		return fmt.Errorf("after the power cut: %w", err)
-	}
-	c.step("ok  both releases survived a power cut during an upload")
-
-	err = c.deployBuilt()
-	if err != nil {
-		return err
-	}
-	err = errors.Join(c.expect(interrupted, current, "active"), c.expectReleases(interrupted, current))
-	if err != nil {
-		return fmt.Errorf("deploy of the interrupted release: %w", err)
-	}
-	c.step("ok  interrupted release deployed after the restart")
-
-	err = c.crashDuringSlowCheck()
-	if err != nil {
-		return fmt.Errorf("crash during a slow health check: %w", err)
-	}
-	c.step("ok  running release restarted during a slow health check")
-	return vm.shutdown()
-}
-
-// recoverByRollback checks a boot with a missing selected release, then rolls
-// back to the previous release.
-func (c *checker) recoverByRollback(previous string) error {
-	err := c.expectUnavailable("release directory is unavailable")
-	if err != nil {
-		return err
-	}
-	state, err := c.status()
-	if err != nil {
-		return err
-	}
-	if state.Previous != previous {
-		return fmt.Errorf("previous release is %q, want %q", state.Previous, previous)
-	}
-	_, err = c.run("rollback", "--host", hostName)
-	if err != nil {
-		return err
-	}
-	return errors.Join(c.expect(previous, "", "active"), c.expectReleases(previous))
-}
-
-// crashDuringSlowCheck deploys a release that crashes, then one that is slow to
-// pass its health check. The first must restart and serve while the second is
-// still being checked.
-func (c *checker) crashDuringSlowCheck() error {
-	crashing, err := c.deploy("-X main.crashAfter="+activeCrashAfter, healthPath)
-	if err != nil {
-		return err
-	}
-	c.healthTimeout = slowHealthTimeout
-	defer func() { c.healthTimeout = "" }()
-	slow, err := c.buildRelease("-X main.startDelay="+slowStartDelay, healthPath)
-	if err != nil {
-		return err
-	}
-	deployed := make(chan error, 1)
-	go func() { deployed <- c.deployBuilt() }()
-
-	// Polling would swamp the log.
-	quiet := *c
-	quiet.log = io.Discard
-	checking := func() (status, bool, error) {
-		state, err := quiet.status()
-		same := state.Activation.SHA256 == slow && state.Activation.State == "activating"
-		return state, same, err
-	}
-	var restarts uint64
-	started := false
-	for {
-		select {
-		case err := <-deployed:
-			return fmt.Errorf("deploy finished before the running release was seen to restart: %v", err)
-		default:
-		}
-		state, active, err := checking()
-		if err != nil {
-			return err
-		}
-		if active && !started {
-			restarts, started = state.Restarts, true
-		}
-		if active && state.Restarts > restarts {
-			// The app is briefly unavailable while it restarts.
-			version, versionErr := quiet.appVersion()
-			_, still, err := checking()
-			if err != nil {
-				return err
-			}
-			if still && versionErr == nil {
-				if version != crashing {
-					return fmt.Errorf("HTTPS served %q during the check, want %q", version, crashing)
-				}
-				break
-			}
-		}
-		err = c.pause(200 * time.Millisecond)
-		if err != nil {
-			return err
-		}
-	}
-	err = <-deployed
-	if err != nil {
-		return err
-	}
-	return errors.Join(c.expect(slow, crashing, "active"), c.expectReleases(slow, crashing))
 }
 
 // sendSettings enrols the node again, which renews its certificate and sends
@@ -924,65 +696,6 @@ func (c *checker) expectUnavailable(reason string) error {
 		return fmt.Errorf("want HTTP 503 from the app, got %v", err)
 	}
 	return nil
-}
-
-// damageSelection makes the release selection in a stopped disk image
-// unreadable.
-func damageSelection(image, current, previous string) error {
-	return rewriteSelection(image, current, previous, "!"+current[1:])
-}
-
-// selectMissingRelease makes the selection in a stopped disk image name a
-// release the image does not have, and keeps the previous release.
-func selectMissingRelease(image, current, previous string) error {
-	first := "0"
-	if strings.HasPrefix(current, first) {
-		first = "1"
-	}
-	return rewriteSelection(image, current, previous, first+current[1:])
-}
-
-// rewriteSelection changes the current release in a stopped disk image's
-// selection. The replacement must be as long as current. Rewriting the file's
-// contents in place leaves the filesystem consistent.
-func rewriteSelection(image, current, previous, replacement string) error {
-	data, err := os.ReadFile(image)
-	if err != nil {
-		return err
-	}
-	selection := []byte(current + "\n" + previous + "\n")
-	if !bytes.Contains(data, selection) {
-		return errors.New("could not find the release selection in the image")
-	}
-	changed := []byte(replacement + "\n" + previous + "\n")
-	return os.WriteFile(image, bytes.ReplaceAll(data, selection, changed), 0600)
-}
-
-// waitForRevert waits for GoHost to replace a crashing release and checks that
-// its logs explain why.
-func (c *checker) waitForRevert(id string) error {
-	deadline := time.Now().Add(crashTimeout)
-	for {
-		state, err := c.status()
-		if err != nil {
-			return err
-		}
-		if state.Activation.SHA256 == id && state.Activation.State == "rolled_back" {
-			logs := strings.Join(state.Logs, "\n")
-			for _, want := range []string{"[" + id[:12] + "] ", "test crash after " + crashAfter, "crashed 3 times"} {
-				if !strings.Contains(logs, want) {
-					return fmt.Errorf("status logs do not contain %q", want)
-				}
-			}
-			return nil
-		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("crashing release was not replaced within %s", crashTimeout)
-		}
-		if err := c.pause(200 * time.Millisecond); err != nil {
-			return err
-		}
-	}
 }
 
 func (c *checker) pause(d time.Duration) error {

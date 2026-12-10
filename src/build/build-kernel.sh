@@ -100,7 +100,7 @@ if [ "${1:-}" = image ]; then
 	printf 'Built images/%s and its SHA-256 checksum.\n' "$name"
 	}
 	build_image /gohost/output/initramfs-node.cpio.gz "gohost-linux-$version.img"
-	# An image with no roots, for make check-deploy-extended to claim. It is
+	# An image with no roots, for make check-claim to claim. It is
 	# not a release file.
 	build_image /gohost/output/initramfs-unclaimed.cpio.gz "gohost-linux-$version-unclaimed.img"
 	exit 0
@@ -216,7 +216,7 @@ fi
 # a node's, with no app. The node one carries the operator's signed key list,
 # so a new node trusts its roots at boot. The unclaimed one carries none, so a
 # new node waits to be claimed with the code on its console, as one public
-# image would; make check-deploy-extended claims one.
+# image would; make check-claim claims one.
 /gohost/output/gen_init_cpio -t 0 /gohost/src/build/initramfs.list > /tmp/initramfs.cpio
 gzip -n -9 -c /tmp/initramfs.cpio > /gohost/output/initramfs.cpio.gz.tmp
 mv /gohost/output/initramfs.cpio.gz.tmp /gohost/output/initramfs.cpio.gz

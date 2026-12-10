@@ -37,7 +37,7 @@ LINUX_SHA256 ?= 92e118f37ec9971bb20f91144cc5907fac4af7899f60109681ce2462e0e22eec
 export LINUX_VERSION LINUX_SHA256
 export UPGRADE_MAKE = $(MAKE)
 
-.PHONY: build build-app ghost image image-build release-hashes check-reproducible builders start-image stop-image check check-dhcp check-deploy check-deploy-extended check-nodes check-rotate check-all upgrade-kernel
+.PHONY: build build-app ghost image image-build release-hashes check-reproducible builders start-image stop-image check check-dhcp check-deploy check-upgrade check-recovery check-claim check-deploy-extended check-nodes check-rotate check-all upgrade-kernel
 
 # The canary app goes into the initramfs that make check and make check-dhcp boot with
 # no disk. An image carries no app.
@@ -252,14 +252,28 @@ stop-image:
 	rm -f "$(QEMU_IMAGE_PID)" "$(QEMU_IMAGE_MONITOR)"
 
 # Exercise releases on a copy of the disk image from make image.
-# check-deploy shows each feature working once. check-deploy-extended adds
-# upgrades of the kernel and GoHost, failures, recovery, interrupted uploads and
-# races, for a large change.
+# check-deploy shows each feature working once. Each of the others adds a group
+# of checks for one kind of change: check-upgrade the kernel and GoHost upgrade
+# and the release feed, check-recovery rejected releases, rollback, recovery,
+# interrupted uploads and races, and check-claim claiming an unclaimed image.
+# check-deploy-extended runs every group.
+CHECK_DEPLOY = cd "$(GOHOST)" && go run ./src/tests/check-deploy -keys "$(abspath $(NODE_LIST))" -unclaimed "images/gohost-linux-$(LINUX_VERSION)-unclaimed.img"
+CHECK_IMAGE = "images/gohost-linux-$(LINUX_VERSION).img"
+
 check-deploy:
-	cd "$(GOHOST)" && go run ./src/tests/check-deploy -keys "$(abspath $(NODE_LIST))" "images/gohost-linux-$(LINUX_VERSION).img"
+	$(CHECK_DEPLOY) $(CHECK_IMAGE)
+
+check-upgrade:
+	$(CHECK_DEPLOY) -check upgrade $(CHECK_IMAGE)
+
+check-recovery:
+	$(CHECK_DEPLOY) -check recovery $(CHECK_IMAGE)
+
+check-claim:
+	$(CHECK_DEPLOY) -check claim $(CHECK_IMAGE)
 
 check-deploy-extended:
-	cd "$(GOHOST)" && go run ./src/tests/check-deploy -extended -keys "$(abspath $(NODE_LIST))" -unclaimed "images/gohost-linux-$(LINUX_VERSION)-unclaimed.img" "images/gohost-linux-$(LINUX_VERSION).img"
+	$(CHECK_DEPLOY) -check all $(CHECK_IMAGE)
 
 # check-nodes boots two copies of the image as app nodes.
 check-nodes:

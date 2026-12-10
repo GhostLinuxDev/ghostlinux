@@ -185,3 +185,33 @@ func TestUpdateWindow(t *testing.T) {
 		}
 	}
 }
+
+func TestParseGroups(t *testing.T) {
+	tests := []struct {
+		text string
+		want []string
+	}{
+		{"", nil},
+		{"upgrade", []string{groupUpgrade}},
+		{"upgrade, claim", []string{groupUpgrade, groupClaim}},
+		{"all", allGroups},
+	}
+	for _, test := range tests {
+		groups, err := parseGroups(test.text)
+		if err != nil {
+			t.Fatalf("parseGroups(%q): %v", test.text, err)
+		}
+		if len(groups) != len(test.want) {
+			t.Errorf("parseGroups(%q) = %v, want %v", test.text, groups, test.want)
+		}
+		for _, name := range test.want {
+			if !groups[name] {
+				t.Errorf("parseGroups(%q) = %v, want %v", test.text, groups, test.want)
+			}
+		}
+	}
+	_, err := parseGroups("upgrade,extended")
+	if err == nil {
+		t.Error("parseGroups accepted a group that does not exist")
+	}
+}

@@ -18,7 +18,7 @@
 
 - After changing ghost code `make ghost`
 - After changing gohost code `make image` and `make check-deploy`
-- On a large change to gohost, such as to activation, uploads or boot, also recommend `make check-deploy-extended`
+- On a change to gohost boot, GRUB, upgrades or the update client, also recommend `make check-upgrade`; to activation or uploads `make check-recovery`; to claiming `make check-claim`. Recommend `make check-deploy-extended` only for a large change across these.
 - If node settings change also recommend `make check-nodes`
 - After code changes run tests with `go test ./...`
 - Use `make start-image` and `make stop-image`
