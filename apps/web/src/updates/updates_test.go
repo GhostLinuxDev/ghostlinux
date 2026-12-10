@@ -10,9 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
-	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
@@ -238,39 +236,6 @@ func TestRefusals(t *testing.T) {
 				t.Fatal("served the refused release's manifest")
 			}
 		})
-	}
-}
-
-func TestCheckNow(t *testing.T) {
-	p := newProject(t)
-	f := p.feed()
-	// The clock is read by the syncs the checks start, too.
-	var clock sync.Mutex
-	now := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
-	f.Now = func() time.Time {
-		clock.Lock()
-		defer clock.Unlock()
-		return now
-	}
-	lastCheck = time.Time{}
-	check := func() int {
-		mux := http.NewServeMux()
-		Register(mux)
-		w := httptest.NewRecorder()
-		mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/check", nil))
-		return w.Code
-	}
-	if code := check(); code != http.StatusAccepted {
-		t.Fatalf("first check: %d", code)
-	}
-	if code := check(); code != http.StatusTooManyRequests {
-		t.Fatalf("second check at once: %d", code)
-	}
-	clock.Lock()
-	now = now.Add(CheckEvery)
-	clock.Unlock()
-	if code := check(); code != http.StatusAccepted {
-		t.Fatalf("check a minute later: %d", code)
 	}
 }
 

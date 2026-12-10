@@ -1,13 +1,9 @@
 package updates
 
 import (
-	"context"
 	"encoding/json"
-	"log/slog"
 	"net/http"
 	"strings"
-	"sync"
-	"time"
 )
 
 // feed is the feed the handlers serve, set by Configure at startup.
@@ -24,7 +20,6 @@ func Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /{tag}/{file}", HandleReleaseFile)
 	mux.HandleFunc("GET /releases.json", HandleReleases)
 	mux.HandleFunc("GET /status.json", HandleStatus)
-	mux.HandleFunc("POST /check", HandleCheck)
 }
 
 // HandleChannel serves a channel file, such as stable.json.
@@ -82,40 +77,6 @@ func HandleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, data)
-}
-
-// CheckEvery is how often a check now may start a sync. It needs no login,
-// as it only makes the feed read its own upstream.
-const CheckEvery = time.Minute
-
-var (
-	checkMu   sync.Mutex
-	lastCheck time.Time
-)
-
-// HandleCheck starts a sync now, at most once each CheckEvery.
-func HandleCheck(w http.ResponseWriter, r *http.Request) {
-	checkMu.Lock()
-	now := feed.Now()
-	allowed := lastCheck.IsZero() || now.Sub(lastCheck) >= CheckEvery
-	if allowed {
-		lastCheck = now
-	}
-	checkMu.Unlock()
-	if !allowed {
-		w.Header().Set("Retry-After", "60")
-		http.Error(w, "A check started less than a minute ago", http.StatusTooManyRequests)
-		return
-	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-		defer cancel()
-		err := feed.Sync(ctx)
-		if err != nil {
-			slog.Warn("updates.sync_failed", "error", err.Error(), "check_now", true)
-		}
-	}()
-	w.WriteHeader(http.StatusAccepted)
 }
 
 func writeJSON(w http.ResponseWriter, data []byte) {

@@ -25,9 +25,9 @@ const (
 	// DefaultUpstream is where releases are published: GitHub's fixed
 	// download URLs for the project's releases.
 	DefaultUpstream = "https://github.com/GhostLinuxDev/ghostlinux/releases/download"
-	// SyncEvery is how often the feed reads its upstream, apart from a
-	// check now.
-	SyncEvery = time.Hour
+	// SyncEvery is how often the feed reads its upstream. A sync that finds
+	// no change fetches only the channel files.
+	SyncEvery = 5 * time.Minute
 
 	maxChannelFile = 64 << 10
 	maxManifest    = 256 << 10
