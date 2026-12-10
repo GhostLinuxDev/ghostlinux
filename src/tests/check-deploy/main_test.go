@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestConfigureUsesOnlyLocalDeployHost(t *testing.T) {
@@ -163,6 +165,24 @@ func TestExpectConfinedProxy(t *testing.T) {
 		err = expectConfinedProxy(console)
 		if (err == nil) != test.ok {
 			t.Errorf("console %q: %v", test.console, err)
+		}
+	}
+}
+
+// TestUpdateWindow checks that the check's window is one a node takes, and
+// that it holds the time it was made at, so the node installs at once.
+func TestUpdateWindow(t *testing.T) {
+	for _, now := range []time.Time{
+		time.Date(2026, 12, 8, 23, 59, 0, 0, time.UTC),
+		time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC),
+		time.Date(2026, 12, 10, 14, 31, 0, 0, time.FixedZone("ahead", 5*3600)),
+	} {
+		window, err := settings.ParseWindow(updateWindow(now))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !window.Contains(now) || !window.Contains(now.Add(time.Hour)) {
+			t.Errorf("window %s does not hold %s and the hour after", window, now)
 		}
 	}
 }

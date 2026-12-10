@@ -275,6 +275,12 @@ func (c *checker) expectAfterRestart(current, previous string) error {
 // initArchive returns a compressed cpio archive, in the kernel's newc
 // format, holding executable as /init.
 func initArchive(executable []byte) ([]byte, error) {
+	return fileArchive("init", 0100755, executable)
+}
+
+// fileArchive returns a compressed cpio archive, in the kernel's newc
+// format, holding one file.
+func fileArchive(path string, fileMode uint32, contents []byte) ([]byte, error) {
 	var archive bytes.Buffer
 	entry := func(name string, mode uint32, data []byte) {
 		links := 0
@@ -297,7 +303,7 @@ func initArchive(executable []byte) ([]byte, error) {
 			archive.WriteByte(0)
 		}
 	}
-	entry("init", 0100755, executable)
+	entry(path, fileMode, contents)
 	entry("TRAILER!!!", 0, nil)
 	var compressed bytes.Buffer
 	writer := gzip.NewWriter(&compressed)

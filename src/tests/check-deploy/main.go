@@ -10,7 +10,8 @@
 //
 // With -extended it also checks a rejected release, rollback and pruning
 // through ghost, the proxy's confinement, upgrades GoHost and the kernel,
-// each with a restart, and checks what goes wrong, for a large change: a
+// each with a restart, upgrades from a local release feed and its refusals,
+// and checks what goes wrong, for a large change: a
 // service release rejected and rolled back, a crashing release, recovery
 // from a bad boot by rollback and by deploy, interrupted uploads, a power
 // cut and a crash during a slow health check.
@@ -125,6 +126,7 @@ type status struct {
 	Disk          *struct {
 		Size int64 `json:"size"`
 	} `json:"disk"`
+	Updates *nodeUpdates `json:"updates"`
 }
 
 type checker struct {
@@ -147,6 +149,13 @@ type checker struct {
 	healthTimeout string
 	// nodeName is the name in the node's settings, when set.
 	nodeName string
+	// feed serves releases to the node in the extended checks, on feedPort,
+	// with a certificate from the CA in the file feedCA. With updates set,
+	// the node follows the feed.
+	feed     *feed
+	feedPort int
+	feedCA   string
+	updates  bool
 	// serviceDir is the background service's folder, and serviceSource the
 	// Go package its executable is built from.
 	serviceDir, serviceSource string
@@ -291,6 +300,12 @@ func (c *checker) prepare(image string) error {
 	if err != nil {
 		return err
 	}
+	if c.extended {
+		err = c.startFeed()
+		if err != nil {
+			return err
+		}
+	}
 	// ghost status needs the config before the first deploy.
 	return c.configure("", healthPath)
 }
@@ -414,6 +429,11 @@ func (c *checker) scenario() (err error) {
 			return fmt.Errorf("upgrade to a GoHost that cannot boot: %w", err)
 		}
 		c.step("ok  a GoHost that could not boot fell back to the one the node had, with its release running")
+
+		err = c.checkUpdates(current, previous)
+		if err != nil {
+			return fmt.Errorf("automatic upgrades: %w", err)
+		}
 	}
 
 	if err := vm.shutdown(); err != nil {
@@ -728,6 +748,12 @@ func (c *checker) configure(ldflags, health string) error {
 	}
 	if c.nodeName != "" {
 		node["name"] = c.nodeName
+	}
+	if c.updates {
+		node["update_channel"] = feedChannel
+		node["update_window"] = updateWindow(time.Now())
+		node["update_urls"] = []string{feedURL}
+		node["update_ca"] = c.feedCA
 	}
 	data, err := json.MarshalIndent(map[string]any{
 		"schema": 1,
@@ -1060,7 +1086,7 @@ func (c *checker) boot(number int, serving bool) (*machine, error) {
 		"-accel", "tcg", "-m", "512M", "-display", "none",
 		"-drive", "file="+c.image+",format=raw,if=virtio",
 		"-device", "virtio-rng-pci",
-		"-nic", fmt.Sprintf("user,restrict=on,ipv6=off,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:%d-:443,hostfwd=tcp:127.0.0.1:%d-:44678", c.httpsPort, c.deployPort),
+		"-nic", fmt.Sprintf("user,restrict=on,ipv6=off,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:%d-:443,hostfwd=tcp:127.0.0.1:%d-:44678%s", c.httpsPort, c.deployPort, c.feedForward()),
 		// A second card, which is eth1 as it comes second. Nothing answers
 		// DHCP for the node here: GoHost sets the address from its settings.
 		"-nic", fmt.Sprintf("user,restrict=on,ipv6=off,model=virtio-net-pci,net=%s,hostfwd=tcp:127.0.0.1:%d-%s:443", privateNetwork, c.privatePort, privateAddress),
