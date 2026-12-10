@@ -91,6 +91,8 @@ GoHost is the node's PID 1, and the only process the image starts. It brings up 
 - App deploys - `ghost deploy` and `ghost rollback` change the app or a service without a reboot.
 - Upgrades - `ghost upgrade` boots a new GoHost and then a new kernel, each once, and keeps each only if it comes up. `ghost upgrade gohost` or `ghost upgrade kernel` sends just one.
 
+An app must send its response headers within 10 seconds of GoHost passing it a request, or the client gets a `502`: the app's handler may still be running, so it should watch the request's context. Once the headers are sent the response may take up to 10 minutes, and a client has 5 minutes to send a request.
+
 This allows the distribution to drop SSH and other ways into the Droplet, and run the app in a read-only filesystem of its own.
 
 ## Authentication and Keys
