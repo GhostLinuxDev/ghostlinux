@@ -3,11 +3,8 @@
 # commit: that is what shows the build is reproducible. Nothing is signed or
 # published here; the files are kept as a workflow artifact for comparison.
 #
-# The image's initramfs carries the signed key list in the NODE_LIST
-# repository variable: the contents of the keys/operator.json the Mac builds
-# with. It holds only public keys, so a variable, not a secret. Until the
-# project root key exists that is the operator's list, so these images are
-# local ones, for checking hashes, not for nodes.
+# The image's initramfs carries the signed key list in keys/operator.json,
+# from the checkout, as the Mac builds with by default.
 name: release-hashes
 
 on:
@@ -40,26 +37,13 @@ jobs:
           go-version-file: go.mod
           cache: false
 
-      - name: Node key list
-        env:
-          NODE_LIST_CONTENT: ${{ vars.NODE_LIST }}
-        run: |
-          if [ -z "$NODE_LIST_CONTENT" ]; then
-            echo "Set the NODE_LIST repository variable to the keys/operator.json the Mac builds with."
-            exit 1
-          fi
-          # Written as ghost writes operator.json, ending in one newline,
-          # however the variable was pasted: without a CR or trailing newlines.
-          printf '%s\n' "$(printf '%s' "$NODE_LIST_CONTENT" | tr -d '\r')" > "$RUNNER_TEMP/node-list.json"
-
       # The build containers run as root and write output/ as root, as Docker
       # does on Linux, so make runs as root too. Git refuses a checkout owned by
       # another user, so the commit time is read here and passed on.
       - name: Build
         run: |
           export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
-          export NODE_LIST="$RUNNER_TEMP/node-list.json"
-          sudo --preserve-env=SOURCE_DATE_EPOCH,NODE_LIST,GOTOOLCHAIN,GOPROXY,GOFLAGS env "PATH=$PATH" make release-hashes
+          sudo --preserve-env=SOURCE_DATE_EPOCH,GOTOOLCHAIN,GOPROXY,GOFLAGS env "PATH=$PATH" make release-hashes
           sudo chown -R "$(id -u):$(id -g)" output
 
       - name: Hashes

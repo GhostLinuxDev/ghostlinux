@@ -206,13 +206,12 @@ fi
 gzip -n -9 -c /tmp/initramfs.cpio > /gohost/output/initramfs.cpio.gz.tmp
 mv /gohost/output/initramfs.cpio.gz.tmp /gohost/output/initramfs.cpio.gz
 
-# The build sees no secrets. make copies in only the operator's signed key
-# list, of public keys, which is all of the operator's credentials an image
-# holds.
-key_list=/gohost/output/keys/keys.json
+# The build sees no secrets. make mounts only the signed key list, NODE_LIST,
+# of public keys, which is all of the keys an image holds.
+key_list=/gohost/keys/keys.json
 rm -f /gohost/output/initramfs-node.cpio.gz
 if [ ! -s "$key_list" ]; then
-	echo "No node initramfs was built: ~/.config/ghost/keys/operator.json is missing. Make a root with ghost root new before make image."
+	echo "No node initramfs was built: there is no key list. NODE_LIST, keys/operator.json by default, names no file."
 	exit 0
 fi
 grep -v '^file /app/app ' /gohost/src/build/initramfs.list > /tmp/initramfs-node.list

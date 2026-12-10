@@ -63,26 +63,26 @@ ghost:
 
 # ghost keeps the operator's credentials here, outside the checkout.
 GHOST_CONFIG ?= $(or $(XDG_CONFIG_HOME),$(HOME)/.config)/ghost
-# The operator's signed key list, which a node image carries so that a new
-# node trusts the operator's roots. CI, which has no ~/.config/ghost, names a
-# copy of the same file, so that it builds the same image as the Mac.
-NODE_LIST ?= $(GHOST_CONFIG)/keys/operator.json
+# The signed key list a node image carries, so that a new node trusts its
+# roots: by default the project's, keys/operator.json in the checkout, which
+# CI builds with too. An operator building their own image names their own,
+# such as $(GHOST_CONFIG)/keys/operator.json, which ghost root new writes.
+NODE_LIST ?= $(GOHOST)/keys/operator.json
 
-# The build containers see only what they read, read-only, and output/, which
-# they write. No secret and no .env is in their view. Of the operator's
-# credentials only the signed key list goes in, copied to output/keys.
+# The build containers see only what they read, read-only, and output/ and
+# images/, which they write. No secret and no .env is in their view. The
+# signed key list, of public keys only, is mounted read-only on its own.
 BUILD_MOUNTS = -v "$(GOHOST)/src/build:/gohost/src/build:ro" \
 	-v "$(GOHOST)/gohost/bin:/gohost/gohost/bin:ro" \
 	-v "$(GOHOST)/apps/canary/bin:/gohost/apps/canary/bin:ro" \
 	-v "$(GOHOST)/output:/gohost/output" \
-	-v "$(GOHOST)/images:/gohost/images"
+	-v "$(GOHOST)/images:/gohost/images" \
+	$(if $(wildcard $(NODE_LIST)),-v "$(abspath $(NODE_LIST)):/gohost/keys/keys.json:ro")
 
 build: build-app
-	mkdir -p "$(GOHOST)/output/tmp" "$(GOHOST)/output/log" "$(GOHOST)/output/keys" "$(GOHOST)/images" "$(GOHOST)/gohost/bin"
+	mkdir -p "$(GOHOST)/output/tmp" "$(GOHOST)/output/log" "$(GOHOST)/images" "$(GOHOST)/gohost/bin"
 	cd "$(GOHOST)" && GOTMPDIR="$(GOHOST)/output/tmp" GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-s -w' -o gohost/bin/app ./gohost
 	cd "$(GOHOST)" && GOTMPDIR="$(GOHOST)/output/tmp" GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-s -w' -o gohost/bin/proxy ./gohost/proxy
-	rm -f "$(GOHOST)/output/keys/deploy.pub" "$(GOHOST)/output/keys/keys.json"
-	@if [ -s "$(NODE_LIST)" ]; then cp "$(NODE_LIST)" "$(GOHOST)/output/keys/keys.json"; fi
 	# GRUB's modules come from the image builder, which has the PC GRUB.
 	docker build --platform linux/amd64 --target bios-image -t gohost-bios-builder "$(GOHOST)/src/build"
 	docker run --rm --platform linux/amd64 -e LINUX_VERSION $(BUILD_MOUNTS) gohost-bios-builder sh /gohost/src/build/build-kernel.sh grub
