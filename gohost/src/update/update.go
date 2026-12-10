@@ -2,9 +2,9 @@
 // file of the channel the node follows, and when that names a newer release
 // than the node runs, it downloads the release's kernel and initramfs, checks
 // them against the release's signed manifest, and keeps them until the
-// node's weekly window. In the window it restarts the node to boot both once
-// together; the node keeps them only if its app runs again on them, and
-// otherwise falls back to the files it had.
+// node's window, weekly or daily. In the window it restarts the node to boot
+// both once together; the node keeps them only if its app runs again on
+// them, and otherwise falls back to the files it had.
 //
 // It takes only what it can check: a channel file signed by a key the node's
 // key lists let sign releases, with a higher revision than the last it took,

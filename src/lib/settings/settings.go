@@ -63,10 +63,10 @@ type Node struct {
 	// follows: stable, the default, testing, or none for no automatic
 	// upgrades.
 	UpdateChannel string `json:"update_channel,omitempty"`
-	// UpdateWindow is when each week the node may restart into a new
-	// release, as a day and a time in UTC, such as "tue 03:00". It lasts
-	// WindowLength. With none, the node takes a night-time slot from its
-	// name.
+	// UpdateWindow is when the node may restart into a new release, as a
+	// day and a time in UTC, such as "tue 03:00" each week, or "daily
+	// 03:00" each day. It lasts WindowLength. With none, the node takes a
+	// weekly night-time slot from its name.
 	UpdateWindow string `json:"update_window,omitempty"`
 	// UpdateURLs are where the node fetches releases from, tried in order,
 	// each laid out as GitHub's release download URLs are. With none, it
@@ -101,20 +101,37 @@ var DefaultUpdateURLs = []string{
 // MaxUpdateURLs bounds the update URLs a node tries.
 const MaxUpdateURLs = 4
 
-// WindowLength is how long a node's weekly update window lasts.
+// WindowLength is how long a node's update window lasts.
 const WindowLength = 2 * time.Hour
 
-// Window is a weekly update window, in UTC.
+// daily is how settings name a window that opens every day.
+const daily = "daily"
+
+// Window is an update window, in UTC, that opens each week on Day, or each
+// day when Daily is set.
 type Window struct {
-	Day time.Weekday
+	Day   time.Weekday
+	Daily bool
 	// Start is the time of day the window opens.
 	Start time.Duration
 }
 
-// String gives the window as settings hold it, such as "tue 03:00".
+// String gives the window as settings hold it, such as "tue 03:00" or
+// "daily 03:00".
 func (w Window) String() string {
-	day := strings.ToLower(w.Day.String()[:3])
+	day := daily
+	if !w.Daily {
+		day = strings.ToLower(w.Day.String()[:3])
+	}
 	return fmt.Sprintf("%s %02d:%02d", day, int(w.Start.Hours()), int(w.Start.Minutes())%60)
+}
+
+// period is how often the window opens.
+func (w Window) period() int {
+	if w.Daily {
+		return 1
+	}
+	return 7
 }
 
 // Contains reports whether t falls in the window.
@@ -126,10 +143,13 @@ func (w Window) Contains(t time.Time) bool {
 func (w Window) openingBefore(t time.Time) time.Time {
 	t = t.UTC()
 	midnight := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
-	back := (int(t.Weekday()) - int(w.Day) + 7) % 7
+	back := 0
+	if !w.Daily {
+		back = (int(t.Weekday()) - int(w.Day) + 7) % 7
+	}
 	start := midnight.AddDate(0, 0, -back).Add(w.Start)
 	if start.After(t) {
-		start = start.AddDate(0, 0, -7)
+		start = start.AddDate(0, 0, -w.period())
 	}
 	return start
 }
@@ -141,19 +161,21 @@ func (w Window) Next(t time.Time) time.Time {
 	if t.UTC().Before(start.Add(WindowLength)) {
 		return start
 	}
-	return start.AddDate(0, 0, 7)
+	return start.AddDate(0, 0, w.period())
 }
 
 // ParseWindow reads a window as settings hold it: a day's first three
-// letters and a time in UTC on the hour or half hour, such as "tue 03:00".
+// letters, or daily, and a time in UTC on the hour or half hour, such as
+// "tue 03:00" or "daily 03:00".
 func ParseWindow(value string) (Window, error) {
-	bad := fmt.Errorf("the update window %q must look like tue 03:00: a day and a time in UTC, on the hour or half hour", value)
+	bad := fmt.Errorf("the update window %q must look like tue 03:00 or daily 03:00: a day or daily, and a time in UTC on the hour or half hour", value)
 	day, clock, ok := strings.Cut(strings.ToLower(strings.TrimSpace(value)), " ")
 	if !ok {
 		return Window{}, bad
 	}
 	var window Window
-	found := false
+	found := day == daily
+	window.Daily = found
 	for d := time.Sunday; d <= time.Saturday; d++ {
 		if strings.ToLower(d.String()[:3]) == day {
 			window.Day, found = d, true

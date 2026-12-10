@@ -141,6 +141,9 @@ func TestUpdateSettings(t *testing.T) {
 		{UpdateWindow: "tuesday 03:00"},
 		{UpdateWindow: "tue 03:15"},
 		{UpdateWindow: "tue 25:00"},
+		{UpdateWindow: "daily"},
+		{UpdateWindow: "daily 03:15"},
+		{UpdateWindow: "everyday 03:00"},
 		{UpdateURLs: []string{"http://example.com/releases"}},
 		{UpdateURLs: []string{"https://example.com/releases/"}},
 		{UpdateURLs: []string{"https://example.com/releases?x=1"}},
@@ -165,6 +168,18 @@ func TestUpdateSettings(t *testing.T) {
 	}
 	if parsed.Channel() != ChannelTesting || parsed.Window().String() != "wed 22:30" || parsed.URLs()[0] != node.UpdateURLs[0] {
 		t.Fatalf("parsed %+v", parsed)
+	}
+	node.UpdateWindow = "Daily 07:00"
+	data, err = node.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err = Parse(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if window := parsed.Window(); !window.Daily || window.String() != "daily 07:00" {
+		t.Fatalf("a daily window parsed as %+v", window)
 	}
 	node.UpdateCA = "not a certificate"
 	_, err = node.Encode()
@@ -223,5 +238,42 @@ func TestWindow(t *testing.T) {
 	// Another time zone is the same instant.
 	if !window.Contains(at(1, 23, 30).In(time.FixedZone("", 5*3600))) {
 		t.Error("a time in another zone is outside the window")
+	}
+}
+
+func TestDailyWindow(t *testing.T) {
+	// 23:00 to 01:00 every day, across midnight.
+	window, err := ParseWindow("daily 23:00")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := func(day, hour, minute int) time.Time {
+		return time.Date(2026, 12, day, hour, minute, 0, 0, time.UTC)
+	}
+	for _, test := range []struct {
+		t    time.Time
+		in   bool
+		next time.Time
+	}{
+		{at(1, 22, 59), false, at(1, 23, 0)},
+		{at(1, 23, 0), true, at(1, 23, 0)},
+		{at(2, 0, 59), true, at(1, 23, 0)},
+		{at(2, 1, 0), false, at(2, 23, 0)},
+		{at(5, 12, 0), false, at(5, 23, 0)},
+		{at(6, 23, 30), true, at(6, 23, 0)},
+		{at(31, 23, 59), true, at(31, 23, 0)},
+		{at(31, 12, 0), false, at(31, 23, 0)},
+	} {
+		if window.Contains(test.t) != test.in || !window.Next(test.t).Equal(test.next) {
+			t.Errorf("%s: in %v next %s", test.t, window.Contains(test.t), window.Next(test.t))
+		}
+	}
+	// A daily window in the morning, as the canary's is.
+	window, err = ParseWindow("daily 07:00")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if window.Contains(at(3, 6, 59)) || !window.Contains(at(3, 7, 0)) || !window.Contains(at(3, 8, 59)) || window.Contains(at(3, 9, 0)) {
+		t.Error("the daily 07:00 window is not 07:00 to 09:00")
 	}
 }
