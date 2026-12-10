@@ -208,7 +208,7 @@ func writeFrom(path string, source io.Reader) error {
 }
 
 func testAndPin(ctx context.Context, work, version, checksum string, source, pinned []byte) (err error) {
-	bootFiles := []string{"bzImage", "initramfs.cpio.gz", "gen_init_cpio", "kernel.key"}
+	bootFiles := []string{"bzImage", "initramfs.cpio.gz", "gen_init_cpio", "kernel.hash"}
 	for _, name := range bootFiles {
 		file, err := os.Open(filepath.Join("output", name))
 		if errors.Is(err, os.ErrNotExist) {

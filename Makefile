@@ -137,7 +137,7 @@ check-reproducible:
 	@{ \
 		$(MAKE) --no-print-directory -f "$(GOHOST_TOP)" release-hashes && \
 		cp "$(RELEASE_HASHES)" "$(GOHOST)/output/log/release-hashes-first.log" && \
-		rm -f "$(GOHOST)/output/bzImage" "$(GOHOST)/output/gen_init_cpio" "$(GOHOST)/output/kernel.key" \
+		rm -f "$(GOHOST)/output/bzImage" "$(GOHOST)/output/gen_init_cpio" "$(GOHOST)/output/kernel.hash" \
 			"$(GOHOST)/output/initramfs.cpio.gz" "$(GOHOST)/output/initramfs-node.cpio.gz" \
 			"$(GOHOST)/output/gohost-linux-$(LINUX_VERSION).img" "$(GOHOST)/output/grub/i386-pc/"*.mod \
 			"$(RELEASE_DIR)/"* "$(GOHOST)/gohost/bin/app" "$(GOHOST)/gohost/bin/proxy" "$(GOHOST)/apps/canary/bin/app" && \

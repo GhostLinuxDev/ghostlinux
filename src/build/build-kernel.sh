@@ -105,11 +105,13 @@ fi
 # option lists in
 # src/build/kernel.config and src/build/kernel.expected. Reuse the cached kernel and
 # gen_init_cpio when those match, and rebuild just the initramfs.
-kernel_key=$( { printf '%s %s %s\n' "$version" "$checksum" "$(uname -m)"; x86_64-linux-gnu-gcc --version | head -n 1; x86_64-linux-gnu-ld --version | head -n 1; sed -n '/^[[:space:]]*# BEGIN kernel config$/,/^[[:space:]]*# END kernel config$/p' "$0"; cat /gohost/src/build/kernel.config /gohost/src/build/kernel.expected; } | sha256sum | cut -d' ' -f1)
-if [ -f /gohost/output/bzImage ] && [ -x /gohost/output/gen_init_cpio ] && [ "$(cat /gohost/output/kernel.key 2>/dev/null)" = "$kernel_key" ]; then
+# output/kernel.hash holds the hash of all of those from the last build: it
+# is a cache key, not a key that signs anything.
+kernel_hash=$( { printf '%s %s %s\n' "$version" "$checksum" "$(uname -m)"; x86_64-linux-gnu-gcc --version | head -n 1; x86_64-linux-gnu-ld --version | head -n 1; sed -n '/^[[:space:]]*# BEGIN kernel config$/,/^[[:space:]]*# END kernel config$/p' "$0"; cat /gohost/src/build/kernel.config /gohost/src/build/kernel.expected; } | sha256sum | cut -d' ' -f1)
+if [ -f /gohost/output/bzImage ] && [ -x /gohost/output/gen_init_cpio ] && [ "$(cat /gohost/output/kernel.hash 2>/dev/null)" = "$kernel_hash" ]; then
 	echo "Reusing the cached Linux $version kernel."
 else
-	rm -f /gohost/output/kernel.key
+	rm -f /gohost/output/kernel.hash
 	base_url=https://cdn.kernel.org/pub/linux/kernel/v${version%%.*}.x
 	archive=linux-$version.tar.xz
 
@@ -195,7 +197,7 @@ else
 	fi
 	cc -O2 -o /gohost/output/gen_init_cpio.tmp usr/gen_init_cpio.c
 	mv /gohost/output/gen_init_cpio.tmp /gohost/output/gen_init_cpio
-	printf '%s\n' "$kernel_key" > /gohost/output/kernel.key
+	printf '%s\n' "$kernel_hash" > /gohost/output/kernel.hash
 fi
 # Two initramfs files share the kernel. The first carries the canary app, for
 # make check and make check-dhcp, which boot with no disk. The second is a node's:
