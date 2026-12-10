@@ -31,6 +31,10 @@ const (
 	manifestFile = "manifest.json"
 	// channelsRelease is the fixed release that holds the channel files.
 	channelsRelease = "channels"
+	// releaseKernel and releaseInitramfs are a release's kernel and
+	// initramfs, which a node boots, by their names in the release.
+	releaseKernel    = "bzImage"
+	releaseInitramfs = "initramfs-node.cpio.gz"
 )
 
 // releaseHost is where the project's releases are built and published:
@@ -51,7 +55,7 @@ type releaseHost interface {
 // node runs, and so goes in the manifest. ghost's own binaries are released
 // with its v tags.
 func isNodeFile(name string) bool {
-	return name == "bzImage" || name == "initramfs-node.cpio.gz" || (strings.HasPrefix(name, "gohost-linux-") && strings.HasSuffix(name, ".img"))
+	return name == releaseKernel || name == releaseInitramfs || (strings.HasPrefix(name, "gohost-linux-") && strings.HasSuffix(name, ".img"))
 }
 
 // verifyRelease builds the release's files in the checkout at root with
@@ -468,59 +472,64 @@ func makeReleaseHashes(root string) func() error {
 	}
 }
 
-// fetchRelease downloads into dir the files of release version that replace
-// the parts names, and its manifest, and returns each part's file once it
-// matches the manifest, which a key in the operator's list that may sign
-// releases must have signed.
-func fetchRelease(secrets string, version release.Version, names []string, host releaseHost, dir string) (map[string]string, error) {
+// fetchRelease downloads into dir the kernel and initramfs of release
+// version, and its manifest, and returns them once they match the manifest,
+// which a key in the operator's list that may sign releases must have signed.
+func fetchRelease(secrets string, version release.Version, host releaseHost, dir string) (systemPair, error) {
 	keyring, err := operatorKeyring(secrets)
 	if err != nil {
-		return nil, err
+		return systemPair{}, err
 	}
 	tag := version.Tag()
 	found, err := host.download(tag, manifestFile, dir)
 	if err != nil {
-		return nil, err
+		return systemPair{}, err
 	}
 	if !found {
-		return nil, fmt.Errorf("release %s has no manifest; is it published?", version)
+		return systemPair{}, fmt.Errorf("release %s has no manifest; is it published?", version)
 	}
 	data, err := os.ReadFile(filepath.Join(dir, manifestFile))
 	if err != nil {
-		return nil, err
+		return systemPair{}, err
 	}
 	manifest, err := release.OpenManifest(data, keyring)
 	if err != nil {
-		return nil, err
+		return systemPair{}, err
 	}
 	if manifest.Version != version {
-		return nil, fmt.Errorf("the manifest of release %s is of %s", version, manifest.Version)
+		return systemPair{}, fmt.Errorf("the manifest of release %s is of %s", version, manifest.Name())
 	}
 	own := ghostVersion()
 	if own != "" {
 		err = manifest.AllowsGhost(own)
 		if err != nil {
-			return nil, err
+			return systemPair{}, err
 		}
 	}
-	paths := map[string]string{}
-	for _, name := range names {
-		file := systemComponents[name].released
-		found, err := host.download(tag, file, dir)
+	pair := systemPair{name: manifest.Name(), manifest: data}
+	for _, file := range []struct {
+		name string
+		into *upgradeFile
+	}{{releaseKernel, &pair.kernel}, {releaseInitramfs, &pair.initramfs}} {
+		found, err := host.download(tag, file.name, dir)
 		if err != nil {
-			return nil, err
+			return systemPair{}, err
 		}
 		if !found {
-			return nil, fmt.Errorf("release %s has no %s", version, file)
+			return systemPair{}, fmt.Errorf("release %s has no %s", version, file.name)
 		}
-		path := filepath.Join(dir, file)
-		err = checkFile(manifest, file, path)
+		path := filepath.Join(dir, file.name)
+		body, err := os.ReadFile(path)
 		if err != nil {
-			return nil, err
+			return systemPair{}, err
 		}
-		paths[name] = path
+		err = manifest.Check(file.name, bytes.NewReader(body))
+		if err != nil {
+			return systemPair{}, err
+		}
+		*file.into = upgradeFile{path: path, data: body, hash: release.HashFile(body)}
 	}
-	return paths, nil
+	return pair, nil
 }
 
 // ghostVersion returns this ghost's version when it is a release of ghost,

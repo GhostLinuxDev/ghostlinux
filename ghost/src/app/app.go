@@ -43,11 +43,11 @@ Commands:
   status      Show the running release, rollback history, activation state, and where
               the local build is.
   remove      Stop a background service on GoHost and delete its releases. It needs --host.
-  upgrade     ghost upgrade gohost replaces GoHost on each host with the one make image built,
-              and restarts the node. ghost upgrade kernel does the same for the kernel.
-              ghost upgrade replaces GoHost and then the kernel on each host, waiting for
-              the node to come back from each. With --release <version> it sends a project
-              release's files from GitHub, checked against its signed manifest.
+  upgrade     Replace the kernel and GoHost on each host together, and restart the node,
+              which keeps them only if its app starts again on them. ghost upgrade sends
+              the release the hosts' channel names, and --release <version> another, from
+              GitHub, checked against its signed manifest. --local sends what make image
+              built, and --kernel or --initramfs another file in place of either.
   restart     Restart each host in turn, and say how long each took to come back.
   version     Show the Ghost CLI version and build revision.
   help        Show this help.
@@ -97,7 +97,8 @@ func run(args []string, log *outputLog) error {
 	verbose := flags.Bool("v", false, "show diagnostic details")
 	var keys, noSign, removeProtection bool
 	var deployment deployOptions
-	var rollbackTarget, component, upgradeFile, upgradeRelease string
+	var rollbackTarget, component string
+	var upgradeChoice upgradeOptions
 	var enrolment enrolOptions
 	var keyChange keyOptions
 	var releaseChoice releaseOptions
@@ -107,7 +108,8 @@ func run(args []string, log *outputLog) error {
 	if (command == "root" || command == "keys" || command == "release") && len(rest) != 0 && !strings.HasPrefix(rest[0], "-") {
 		subcommand, rest = rest[0], rest[1:]
 	}
-	// ghost upgrade gohost or kernel names what to upgrade before its options.
+	// ghost upgrade once named a part to upgrade, gohost or kernel, which is
+	// refused now that both go together.
 	if command == "upgrade" && len(rest) != 0 && !strings.HasPrefix(rest[0], "-") {
 		component, rest = rest[0], rest[1:]
 	}
@@ -138,8 +140,10 @@ func run(args []string, log *outputLog) error {
 		} else if command == "rollback" {
 			flags.StringVar(&rollbackTarget, "to", "", "specific release ID or unique hash prefix")
 		} else if command == "upgrade" {
-			flags.StringVar(&upgradeFile, "file", "", "file to send, in place of output/initramfs-node.cpio.gz or output/bzImage")
-			flags.StringVar(&upgradeRelease, "release", "", "project release to send, such as 2026.12.2, downloaded from GitHub and checked against its signed manifest")
+			flags.StringVar(&upgradeChoice.release, "release", "", "project release to send, such as 2026.12.2, downloaded from GitHub and checked against its signed manifest (default the one the hosts' channel names)")
+			flags.BoolVar(&upgradeChoice.local, "local", false, "send the kernel and boot file make image built, in output/, as a local build")
+			flags.StringVar(&upgradeChoice.kernel, "kernel", "", "with --local, the kernel to send in place of output/bzImage")
+			flags.StringVar(&upgradeChoice.initramfs, "initramfs", "", "with --local, the boot file to send in place of output/initramfs-node.cpio.gz")
 		} else if command == "enrol" {
 			flags.StringVar(&enrolment.names, "names", "", "more names or addresses for the certificate, separated by commas")
 			flags.StringVar(&enrolment.fingerprint, "fingerprint", "", "the node key fingerprint from the host's console, for a host not yet enrolled")
@@ -252,7 +256,10 @@ func run(args []string, log *outputLog) error {
 	case "remove":
 		return removeService(dir, config, deployment)
 	case "upgrade":
-		return upgrade(dir, config, deployment, component, upgradeFile, upgradeRelease)
+		if component != "" {
+			return commandError{2, fmt.Errorf("ghost upgrade sends the kernel and GoHost together, and takes no %q: use ghost upgrade --local, with --kernel or --initramfs to send another file in place of either", component)}
+		}
+		return upgrade(dir, config, deployment, upgradeChoice)
 	case "restart":
 		return restart(dir, config, deployment)
 	}

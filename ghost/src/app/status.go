@@ -287,8 +287,11 @@ func diskUsed(disk diskSpace) string {
 // its channel and window, and what it last saw.
 func updatesLine(u nodeUpdates) string {
 	running := "files from no release"
-	if u.Running != "" {
+	switch {
+	case u.Running != "":
 		running = "release " + u.Running
+	case u.Build != "":
+		running = "build " + u.Build
 	}
 	if u.Channel == settings.ChannelNone {
 		return running + "; automatic upgrades are off"

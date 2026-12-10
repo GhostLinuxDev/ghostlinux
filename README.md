@@ -28,7 +28,7 @@ The ghost command allows builds of simple apps, and deploys to multiple hosts, w
 - `rollback`: Activate an earlier release on GoHost.
 - `status`: Show the running release, rollback history, activation state, and where the local build is.
 - `remove`: Stop a background service on GoHost and delete its releases. It needs `--host`.
-- `upgrade`: Replace GoHost and then the kernel on each host in turn, which restarts after each. `ghost upgrade gohost` or `ghost upgrade kernel` replaces just one.
+- `upgrade`: Replace the kernel and GoHost together on each host in turn, which restarts once. It sends the release the hosts' channel names, `--release <version>` another, and `--local` what `make image` built.
 - `restart`: Restart each host in turn, and say how long each took to come back.
 
 `deploy`, `rollback`, `status`, `upgrade` and `restart` act on every host in `ghost.json` that is not marked `"manual": true`, in name order, and stop at the first host to fail. `--host` names one host, which may be a manual one. With `--json` they print a list with one entry for each host, and `deploy`, `rollback` and `status` print that host's status alone when given `--host`.
@@ -47,7 +47,7 @@ This project uses LLMs for code generation. AI contributions are welcome, as lon
 
 ## Updates
 
-A node takes a new kernel or GoHost without a new image, so it keeps its key, settings and releases. `ghost upgrade gohost` and `ghost upgrade kernel`, run from the app's folder, send the file `make image` built, signed with the deploy key, to each host in turn. The node boots the new file once, through GRUB, and keeps it only if GoHost comes up and its deploy API starts; otherwise the next boot runs the files it had. `ghost upgrade` with neither sends GoHost and then the kernel, and waits for the node to come back from each before it sends the next. `ghost upgrade` stops at the first file or host that fails, and `ghost restart` restarts each host in turn. A new image is only needed for a change to GRUB's boot code or the disk layout.
+A node takes a new kernel or GoHost without a new image, so it keeps its key, settings and releases. `ghost upgrade`, run from the app's folder, sends the kernel and boot file together to each host in turn, with their signed manifest: the release the hosts' channel names, or with `--release <version>` another, both from GitHub. `ghost upgrade --local` sends the pair `make image` built, as a local build signed with the deploy key, and `--kernel` or `--initramfs` sends another file in place of either. A node takes a local build whatever it runs, and the next release replaces it. The node boots the new pair once, through GRUB, and keeps it only if GoHost comes up and its deploy API starts; otherwise the next boot runs the pair it had. `ghost upgrade` stops at the first host that fails, and `ghost restart` restarts each host in turn. A new image is only needed for a change to GRUB's boot code or the disk layout.
 
 Soon nodes will instead fetch signed releases of the kernel and GoHost from an update server on GitHub, on a weekly schedule, and install them in a window of their own. A release holds both, and a node boots them together, so it restarts once a release and falls back to both old files if the release does not come up. Nodes made from a release image will take only whole releases. Pushes of one file at a time stay for local nodes, made with `make image`, so a change to GoHost or the kernel can be tried in minutes.
 
@@ -89,7 +89,7 @@ GoHost is the node's PID 1, and the only process the image starts. It brings up 
 
 - Reboot - `ghost restart` restarts the node, and GoHost stops the app and unmounts the disk first.
 - App deploys - `ghost deploy` and `ghost rollback` change the app or a service without a reboot.
-- Upgrades - `ghost upgrade` boots a new GoHost and then a new kernel, each once, and keeps each only if it comes up. `ghost upgrade gohost` or `ghost upgrade kernel` sends just one.
+- Upgrades - `ghost upgrade` boots a new kernel and GoHost together, once, and keeps them only if they come up.
 
 An app must send its response headers within 10 seconds of GoHost passing it a request, or the client gets a `502`: the app's handler may still be running, so it should watch the request's context. Once the headers are sent the response may take up to 10 minutes, and a client has 5 minutes to send a request.
 
@@ -156,7 +156,7 @@ A node serves HTTPS for the address in its host entry, with a certificate `ghost
 
 To debug, set `"debug": true` in the host entry before `ghost enrol`: the node prints its address, the app's output, and its certificate and HTTPS activity on the console. DigitalOcean's Recovery Console shows GRUB, the kernel, DHCP and GoHost. `nc -4 -vz -G 5 www.example.com 443` tests whether port 443 is reachable.
 
-To try a change to GoHost on the test Droplet, run `make image` and [`make check-deploy`](#make-check-deploy), then `ghost upgrade --host test` from `apps/canary/`, which sends GoHost and then the kernel and waits for the node to come back from each. A GoHost or kernel that does not come up falls back to the one the Droplet had. Rebuild the Droplet from the image only for a change to GRUB's boot code or the disk layout.
+To try a change to GoHost on the test Droplet, run `make image` and [`make check-deploy`](#make-check-deploy), then `ghost upgrade --local --host test` from `apps/canary/`, which sends both and waits for the node to come back. A pair that does not come up falls back to the one the Droplet had. The canary follows the testing channel, so its next update window brings it back to the channel's release. Rebuild the Droplet from the image only for a change to GRUB's boot code or the disk layout.
 
 
 ## Make Commands in detail

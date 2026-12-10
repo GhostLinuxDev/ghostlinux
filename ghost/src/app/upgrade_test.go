@@ -17,14 +17,19 @@ import (
 	"time"
 
 	hostapi "github.com/ghostlinuxdev/ghostlinux/gohost/src/deploy"
+	"github.com/ghostlinuxdev/ghostlinux/gohost/src/update"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/identity"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
 )
 
-// TestUpgrade sends a boot file to an enrolled node behind the deploy API.
-// The node's restart is a new deploy API over the same store, as a boot is.
+// TestUpgrade sends kernels and initramfs to an enrolled node behind the
+// deploy API, always as a pair: a local build, a release named, and the
+// release the node's channel names. The node's restart is a new deploy API
+// and update client over the same store, as a boot is.
 func TestUpgrade(t *testing.T) {
 	dir := t.TempDir()
 	credentials := filepath.Join(dir, "credentials", "deploy")
@@ -47,7 +52,8 @@ func TestUpgrade(t *testing.T) {
 		}
 	}
 	write(filepath.Join(credentials, "key"), private.Seed())
-	keyring := bakedKeyring(t, giveKeyList(t, filepath.Dir(credentials)))
+	secrets := filepath.Dir(credentials)
+	keyring := bakedKeyring(t, giveKeyList(t, secrets))
 	bootFile := filepath.Join(store, "boot", "initramfs.cpio.gz")
 	write(bootFile, []byte("\x1f\x8bfirst"))
 	kernelFile := filepath.Join(store, "boot", "bzImage")
@@ -57,66 +63,77 @@ func TestUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// boot serves a deploy API as a node that has just started does: it
-	// reads its settings and its boot file from the disk.
+	// boot serves a deploy API as a node that has just started does, with
+	// an update client unless old is set.
 	var live atomic.Pointer[http.Handler]
 	var restarts atomic.Int32
 	// broken makes the node answer nothing after its next restart.
 	var broken atomic.Bool
-	// badTry makes the next new file fail to boot, so the node falls back.
+	// badTry makes the next new pair fail to boot, so the node falls back.
 	var badTry atomic.Bool
+	// old makes the node's GoHost one with no update client.
+	var old atomic.Bool
+	var channel atomic.Value
+	channel.Store(settings.ChannelNone)
 	grubEnv := filepath.Join(store, "boot", "grub", "grubenv")
-	var boot func(gohost string)
-	boot = func(gohost string) {
+	var boot func()
+	boot = func() {
 		started := time.Now()
-		// GRUB boots a new file once, clearing try first.
+		// GRUB boots a new pair once, clearing try first.
 		try := ""
 		env, err := os.ReadFile(grubEnv)
-		if err == nil {
-			for _, component := range []string{"gohost", "kernel"} {
-				if bytes.Contains(env, []byte("try="+component+"\n")) {
-					try = component
-				}
-			}
-			write(grubEnv, []byte("cleared"))
+		if err == nil && bytes.Contains(env, []byte("try=release\n")) {
+			try = intent.ComponentRelease
 		}
+		write(grubEnv, []byte("cleared"))
 		if badTry.Swap(false) {
 			try = ""
 		}
-		api := &hostapi.Server{Root: store, Keyring: keyring, Identity: node, GoHost: gohost,
+		api := &hostapi.Server{Root: store, Keyring: keyring, Identity: node, GoHost: "gohost " + try,
 			Configure: func(settings.Node) error { return nil }, Uptime: func() time.Duration { return time.Since(started) },
-			Updates: noUpdates}
+			Restart: func() {
+				restarts.Add(1)
+				boot()
+			}}
 		stored, err := settings.Load(filepath.Join(store, hostapi.SettingsFile))
 		if err == nil {
 			api.App = stored.App
 		}
 		api.Initramfs, err = hostapi.BootedSystem(store, try)
+		if err == nil {
+			api.Kernel, err = hostapi.BootedKernel(store, try)
+		}
 		if err != nil {
 			t.Error(err)
 		}
-		api.Kernel, err = hostapi.BootedKernel(store, try)
-		if err != nil {
-			t.Error(err)
-		}
-		api.Restart = func() {
-			restarts.Add(1)
-			boot("second gohost")
-		}
-		handler := api.Handler()
 		if try != "" {
 			err = api.ConfirmTry(try)
 			if err != nil {
 				t.Error(err)
 			}
 		}
+		if !old.Load() {
+			client := &update.Client{Dir: filepath.Join(store, "updates"), Keyring: keyring,
+				Settings: func() settings.Node {
+					return settings.Node{App: "demo", UpdateChannel: channel.Load().(string)}
+				},
+				Booted: update.Booted{Kernel: api.Kernel, Initramfs: api.Initramfs}, Try: api.TryRelease}
+			err = client.Open(try != "")
+			if err != nil {
+				t.Error(err)
+			}
+			api.Release = client.Push
+			api.Updates = func() any { return client.Status() }
+		}
+		handler := api.Handler()
 		live.Store(&handler)
 	}
-	boot("first gohost")
+	boot()
 	pipes := &pipeListener{conns: make(chan net.Conn), closed: make(chan struct{})}
 	serverTLS := &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: node.GetCertificate}
 	deploykey.RequireClient(serverTLS, []ed25519.PublicKey{public})
 	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if broken.Load() && restarts.Load() == 7 {
+		if broken.Load() && restarts.Load() == 6 {
 			http.Error(w, `{"error":"starting"}`, http.StatusServiceUnavailable)
 			return
 		}
@@ -124,172 +141,196 @@ func TestUpgrade(t *testing.T) {
 	})}
 	go server.Serve(tls.NewListener(pipes, serverTLS))
 	defer server.Close()
-	originalDial, originalPoll := dialHost, upgradePoll
-	dialHost, upgradePoll = pipes.dial, time.Millisecond
-	t.Cleanup(func() { dialHost, upgradePoll = originalDial, originalPoll })
+	github := newFakeGitHub()
+	originalDial, originalPoll, originalReleases := dialHost, upgradePoll, projectReleases
+	dialHost, upgradePoll, projectReleases = pipes.dial, time.Millisecond, github
+	t.Cleanup(func() { dialHost, upgradePoll, projectReleases = originalDial, originalPoll, originalReleases })
+	answers(t)
 
 	config := appConfig{Name: "demo", Secrets: "credentials",
 		Hosts: map[string]deployHost{"test": {Address: "127.0.0.1:44678"}}}
 	options := deployOptions{host: "test", timeout: 10 * time.Second, asJSON: true}
-	answers(t)
-	next := filepath.Join(dir, "initramfs-node.cpio.gz")
-	write(next, []byte("\x1f\x8bsecond"))
+	local := upgradeOptions{local: true}
+	// What make image built, in output/ at the module root.
+	write(filepath.Join(dir, "go.mod"), []byte("module demo\n"))
+	err = os.MkdirAll(filepath.Join(dir, "output"), 0700)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(dir, "output", "initramfs-node.cpio.gz"), []byte("\x1f\x8bsecond"))
+	write(filepath.Join(dir, "output", "bzImage"), bzImage("second"))
+	expect := func(what string, kernel, initramfs []byte, count int32) {
+		t.Helper()
+		stored, err := os.ReadFile(kernelFile)
+		if err != nil || !bytes.Equal(stored, kernel) {
+			t.Fatalf("%s: the node's kernel is not the one expected: %v", what, err)
+		}
+		stored, err = os.ReadFile(bootFile)
+		if err != nil || !bytes.Equal(stored, initramfs) {
+			t.Fatalf("%s: the node's boot file is %q", what, stored)
+		}
+		if restarts.Load() != count {
+			t.Fatalf("%s: %d restarts, want %d", what, restarts.Load(), count)
+		}
+	}
 
 	// A node with no settings is enrolled first.
-	err = upgrade(dir, config, options, "gohost", next, "")
-	if err == nil || restarts.Load() != 0 {
-		t.Fatalf("upgraded a node that is not enrolled: %v", err)
+	err = upgrade(dir, config, options, local)
+	if err == nil {
+		t.Fatal("upgraded a node that is not enrolled")
 	}
+	expect("not enrolled", bzImage("first"), []byte("\x1f\x8bfirst"), 0)
 	err = enrol(dir, config, options, enrolOptions{fingerprint: node.Fingerprint()})
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	for name, test := range map[string]struct {
-		config    appConfig
-		component string
-		file      string
+		config appConfig
+		choice upgradeOptions
 	}{
-		"another component": {config, "grub", next},
-		"no component":      {config, "", next},
-		"a missing file":    {config, "gohost", filepath.Join(dir, "missing")},
+		"local and a release":      {config, upgradeOptions{local: true, release: "2026.12.4"}},
+		"a kernel without --local": {config, upgradeOptions{kernel: filepath.Join(dir, "output", "bzImage")}},
+		"a bad release":            {config, upgradeOptions{release: "r12"}},
+		"a missing file":           {config, upgradeOptions{local: true, kernel: filepath.Join(dir, "missing")}},
+		"no channel":               {config, upgradeOptions{}},
+		"a release not published":  {config, upgradeOptions{release: "2026.12.9"}},
 		"a service's folder": {appConfig{Name: "agent", Kind: kindService, Secrets: "credentials",
-			Hosts: config.Hosts}, "gohost", next},
+			Hosts: config.Hosts}, local},
 	} {
-		err = upgrade(dir, test.config, options, test.component, test.file, "")
+		err = upgrade(dir, test.config, options, test.choice)
 		if err == nil {
 			t.Errorf("%s: upgraded", name)
 		}
 	}
-	// What is not a boot file is refused by the node.
+	// What is not a kernel is refused by the node.
 	wrong := filepath.Join(dir, "app")
 	write(wrong, []byte("an app"))
-	err = upgrade(dir, config, options, "gohost", wrong, "")
-	if err == nil || !strings.Contains(err.Error(), "gzip") {
-		t.Errorf("sent an app as a boot file: %v", err)
+	err = upgrade(dir, config, options, upgradeOptions{local: true, kernel: wrong})
+	if err == nil || !strings.Contains(err.Error(), "bzImage") {
+		t.Errorf("sent an app as a kernel: %v", err)
 	}
-	stored, err := os.ReadFile(bootFile)
-	if err != nil || !bytes.Equal(stored, []byte("\x1f\x8bfirst")) || restarts.Load() != 0 {
-		t.Fatalf("a refused upgrade changed the node: %q, %v, %d restarts", stored, err, restarts.Load())
-	}
+	expect("refused", bzImage("first"), []byte("\x1f\x8bfirst"), 0)
 
-	nextKernel := filepath.Join(dir, "bzImage")
-	write(nextKernel, bzImage("second"))
-
-	err = upgrade(dir, config, options, "gohost", next, "")
+	// A local build sends both files with one restart, and the node reports
+	// the build.
+	err = upgrade(dir, config, options, local)
 	if err != nil {
 		t.Fatal(err)
 	}
-	stored, err = os.ReadFile(bootFile)
-	if err != nil || !bytes.Equal(stored, []byte("\x1f\x8bsecond")) || restarts.Load() != 1 {
-		t.Fatalf("after the upgrade the node has %q, %v, %d restarts", stored, err, restarts.Load())
+	expect("a local build", bzImage("second"), []byte("\x1f\x8bsecond"), 1)
+	status, err := readHostStatus(dir, config, "test", options)
+	if err != nil || status.Updates == nil || !strings.HasPrefix(status.Updates.Build, "local-") || status.Updates.Running != "" {
+		t.Fatalf("status after a local build: %+v, %v", status.Updates, err)
 	}
-	// The same file again changes nothing.
-	err = upgrade(dir, config, options, "gohost", next, "")
-	if err != nil || restarts.Load() != 1 {
-		t.Fatalf("a second upgrade to the same file: %v, %d restarts", err, restarts.Load())
-	}
-
-	// The kernel is replaced the same way, and leaves the boot file alone.
-	err = upgrade(dir, config, options, "kernel", next, "")
-	if err == nil || !strings.Contains(err.Error(), "bzImage") || restarts.Load() != 1 {
-		t.Fatalf("sent an initramfs as the kernel: %v, %d restarts", err, restarts.Load())
-	}
-	err = upgrade(dir, config, options, "kernel", nextKernel, "")
+	// The same pair again changes nothing.
+	err = upgrade(dir, config, options, local)
 	if err != nil {
 		t.Fatal(err)
 	}
-	stored, err = os.ReadFile(kernelFile)
-	if err != nil || !bytes.Equal(stored, bzImage("second")) || restarts.Load() != 2 {
-		t.Fatalf("after the kernel upgrade the node has %v, %d restarts", err, restarts.Load())
-	}
-	stored, err = os.ReadFile(bootFile)
-	if err != nil || !bytes.Equal(stored, []byte("\x1f\x8bsecond")) {
-		t.Fatalf("a kernel upgrade changed the boot file: %q, %v", stored, err)
-	}
-	err = upgrade(dir, config, options, "kernel", nextKernel, "")
-	if err != nil || restarts.Load() != 2 {
-		t.Fatalf("a second upgrade to the same kernel: %v, %d restarts", err, restarts.Load())
-	}
+	expect("the same build again", bzImage("second"), []byte("\x1f\x8bsecond"), 1)
 
-	// With no part named, ghost upgrade sends the boot file and then the
-	// kernel that make image built, each with its own restart.
-	_, err = os.Stat(filepath.Join(dir, "go.mod"))
-	if !os.IsNotExist(err) {
-		t.Fatalf("the test folder already has a go.mod: %v", err)
-	}
-	write(filepath.Join(dir, "go.mod"), []byte("module demo\n"))
-	err = os.MkdirAll(filepath.Join(dir, "output"), 0700)
-	if err != nil {
-		t.Fatal(err)
-	}
-	write(filepath.Join(dir, "output", "initramfs-node.cpio.gz"), []byte("\x1f\x8bboth"))
-	write(filepath.Join(dir, "output", "bzImage"), bzImage("both"))
-	err = upgrade(dir, config, options, "", "", "")
-	if err != nil || restarts.Load() != 4 {
-		t.Fatalf("upgrading both: %v, %d restarts", err, restarts.Load())
-	}
-	stored, err = os.ReadFile(bootFile)
-	if err != nil || !bytes.Equal(stored, []byte("\x1f\x8bboth")) {
-		t.Fatalf("after upgrading both the node has boot file %q, %v", stored, err)
-	}
-	stored, err = os.ReadFile(kernelFile)
-	if err != nil || !bytes.Equal(stored, bzImage("both")) {
-		t.Fatalf("after upgrading both the node has kernel %v", err)
-	}
-	// Both again changes nothing.
-	err = upgrade(dir, config, options, "", "", "")
-	if err != nil || restarts.Load() != 4 {
-		t.Fatalf("upgrading both again: %v, %d restarts", err, restarts.Load())
-	}
-	// A boot file that does not boot stops the upgrade before the kernel.
-	badTry.Store(true)
-	write(filepath.Join(dir, "output", "initramfs-node.cpio.gz"), []byte("\x1f\x8bbad"))
-	write(filepath.Join(dir, "output", "bzImage"), bzImage("not sent"))
-	err = upgrade(dir, config, options, "", "", "")
-	if err == nil || !strings.Contains(err.Error(), "boot file") || !strings.Contains(err.Error(), "fell back") || restarts.Load() != 5 {
-		t.Fatalf("upgrading both with a boot file that did not boot: %v, %d restarts", err, restarts.Load())
-	}
-	stored, err = os.ReadFile(kernelFile)
-	if err != nil || !bytes.Equal(stored, bzImage("both")) {
-		t.Fatalf("the kernel was sent after the boot file failed: %v", err)
-	}
-	// A missing file stops the upgrade before any host is asked.
-	err = os.Remove(filepath.Join(dir, "output", "bzImage"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	write(filepath.Join(dir, "output", "initramfs-node.cpio.gz"), []byte("\x1f\x8bunsent"))
-	err = upgrade(dir, config, options, "", "", "")
-	if err == nil || !strings.Contains(err.Error(), "kernel") || restarts.Load() != 5 {
-		t.Fatalf("upgrading both with no kernel: %v, %d restarts", err, restarts.Load())
-	}
-	stored, err = os.ReadFile(bootFile)
-	if err != nil || !bytes.Equal(stored, []byte("\x1f\x8bboth")) {
-		t.Fatalf("a boot file was sent with no kernel to follow it: %q, %v", stored, err)
-	}
-
-	// A new file that does not boot leaves the node on the one it had, and
-	// ghost says so as soon as the node is back.
-	badTry.Store(true)
+	// --initramfs sends another boot file with the kernel make image built.
+	next := filepath.Join(dir, "initramfs-other.cpio.gz")
 	write(next, []byte("\x1f\x8bthird"))
-	err = upgrade(dir, config, options, "gohost", next, "")
-	if err == nil || !strings.Contains(err.Error(), "fell back") || restarts.Load() != 6 {
-		t.Fatalf("a new file that did not boot: %v, %d restarts", err, restarts.Load())
+	err = upgrade(dir, config, options, upgradeOptions{local: true, initramfs: next})
+	if err != nil {
+		t.Fatal(err)
 	}
-	stored, err = os.ReadFile(bootFile)
-	if err != nil || !bytes.Equal(stored, []byte("\x1f\x8bboth")) {
-		t.Fatalf("after falling back the node has %q, %v", stored, err)
-	}
+	expect("another boot file", bzImage("second"), []byte("\x1f\x8bthird"), 2)
 
-	// A node that takes the file and never answers again is a failure.
+	// A pair that does not boot leaves the node on both files it had.
+	badTry.Store(true)
+	write(filepath.Join(dir, "output", "bzImage"), bzImage("bad"))
+	err = upgrade(dir, config, options, local)
+	if err == nil || !strings.Contains(err.Error(), "fell back") {
+		t.Fatalf("a pair that did not boot: %v", err)
+	}
+	expect("fell back", bzImage("second"), []byte("\x1f\x8bthird"), 3)
+
+	// A release named is fetched, checked and sent whole.
+	publish := func(text string) {
+		t.Helper()
+		version, _ := release.ParseVersion(text)
+		kernel, initramfs := bzImage("release "+text), []byte("\x1f\x8brelease "+text)
+		manifest, err := release.SignManifest(release.Manifest{Version: version, Ghost: "v0.1.0", Files: []release.File{
+			{Name: releaseKernel, SHA256: release.HashFile(kernel), Size: int64(len(kernel))},
+			{Name: releaseInitramfs, SHA256: release.HashFile(initramfs), Size: int64(len(initramfs))},
+		}}, keys.Ed25519Signer(private))
+		if err != nil {
+			t.Fatal(err)
+		}
+		github.releases[version.Tag()] = map[string][]byte{manifestFile: manifest, releaseKernel: kernel, releaseInitramfs: initramfs}
+	}
+	publish("2026.12.4")
+	err = upgrade(dir, config, options, upgradeOptions{release: "2026.12.4"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect("a release", bzImage("release 2026.12.4"), []byte("\x1f\x8brelease 2026.12.4"), 4)
+	status, err = readHostStatus(dir, config, "test", options)
+	if err != nil || status.Updates.Running != "2026.12.4" || status.Updates.Build != "" {
+		t.Fatalf("status after a release: %+v, %v", status.Updates, err)
+	}
+	// The node runs it, so sending it again changes nothing.
+	err = upgrade(dir, config, options, upgradeOptions{release: "2026.12.4"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect("the release again", bzImage("release 2026.12.4"), []byte("\x1f\x8brelease 2026.12.4"), 4)
+
+	// With no options, ghost sends the release the node's channel names.
+	publish("2026.12.5")
+	channel.Store(release.Testing)
+	boot()
+	point := func(revision uint64, text string) {
+		t.Helper()
+		version, _ := release.ParseVersion(text)
+		data, err := release.SignChannel(release.Channel{Channel: release.Testing, Revision: revision, Version: version,
+			Manifest: release.HashFile(github.releases[version.Tag()][manifestFile])}, keys.Ed25519Signer(private))
+		if err != nil {
+			t.Fatal(err)
+		}
+		github.releases[channelsRelease] = map[string][]byte{release.Testing + ".json": data}
+	}
+	err = upgrade(dir, config, options, upgradeOptions{})
+	if err == nil || !strings.Contains(err.Error(), "no release is published") {
+		t.Fatalf("a channel with no file: %v", err)
+	}
+	point(1, "2026.12.5")
+	err = upgrade(dir, config, options, upgradeOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect("the channel's release", bzImage("release 2026.12.5"), []byte("\x1f\x8brelease 2026.12.5"), 5)
+	// A manifest replaced since the channel named it is refused.
+	publish("2026.12.6")
+	point(2, "2026.12.6")
+	github.releases["r2026.12.6"][manifestFile] = github.releases["r2026.12.4"][manifestFile]
+	err = upgrade(dir, config, options, upgradeOptions{})
+	if err == nil {
+		t.Fatal("sent a release whose manifest is not the one its channel names")
+	}
+	expect("a replaced manifest", bzImage("release 2026.12.5"), []byte("\x1f\x8brelease 2026.12.5"), 5)
+
+	// A node that takes the pair and never answers again is a failure.
 	broken.Store(true)
-	write(next, []byte("\x1f\x8bthird"))
 	// Long enough for the node's pause before it restarts.
 	options.timeout = time.Second
-	err = upgrade(dir, config, options, "gohost", next, "")
-	if err == nil || !strings.Contains(err.Error(), "did not come back") || restarts.Load() != 7 {
+	err = upgrade(dir, config, options, local)
+	if err == nil || !strings.Contains(err.Error(), "did not come back") || restarts.Load() != 6 {
 		t.Fatalf("a node that did not come back: %v, %d restarts", err, restarts.Load())
+	}
+	broken.Store(false)
+
+	// A GoHost with no update client is too old for this ghost, and is sent
+	// nothing.
+	options.timeout = 10 * time.Second
+	old.Store(true)
+	boot()
+	err = upgrade(dir, config, options, upgradeOptions{release: "2026.12.4"})
+	if !errors.Is(err, errOldImage) {
+		t.Fatalf("an old GoHost: %v", err)
 	}
 }
 
@@ -317,7 +358,7 @@ func TestBuiltFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = builtFile(app, systemComponents["gohost"].built)
+	_, err = builtFile(app, builtInitramfs)
 	if err == nil {
 		t.Error("found a boot file with no go.mod above the app")
 	}
@@ -325,11 +366,11 @@ func TestBuiltFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path, err := builtFile(app, systemComponents["gohost"].built)
+	path, err := builtFile(app, builtInitramfs)
 	if err != nil || path != filepath.Join(root, "output", "initramfs-node.cpio.gz") {
 		t.Fatalf("boot file: %s, %v", path, err)
 	}
-	path, err = builtFile(app, systemComponents["kernel"].built)
+	path, err = builtFile(app, builtKernel)
 	if err != nil || path != filepath.Join(root, "output", "bzImage") {
 		t.Fatalf("kernel: %s, %v", path, err)
 	}
@@ -352,8 +393,13 @@ func TestUpgradeNeedsReleaseKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	next := filepath.Join(dir, "initramfs-node.cpio.gz")
-	err = os.WriteFile(next, []byte("\x1f\x8bsecond"), 0600)
+	kernel := filepath.Join(dir, "bzImage")
+	err = os.WriteFile(kernel, bzImage("second"), 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	initramfs := filepath.Join(dir, "initramfs-node.cpio.gz")
+	err = os.WriteFile(initramfs, []byte("\x1f\x8bsecond"), 0600)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -406,7 +452,7 @@ func TestUpgradeNeedsReleaseKey(t *testing.T) {
 		"expired":          {Key: deploy, Scopes: keys.DeployScopes, Expires: time.Now().Add(-time.Hour)},
 	} {
 		writeList(2, entry)
-		err = upgrade(dir, config, options, "gohost", next, "")
+		err = upgrade(dir, config, options, upgradeOptions{local: true, kernel: kernel, initramfs: initramfs})
 		if err == nil || !strings.Contains(err.Error(), "sign releases") {
 			t.Errorf("%s: %v", name, err)
 		}

@@ -107,9 +107,11 @@ type nodeTrust struct {
 
 // nodeUpdates is the update client's part of a node's status.
 type nodeUpdates struct {
-	Channel     string     `json:"channel"`
-	Window      string     `json:"window"`
-	Running     string     `json:"running,omitempty"`
+	Channel string `json:"channel"`
+	Window  string `json:"window"`
+	Running string `json:"running,omitempty"`
+	// Build is the local build the node runs, in place of a release.
+	Build       string     `json:"build,omitempty"`
 	Newest      string     `json:"newest,omitempty"`
 	Staged      string     `json:"staged,omitempty"`
 	Failed      string     `json:"failed,omitempty"`

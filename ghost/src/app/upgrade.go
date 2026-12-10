@@ -3,8 +3,6 @@ package app
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"mime/multipart"
@@ -17,106 +15,97 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
 )
 
-// systemComponent is a part of a node's system that ghost upgrade replaces.
-type systemComponent struct {
-	// built is the file make image builds for it, relative to the Go module
-	// root, and released its name in a project release.
-	built, released string
-	// what names the file for a person to read.
-	what string
-	// booted is the SHA-256 a node's status gives for the file it booted.
-	booted func(deployStatus) string
-}
+// The files make image builds, relative to the Go module root, which ghost
+// upgrade --local sends.
+var (
+	builtKernel    = filepath.Join("output", "bzImage")
+	builtInitramfs = filepath.Join("output", "initramfs-node.cpio.gz")
+)
 
-// systemComponents are the parts of a node ghost upgrade can replace.
-var systemComponents = map[string]systemComponent{
-	// The initramfs holds GoHost, the CA bundle and the deploy public keys.
-	intent.ComponentGoHost: {built: filepath.Join("output", "initramfs-node.cpio.gz"), released: "initramfs-node.cpio.gz", what: "boot file",
-		booted: func(status deployStatus) string { return status.Initramfs }},
-	// The kernel is built with loadable modules off, so it is one file.
-	intent.ComponentKernel: {built: filepath.Join("output", "bzImage"), released: "bzImage", what: "kernel",
-		booted: func(status deployStatus) string { return status.Kernel }},
-}
+// projectReleases is where ghost upgrade fetches releases and channel files.
+// A test replaces it.
+var projectReleases releaseHost = githubReleases{repo: projectRepository}
 
 // upgradePoll is how often ghost asks a restarting node for its status.
 var upgradePoll = 500 * time.Millisecond
 
+// upgradeOptions are ghost upgrade's own options. With none, it sends the
+// release the hosts' channel names.
+type upgradeOptions struct {
+	// release is a project release to send, such as 2026.12.4.
+	release string
+	// local sends what make image built, as a local build. kernel and
+	// initramfs name other files to send in place of either.
+	local             bool
+	kernel, initramfs string
+}
+
 // upgradeResult is what ghost upgrade reports for one host.
 type upgradeResult struct {
 	Host string `json:"host"`
-	// Component is the part replaced: gohost or kernel.
-	Component string `json:"component"`
+	// Release names what was sent: release 2026.12.4, or build
+	// local-3f2a9c81d0e4.
+	Release string `json:"release"`
 	// GoHost is the SHA-256 of the GoHost executable the node runs, and
-	// Previous the one it ran before. They are equal when the boot file
+	// Previous the one it ran before. They are equal when the initramfs
 	// changed something else, such as the CA bundle.
 	GoHost   string `json:"gohost"`
 	Previous string `json:"previous,omitempty"`
 	// Initramfs is the SHA-256 of the boot file the node started from.
 	Initramfs string `json:"initramfs"`
 	// Kernel is the SHA-256 of the kernel the node started from, and
-	// PreviousKernel the one it ran before a kernel upgrade.
+	// PreviousKernel the one it ran before.
 	Kernel         string `json:"kernel,omitempty"`
 	PreviousKernel string `json:"previous_kernel,omitempty"`
 	// KernelRelease is the release the running kernel gives, such as 7.3.7,
-	// and PreviousKernelRelease the one before a kernel upgrade.
+	// and PreviousKernelRelease the one before.
 	KernelRelease         string `json:"kernel_release,omitempty"`
 	PreviousKernelRelease string `json:"previous_kernel_release,omitempty"`
-	// Version is the project release a node restarted into, when ghost
-	// upgrade --release sent it whole.
-	Version string `json:"version,omitempty"`
-	// Restarted is false when the node already ran this file.
+	// Restarted is false when the node already ran these files.
 	Restarted bool `json:"restarted"`
 	// Times says how long the restart took.
 	Times *restartTimes `json:"times,omitempty"`
 }
 
-// upgradeOrder is what a bare ghost upgrade replaces, in turn on each host:
-// GoHost first, so the new GoHost is the one that takes the kernel and
-// confirms it booted, and a boot file that does not boot stops the upgrade
-// before the kernel is sent.
-var upgradeOrder = []string{intent.ComponentGoHost, intent.ComponentKernel}
-
-// upgradeFile is a file ghost upgrade sends, and the part it replaces.
+// upgradeFile is a kernel or initramfs ghost upgrade sends.
 type upgradeFile struct {
-	name string
 	path string
 	data []byte
 	hash string
 }
 
-// upgrade replaces a part of the system, GoHost's boot file or the kernel,
-// on each host in turn with the file at path, restarting the node, and stops
-// at the first host that fails. A node boots a new file once, and falls back
-// to the one it had if the new one does not come up. With no name it
-// replaces GoHost and then the kernel on each host, with the files make
-// image built, waiting for the node to come back from each before the next.
-// With from, a project release's version, it sends that release's files,
-// downloaded and checked against its signed manifest, in place of local ones.
-func upgrade(dir string, config appConfig, options deployOptions, name, path, from string) error {
-	names := []string{name}
-	if name == "" {
-		if path != "" {
-			return commandError{2, fmt.Errorf("--file needs a part to upgrade: ghost upgrade gohost|kernel --file <file>")}
-		}
-		names = upgradeOrder
+// systemPair is a kernel and initramfs, and the signed manifest that names
+// them, which a node boots once together and keeps together.
+type systemPair struct {
+	// name is release 2026.12.4 or build local-3f2a9c81d0e4.
+	name              string
+	manifest          []byte
+	kernel, initramfs upgradeFile
+}
+
+// upgrade replaces the kernel and GoHost's initramfs on each host in turn,
+// together, restarting the node, and stops at the first host that fails. A
+// node boots the new pair once, and falls back to the pair it had if the new
+// one does not come up. With no options it sends the release the hosts'
+// channel names; with choice.release a given release, from GitHub and checked
+// against its signed manifest; with choice.local what make image built, under
+// a manifest ghost signs for it.
+func upgrade(dir string, config appConfig, options deployOptions, choice upgradeOptions) error {
+	if choice.local && choice.release != "" {
+		return commandError{2, fmt.Errorf("ghost upgrade takes --local or --release, not both")}
 	}
-	if path != "" && from != "" {
-		return commandError{2, fmt.Errorf("ghost upgrade takes --file or --release, not both")}
+	if !choice.local && (choice.kernel != "" || choice.initramfs != "") {
+		return commandError{2, fmt.Errorf("--kernel and --initramfs go with --local")}
 	}
 	var version release.Version
-	if from != "" {
+	if choice.release != "" {
 		var err error
-		version, err = release.ParseVersion(strings.TrimPrefix(from, "r"))
+		version, err = release.ParseVersion(strings.TrimPrefix(choice.release, "r"))
 		if err != nil {
 			return commandError{2, err}
-		}
-	}
-	for _, name := range names {
-		_, ok := systemComponents[name]
-		if !ok {
-			return commandError{2, fmt.Errorf("usage: ghost upgrade [gohost|kernel]")}
 		}
 	}
 	if config.Kind == kindService {
@@ -137,73 +126,53 @@ func upgrade(dir string, config appConfig, options deployOptions, name, path, fr
 	if err != nil {
 		return commandError{3, err}
 	}
-	paths := map[string]string{}
-	for _, name := range names {
-		paths[name] = path
-	}
-	var whole *wholeRelease
-	if from != "" {
+
+	// Every file is read and checked before any host is asked to take it,
+	// so a missing one stops the upgrade before it starts.
+	var pair systemPair
+	if choice.local {
+		pair, err = localPair(dir, secrets, choice)
+		if err != nil {
+			return err
+		}
+	} else {
 		fetched, err := os.MkdirTemp("", "ghost-upgrade-")
 		if err != nil {
 			return err
 		}
 		defer os.RemoveAll(fetched)
-		paths, err = fetchRelease(secrets, version, names, githubReleases{repo: projectRepository}, fetched)
-		if err != nil {
-			return commandError{3, err}
-		}
-		// A whole release goes as one, to a node that can take it.
-		if name == "" {
-			manifest, err := os.ReadFile(filepath.Join(fetched, manifestFile))
+		manifest := ""
+		if version.IsZero() {
+			version, manifest, err = channelRelease(dir, config, hosts, secrets, options, fetched)
 			if err != nil {
 				return err
 			}
-			whole = &wholeRelease{version: version, manifest: manifest}
 		}
-	}
-	// Every file is read before any host is asked, so a missing one stops
-	// the upgrade before it starts.
-	var files []upgradeFile
-	for _, name := range names {
-		file, err := readUpgradeFile(dir, name, paths[name])
+		pair, err = fetchRelease(secrets, version, projectReleases, fetched)
 		if err != nil {
-			return err
+			return commandError{3, err}
 		}
-		files = append(files, file)
-		if !options.asJSON {
-			fmt.Printf("GoHost %s %s (%s, %d bytes)\n", systemComponents[name].what, file.path, file.hash[:12], len(file.data))
+		if manifest != "" && release.HashFile(pair.manifest) != manifest {
+			return commandError{3, fmt.Errorf("the manifest of release %s is not the one its channel names", version)}
 		}
 	}
+	if !options.asJSON {
+		fmt.Printf("GoHost %s: kernel %s (%s, %d bytes), boot file %s (%s, %d bytes)\n", pair.name,
+			pair.kernel.path, short(pair.kernel.hash), len(pair.kernel.data),
+			pair.initramfs.path, short(pair.initramfs.hash), len(pair.initramfs.data))
+	}
+
 	var results []upgradeResult
 	var upgradeErr error
-hosts:
 	for _, host := range hosts {
-		if whole != nil {
-			result, err := upgradeReleaseHost(dir, config, host, *whole, files, options)
-			if err != nil {
-				upgradeErr = fmt.Errorf("%s: %w", host, err)
-				break hosts
-			}
-			results = append(results, result)
-			if !options.asJSON {
-				printUpgrade(host, intent.ComponentRelease, result)
-			}
-			continue
+		result, err := upgradeHost(dir, config, host, pair, options)
+		if err != nil {
+			upgradeErr = fmt.Errorf("%s: %w", host, err)
+			break
 		}
-		for _, file := range files {
-			result, err := upgradeHost(dir, config, host, file.name, file.data, file.hash, options)
-			if err != nil {
-				if len(files) > 1 {
-					err = fmt.Errorf("%s: %w", systemComponents[file.name].what, err)
-				}
-				upgradeErr = fmt.Errorf("%s: %w", host, err)
-				break hosts
-			}
-			result.Component = file.name
-			results = append(results, result)
-			if !options.asJSON {
-				printUpgrade(host, file.name, result)
-			}
+		results = append(results, result)
+		if !options.asJSON {
+			printUpgrade(host, result)
 		}
 	}
 	if options.asJSON && len(results) != 0 {
@@ -213,6 +182,97 @@ hosts:
 		}
 	}
 	return upgradeErr
+}
+
+// localPair reads the kernel and initramfs make image built, or the files
+// choice names in place of either, and signs a manifest for them with the
+// deploy key, as a local build named for the two files.
+func localPair(dir, secrets string, choice upgradeOptions) (systemPair, error) {
+	kernel, err := readUpgradeFile(dir, builtKernel, choice.kernel, "kernel")
+	if err != nil {
+		return systemPair{}, err
+	}
+	initramfs, err := readUpgradeFile(dir, builtInitramfs, choice.initramfs, "boot file")
+	if err != nil {
+		return systemPair{}, err
+	}
+	deploy, err := loadDeployKey(secrets)
+	if err != nil {
+		return systemPair{}, commandError{3, err}
+	}
+	build := "local-" + release.HashFile([]byte(kernel.hash + initramfs.hash))[:12]
+	oldest := ghostVersion()
+	if oldest == "" {
+		oldest = "v0.0.0"
+	}
+	manifest, err := release.SignManifest(release.Manifest{Build: build, Ghost: oldest, Files: []release.File{
+		{Name: releaseKernel, SHA256: kernel.hash, Size: int64(len(kernel.data))},
+		{Name: releaseInitramfs, SHA256: initramfs.hash, Size: int64(len(initramfs.data))},
+	}}, keys.Ed25519Signer(deploy))
+	if err != nil {
+		return systemPair{}, err
+	}
+	return systemPair{name: "build " + build, manifest: manifest, kernel: kernel, initramfs: initramfs}, nil
+}
+
+// channelRelease returns the release the channel of every host names, and
+// the SHA-256 of its manifest, from the channel's file, signed. The hosts
+// must follow one channel.
+func channelRelease(dir string, config appConfig, hosts []string, secrets string, options deployOptions, fetched string) (release.Version, string, error) {
+	channel := ""
+	for _, host := range hosts {
+		status, err := readHostStatus(dir, config, host, options)
+		if err != nil {
+			return release.Version{}, "", fmt.Errorf("%s: %w", host, err)
+		}
+		follows := status.Updates.Channel
+		if follows == "" || follows == settings.ChannelNone {
+			return release.Version{}, "", commandError{2, fmt.Errorf("%s follows no channel: name a release with --release, or send a local build with --local", host)}
+		}
+		if channel != "" && follows != channel {
+			return release.Version{}, "", commandError{2, fmt.Errorf("the hosts follow the %s and %s channels: name a release with --release, or upgrade one with --host", channel, follows)}
+		}
+		channel = follows
+	}
+	keyring, err := operatorKeyring(secrets)
+	if err != nil {
+		return release.Version{}, "", commandError{3, err}
+	}
+	name := channel + ".json"
+	found, err := projectReleases.download(channelsRelease, name, fetched)
+	if err != nil {
+		return release.Version{}, "", commandError{3, err}
+	}
+	if !found {
+		return release.Version{}, "", commandError{3, fmt.Errorf("no release is published for the %s channel", channel)}
+	}
+	data, err := os.ReadFile(filepath.Join(fetched, name))
+	if err != nil {
+		return release.Version{}, "", err
+	}
+	named, err := release.OpenChannel(data, keyring)
+	if err != nil {
+		return release.Version{}, "", commandError{3, fmt.Errorf("the %s channel: %w", channel, err)}
+	}
+	if named.Channel != channel {
+		return release.Version{}, "", commandError{3, fmt.Errorf("the published %s is for the %s channel", name, named.Channel)}
+	}
+	if !options.asJSON {
+		fmt.Printf("The %s channel names release %s.\n", channel, named.Version)
+	}
+	return named.Version, named.Manifest, nil
+}
+
+// readHostStatus reads one host's status.
+func readHostStatus(dir string, config appConfig, host string, options deployOptions) (deployStatus, error) {
+	client, err := newDeployClient(dir, config, host, config.Hosts[host].Address, options.verbose)
+	if err != nil {
+		return deployStatus{}, err
+	}
+	defer client.http.CloseIdleConnections()
+	ctx, cancel := context.WithTimeout(context.Background(), options.timeout)
+	defer cancel()
+	return client.status(ctx)
 }
 
 // checkReleaseKey returns nil if the deploy key may sign releases in the
@@ -239,45 +299,47 @@ func checkReleaseKey(secrets string) error {
 	return nil
 }
 
-// readUpgradeFile reads the file for the part name: the one at path, or
-// the one make image built when path is "".
-func readUpgradeFile(dir, name, path string) (upgradeFile, error) {
-	component := systemComponents[name]
+// readUpgradeFile reads the file at path, or the one make image built at
+// built when path is "". what names it for a person to read.
+func readUpgradeFile(dir, built, path, what string) (upgradeFile, error) {
 	if path == "" {
 		var err error
-		path, err = builtFile(dir, component.built)
+		path, err = builtFile(dir, built)
 		if err != nil {
 			return upgradeFile{}, commandError{2, err}
 		}
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return upgradeFile{}, commandError{2, fmt.Errorf("read the %s (run make image first, or name one with --file): %w", component.what, err)}
+		return upgradeFile{}, commandError{2, fmt.Errorf("read the %s (run make image first, or name one with --%s): %w", what, flagFor(built), err)}
 	}
-	sum := sha256.Sum256(data)
-	return upgradeFile{name: name, path: path, data: data, hash: hex.EncodeToString(sum[:])}, nil
+	return upgradeFile{path: path, data: data, hash: release.HashFile(data)}, nil
+}
+
+// flagFor names the option that sends another file in place of built.
+func flagFor(built string) string {
+	if built == builtKernel {
+		return "kernel"
+	}
+	return "initramfs"
 }
 
 // printUpgrade says what ghost upgrade did to one host.
-func printUpgrade(host, name string, result upgradeResult) {
-	component := systemComponents[name]
-	switch {
-	case name == intent.ComponentRelease && !result.Restarted:
-		fmt.Printf("%s: already runs release %s. Nothing to upgrade.\n", host, result.Version)
-	case name == intent.ComponentRelease:
-		fmt.Printf("%s: restarted with release %s: GoHost %s, which was %s, and kernel %s, which was %s.\n", host, result.Version,
-			short(result.GoHost), short(result.Previous), kernelName(result.KernelRelease, short(result.Kernel)),
-			kernelName(result.PreviousKernelRelease, short(result.PreviousKernel)))
-	case !result.Restarted:
-		fmt.Printf("%s: already started from this %s. Nothing to upgrade.\n", host, component.what)
-	case name == intent.ComponentKernel:
-		fmt.Printf("%s: restarted with kernel %s, which was %s.\n", host,
-			kernelName(result.KernelRelease, short(result.Kernel)), kernelName(result.PreviousKernelRelease, short(result.PreviousKernel)))
-	case result.GoHost == result.Previous:
-		fmt.Printf("%s: restarted with the new boot file. GoHost itself is unchanged at %s.\n", host, short(result.GoHost))
-	default:
-		fmt.Printf("%s: restarted with GoHost %s, which was %s.\n", host, short(result.GoHost), short(result.Previous))
+func printUpgrade(host string, result upgradeResult) {
+	if !result.Restarted {
+		fmt.Printf("%s: already runs %s. Nothing to upgrade.\n", host, result.Release)
+		return
 	}
+	gohost := fmt.Sprintf("GoHost %s, which was %s", short(result.GoHost), short(result.Previous))
+	if result.GoHost == result.Previous {
+		gohost = fmt.Sprintf("GoHost unchanged at %s", short(result.GoHost))
+	}
+	kernel := fmt.Sprintf("kernel %s, which was %s", kernelName(result.KernelRelease, short(result.Kernel)),
+		kernelName(result.PreviousKernelRelease, short(result.PreviousKernel)))
+	if result.Kernel == result.PreviousKernel {
+		kernel = fmt.Sprintf("kernel unchanged at %s", kernelName(result.KernelRelease, short(result.Kernel)))
+	}
+	fmt.Printf("%s: restarted with %s: %s, and %s.\n", host, result.Release, gohost, kernel)
 	if result.Times != nil {
 		fmt.Printf("%s: %s.\n", host, result.Times)
 	}
@@ -291,7 +353,7 @@ func builtFile(dir, built string) (string, error) {
 			return filepath.Join(root, built), nil
 		}
 		if filepath.Dir(root) == root {
-			return "", fmt.Errorf("no go.mod found above %s; name the file with --file", dir)
+			return "", fmt.Errorf("no go.mod found above %s; name the files with --kernel and --initramfs", dir)
 		}
 	}
 }
@@ -313,11 +375,10 @@ func short(hash string) string {
 	return orNone(hash)
 }
 
-// upgradeHost sends the file for the component name to one host and waits
-// for the node to come back having started from it.
-func upgradeHost(dir string, config appConfig, host, name string, file []byte, hash string, options deployOptions) (upgradeResult, error) {
-	result := upgradeResult{Host: host}
-	component := systemComponents[name]
+// upgradeHost sends pair's manifest, kernel and initramfs to one host, which
+// boots them once together, and waits for it to come back running both.
+func upgradeHost(dir string, config appConfig, host string, pair systemPair, options deployOptions) (upgradeResult, error) {
+	result := upgradeResult{Host: host, Release: pair.name}
 	client, err := newDeployClient(dir, config, host, config.Hosts[host].Address, options.verbose)
 	if err != nil {
 		return result, err
@@ -334,7 +395,7 @@ func upgradeHost(dir string, config appConfig, host, name string, file []byte, h
 		return result, err
 	}
 	result.GoHost, result.Initramfs, result.Kernel, result.KernelRelease = before.GoHost, before.Initramfs, before.Kernel, before.KernelRelease
-	if component.booted(before) == hash {
+	if before.Kernel == pair.kernel.hash && before.Initramfs == pair.initramfs.hash {
 		return result, nil
 	}
 	secrets, err := secretsDir(dir, config)
@@ -345,7 +406,8 @@ func upgradeHost(dir string, config appConfig, host, name string, file []byte, h
 	if err != nil {
 		return result, commandError{3, err}
 	}
-	statement, err := intent.SignSystem(key, intent.System{Component: name, SHA256: hash, Size: int64(len(file)), Nonce: before.Nonce})
+	statement, err := intent.SignSystem(key, intent.System{Component: intent.ComponentRelease, SHA256: release.HashFile(pair.manifest),
+		Size: int64(len(pair.manifest)), Nonce: before.Nonce})
 	if err != nil {
 		return result, err
 	}
@@ -358,7 +420,7 @@ func upgradeHost(dir string, config appConfig, host, name string, file []byte, h
 	for _, field := range []struct {
 		name string
 		data []byte
-	}{{"file", file}, {"statement", signed}} {
+	}{{"manifest", pair.manifest}, {"kernel", pair.kernel.data}, {"initramfs", pair.initramfs.data}, {"statement", signed}} {
 		part, err := writer.CreateFormFile(field.name, field.name)
 		if err != nil {
 			return result, err
@@ -373,138 +435,33 @@ func upgradeHost(dir string, config appConfig, host, name string, file []byte, h
 		return result, err
 	}
 	if !options.asJSON {
-		fmt.Printf("%s: sending the %s. The node restarts when it has it.\n", host, component.what)
-	}
-	err = client.request(ctx, http.MethodPut, "/v1/system/"+name, writer.FormDataContentType(), &body, nil)
-	if err != nil {
-		return result, err
-	}
-	agreed := time.Now()
-	if name == intent.ComponentKernel {
-		result.PreviousKernel, result.PreviousKernelRelease = before.Kernel, before.KernelRelease
-	} else {
-		result.Previous = before.GoHost
-	}
-
-	// The node has restarted when it answers from a new boot, so one still
-	// on the old file fell back to it.
-	after, err := waitForRestart(ctx, client, agreed, upgradePoll)
-	if err != nil {
-		return result, commandError{5, fmt.Errorf("the node took the %s, but did not come back running it within %s: %w", component.what, options.timeout, err)}
-	}
-	if component.booted(after) != hash {
-		return result, commandError{5, fmt.Errorf("the new %s did not boot, so the node fell back to the one it had, which it runs now", component.what)}
-	}
-	result.GoHost, result.Initramfs, result.Kernel, result.KernelRelease, result.Restarted = after.GoHost, after.Initramfs, after.Kernel, after.KernelRelease, true
-	times := measureRestart(time.Since(agreed), after)
-	result.Times = &times
-	if after.Current != before.Current {
-		return result, fmt.Errorf("the node restarted with the new %s, but runs release %s where it ran %s: %s",
-			component.what, orNone(after.Current), orNone(before.Current), after.StartupError)
-	}
-	return result, nil
-}
-
-// wholeRelease is a project release ghost upgrade --release sends as one.
-type wholeRelease struct {
-	version  release.Version
-	manifest []byte
-}
-
-// upgradeReleaseHost sends a project release's manifest, kernel and
-// initramfs to one host, which boots them once together, and waits for it to
-// come back running both.
-func upgradeReleaseHost(dir string, config appConfig, host string, whole wholeRelease, files []upgradeFile, options deployOptions) (upgradeResult, error) {
-	result := upgradeResult{Host: host, Component: intent.ComponentRelease, Version: whole.version.String()}
-	var kernel, initramfs upgradeFile
-	for _, file := range files {
-		switch file.name {
-		case intent.ComponentKernel:
-			kernel = file
-		case intent.ComponentGoHost:
-			initramfs = file
-		}
-	}
-	client, err := newDeployClient(dir, config, host, config.Hosts[host].Address, options.verbose)
-	if err != nil {
-		return result, err
-	}
-	defer client.http.CloseIdleConnections()
-	ctx, cancel := context.WithTimeout(context.Background(), options.timeout)
-	defer cancel()
-	before, err := client.status(ctx)
-	if err != nil {
-		return result, err
-	}
-	err = servesApp(host, before.App, config.Name)
-	if err != nil {
-		return result, err
-	}
-	result.GoHost, result.Initramfs, result.Kernel, result.KernelRelease = before.GoHost, before.Initramfs, before.Kernel, before.KernelRelease
-	if before.Kernel == kernel.hash && before.Initramfs == initramfs.hash {
-		return result, nil
-	}
-	secrets, err := secretsDir(dir, config)
-	if err != nil {
-		return result, commandError{3, err}
-	}
-	key, err := loadDeployKey(secrets)
-	if err != nil {
-		return result, commandError{3, err}
-	}
-	statement, err := intent.SignSystem(key, intent.System{Component: intent.ComponentRelease, SHA256: release.HashFile(whole.manifest),
-		Size: int64(len(whole.manifest)), Nonce: before.Nonce})
-	if err != nil {
-		return result, err
-	}
-	signed, err := json.Marshal(statement)
-	if err != nil {
-		return result, err
-	}
-	var body bytes.Buffer
-	writer := multipart.NewWriter(&body)
-	for _, field := range []struct {
-		name string
-		data []byte
-	}{{"manifest", whole.manifest}, {"kernel", kernel.data}, {"initramfs", initramfs.data}, {"statement", signed}} {
-		part, err := writer.CreateFormFile(field.name, field.name)
-		if err != nil {
-			return result, err
-		}
-		_, err = part.Write(field.data)
-		if err != nil {
-			return result, err
-		}
-	}
-	err = writer.Close()
-	if err != nil {
-		return result, err
-	}
-	if !options.asJSON {
-		fmt.Printf("%s: sending release %s. The node restarts when it has it.\n", host, whole.version)
+		fmt.Printf("%s: sending %s. The node restarts when it has it.\n", host, pair.name)
 	}
 	err = client.request(ctx, http.MethodPut, "/v1/system/release", writer.FormDataContentType(), &body, nil)
+	if err != nil && strings.Contains(err.Error(), "has no version") {
+		return result, fmt.Errorf("the node's GoHost is too old to take a local build: upgrade it to a release first, with ghost upgrade or ghost upgrade --release: %w", err)
+	}
 	if err != nil {
 		return result, err
 	}
 	agreed := time.Now()
 	result.Previous, result.PreviousKernel, result.PreviousKernelRelease = before.GoHost, before.Kernel, before.KernelRelease
 
-	// The node runs the release only once it reports both files. One that
+	// The node runs the pair only once it reports both files. One that
 	// answers from a new boot and reports either old file fell back.
 	after, err := waitForRestart(ctx, client, agreed, upgradePoll)
 	if err != nil {
-		return result, commandError{5, fmt.Errorf("the node took release %s, but did not come back running it within %s: %w", whole.version, options.timeout, err)}
+		return result, commandError{5, fmt.Errorf("the node took %s, but did not come back running it within %s: %w", pair.name, options.timeout, err)}
 	}
-	if after.Kernel != kernel.hash || after.Initramfs != initramfs.hash {
-		return result, commandError{5, fmt.Errorf("release %s did not run, or the app did not start on it, so the node fell back to the files it had", whole.version)}
+	if after.Kernel != pair.kernel.hash || after.Initramfs != pair.initramfs.hash {
+		return result, commandError{5, fmt.Errorf("%s did not run, or the app did not start on it, so the node fell back to the files it had", pair.name)}
 	}
 	result.GoHost, result.Initramfs, result.Kernel, result.KernelRelease, result.Restarted = after.GoHost, after.Initramfs, after.Kernel, after.KernelRelease, true
 	times := measureRestart(time.Since(agreed), after)
 	result.Times = &times
 	if after.Current != before.Current {
-		return result, fmt.Errorf("the node restarted with release %s, but runs app release %s where it ran %s: %s",
-			whole.version, orNone(after.Current), orNone(before.Current), after.StartupError)
+		return result, fmt.Errorf("the node restarted with %s, but runs app release %s where it ran %s: %s",
+			pair.name, orNone(after.Current), orNone(before.Current), after.StartupError)
 	}
 	return result, nil
 }

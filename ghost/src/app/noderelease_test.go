@@ -358,21 +358,22 @@ func TestFetchRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	names := []string{"gohost", "kernel"}
-	paths, err := fetchRelease(secrets, version, names, github, t.TempDir())
+	pair, err := fetchRelease(secrets, version, github, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, want := range map[string]string{"gohost": "initramfs", "kernel": "kernel"} {
-		data, err := os.ReadFile(paths[name])
-		if err != nil || string(data) != want {
-			t.Fatalf("%s: %q, %v", name, data, err)
-		}
+	if pair.name != "release 2026.12.2" || string(pair.kernel.data) != "kernel" || string(pair.initramfs.data) != "initramfs" ||
+		pair.kernel.hash != release.HashFile([]byte("kernel")) {
+		t.Fatalf("fetched %+v", pair)
+	}
+	data, err := os.ReadFile(pair.kernel.path)
+	if err != nil || string(data) != "kernel" {
+		t.Fatalf("the kernel's file: %q, %v", data, err)
 	}
 
 	// A file replaced on the release is refused.
 	github.releases["r2026.12.2"]["bzImage"] = []byte("another kernel")
-	_, err = fetchRelease(secrets, version, names, github, t.TempDir())
+	_, err = fetchRelease(secrets, version, github, t.TempDir())
 	if err == nil {
 		t.Fatal("took a kernel that does not match the manifest")
 	}
@@ -388,13 +389,13 @@ func TestFetchRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	github.releases["r2026.12.2"][manifestFile] = forged
-	_, err = fetchRelease(secrets, version, []string{"kernel"}, github, t.TempDir())
+	_, err = fetchRelease(secrets, version, github, t.TempDir())
 	if err == nil {
 		t.Fatal("took a release whose manifest another key signed")
 	}
 	// And a release that was never published.
 	other, _ := release.ParseVersion("2026.12.3")
-	_, err = fetchRelease(secrets, other, names, github, t.TempDir())
+	_, err = fetchRelease(secrets, other, github, t.TempDir())
 	if err == nil || !strings.Contains(err.Error(), "no manifest") {
 		t.Fatalf("fetched an unpublished release: %v", err)
 	}
