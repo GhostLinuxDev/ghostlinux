@@ -210,7 +210,7 @@ func (c *checker) deploy(s *service) (string, error) {
 }
 
 // deployBuilt deploys a service's built release to each of its nodes in
-// turn. A plain ghost deploy goes to the first host only, so each is named.
+// turn, naming each, so that a failure says which node it was on.
 func (c *checker) deployBuilt(s *service) error {
 	for _, n := range c.nodes() {
 		if n.service != s {

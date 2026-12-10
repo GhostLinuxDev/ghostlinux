@@ -32,16 +32,16 @@ Commands:
               ghost release publish <version> attaches them to the tag's release on GitHub,
               then points the testing channel at it.
               ghost release promote <channel> <version> points a channel at a published release.
-  enrol       Sign a certificate for a host's own key, or renew it.
+  enrol       Sign a certificate for a host's own key, or renew it. It needs --host.
   run         Run the app on this machine with go run, with its secrets/local.env as its config file.
               ghost run <arguments> gives the app those in place of "run" in ghost.json.
   build       Build the Linux app and sign its release manifest.
   deploy      Upload a signed release and activate it on GoHost.
-              ghost deploy deploys to the first host in ghost.json, ghost deploy <host> to that one.
+              ghost deploy deploys to each host in turn, ghost deploy <host> to that one.
   rollback    Activate an earlier release on GoHost.
   status      Show the running release, rollback history, activation state, and where
               the local build is.
-  remove      Stop a background service on GoHost and delete its releases.
+  remove      Stop a background service on GoHost and delete its releases. It needs --host.
   upgrade     ghost upgrade gohost replaces GoHost on each host with the one make image built,
               and restarts the node. ghost upgrade kernel does the same for the kernel.
               ghost upgrade replaces GoHost and then the kernel on each host, waiting for
@@ -50,6 +50,9 @@ Commands:
   restart     Restart each host in turn, and say how long each took to come back.
   version     Show the Ghost CLI version and build revision.
   help        Show this help.
+
+deploy, rollback, status, upgrade and restart act on every host in ghost.json that is
+not marked manual, in name order, and stop at the first to fail. --host names one.
 
 Run ghost <command> --help for command options.`
 
@@ -130,7 +133,7 @@ func run(args []string, log *outputLog) error {
 	case "build":
 		flags.BoolVar(&noSign, "no-sign", false, "build without signing the release")
 	case "deploy", "rollback", "status", "enrol", "remove", "upgrade", "restart":
-		flags.StringVar(&deployment.host, "host", "", "deploy target from secrets/ghost.json")
+		flags.StringVar(&deployment.host, "host", "", "the one host in ghost.json to act on, in place of every host not marked manual")
 		timeout := time.Minute
 		if command == "deploy" || command == "upgrade" || command == "restart" {
 			// A deploy includes a slow upload and the health check, an

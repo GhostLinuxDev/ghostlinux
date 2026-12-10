@@ -15,7 +15,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -158,25 +157,24 @@ func TestDeployOverMTLS(t *testing.T) {
 	defer server.Close()
 
 	config := appConfig{
-		Name: "demo", DefaultHost: "test", Secrets: "credentials",
+		Name: "demo", Secrets: "credentials",
 		Hosts: map[string]deployHost{
 			"test":  {Address: strings.TrimPrefix(server.URL, "https://")},
 			"other": {Address: strings.TrimPrefix(server.URL, "https://")},
 			"local": {Address: "invalid test address", Manual: true},
 		},
-		hostOrder: []string{"test", "other", "local"},
 	}
 	if err := deploy(dir, config, deployOptions{noBuild: true, dryRun: true, timeout: 5 * time.Second}); err != nil {
 		t.Fatal(err)
 	}
-	if uploaded.Load() || activated.Load() || configSent.Load() || statusRequests.Load() != 1 {
-		t.Fatal("dry run must check only the first host without mutating it")
+	if uploaded.Load() || activated.Load() || configSent.Load() || statusRequests.Load() != 2 {
+		t.Fatal("dry run must check each host not marked manual, without mutating any")
 	}
 	if err := deploy(dir, config, deployOptions{host: "other", noBuild: true, dryRun: true, timeout: 5 * time.Second}); err != nil {
 		t.Fatal(err)
 	}
-	if statusRequests.Load() != 2 {
-		t.Fatal("dry run must check the host named")
+	if statusRequests.Load() != 3 {
+		t.Fatal("dry run must check only the host named")
 	}
 	if err := deploy(dir, config, deployOptions{host: "missing", noBuild: true, dryRun: true, timeout: 5 * time.Second}); err == nil {
 		t.Fatal("deploy to a host not in the config must fail")
@@ -204,17 +202,28 @@ func TestAuthorizeNeedsKey(t *testing.T) {
 	}
 }
 
-func TestHostOrder(t *testing.T) {
-	data := []byte(`{"schema": 1, "hosts": {"production": {"address": "a:1"}, "api2": {"address": "b:1", "manual": true}, "local": {}}}`)
-	names, err := hostOrder(data)
-	if err != nil {
-		t.Fatal(err)
+// With no host named a command acts on every host that is not marked manual,
+// in name order, and --host names one, which may be manual.
+func TestTargetHosts(t *testing.T) {
+	config := appConfig{Hosts: map[string]deployHost{
+		"production": {Address: "a:1"},
+		"api2":       {Address: "b:1"},
+		"local":      {Address: "c:1", Manual: true},
+	}}
+	names, err := targetHosts(config, "")
+	if err != nil || strings.Join(names, " ") != "api2 production" {
+		t.Fatalf("every host = %q, %v", names, err)
 	}
-	if !slices.Equal(names, []string{"production", "api2", "local"}) {
-		t.Fatalf("hostOrder = %q", names)
+	names, err = targetHosts(config, "local")
+	if err != nil || strings.Join(names, " ") != "local" {
+		t.Fatalf("a manual host named = %q, %v", names, err)
 	}
-	names, err = hostOrder([]byte(`{"schema": 1}`))
-	if err != nil || names != nil {
-		t.Fatalf("hostOrder with no hosts = %q, %v", names, err)
+	_, err = targetHosts(config, "missing")
+	if exitCode(err) != 2 {
+		t.Fatalf("a host not in the config: %v", err)
+	}
+	_, err = targetHosts(appConfig{Hosts: map[string]deployHost{"local": {Address: "c:1", Manual: true}}}, "")
+	if exitCode(err) != 2 {
+		t.Fatalf("only manual hosts: %v", err)
 	}
 }

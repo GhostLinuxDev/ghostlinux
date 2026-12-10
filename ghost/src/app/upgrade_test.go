@@ -128,9 +128,9 @@ func TestUpgrade(t *testing.T) {
 	dialHost, upgradePoll = pipes.dial, time.Millisecond
 	t.Cleanup(func() { dialHost, upgradePoll = originalDial, originalPoll })
 
-	config := appConfig{Name: "demo", DefaultHost: "test", Secrets: "credentials",
+	config := appConfig{Name: "demo", Secrets: "credentials",
 		Hosts: map[string]deployHost{"test": {Address: "127.0.0.1:44678"}}}
-	options := deployOptions{timeout: 10 * time.Second, asJSON: true}
+	options := deployOptions{host: "test", timeout: 10 * time.Second, asJSON: true}
 	answers(t)
 	next := filepath.Join(dir, "initramfs-node.cpio.gz")
 	write(next, []byte("\x1f\x8bsecond"))
@@ -153,7 +153,7 @@ func TestUpgrade(t *testing.T) {
 		"another component": {config, "grub", next},
 		"no component":      {config, "", next},
 		"a missing file":    {config, "gohost", filepath.Join(dir, "missing")},
-		"a service's folder": {appConfig{Name: "agent", Kind: kindService, DefaultHost: "test", Secrets: "credentials",
+		"a service's folder": {appConfig{Name: "agent", Kind: kindService, Secrets: "credentials",
 			Hosts: config.Hosts}, "gohost", next},
 	} {
 		err = upgrade(dir, test.config, options, test.component, test.file, "")
@@ -364,7 +364,7 @@ func TestUpgradeNeedsReleaseKey(t *testing.T) {
 		return nil, errors.New("no network in this test")
 	}
 	t.Cleanup(func() { dialHost = originalDial })
-	config := appConfig{Name: "demo", DefaultHost: "test", Secrets: "credentials",
+	config := appConfig{Name: "demo", Secrets: "credentials",
 		Hosts: map[string]deployHost{"test": {Address: "127.0.0.1:44678"}}}
 	options := deployOptions{timeout: time.Second, asJSON: true}
 

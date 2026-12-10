@@ -122,15 +122,9 @@ func upgrade(dir string, config appConfig, options deployOptions, name, path, fr
 	if config.Kind == kindService {
 		return commandError{2, fmt.Errorf("run ghost upgrade from the folder of the node's app, not of a background service")}
 	}
-	hosts := deployTargetNames(config, options.host)
-	if len(hosts) == 0 {
-		return commandError{2, fmt.Errorf("no deployment targets in %s; configure a host or use --host", configName)}
-	}
-	for _, host := range hosts {
-		_, _, err := resolveDeployHost(config, host)
-		if err != nil {
-			return err
-		}
+	hosts, err := targetHosts(config, options.host)
+	if err != nil {
+		return err
 	}
 	if options.timeout <= 0 {
 		return commandError{2, fmt.Errorf("--timeout must be positive")}

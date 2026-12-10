@@ -772,10 +772,9 @@ func (c *checker) configure(ldflags, health string) error {
 			// The build number gives every release its own hash.
 			"ldflags": fmt.Sprintf("-s -w -X main.build=%s-%d %s", c.nonce, c.build, ldflags),
 		},
-		"hosts":        map[string]any{hostName: node},
-		"default_host": hostName,
-		"secrets":      c.secrets,
-		"health":       map[string]string{"path": health, "timeout": cmp.Or(c.healthTimeout, healthTimeout)},
+		"hosts":   map[string]any{hostName: node},
+		"secrets": c.secrets,
+		"health":  map[string]string{"path": health, "timeout": cmp.Or(c.healthTimeout, healthTimeout)},
 	}, "", "  ")
 	if err != nil {
 		return err

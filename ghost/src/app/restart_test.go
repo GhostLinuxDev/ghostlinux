@@ -82,16 +82,16 @@ func TestRestart(t *testing.T) {
 	dialHost, restartPoll = pipes.dial, time.Millisecond
 	t.Cleanup(func() { dialHost, restartPoll = originalDial, originalPoll })
 
-	config := appConfig{Name: "demo", DefaultHost: "test", Secrets: "credentials",
+	config := appConfig{Name: "demo", Secrets: "credentials",
 		Hosts: map[string]deployHost{"test": {Address: "127.0.0.1:44678"}}}
-	options := deployOptions{timeout: 10 * time.Second, asJSON: true}
+	options := deployOptions{host: "test", timeout: 10 * time.Second, asJSON: true}
 	answers(t)
 	err = enrol(dir, config, options, enrolOptions{fingerprint: node.Fingerprint()})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	service := appConfig{Name: "agent", Kind: kindService, DefaultHost: "test", Secrets: "credentials", Hosts: config.Hosts}
+	service := appConfig{Name: "agent", Kind: kindService, Secrets: "credentials", Hosts: config.Hosts}
 	err = restart(dir, service, options)
 	if err == nil || restarts.Load() != 0 {
 		t.Fatalf("restarted from a service's folder: %v", err)

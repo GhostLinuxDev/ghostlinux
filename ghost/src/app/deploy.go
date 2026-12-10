@@ -115,59 +115,53 @@ type releaseFiles struct {
 	binary, manifest, signature []byte
 }
 
+// resolveDeployHost returns the host named, which must be one in ghost.json.
 func resolveDeployHost(config appConfig, host string) (string, deployHost, error) {
-	if host == "" {
-		host = config.DefaultHost
-	}
 	target, ok := config.Hosts[host]
 	if !ok || host == "" || !filepath.IsLocal(host) || filepath.Base(host) != host || host == "." {
-		return "", deployHost{}, commandError{2, fmt.Errorf("select a named host in %s with --host or default_host", configName)}
+		return "", deployHost{}, commandError{2, fmt.Errorf("name a host in %s with --host", configName)}
 	}
 	return host, target, nil
 }
 
-func deployTargetNames(config appConfig, host string) []string {
-	if host != "" {
-		return []string{host}
+// targetHosts returns the hosts a command acts on, in name order: the one
+// named, or with none named every host in ghost.json that is not marked
+// manual. A command works through them in turn and stops at the first to fail.
+func targetHosts(config appConfig, host string) ([]string, error) {
+	names := []string{host}
+	if host == "" {
+		names = nil
+		for name, target := range config.Hosts {
+			if !target.Manual {
+				names = append(names, name)
+			}
+		}
+		sort.Strings(names)
 	}
-	var names []string
-	for name, target := range config.Hosts {
-		if !target.Manual {
-			names = append(names, name)
+	if len(names) == 0 {
+		return nil, commandError{2, fmt.Errorf("no hosts to act on in %s; add one, or name a manual one with --host", configName)}
+	}
+	for _, name := range names {
+		_, _, err := resolveDeployHost(config, name)
+		if err != nil {
+			return nil, err
 		}
 	}
-	sort.Strings(names)
-	return names
+	return names, nil
 }
 
-// firstHost is the first host in ghost.json, which a plain ghost deploy deploys
-// to.
-func firstHost(config appConfig) string {
-	if len(config.hostOrder) != 0 {
-		return config.hostOrder[0]
-	}
-	// A config not read from a file has no order.
-	if len(config.Hosts) == 1 {
-		for name := range config.Hosts {
-			return name
-		}
-	}
-	return ""
+// hostStatus is one host's status in the JSON of a command that acted on
+// every host. A command given --host prints that host's status alone.
+type hostStatus struct {
+	Host string `json:"host"`
+	deployStatus
 }
 
 func deploy(dir string, config appConfig, options deployOptions) error {
-	host := options.host
-	if host == "" {
-		host = firstHost(config)
-	}
-	if host == "" {
-		return commandError{2, fmt.Errorf("no hosts in %s; add one or name one with ghost deploy <host>", configName)}
-	}
-	_, _, err := resolveDeployHost(config, host)
+	names, err := targetHosts(config, options.host)
 	if err != nil {
 		return err
 	}
-	names := []string{host}
 	if options.timeout <= 0 {
 		return commandError{2, fmt.Errorf("--timeout must be positive")}
 	}
@@ -200,11 +194,7 @@ func deploy(dir string, config appConfig, options deployOptions) error {
 		return fmt.Errorf("release was built with uncommitted changes in the app folder; commit them or use --allow-dirty")
 	}
 
-	type hostResult struct {
-		Host string `json:"host"`
-		deployStatus
-	}
-	var results []hostResult
+	var results []hostStatus
 	var deployErr error
 	// A release is tagged once, when every host named is running it. A deploy
 	// only to nodes on this machine is a test, and is not tagged.
@@ -215,7 +205,7 @@ func deploy(dir string, config appConfig, options deployOptions) error {
 			live = false
 		}
 		if status.App == config.Name {
-			results = append(results, hostResult{name, status})
+			results = append(results, hostStatus{name, status})
 			if !options.asJSON {
 				if status.Activation.State == "pending_restart" {
 					fmt.Printf("%s: release %s staged. Restart GoHost to activate it.\n", name, manifest.SHA256)
@@ -236,7 +226,7 @@ func deploy(dir string, config appConfig, options deployOptions) error {
 	}
 	if options.asJSON && len(results) != 0 {
 		var output any = results
-		if len(names) == 1 {
+		if options.host != "" {
 			output = results[0].deployStatus
 		}
 		if err := json.NewEncoder(os.Stdout).Encode(output); err != nil {

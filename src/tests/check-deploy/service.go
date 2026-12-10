@@ -143,7 +143,7 @@ func (c *checker) prepareService() error {
 	node := map[string]any{"address": net.JoinHostPort("127.0.0.1", strconv.Itoa(c.deployPort))}
 	data, err := json.MarshalIndent(map[string]any{
 		"schema": 1, "name": serviceName, "kind": "service", "binary": "bin/app",
-		"hosts": map[string]any{hostName: node}, "default_host": hostName, "secrets": c.secrets,
+		"hosts": map[string]any{hostName: node}, "secrets": c.secrets,
 		// How long a release must stay up to be kept.
 		"health": map[string]string{"timeout": serviceSettle},
 	}, "", "  ")

@@ -30,16 +30,15 @@ func TestConfigureUsesOnlyLocalDeployHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	var config struct {
-		Name        string                    `json:"name"`
-		Hosts       map[string]map[string]any `json:"hosts"`
-		DefaultHost string                    `json:"default_host"`
-		Health      map[string]string         `json:"health"`
+		Name   string                    `json:"name"`
+		Hosts  map[string]map[string]any `json:"hosts"`
+		Health map[string]string         `json:"health"`
 	}
 	err = json.Unmarshal(data, &config)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(config.Hosts) != 1 || config.DefaultHost != hostName ||
+	if len(config.Hosts) != 1 ||
 		config.Hosts[hostName]["address"] != "127.0.0.1:12345" {
 		t.Fatalf("expected only the loopback deploy host, got %+v", config)
 	}

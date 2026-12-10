@@ -46,6 +46,10 @@ func enrol(dir string, config appConfig, options deployOptions, enrolment enrolO
 	if config.Kind == kindService {
 		return commandError{2, fmt.Errorf("%s is a background service; run ghost enrol in the folder of the node's app", config.Name)}
 	}
+	// Each host has its own key to check and its own settings.
+	if options.host == "" {
+		return commandError{2, fmt.Errorf("ghost enrol needs --host: it enrols one host at a time")}
+	}
 	host, target, err := resolveDeployHost(config, options.host)
 	if err != nil {
 		return err

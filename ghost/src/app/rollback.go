@@ -11,17 +11,58 @@ import (
 	"time"
 )
 
+// rollback selects the previous release, or the one target names, on each
+// host in turn, and stops at the first host to fail.
 func rollback(dir string, config appConfig, options deployOptions, target string) error {
-	host, destination, err := resolveDeployHost(config, options.host)
+	names, err := targetHosts(config, options.host)
 	if err != nil {
 		return err
 	}
 	if options.timeout <= 0 {
 		return commandError{2, fmt.Errorf("--timeout must be positive")}
 	}
-	client, err := newDeployClient(dir, config, host, destination.Address, options.verbose)
+	var results []hostStatus
+	var rollbackErr error
+	for _, name := range names {
+		if !options.asJSON && len(names) > 1 {
+			fmt.Printf("%s:\n", name)
+		}
+		status, err := rollbackHost(dir, config, name, options, target)
+		if err != nil {
+			rollbackErr = err
+			if len(names) > 1 {
+				rollbackErr = fmt.Errorf("%s: %w", name, err)
+			}
+			break
+		}
+		results = append(results, hostStatus{name, status})
+		if !options.asJSON {
+			err = printDeployStatus(status, false)
+			if err != nil {
+				return err
+			}
+		}
+	}
+	if options.asJSON && len(results) != 0 {
+		var output any = results
+		if options.host != "" {
+			output = results[0].deployStatus
+		}
+		err = json.NewEncoder(os.Stdout).Encode(output)
+		if err != nil {
+			return err
+		}
+	}
+	return rollbackErr
+}
+
+// rollbackHost rolls one host back and waits for the release to be active.
+// It returns the host's status afterwards.
+func rollbackHost(dir string, config appConfig, host string, options deployOptions, target string) (deployStatus, error) {
+	var none deployStatus
+	client, err := newDeployClient(dir, config, host, config.Hosts[host].Address, options.verbose)
 	if err != nil {
-		return err
+		return none, err
 	}
 	defer client.http.CloseIdleConnections()
 	ctx, cancel := context.WithTimeout(context.Background(), options.timeout)
@@ -29,11 +70,11 @@ func rollback(dir string, config appConfig, options deployOptions, target string
 
 	before, err := client.status(ctx)
 	if err != nil {
-		return err
+		return none, err
 	}
 	err = servesApp(host, before.App, config.Name)
 	if err != nil {
-		return err
+		return none, err
 	}
 	nonce := before.Nonce
 	before.Nonce = ""
@@ -41,22 +82,22 @@ func rollback(dir string, config appConfig, options deployOptions, target string
 	case target == "":
 		target = before.Previous
 		if target == "" {
-			return fmt.Errorf("no previous release is available on %s", host)
+			return none, fmt.Errorf("no previous release is available on %s", host)
 		}
 	case target == before.Previous || target == before.Current || target == before.Selected:
 		// A release reported by status can also be a named bootstrap release.
 	default:
 		target, err = client.resolveReleasePrefix(ctx, target)
 		if err != nil {
-			return err
+			return none, err
 		}
 	}
 	if before.Current == target && before.Selected == target {
-		return printDeployStatus(before, options.asJSON)
+		return before, nil
 	}
 	config, err = withHealth(config)
 	if err != nil {
-		return err
+		return none, err
 	}
 	// The release starts with the config in this folder, as a deploy's does.
 	// A background service has none.
@@ -64,51 +105,52 @@ func rollback(dir string, config appConfig, options deployOptions, target string
 	if config.Kind != kindService {
 		serviceConfig, _, err = client.sendConfig(ctx, dir)
 		if err != nil {
-			return err
+			return none, err
 		}
 	}
 	request, err := authorize(dir, config, nonce, target, serviceConfig)
 	if err != nil {
-		return err
+		return none, err
 	}
 	body, err := json.Marshal(request)
 	if err != nil {
-		return err
+		return none, err
 	}
-	if err := client.request(ctx, http.MethodPost, "/v1/rollback", "application/json", bytes.NewReader(body), nil); err != nil {
-		return err
+	err = client.request(ctx, http.MethodPost, "/v1/rollback", "application/json", bytes.NewReader(body), nil)
+	if err != nil {
+		return none, err
 	}
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		after, err := client.status(ctx)
 		if err != nil {
-			return err
+			return none, err
 		}
 		err = servesApp(host, after.App, config.Name)
 		if err != nil {
-			return err
+			return none, err
 		}
 		after.Nonce = ""
 		if after.Activation.SHA256 == target {
 			switch after.Activation.State {
 			case "active":
-				return printDeployStatus(after, options.asJSON)
+				return after, nil
 			case "pending_restart":
 				if !options.asJSON {
 					fmt.Printf("Release %s selected on %s. Restart GoHost to activate it.\n", target, host)
 				}
-				return printDeployStatus(after, options.asJSON)
+				return after, nil
 			case "rolled_back":
 				if !options.asJSON {
 					printLogs(os.Stdout, after.Logs, resultLogLines)
 				}
-				return fmt.Errorf("rollback target %s did not activate: %s", target, after.Activation.Error)
+				return none, fmt.Errorf("rollback target %s did not activate: %s", target, after.Activation.Error)
 			}
 		}
 		select {
 		case <-ctx.Done():
-			return commandError{5, fmt.Errorf("waiting for rollback to %s: %w", target, ctx.Err())}
+			return none, commandError{5, fmt.Errorf("waiting for rollback to %s: %w", target, ctx.Err())}
 		case <-ticker.C:
 		}
 	}

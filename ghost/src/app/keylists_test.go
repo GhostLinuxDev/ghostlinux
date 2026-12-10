@@ -73,9 +73,9 @@ func TestGiveKeyList(t *testing.T) {
 	dialHost = pipes.dial
 	t.Cleanup(func() { dialHost = originalDial })
 
-	config := appConfig{Name: "demo", DefaultHost: "test", Secrets: "credentials",
+	config := appConfig{Name: "demo", Secrets: "credentials",
 		Hosts: map[string]deployHost{"test": {Address: "127.0.0.1:44678", Name: "node-a"}}}
-	options := deployOptions{timeout: 10 * time.Second, asJSON: true}
+	options := deployOptions{host: "test", timeout: 10 * time.Second, asJSON: true}
 
 	// With no key list, ghost cannot sign the node's certificate.
 	answers(t)

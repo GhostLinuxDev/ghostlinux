@@ -21,15 +21,17 @@ The ghost command allows builds of simple apps, and deploys to multiple hosts, w
 - `init`: Create app configuration and optionally generate a deploy key.
 - `passphrase`: Set, change or remove the passphrase on the deploy key.
 - `credentials`: Create the ingress certificates, if missing.
-- `enrol`: Sign a certificate for a host's own key, or renew it.
+- `enrol`: Sign a certificate for a host's own key, or renew it. It needs `--host`.
 - `run`: Run an app locally for testing with a local config file.
 - `build`: Build the Linux app and sign its release manifest.
 - `deploy`: Upload a signed release and activate it on GoHost.
 - `rollback`: Activate an earlier release on GoHost.
 - `status`: Show the running release, rollback history, activation state, and where the local build is.
-- `remove`: Stop a background service on GoHost and delete its releases.
+- `remove`: Stop a background service on GoHost and delete its releases. It needs `--host`.
 - `upgrade`: Replace GoHost and then the kernel on each host in turn, which restarts after each. `ghost upgrade gohost` or `ghost upgrade kernel` replaces just one.
 - `restart`: Restart each host in turn, and say how long each took to come back.
+
+`deploy`, `rollback`, `status`, `upgrade` and `restart` act on every host in `ghost.json` that is not marked `"manual": true`, in name order, and stop at the first host to fail. `--host` names one host, which may be a manual one. With `--json` they print a list with one entry for each host, and `deploy`, `rollback` and `status` print that host's status alone when given `--host`.
 
 Install it with Go, using the module path in lowercase, as `go.mod` has it:
 

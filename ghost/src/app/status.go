@@ -15,41 +15,74 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/terminal"
 )
 
+// showStatus shows the status of each host in turn, and stops at the first
+// it cannot read.
 func showStatus(dir string, config appConfig, options deployOptions) error {
-	host, target, err := resolveDeployHost(config, options.host)
+	names, err := targetHosts(config, options.host)
 	if err != nil {
 		return err
 	}
 	if options.timeout <= 0 {
 		return commandError{2, fmt.Errorf("--timeout must be positive")}
 	}
+	var results []hostStatus
+	var statusErr error
+	for _, name := range names {
+		status, err := hostStatusOf(dir, config, name, options)
+		if err != nil {
+			statusErr = err
+			if len(names) > 1 {
+				statusErr = fmt.Errorf("%s: %w", name, err)
+			}
+			break
+		}
+		results = append(results, hostStatus{name, status})
+	}
+	if options.asJSON && len(results) != 0 {
+		var output any = results
+		if options.host != "" {
+			output = results[0].deployStatus
+		}
+		err = json.NewEncoder(os.Stdout).Encode(output)
+		if err != nil {
+			return err
+		}
+	}
+	return statusErr
+}
+
+// hostStatusOf reads one host's status, and prints it unless the output is
+// JSON, which the caller prints for every host together.
+func hostStatusOf(dir string, config appConfig, host string, options deployOptions) (deployStatus, error) {
+	var status deployStatus
+	target := config.Hosts[host]
 	client, err := newDeployClient(dir, config, host, target.Address, options.verbose)
 	if err != nil {
-		return err
+		return status, err
 	}
 	defer client.http.CloseIdleConnections()
 	ctx, cancel := context.WithTimeout(context.Background(), options.timeout)
 	defer cancel()
 
-	var status deployStatus
-	if err := client.request(ctx, http.MethodGet, "/v1/status", "", nil, &status); err != nil {
-		return err
+	err = client.request(ctx, http.MethodGet, "/v1/status", "", nil, &status)
+	if err != nil {
+		return status, err
 	}
 	err = servesApp(host, status.App, config.Name)
 	if err != nil {
-		return err
+		return status, err
 	}
 	status.Nonce = ""
 	status.Releases, err = client.releaseIDs(ctx)
 	if err != nil {
-		return err
+		return status, err
 	}
 	now := time.Now()
 	if client.peer != nil {
 		status.CertificateExpires = &client.peer.NotAfter
 	}
 	if options.asJSON {
-		return json.NewEncoder(os.Stdout).Encode(status)
+		return status, nil
 	}
 	kind := ""
 	if status.Kind == kindService {
@@ -90,7 +123,7 @@ func showStatus(dir string, config appConfig, options deployOptions) error {
 	}
 	local, err := localBuild(dir)
 	if err != nil {
-		return err
+		return status, err
 	}
 	if local != "" {
 		fmt.Printf("  Local:     %s (%s)\n", local, localPlace(local, status))
@@ -132,7 +165,7 @@ func showStatus(dir string, config appConfig, options deployOptions) error {
 		fmt.Printf("  Service:   %s %s\n", name, status.Services[name])
 	}
 	printLogs(os.Stdout, status.Logs, resultLogLines)
-	return nil
+	return status, nil
 }
 
 // failedHandshakes counts the TLS handshakes from clients that failed on one

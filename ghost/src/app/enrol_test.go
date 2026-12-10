@@ -255,13 +255,18 @@ func TestEnrol(t *testing.T) {
 	t.Cleanup(func() { dialHost = originalDial })
 	const address = "127.0.0.1:44678"
 
-	config := appConfig{Name: "demo", DefaultHost: "test", Secrets: "credentials",
+	config := appConfig{Name: "demo", Secrets: "credentials",
 		Hosts: map[string]deployHost{"test": {Address: address, Name: "node-a"}}}
-	options := deployOptions{timeout: 10 * time.Second, asJSON: true}
+	options := deployOptions{host: "test", timeout: 10 * time.Second, asJSON: true}
 	asked := answers(t)
 
 	// A host that cannot be verified is not enrolled on a wrong fingerprint,
 	// and with no terminal it needs one.
+	// A host is enrolled one at a time, so it must be named.
+	err = enrol(dir, config, deployOptions{timeout: 10 * time.Second}, enrolOptions{fingerprint: node.Fingerprint()})
+	if exitCode(err) != 2 {
+		t.Fatalf("enrol with no host named: %v", err)
+	}
 	err = enrol(dir, config, options, enrolOptions{fingerprint: "SHA256:someone else"})
 	if err == nil || node.Enrolled() {
 		t.Fatalf("enrolled a host presenting another key: %v", err)
@@ -402,7 +407,7 @@ func TestEnrol(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(filepath.Join(serviceDir, "bin", "app"), []byte("not a Go binary"))
-	service := appConfig{Schema: 1, Name: "agent", Kind: kindService, Binary: "bin/app", DefaultHost: "test",
+	service := appConfig{Schema: 1, Name: "agent", Kind: kindService, Binary: "bin/app",
 		Secrets: filepath.Join(dir, "credentials"), Hosts: config.Hosts}
 	err = enrol(serviceDir, service, options, enrolOptions{})
 	if err == nil || !strings.Contains(err.Error(), "background service") {
@@ -431,6 +436,13 @@ func TestEnrol(t *testing.T) {
 	err = removeService(dir, config, options)
 	if err == nil || agent.stopped {
 		t.Fatalf("remove from the app's folder: %v", err)
+	}
+	// It never removes a service from every host.
+	every := options
+	every.host = ""
+	err = removeService(serviceDir, service, every)
+	if exitCode(err) != 2 || agent.stopped {
+		t.Fatalf("remove with no host named: %v", err)
 	}
 	err = removeService(serviceDir, service, options)
 	if err != nil || !agent.stopped {

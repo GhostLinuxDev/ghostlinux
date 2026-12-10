@@ -143,9 +143,9 @@ func TestUpgradeWholeRelease(t *testing.T) {
 	t.Cleanup(func() { dialHost, upgradePoll = originalDial, originalPoll })
 	answers(t)
 
-	config := appConfig{Name: "demo", DefaultHost: "test", Secrets: "credentials",
+	config := appConfig{Name: "demo", Secrets: "credentials",
 		Hosts: map[string]deployHost{"test": {Address: "127.0.0.1:44678"}}}
-	options := deployOptions{timeout: 10 * time.Second, asJSON: true}
+	options := deployOptions{host: "test", timeout: 10 * time.Second, asJSON: true}
 	err = enrol(dir, config, options, enrolOptions{fingerprint: node.Fingerprint()})
 	if err != nil {
 		t.Fatal(err)

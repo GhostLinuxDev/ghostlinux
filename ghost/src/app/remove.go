@@ -18,6 +18,10 @@ func removeService(dir string, config appConfig, options deployOptions) error {
 	if config.Kind != kindService {
 		return commandError{2, fmt.Errorf("ghost remove is for background services; %s is the node's app", config.Name)}
 	}
+	// Removing deletes a service's releases, so it never acts on every host.
+	if options.host == "" {
+		return commandError{2, fmt.Errorf("ghost remove needs --host: it removes the service from one host at a time")}
+	}
 	host, target, err := resolveDeployHost(config, options.host)
 	if err != nil {
 		return err

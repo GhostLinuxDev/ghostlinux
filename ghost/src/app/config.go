@@ -1,14 +1,12 @@
 package app
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"go/parser"
 	"go/token"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/operator"
@@ -34,17 +32,13 @@ type appConfig struct {
 	Build  buildConfig `json:"build"`
 	// Run holds the arguments ghost run gives the app on this machine when it
 	// is given none, such as ["-reload", "."].
-	Run         []string              `json:"run,omitempty"`
-	Health      health                `json:"health"`
-	Hosts       map[string]deployHost `json:"hosts,omitempty"`
-	DefaultHost string                `json:"default_host,omitempty"`
+	Run    []string              `json:"run,omitempty"`
+	Health health                `json:"health"`
+	Hosts  map[string]deployHost `json:"hosts,omitempty"`
 	// Secrets is the folder holding ghost's credentials, relative to the app
 	// folder or absolute. It defaults to the operator's config folder,
 	// ~/.config/ghost.
 	Secrets string `json:"secrets,omitempty"`
-	// hostOrder lists the names in Hosts in the order ghost.json gives them.
-	// A plain ghost deploy deploys to the first.
-	hostOrder []string
 }
 
 // deployHost is one node. Beside its address, it holds the settings ghost
@@ -153,10 +147,6 @@ func findApp(dir string) (string, appConfig, error) {
 			if err := json.Unmarshal(data, &config); err != nil {
 				return "", config, fmt.Errorf("read %s: %w", configName, err)
 			}
-			config.hostOrder, err = hostOrder(data)
-			if err != nil {
-				return "", config, fmt.Errorf("read %s: %w", configName, err)
-			}
 			if config.Schema != 1 || strings.TrimSpace(config.Name) == "" {
 				return "", config, fmt.Errorf("%s requires schema 1 and a nonempty app name", configName)
 			}
@@ -256,41 +246,4 @@ func checkApp(dir string) error {
 func exists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
-}
-
-// hostOrder returns the names of the hosts in ghost.json in the order the file
-// gives them, which decoding into a map loses.
-func hostOrder(data []byte) ([]string, error) {
-	var file struct {
-		Hosts json.RawMessage `json:"hosts"`
-	}
-	err := json.Unmarshal(data, &file)
-	if err != nil {
-		return nil, err
-	}
-	if len(file.Hosts) == 0 || string(file.Hosts) == "null" {
-		return nil, nil
-	}
-	decoder := json.NewDecoder(bytes.NewReader(file.Hosts))
-	_, err = decoder.Token()
-	if err != nil {
-		return nil, err
-	}
-	var names []string
-	for decoder.More() {
-		token, err := decoder.Token()
-		if err != nil {
-			return nil, err
-		}
-		name, _ := token.(string)
-		var host json.RawMessage
-		err = decoder.Decode(&host)
-		if err != nil {
-			return nil, err
-		}
-		if !slices.Contains(names, name) {
-			names = append(names, name)
-		}
-	}
-	return names, nil
 }

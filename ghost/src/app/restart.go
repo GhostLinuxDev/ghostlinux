@@ -91,15 +91,9 @@ func restart(dir string, config appConfig, options deployOptions) error {
 	if config.Kind == kindService {
 		return commandError{2, fmt.Errorf("run ghost restart from the folder of the node's app, not of a background service")}
 	}
-	names := deployTargetNames(config, options.host)
-	if len(names) == 0 {
-		return commandError{2, fmt.Errorf("no deployment targets in %s; configure a host or use --host", configName)}
-	}
-	for _, name := range names {
-		_, _, err := resolveDeployHost(config, name)
-		if err != nil {
-			return err
-		}
+	names, err := targetHosts(config, options.host)
+	if err != nil {
+		return err
 	}
 	if options.timeout <= 0 {
 		return commandError{2, fmt.Errorf("--timeout must be positive")}

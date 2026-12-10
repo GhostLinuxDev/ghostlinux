@@ -26,11 +26,10 @@ func testChecker(t *testing.T) *checker {
 }
 
 type ghostConfig struct {
-	Name        string                    `json:"name"`
-	Hosts       map[string]map[string]any `json:"hosts"`
-	DefaultHost string                    `json:"default_host"`
-	Secrets     string                    `json:"secrets"`
-	Build       map[string]string         `json:"build"`
+	Name    string                    `json:"name"`
+	Hosts   map[string]map[string]any `json:"hosts"`
+	Secrets string                    `json:"secrets"`
+	Build   map[string]string         `json:"build"`
 }
 
 func readConfig(t *testing.T, s service) ghostConfig {
@@ -55,7 +54,7 @@ func TestConfigureNamesOnlyTheCheckNodes(t *testing.T) {
 	}
 
 	app := readConfig(t, c.app)
-	if app.Name != "app" || len(app.Hosts) != 2 || app.DefaultHost != "" || app.Secrets != c.secrets {
+	if app.Name != "app" || len(app.Hosts) != 2 || app.Secrets != c.secrets {
 		t.Fatalf("unexpected app config: %+v", app)
 	}
 	for name, port := range map[string]string{"app-a": "1001", "app-b": "1002"} {
