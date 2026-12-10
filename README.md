@@ -73,7 +73,7 @@ The make targets available are as follows:
 
 - `make ghost` builds the `ghost` command line tool for this machine and installs it in Go's bin folder.
 - `make build` builds GoHost, the canary app, the kernel and both initramfs files.
-- `make image` does `make build`, then packs everything into the disk image every node boots, `output/gohost-linux-<version>.img`.
+- `make image` does `make build`, then packs everything into the disk image every node boots, `images/gohost-linux-<version>.img`.
 - `make start-image` boots a copy of the disk image in QEMU in the background, as a node you can enrol and deploy to, for testing.
 - `make stop-image` shuts down the test node from `make start-image`.
 - `make release-hashes` builds the image and `ghost` for each platform, and prints the SHA-256 of each release file.
@@ -169,7 +169,7 @@ It produces `output/bzImage` and two initramfs files: `initramfs.cpio.gz`, with 
 
 ### make image
 
-Runs `make build`, then packs the kernel, the node initramfs and GRUB into a 32 MiB raw disk, `output/gohost-linux-<version>.img`, with a `.sha256` file beside it. The disk has an MBR partition table, one ext4 partition labelled `GOHOST`, and GRUB for legacy BIOS. It holds the boot files and room for one app release. At its first boot a node grows the disk to fill its own, up to 2 GiB, for up to three app releases: the active one, the previous one and a candidate during a deploy. Background services keep two releases each in the room left. A node takes its IPv4 address by DHCP. The image holds no app and no settings, so one image serves every node and can be replaced at any time: `ghost enrol` and `ghost deploy` make it a [node](#nodes). The full output goes to `output/log/gohost-image.log`, and the command prints only the result, or the end of the log if it fails.
+Runs `make build`, then packs the kernel, the node initramfs and GRUB into a 32 MiB raw disk, `images/gohost-linux-<version>.img`, with a `.sha256` file beside it. The disk has an MBR partition table, one ext4 partition labelled `GOHOST`, and GRUB for legacy BIOS. It holds the boot files and room for one app release. At its first boot a node grows the disk to fill its own, up to 2 GiB, for up to three app releases: the active one, the previous one and a candidate during a deploy. Background services keep two releases each in the room left. A node takes its IPv4 address by DHCP. The image holds no app and no settings, so one image serves every node and can be replaced at any time: `ghost enrol` and `ghost deploy` make it a [node](#nodes). The full output goes to `output/log/gohost-image.log`, and the command prints only the result, or the end of the log if it fails.
 
 ### make start-image
 

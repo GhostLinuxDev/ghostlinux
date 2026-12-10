@@ -74,10 +74,11 @@ NODE_LIST ?= $(GHOST_CONFIG)/keys/operator.json
 BUILD_MOUNTS = -v "$(GOHOST)/src/build:/gohost/src/build:ro" \
 	-v "$(GOHOST)/gohost/bin:/gohost/gohost/bin:ro" \
 	-v "$(GOHOST)/apps/canary/bin:/gohost/apps/canary/bin:ro" \
-	-v "$(GOHOST)/output:/gohost/output"
+	-v "$(GOHOST)/output:/gohost/output" \
+	-v "$(GOHOST)/images:/gohost/images"
 
 build: build-app
-	mkdir -p "$(GOHOST)/output/tmp" "$(GOHOST)/output/log" "$(GOHOST)/output/keys" "$(GOHOST)/gohost/bin"
+	mkdir -p "$(GOHOST)/output/tmp" "$(GOHOST)/output/log" "$(GOHOST)/output/keys" "$(GOHOST)/images" "$(GOHOST)/gohost/bin"
 	cd "$(GOHOST)" && GOTMPDIR="$(GOHOST)/output/tmp" GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-s -w' -o gohost/bin/app ./gohost
 	cd "$(GOHOST)" && GOTMPDIR="$(GOHOST)/output/tmp" GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-s -w' -o gohost/bin/proxy ./gohost/proxy
 	rm -f "$(GOHOST)/output/keys/deploy.pub" "$(GOHOST)/output/keys/keys.json"
@@ -96,7 +97,7 @@ image:
 	@mkdir -p "$(GOHOST)/output/log"
 	@printf 'Building image (log: %s)\n' "$(IMAGE_LOG)"
 	@if $(MAKE) --no-print-directory -f "$(GOHOST_TOP)" image-build > "$(IMAGE_LOG)" 2>&1; then \
-		grep '^Built output/' "$(IMAGE_LOG)"; \
+		grep '^Built images/' "$(IMAGE_LOG)"; \
 	else \
 		tail -n 20 "$(IMAGE_LOG)"; \
 		printf 'Image build failed. See %s\n' "$(IMAGE_LOG)"; \
@@ -106,7 +107,7 @@ image:
 image-build: build
 	docker build --platform linux/amd64 --target bios-image -t gohost-bios-builder "$(GOHOST)/src/build"
 	docker run --rm --platform linux/amd64 -e LINUX_VERSION -e SOURCE_DATE_EPOCH $(BUILD_MOUNTS) gohost-bios-builder sh /gohost/src/build/build-kernel.sh image
-	chmod 600 "$(GOHOST)/output/gohost-linux-$(LINUX_VERSION).img"
+	chmod 600 "$(IMAGE_BUILT)"
 
 # release-hashes builds the image and ghost for each platform it is released
 # for, and prints the SHA-256 of each file a release would hold. The same
@@ -122,7 +123,7 @@ release-hashes: image
 		(cd "$(GOHOST)" && GOTMPDIR="$(GOHOST)/output/tmp" GOOS=$$os GOARCH=$$arch CGO_ENABLED=0 \
 			go build -trimpath -mod=readonly -ldflags='-s -w' -o "$(RELEASE_DIR)/ghost-$$os-$$arch" ./ghost) || exit 1; \
 	done
-	@cp "$(GOHOST)/output/bzImage" "$(GOHOST)/output/initramfs-node.cpio.gz" "$(GOHOST)/output/gohost-linux-$(LINUX_VERSION).img" "$(RELEASE_DIR)/"
+	@cp "$(GOHOST)/output/bzImage" "$(GOHOST)/output/initramfs-node.cpio.gz" "$(IMAGE_BUILT)" "$(RELEASE_DIR)/"
 	@cd "$(RELEASE_DIR)" && shasum -a 256 bzImage initramfs-node.cpio.gz gohost-linux-$(LINUX_VERSION).img $(foreach t,$(RELEASE_GHOST),ghost-$(subst /,-,$(t))) | tee "$(RELEASE_HASHES)"
 
 # check-reproducible builds the release twice, the second time with no cached
@@ -139,7 +140,7 @@ check-reproducible:
 		cp "$(RELEASE_HASHES)" "$(GOHOST)/output/log/release-hashes-first.log" && \
 		rm -f "$(GOHOST)/output/bzImage" "$(GOHOST)/output/gen_init_cpio" "$(GOHOST)/output/kernel.hash" \
 			"$(GOHOST)/output/initramfs.cpio.gz" "$(GOHOST)/output/initramfs-node.cpio.gz" \
-			"$(GOHOST)/output/gohost-linux-$(LINUX_VERSION).img" "$(GOHOST)/output/grub/i386-pc/"*.mod \
+			"$(IMAGE_BUILT)" "$(GOHOST)/output/grub/i386-pc/"*.mod \
 			"$(RELEASE_DIR)/"* "$(GOHOST)/gohost/bin/app" "$(GOHOST)/gohost/bin/proxy" "$(GOHOST)/apps/canary/bin/app" && \
 		GOCACHE="$(GOHOST)/output/tmp/go-cache-check" \
 			$(MAKE) --no-print-directory -f "$(GOHOST_TOP)" release-hashes; \
@@ -181,7 +182,7 @@ IMAGE_HTTPS_PORT ?= 8443
 IMAGE_HTTP_PORT ?= 8480
 IMAGE_DEPLOY_PORT ?= 44678
 IMAGE_NAME ?= image
-IMAGE_BUILT = $(GOHOST)/output/gohost-linux-$(LINUX_VERSION).img
+IMAGE_BUILT = $(GOHOST)/images/gohost-linux-$(LINUX_VERSION).img
 IMAGE_FILE ?= $(GOHOST)/output/node-$(IMAGE_NAME).img
 # A new node's disk is the image extended to a sparse 128 MiB, which GoHost
 # grows into at its first boot, as on a droplet.
@@ -237,14 +238,14 @@ stop-image:
 # GoHost and kernel upgrades, failures, recovery, interrupted uploads and
 # races, for a large change.
 check-deploy:
-	cd "$(GOHOST)" && go run ./src/tests/check-deploy "output/gohost-linux-$(LINUX_VERSION).img"
+	cd "$(GOHOST)" && go run ./src/tests/check-deploy "images/gohost-linux-$(LINUX_VERSION).img"
 
 check-deploy-extended:
-	cd "$(GOHOST)" && go run ./src/tests/check-deploy -extended "output/gohost-linux-$(LINUX_VERSION).img"
+	cd "$(GOHOST)" && go run ./src/tests/check-deploy -extended "images/gohost-linux-$(LINUX_VERSION).img"
 
 # check-nodes boots two copies of the image as app nodes.
 check-nodes:
-	cd "$(GOHOST)" && go run ./src/tests/check-nodes "output/gohost-linux-$(LINUX_VERSION).img"
+	cd "$(GOHOST)" && go run ./src/tests/check-nodes "images/gohost-linux-$(LINUX_VERSION).img"
 
 check:
 	$(CHECK_BOOT) $(CHECK_HTTP_PORT) $(QEMU_BOOT) $(QEMU_STATIC),hostfwd=tcp:127.0.0.1:$(CHECK_HTTP_PORT)-10.0.2.15:8080

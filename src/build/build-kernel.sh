@@ -84,13 +84,13 @@ if [ "${1:-}" = image ]; then
 	dd if=/usr/lib/grub/i386-pc/boot.img of=disk.img bs=440 count=1 conv=notrunc status=none
 	dd if=core.img of=disk.img bs=512 seek=1 conv=notrunc status=none
 	name=gohost-linux-$version.img
-	cp disk.img "/gohost/output/$name.tmp"
-	cd /gohost/output
+	cp disk.img "/gohost/images/$name.tmp"
+	cd /gohost/images
 	digest=$(sha256sum "$name.tmp")
 	printf '%s  %s\n' "${digest%% *}" "$name" > "$name.sha256.tmp"
 	mv "$name.tmp" "$name"
 	mv "$name.sha256.tmp" "$name.sha256"
-	printf 'Built output/%s and its SHA-256 checksum.\n' "$name"
+	printf 'Built images/%s and its SHA-256 checksum.\n' "$name"
 	exit 0
 fi
 

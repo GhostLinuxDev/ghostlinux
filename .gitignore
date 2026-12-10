@@ -4,6 +4,7 @@
 /.claude/
 
 /output
+/images
 
 /**/bin
 /**/secrets
