@@ -2,57 +2,38 @@ package updates
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
-	"strings"
 
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/config"
+	trusted "github.com/ghostlinuxdev/ghostlinux/keys"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
-// LoadKeyring returns the keys the feed trusts to sign releases, from the
-// app's config: RELEASE_KEY_LIST, a signed key list, base64 encoded as
-// "base64 < keys/operator.json" prints it, and RELEASE_ROOTS, the public keys
-// of its roots, separated by spaces. The list is taken only if one of those
-// roots signed it, so the roots are pinned in the config, not read from the
-// list.
+// LoadKeyring returns the keys the feed trusts to sign releases: those in
+// the project's key list, which is built into the app, once the root whose
+// fingerprint is pinned beside it has been found to have signed it.
 func LoadKeyring() (*keys.Keyring, error) {
-	data, err := config.GetPEM("RELEASE_KEY_LIST")
-	if err != nil {
-		return nil, err
-	}
-	if len(data) == 0 {
-		return nil, errors.New("the config has no RELEASE_KEY_LIST")
-	}
-	var roots []keys.PublicKey
-	for _, text := range strings.Fields(config.Get("RELEASE_ROOTS")) {
-		root, err := keys.ParsePublicKey(text)
-		if err != nil {
-			return nil, fmt.Errorf("RELEASE_ROOTS: %w", err)
-		}
-		roots = append(roots, root)
-	}
-	if len(roots) == 0 {
-		return nil, errors.New("the config has no RELEASE_ROOTS")
-	}
-	return releaseKeyring(data, roots)
+	return releaseKeyring(trusted.Operator, trusted.OperatorRoot)
 }
 
-// releaseKeyring returns a keyring holding the list in data, signed by one of
-// roots, whose keys it trusts only to sign releases.
-func releaseKeyring(data []byte, roots []keys.PublicKey) (*keys.Keyring, error) {
+// releaseKeyring returns a keyring holding the list in data, which the root
+// with fingerprint root must have signed, and trusts its keys only to sign
+// releases.
+func releaseKeyring(data []byte, root string) (*keys.Keyring, error) {
 	var envelope keys.Envelope
 	err := json.Unmarshal(data, &envelope)
 	if err != nil {
-		return nil, fmt.Errorf("RELEASE_KEY_LIST: %w", err)
+		return nil, fmt.Errorf("the key list: %w", err)
+	}
+	if envelope.Key.Fingerprint() != root {
+		return nil, fmt.Errorf("the key list is signed by %s, not the pinned root %s", envelope.Key.Fingerprint(), root)
 	}
 	keyring, err := keys.NewKeyring(nil, nil, func([]byte) error { return nil })
 	if err != nil {
 		return nil, err
 	}
-	_, err = keyring.Install([]string{keys.ScopeRelease}, roots, envelope)
+	_, err = keyring.Install([]string{keys.ScopeRelease}, []keys.PublicKey{envelope.Key}, envelope)
 	if err != nil {
-		return nil, fmt.Errorf("RELEASE_KEY_LIST: %w", err)
+		return nil, fmt.Errorf("the key list: %w", err)
 	}
 	return keyring, nil
 }

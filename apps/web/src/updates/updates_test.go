@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -71,7 +70,7 @@ func newProject(t *testing.T) *project {
 // feed returns a feed of the project's upstream that trusts its root.
 func (p *project) feed() *Feed {
 	p.t.Helper()
-	keyring, err := releaseKeyring(p.list, []keys.PublicKey{p.root.Public()})
+	keyring, err := releaseKeyring(p.list, p.root.Public().Fingerprint())
 	if err != nil {
 		p.t.Fatal(err)
 	}
@@ -281,12 +280,11 @@ func TestKeyring(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = releaseKeyring(p.list, []keys.PublicKey{other.Public()})
+	_, err = releaseKeyring(p.list, other.Public().Fingerprint())
 	if err == nil {
-		t.Fatal("took a list its pinned roots did not sign")
+		t.Fatal("took a list the pinned root did not sign")
 	}
-	t.Setenv("RELEASE_KEY_LIST", base64.StdEncoding.EncodeToString(p.list))
-	t.Setenv("RELEASE_ROOTS", p.root.Public().String())
+	// The list built into the app is signed by the root pinned beside it.
 	_, err = LoadKeyring()
 	if err != nil {
 		t.Fatal(err)
