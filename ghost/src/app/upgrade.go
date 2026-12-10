@@ -68,13 +68,14 @@ type upgradeResult struct {
 	Version string `json:"version,omitempty"`
 	// Restarted is false when the node already ran this file.
 	Restarted bool `json:"restarted"`
-	// Times says how long the restart took, where the node's GoHost can tell.
+	// Times says how long the restart took.
 	Times *restartTimes `json:"times,omitempty"`
 }
 
 // upgradeOrder is what a bare ghost upgrade replaces, in turn on each host:
-// GoHost first, since a GoHost from before ghost upgrade kernel cannot
-// replace the kernel.
+// GoHost first, so the new GoHost is the one that takes the kernel and
+// confirms it booted, and a boot file that does not boot stops the upgrade
+// before the kernel is sent.
 var upgradeOrder = []string{intent.ComponentGoHost, intent.ComponentKernel}
 
 // upgradeFile is a file ghost upgrade sends, and the part it replaces.
