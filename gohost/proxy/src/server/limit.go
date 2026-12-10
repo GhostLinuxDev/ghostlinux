@@ -25,9 +25,8 @@ const (
 
 // LimitConnections returns a listener that holds open at most total
 // connections from listener, and at most perAddress of them from one
-// address. A perAddress of 0 sets no limit for an address. A connection past a limit is accepted and
-// closed at once, before any TLS handshake, and one that is closed makes
-// room for another.
+// address. A connection past a limit is accepted and closed at once, before
+// any TLS handshake, and one that is closed makes room for another.
 func LimitConnections(listener net.Listener, total, perAddress int) net.Listener {
 	return &limitListener{Listener: listener, total: total, perAddress: perAddress, byAddress: map[string]int{}}
 }
@@ -75,7 +74,7 @@ func (l *limitListener) admit(address string) bool {
 	case l.open >= l.total:
 		l.refuse(address, "the node holds the most it may")
 		return false
-	case l.perAddress > 0 && l.byAddress[address] >= l.perAddress:
+	case l.byAddress[address] >= l.perAddress:
 		l.refuse(address, "its address holds the most one address may")
 		return false
 	}

@@ -15,10 +15,8 @@ import (
 type node struct {
 	name string
 	// service is what the node is enrolled to run.
-	service *service
-	image   string
-	// names are extra addresses for the node's certificate.
-	names                 string
+	service               *service
+	image                 string
 	httpsPort, deployPort int
 	boots                 int
 	vm                    *machine
@@ -149,9 +147,6 @@ func (c *checker) enrol(n *node) error {
 		return fmt.Errorf("the console of %s does not say that the new node has no settings", n.name)
 	}
 	args := []string{"enrol", "--host", n.name, "--fingerprint", string(found[1]), "--json"}
-	if n.names != "" {
-		args = append(args, "--names", n.names)
-	}
 	output, err := c.run(n.service.dir, args...)
 	if err != nil {
 		return err

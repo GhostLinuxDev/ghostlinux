@@ -30,10 +30,6 @@ const (
 	// deployListening is what GoHost logs once the deploy API accepts
 	// connections.
 	deployListening = "GoHost deploy: serving mTLS"
-	// Extra addresses for the nodes' certificates, which ghost enrol --names
-	// adds.
-	appAAddress = "10.0.2.110"
-	appBAddress = "10.0.2.111"
 )
 
 func main() {

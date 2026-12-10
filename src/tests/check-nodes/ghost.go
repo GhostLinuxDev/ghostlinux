@@ -44,8 +44,8 @@ func (c *checker) prepare(temp, image string) error {
 	if err != nil {
 		return err
 	}
-	c.appA = &node{name: "app-a", service: &c.app, names: appAAddress}
-	c.appB = &node{name: "app-b", service: &c.app, names: appBAddress}
+	c.appA = &node{name: "app-a", service: &c.app}
+	c.appB = &node{name: "app-b", service: &c.app}
 	for i, n := range c.nodes() {
 		n.httpsPort, n.deployPort = ports[2*i], ports[2*i+1]
 		n.image = filepath.Join(temp, n.name+".img")

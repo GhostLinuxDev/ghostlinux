@@ -109,8 +109,8 @@ func TestLimitConnectionsPerAddress(t *testing.T) {
 
 func TestLimitConnectionsInTotal(t *testing.T) {
 	source := &offers{queue: make(chan net.Conn, 16)}
-	// No limit for an address.
-	listener := LimitConnections(source, 3, 0)
+	// The total is reached before the limit for an address.
+	listener := LimitConnections(source, 3, 10)
 	var held []net.Conn
 	for range 3 {
 		source.offer("10.0.2.1")
