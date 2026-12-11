@@ -315,7 +315,11 @@ func deployTo(dir string, config appConfig, host string, files releaseFiles, man
 			if config.background() {
 				what = config.Kind + " " + config.Name
 			}
-			fmt.Printf("%s has no running %s: %s\n", host, what, terminal.Clean(status.StartupError))
+			if config.Kind == kindHelper {
+				fmt.Printf("%s has no usable %s: %s\n", host, what, terminal.Clean(status.StartupError))
+			} else {
+				fmt.Printf("%s has no running %s: %s\n", host, what, terminal.Clean(status.StartupError))
+			}
 		}
 	}
 	// The one-time value is for signing, not for output.
@@ -332,7 +336,11 @@ func deployTo(dir string, config appConfig, host string, files releaseFiles, man
 	running := status.Current == manifest.SHA256
 	if running && !configPending {
 		if !options.asJSON {
-			fmt.Printf("%s: release %s is already running. Nothing to deploy.\n", host, manifest.SHA256)
+			if config.Kind == kindHelper {
+				fmt.Printf("%s: release %s is already selected. Nothing to deploy.\n", host, manifest.SHA256)
+			} else {
+				fmt.Printf("%s: release %s is already running. Nothing to deploy.\n", host, manifest.SHA256)
+			}
 		}
 		return status, nil
 	}

@@ -123,10 +123,17 @@ func (s *Services) Boot() {
 			// A removal or a first upload that never finished.
 			bootErr = nil
 		} else if bootErr == nil {
-			log.Printf("GoHost services: starting %s %s release %s", kind, name, id)
+			if kind == KindHelper {
+				// A helper never starts: Start only checks its release.
+				log.Printf("GoHost services: checking helper %s release %s", name, id)
+			} else {
+				log.Printf("GoHost services: starting %s %s release %s", kind, name, id)
+			}
 			bootErr = run.Start(id)
 		}
-		if bootErr != nil {
+		if bootErr != nil && kind == KindHelper {
+			log.Printf("GoHost services: helper %s cannot be used: %v", name, bootErr)
+		} else if bootErr != nil {
 			log.Printf("GoHost services: %s did not start: %v", name, bootErr)
 		}
 		s.add(name, kind, run, bootErr)

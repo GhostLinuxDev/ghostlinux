@@ -89,7 +89,12 @@ func hostStatusOf(dir string, config appConfig, host string, options deployOptio
 		kind = status.Kind + " "
 	}
 	fmt.Printf("%s%s on %s (%s)\n", kind, status.App, host, target.Address)
-	fmt.Printf("  Running:   %s\n", orNone(status.Current))
+	if status.Kind == kindHelper {
+		// A helper never runs: this is the release an app that lists it gets.
+		fmt.Printf("  Selected:  %s\n", orNone(status.Current))
+	} else {
+		fmt.Printf("  Running:   %s\n", orNone(status.Current))
+	}
 	if status.StartupError != "" {
 		fmt.Printf("  Startup:   %s\n", terminal.Clean(status.StartupError))
 	}

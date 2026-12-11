@@ -110,7 +110,7 @@ func checkHelpers(kind string, helpers []string) error {
 	seen := map[string]bool{}
 	for _, name := range helpers {
 		if !releaseID.MatchString(name) || seen[name] {
-			return errors.New("the manifest's helpers must be service names, each listed once")
+			return errors.New("the manifest's helpers must be the names of helpers, each listed once")
 		}
 		seen[name] = true
 	}

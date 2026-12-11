@@ -71,6 +71,11 @@ func removeService(dir string, config appConfig, options deployOptions) error {
 	if options.asJSON {
 		return json.NewEncoder(os.Stdout).Encode(map[string]any{"host": host, "service": config.Name, "removed": true})
 	}
+	if config.Kind == kindHelper {
+		// A helper is no process, so there was nothing to stop.
+		fmt.Printf("%s: removed the helper %s and deleted its releases\n", host, config.Name)
+		return nil
+	}
 	fmt.Printf("%s: stopped %s and deleted its releases\n", host, config.Name)
 	return nil
 }
