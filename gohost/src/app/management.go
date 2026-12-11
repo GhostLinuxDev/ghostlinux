@@ -205,7 +205,6 @@ func startDeployAPI(ctx context.Context, store *deploy.Server, apps *live.Apps, 
 		ReadTimeout:       45 * time.Second, WriteTimeout: 55 * time.Second,
 		IdleTimeout: 30 * time.Second,
 		ErrorLog:    handshakes.ErrorLog("deploy"),
-		ConnState:   deploy.Established,
 		// ghost speaks HTTP/1.1, so the port offers nothing else.
 		TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){},
 	}
@@ -214,7 +213,10 @@ func startDeployAPI(ctx context.Context, store *deploy.Server, apps *live.Apps, 
 	if err != nil {
 		return err
 	}
+	// The listener makes the TLS handshakes, to know which clients hold a
+	// key, and the server gets the connections that finished theirs.
 	listener := deploy.LimitConnections(port)
+	listener.TLS, listener.ErrorLog = api.TLSConfig, api.ErrorLog
 	listener.Relaxed = relaxedLimits
 	listener.Banned = reportDeployBan
 	store.Connections = func() any { return listener.Counts() }
@@ -223,7 +225,7 @@ func startDeployAPI(ctx context.Context, store *deploy.Server, apps *live.Apps, 
 	apps.Revert = store.Revert
 	listening()
 	go func() {
-		if err := api.ServeTLS(listener, "", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := api.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Printf("GoHost deploy: %v", err)
 		}
 	}()

@@ -6,7 +6,6 @@ import (
 	"crypto/x509"
 	"fmt"
 	"net"
-	"net/http"
 	"net/http/httptest"
 	"os"
 	"testing"
@@ -106,7 +105,7 @@ func TestConnectionLimits(t *testing.T) {
 		if conn == nil {
 			t.Fatalf("connection %d was refused within the limit", i+1)
 		}
-		Established(conn, http.StateActive)
+		l.establish(conn)
 		_ = conn.Close()
 	}
 	if open("192.0.2.1") != nil {
@@ -116,7 +115,7 @@ func TestConnectionLimits(t *testing.T) {
 	if conn := open("192.0.2.1"); conn == nil {
 		t.Fatal("a connection in the next minute was refused")
 	} else {
-		Established(conn, http.StateActive)
+		l.establish(conn)
 		_ = conn.Close()
 	}
 
@@ -138,14 +137,14 @@ func TestConnectionLimits(t *testing.T) {
 	if conn := open("192.0.2.2"); conn == nil {
 		t.Fatal("an address was refused after its ban ended")
 	} else {
-		Established(conn, http.StateActive)
+		l.establish(conn)
 		_ = conn.Close()
 	}
 
 	// A flood from many addresses: the operator's connection, which finished
 	// its handshake, stays, and each new handshake takes the oldest's place.
 	operator := open("192.0.2.1")
-	Established(operator, http.StateActive)
+	l.establish(operator)
 	var flood []*limitedConn
 	for i := range maxHandshakes + 1 {
 		flood = append(flood, open(fmt.Sprintf("198.51.100.%d", i+1)))

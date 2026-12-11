@@ -2,9 +2,9 @@ package deploy
 
 import (
 	"crypto/tls"
+	"errors"
 	"log"
 	"net"
-	"net/http"
 	"sync"
 	"time"
 
@@ -28,14 +28,19 @@ const (
 	// handshakes, so that no client without a key can take their places.
 	maxEstablished = 32
 	// connectionsPerMinute and connectionsPerHour are how many connections
-	// one address may open.
-	connectionsPerMinute = 6
-	connectionsPerHour   = 30
+	// one address may open. ghost enrol opens up to four for a new node, and
+	// claiming one takes it two or three times.
+	connectionsPerMinute = 20
+	connectionsPerHour   = 60
 	// allowedFailures is how many handshakes from one address may fail in
 	// each connectionBan. The next one bans the address for that long, and
-	// its connections are then closed before TLS.
-	allowedFailures = 2
-	connectionBan   = 30 * time.Minute
+	// its connections are then closed before TLS. ghost itself ends one
+	// handshake each time it enrols a node whose certificate it cannot check
+	// yet, so an operator needs a few.
+	allowedFailures = 5
+	// handshakeTimeout is how long a client has to finish its TLS handshake.
+	handshakeTimeout = 5 * time.Second
+	connectionBan    = 30 * time.Minute
 	// maxConnectionBans is how many addresses are banned at once, which
 	// bounds the memory a scanner with many addresses can take.
 	maxConnectionBans = 4096
@@ -46,10 +51,15 @@ const (
 
 // Connections is a listener for the deploy API that limits the connections
 // it gives out. A connection past a limit is accepted and closed at once,
-// before any TLS handshake. Serve it with a server whose ConnState is
-// Established.
+// before any TLS handshake. It makes the handshakes itself, so that it knows
+// which clients proved they hold an accepted key, and gives a server the
+// connections that finished theirs.
 type Connections struct {
 	net.Listener
+	// TLS is the config of the handshakes, and ErrorLog takes a line for each
+	// that fails, as Go's server writes them.
+	TLS      *tls.Config
+	ErrorLog *log.Logger
 	// Relaxed reports whether the node's settings lift the limits on each
 	// address, as the checks' do. The limits on the whole port stay.
 	Relaxed func() bool
@@ -58,6 +68,13 @@ type Connections struct {
 	Banned func(address string, bans uint64)
 
 	clock func() time.Time
+	// ready carries the connections that finished their handshake to Accept,
+	// failed the error that ended the listener, and done is closed with it.
+	start  sync.Once
+	stop   sync.Once
+	ready  chan net.Conn
+	failed chan error
+	done   chan struct{}
 
 	mu sync.Mutex
 	// handshaking holds the connections that have not finished their TLS
@@ -99,6 +116,9 @@ func LimitConnections(listener net.Listener) *Connections {
 	return &Connections{
 		Listener:             listener,
 		clock:                time.Now,
+		ready:                make(chan net.Conn),
+		failed:               make(chan error),
+		done:                 make(chan struct{}),
 		handshakingByAddress: map[string]int{},
 		perMinute:            ratelimit.New(connectionsPerMinute, time.Minute),
 		perHour:              ratelimit.New(connectionsPerHour, time.Hour),
@@ -107,41 +127,82 @@ func LimitConnections(listener net.Listener) *Connections {
 	}
 }
 
-// Accept waits for the next connection that is within the limits.
+// Accept waits for the next connection that is within the limits and has
+// finished its TLS handshake.
 func (l *Connections) Accept() (net.Conn, error) {
+	l.start.Do(func() { go l.accept() })
+	select {
+	case conn := <-l.ready:
+		return conn, nil
+	case err := <-l.failed:
+		return nil, err
+	case <-l.done:
+		return nil, net.ErrClosed
+	}
+}
+
+// Close closes the listener, and the handshakes in progress then end.
+func (l *Connections) Close() error {
+	l.stop.Do(func() { close(l.done) })
+	return l.Listener.Close()
+}
+
+// accept takes connections from the port until it closes, and starts the
+// handshake of each that is within the limits.
+func (l *Connections) accept() {
 	for {
 		conn, err := l.Listener.Accept()
 		if err != nil {
-			return nil, err
+			// The server asks again after an error that may pass, such as
+			// too many open files.
+			select {
+			case l.failed <- err:
+			case <-l.done:
+				return
+			}
+			if errors.Is(err, net.ErrClosed) {
+				return
+			}
+			continue
 		}
 		// An IPv4 address, or an IPv6 /64, as for the request limits.
 		address := ratelimit.AddressKey(conn.RemoteAddr().String())
 		limited, dropped := l.admit(conn, address)
 		if dropped != nil {
-			// Its handshake fails, and the server then closes it.
+			// Its handshake fails, and it is then closed.
 			_ = dropped.Conn.Close()
 		}
-		if limited != nil {
-			return limited, nil
+		if limited == nil {
+			_ = conn.Close()
+			continue
 		}
-		_ = conn.Close()
+		go l.handshake(limited)
 	}
 }
 
-// Established is the ConnState of the server that serves the listener. It
-// notes that a connection has finished its TLS handshake, which the server
-// reports once the first request starts to arrive.
-func Established(conn net.Conn, state http.ConnState) {
-	if state != http.StateActive {
+// handshake makes the TLS handshake of conn and gives it to Accept. A
+// handshake that fails or takes too long closes the connection, which counts
+// against its address.
+func (l *Connections) handshake(conn *limitedConn) {
+	secured := tls.Server(conn, l.TLS)
+	_ = secured.SetDeadline(l.clock().Add(handshakeTimeout))
+	err := secured.Handshake()
+	if err != nil {
+		if l.ErrorLog != nil {
+			l.ErrorLog.Printf("http: TLS handshake error from %s: %v", conn.RemoteAddr(), err)
+		}
+		_ = secured.Close()
 		return
 	}
-	secured, ok := conn.(*tls.Conn)
-	if ok {
-		conn = secured.NetConn()
+	_ = secured.SetDeadline(time.Time{})
+	if !l.establish(conn) {
+		_ = secured.Close()
+		return
 	}
-	limited, ok := conn.(*limitedConn)
-	if ok {
-		limited.listener.establish(limited)
+	select {
+	case l.ready <- secured:
+	case <-l.done:
+		_ = secured.Close()
 	}
 }
 
@@ -211,23 +272,22 @@ func (l *Connections) forget(conn *limitedConn) {
 }
 
 // establish counts conn among the open connections once its handshake is
-// done, and closes it if there are too many.
-func (l *Connections) establish(conn *limitedConn) {
+// done, and reports whether there was room for it. The caller closes one
+// there was no room for, which counts nothing against its address.
+func (l *Connections) establish(conn *limitedConn) bool {
 	l.mu.Lock()
+	defer l.mu.Unlock()
 	if conn.state != stateHandshaking {
-		l.mu.Unlock()
-		return
+		return false
 	}
 	l.forget(conn)
 	if l.established >= maxEstablished {
 		l.counts.Dropped++
-		l.mu.Unlock()
-		_ = conn.Conn.Close()
-		return
+		return false
 	}
 	conn.state = stateEstablished
 	l.established++
-	l.mu.Unlock()
+	return true
 }
 
 // release makes room for the connection that closed. One that closed during
