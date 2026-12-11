@@ -131,6 +131,8 @@ func (c *checker) configure(dir, secrets string) error {
 		hosts[n.name] = map[string]any{
 			"address": net.JoinHostPort("127.0.0.1", strconv.Itoa(n.deployPort)),
 			"name":    n.name,
+			// The check reaches each node from one address many times a minute.
+			"relax_limits": true,
 		}
 	}
 	data, err := json.MarshalIndent(map[string]any{

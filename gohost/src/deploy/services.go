@@ -256,12 +256,12 @@ func (s *Services) current(kind string) map[string]string {
 }
 
 func (s *Services) routes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /v1/services/{name}/status", s.serve((*Server).status))
-	mux.HandleFunc("GET /v1/services/{name}/releases", s.serve((*Server).list))
-	mux.HandleFunc("PUT /v1/services/{name}/releases/{sha256}", s.serve((*Server).upload))
-	mux.HandleFunc("POST /v1/services/{name}/releases/{sha256}/activate", s.serve((*Server).activate))
-	mux.HandleFunc("POST /v1/services/{name}/rollback", s.serve((*Server).rollback))
-	mux.HandleFunc("DELETE /v1/services/{name}", s.serve(s.remove))
+	mux.HandleFunc("GET /v1/services/{name}/status", s.node.limited(limitStatus, s.serve((*Server).status)))
+	mux.HandleFunc("GET /v1/services/{name}/releases", s.node.limited(limitRead, s.serve((*Server).list)))
+	mux.HandleFunc("PUT /v1/services/{name}/releases/{sha256}", s.node.limited(limitDeploy, s.serve((*Server).upload)))
+	mux.HandleFunc("POST /v1/services/{name}/releases/{sha256}/activate", s.node.limited(limitDeploy, s.serve((*Server).activate)))
+	mux.HandleFunc("POST /v1/services/{name}/rollback", s.node.limited(limitDeploy, s.serve((*Server).rollback)))
+	mux.HandleFunc("DELETE /v1/services/{name}", s.node.limited(limitDeploy, s.serve(s.remove)))
 }
 
 // hasHelper reports whether the node has a selected release of the helper

@@ -80,9 +80,10 @@ type restartResult struct {
 	Times restartTimes `json:"times"`
 }
 
-// restartPoll is how often ghost asks a restarting node for its status. It
-// is short, as the node's own clock times everything but the wait.
-var restartPoll = 200 * time.Millisecond
+// restartPoll is how often ghost asks a restarting node for its status,
+// each time on a new connection, of which the node allows one address a few
+// in a minute. The first question waits twice as long.
+var restartPoll = time.Second
 
 // restart restarts each host in turn, waits for it to come back running the
 // release it ran, and says how long it took. It stops at the first host
@@ -178,8 +179,10 @@ func restartHost(dir string, config appConfig, host string, options deployOption
 // that started after since, and returns it.
 func waitForRestart(ctx context.Context, client *deployClient, since time.Time, poll time.Duration) (deployStatus, error) {
 	// The node is away while it restarts, so a failed request is no news.
-	ticker := time.NewTicker(poll)
-	defer ticker.Stop()
+	// A restart takes a few seconds, so the first question waits twice as
+	// long as the rest.
+	wait := time.NewTimer(2 * poll)
+	defer wait.Stop()
 	var last error
 	for {
 		select {
@@ -188,8 +191,9 @@ func waitForRestart(ctx context.Context, client *deployClient, since time.Time, 
 				last = errors.New("it has not restarted")
 			}
 			return deployStatus{}, last
-		case <-ticker.C:
+		case <-wait.C:
 		}
+		wait.Reset(poll)
 		// A connection from before the restart would only time out.
 		client.http.CloseIdleConnections()
 		// The node measures its uptime after the request is sent, so an uptime

@@ -236,7 +236,8 @@ func TestEnrol(t *testing.T) {
 	var configured []settings.Node
 	agent := &fakeService{}
 	keyring := bakedKeyring(t, giveKeyList(t, filepath.Join(dir, "credentials")))
-	api := &hostapi.Server{Root: store, Keyring: keyring, Identity: node, Updates: noUpdates,
+	// The test enrols the node more often than a key may in a minute.
+	api := &hostapi.Server{Root: store, Keyring: keyring, Identity: node, Updates: noUpdates, Relaxed: func() bool { return true },
 		Configure: func(node settings.Node) error {
 			configured = append(configured, node)
 			return nil

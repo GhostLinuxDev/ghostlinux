@@ -55,6 +55,11 @@ type Node struct {
 	Private string `json:"private,omitempty"`
 	// Debug logs every request and lists the node's volumes at boot.
 	Debug bool `json:"debug,omitempty"`
+	// RelaxLimits lifts the deploy API's limits on how many connections an
+	// address may open and how many requests a key may send, and its bans
+	// for failed handshakes. It is for the checks, which reach a node from
+	// one address many times a minute: leave it unset on a real node.
+	RelaxLimits bool `json:"relax_limits,omitempty"`
 	// UpdateChannel is the channel of the project's releases the node
 	// follows: stable, the default, testing, or none for no automatic
 	// upgrades.

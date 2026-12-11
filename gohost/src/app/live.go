@@ -152,6 +152,7 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 	clock.log()
 	store.Boot, store.Uptime = &clock.times, uptime
 	store.Handshakes = failedHandshakes
+	store.Relaxed = relaxedLimits
 	updates := &update.Client{
 		Dir:     filepath.Join(releaseMount, updatesDir),
 		NewHTTP: updateClient,

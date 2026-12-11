@@ -30,7 +30,7 @@ var (
 var projectReleases releaseHost = githubReleases{repo: projectRepository}
 
 // upgradePoll is how often ghost asks a restarting node for its status.
-var upgradePoll = 500 * time.Millisecond
+var upgradePoll = time.Second
 
 // upgradeOptions are ghost upgrade's own options. With none, it sends the
 // release the hosts' channel names.

@@ -88,6 +88,9 @@ type deployHost struct {
 	Private string `json:"private,omitempty"`
 	// Debug logs every request on the node.
 	Debug bool `json:"debug,omitempty"`
+	// RelaxLimits lifts the node's limits on connections and requests to
+	// its deploy API. It is for the checks, and is unset on a real node.
+	RelaxLimits bool `json:"relax_limits,omitempty"`
 	// UpdateChannel is the channel of project releases the node upgrades
 	// itself to: stable, the default, testing, or none.
 	UpdateChannel string `json:"update_channel,omitempty"`

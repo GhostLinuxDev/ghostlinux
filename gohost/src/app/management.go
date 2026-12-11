@@ -170,6 +170,21 @@ func newClaim(keyring *keys.Keyring, console io.Writer) *deploy.Claim {
 	return claim
 }
 
+// relaxedLimits reports whether the node's settings lift the deploy API's
+// limits on each address and key, as the checks' do.
+func relaxedLimits() bool {
+	node := nodeSettings.Load()
+	return node != nil && node.RelaxLimits
+}
+
+// reportDeployBan sends an event about an address banned from the deploy
+// API, which the listener has logged.
+func reportDeployBan(address string, bans uint64) {
+	events.Send(events.Event{Level: events.LevelWarn, Event: "gohost.deploy_address_banned",
+		Message:    "Banned an address whose TLS handshakes with the deploy API failed",
+		Attributes: events.Attributes(map[string]any{"remote": address, "bans": bans})})
+}
+
 // startDeployAPI serves the deploy API from store, for the node's app, which
 // has no name on a node with no settings yet, and for its background
 // services. It calls listening once the port is open, before it serves.
@@ -190,12 +205,19 @@ func startDeployAPI(ctx context.Context, store *deploy.Server, apps *live.Apps, 
 		ReadTimeout:       45 * time.Second, WriteTimeout: 55 * time.Second,
 		IdleTimeout: 30 * time.Second,
 		ErrorLog:    handshakes.ErrorLog("deploy"),
+		ConnState:   deploy.Established,
+		// ghost speaks HTTP/1.1, so the port offers nothing else.
+		TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){},
 	}
 	deploykey.RequireAllowedClient(api.TLSConfig, store.AllowClient)
-	listener, err := net.Listen("tcp4", ":44678")
+	port, err := net.Listen("tcp4", ":44678")
 	if err != nil {
 		return err
 	}
+	listener := deploy.LimitConnections(port)
+	listener.Relaxed = relaxedLimits
+	listener.Banned = reportDeployBan
+	store.Connections = func() any { return listener.Counts() }
 	log.Print("GoHost deploy: serving mTLS on port 44678")
 	// Set before serving: only releases activated through this API revert.
 	apps.Revert = store.Revert

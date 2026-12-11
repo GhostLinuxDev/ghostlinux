@@ -120,8 +120,8 @@ func rollbackHost(dir string, config appConfig, host string, options deployOptio
 	if err != nil {
 		return none, err
 	}
-	ticker := time.NewTicker(100 * time.Millisecond)
-	defer ticker.Stop()
+	wait := time.NewTimer(2 * activationPoll)
+	defer wait.Stop()
 	for {
 		after, err := client.status(ctx)
 		if err != nil {
@@ -151,8 +151,9 @@ func rollbackHost(dir string, config appConfig, host string, options deployOptio
 		select {
 		case <-ctx.Done():
 			return none, commandError{5, fmt.Errorf("waiting for rollback to %s: %w", target, ctx.Err())}
-		case <-ticker.C:
+		case <-wait.C:
 		}
+		wait.Reset(activationPoll)
 	}
 }
 

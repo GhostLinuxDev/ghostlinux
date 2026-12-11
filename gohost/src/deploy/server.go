@@ -98,6 +98,13 @@ type Server struct {
 	// of the node's ports since boot, which are not logged. Status reports
 	// them.
 	Handshakes func() any
+	// Connections reports what the deploy API's port has refused and holds,
+	// for status.
+	Connections func() any
+	// Relaxed reports whether the node's settings lift the limits on how
+	// many requests a key may send, as the checks' do. Only the node's own
+	// store has it.
+	Relaxed func() bool
 
 	mu sync.Mutex
 	// running is empty when no release has started.
@@ -181,24 +188,24 @@ var uploading sync.Mutex
 func (s *Server) Handler() http.Handler {
 	s.prepare()
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /v1/status", s.status)
-	mux.HandleFunc("GET /v1/releases", s.list)
-	mux.HandleFunc("PUT /v1/releases/{sha256}", s.upload)
-	mux.HandleFunc("POST /v1/releases/{sha256}/activate", s.activate)
-	mux.HandleFunc("POST /v1/rollback", s.rollback)
-	mux.HandleFunc("PUT /v1/config", s.putConfig)
-	mux.HandleFunc("GET /v1/keys", s.keyLists)
-	mux.HandleFunc("PUT /v1/keys", s.putKeyList)
-	mux.HandleFunc("GET /v1/claim", s.claimOffer)
-	mux.HandleFunc("POST /v1/claim", s.takeClaim)
-	mux.HandleFunc("GET /v1/identity", s.identity)
-	mux.HandleFunc("PUT /v1/identity", s.putIdentity)
-	mux.HandleFunc("POST /v1/identity/rekey", s.rekey)
+	mux.HandleFunc("GET /v1/status", s.limited(limitStatus, s.status))
+	mux.HandleFunc("GET /v1/releases", s.limited(limitRead, s.list))
+	mux.HandleFunc("PUT /v1/releases/{sha256}", s.limited(limitDeploy, s.upload))
+	mux.HandleFunc("POST /v1/releases/{sha256}/activate", s.limited(limitDeploy, s.activate))
+	mux.HandleFunc("POST /v1/rollback", s.limited(limitDeploy, s.rollback))
+	mux.HandleFunc("PUT /v1/config", s.limited(limitDeploy, s.putConfig))
+	mux.HandleFunc("GET /v1/keys", s.limited(limitRead, s.keyLists))
+	mux.HandleFunc("PUT /v1/keys", s.limited(limitTrust, s.putKeyList))
+	mux.HandleFunc("GET /v1/claim", s.limited(limitClaim, s.claimOffer))
+	mux.HandleFunc("POST /v1/claim", s.limited(limitClaim, s.takeClaim))
+	mux.HandleFunc("GET /v1/identity", s.limited(limitRead, s.identity))
+	mux.HandleFunc("PUT /v1/identity", s.limited(limitTrust, s.putIdentity))
+	mux.HandleFunc("POST /v1/identity/rekey", s.limited(limitTrust, s.rekey))
 	if s.Restart != nil {
 		if s.Release != nil {
-			mux.HandleFunc("PUT /v1/system/release", s.upgradeRelease)
+			mux.HandleFunc("PUT /v1/system/release", s.limited(limitTrust, s.upgradeRelease))
 		}
-		mux.HandleFunc("POST /v1/system/restart", s.restart)
+		mux.HandleFunc("POST /v1/system/restart", s.limited(limitTrust, s.restart))
 	}
 	if s.Services != nil {
 		s.Services.node = s
@@ -378,6 +385,9 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.Handshakes != nil {
 		result["failed_handshakes"] = s.Handshakes()
+	}
+	if s.Connections != nil {
+		result["connections"] = s.Connections()
 	}
 	if s.Services != nil {
 		result["services"] = s.Services.current(KindService)

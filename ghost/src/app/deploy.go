@@ -395,8 +395,8 @@ func deployTo(dir string, config appConfig, host string, files releaseFiles, man
 			fmt.Printf("%s: waiting for %s to pass its health check at %s, for up to %s\n", host, config.Name, config.Health.Path, config.Health.Timeout)
 		}
 	}
-	ticker := time.NewTicker(100 * time.Millisecond)
-	defer ticker.Stop()
+	wait := time.NewTimer(2 * activationPoll)
+	defer wait.Stop()
 	for {
 		status, err = client.status(ctx)
 		if err != nil {
@@ -414,10 +414,18 @@ func deployTo(dir string, config appConfig, host string, files releaseFiles, man
 		select {
 		case <-ctx.Done():
 			return status, commandError{5, fmt.Errorf("waiting for activation of %s: %w", manifest.SHA256, ctx.Err())}
-		case <-ticker.C:
+		case <-wait.C:
 		}
+		wait.Reset(activationPoll)
 	}
 }
+
+// activationPoll is how often ghost asks a node whether the release it
+// activated is running. It asks once straight away, for a release that
+// needs no start or fails at once, and then leaves the app twice this long
+// before it asks again, since a start takes two or three seconds. The node
+// limits how often a key may ask.
+var activationPoll = time.Second
 
 // withHealth fills in the default health check and checks it. A background
 // service has no path, and its timeout is how long it must stay up after it

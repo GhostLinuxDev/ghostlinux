@@ -189,7 +189,7 @@ func nodeSettings(secrets string, config appConfig, target deployHost, gohost ma
 	if logURL == "" && !target.Manual {
 		logURL = gohost["LOGD_URL"]
 	}
-	node := settings.Node{App: config.Name, Name: target.Name, LogURL: logURL, Private: target.Private, Debug: target.Debug,
+	node := settings.Node{App: config.Name, Name: target.Name, LogURL: logURL, Private: target.Private, Debug: target.Debug, RelaxLimits: target.RelaxLimits,
 		UpdateChannel: target.UpdateChannel, UpdateWindow: target.UpdateWindow, UpdateURLs: target.UpdateURLs}
 	if target.UpdateCA != "" {
 		path := target.UpdateCA

@@ -550,8 +550,10 @@ func (c *checker) step(format string, args ...any) {
 // host is the local image, so the check can never deploy anywhere else.
 func (c *checker) configure(ldflags, health string) error {
 	// The node serves the address ghost reaches it on, which is the default.
+	// The check reaches it from one address many times a minute, so its
+	// settings lift the deploy API's limits.
 	node := map[string]any{
-		"address": net.JoinHostPort("127.0.0.1", strconv.Itoa(c.deployPort)), "debug": true,
+		"address": net.JoinHostPort("127.0.0.1", strconv.Itoa(c.deployPort)), "debug": true, "relax_limits": true,
 		"private": privateAddress + privateNetwork[strings.Index(privateNetwork, "/"):],
 	}
 	if c.nodeName != "" {
