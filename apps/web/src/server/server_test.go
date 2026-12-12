@@ -15,10 +15,11 @@ func TestRoutes(t *testing.T) {
 	updates.Configure(updates.NewFeed(updates.DefaultUpstream, http.DefaultClient, nil))
 	handler := routes()
 	for path, want := range map[string]string{
-		"/":           "none yet",
-		"/style.css":  "--accent",
-		"/health":     "ok",
-		"/linux/cves": "Total still open",
+		"/":                    "none yet",
+		"/style.css":           "--accent",
+		"/health":              "ok",
+		"/linux/cves":          "Total still open",
+		"/raleway-latin.woff2": "wOF2",
 	} {
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))

@@ -18,6 +18,16 @@ var style []byte
 //go:embed views/cves.html
 var cvesPage []byte
 
+// font is Raleway's Latin variable font, weights 300 to 700, from Google
+// Fonts under the SIL Open Font License 1.1. It is served from the site, so
+// that a visit sends nothing to another site.
+//
+//go:embed raleway-latin.woff2
+var font []byte
+
+// pagePolicy is the Content-Security-Policy of the site's pages.
+const pagePolicy = "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+
 var homeTemplate = template.Must(template.New("home").Parse(homeSource))
 
 // homePage is what the home page shows.
@@ -44,7 +54,7 @@ func HandleHome(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "public, max-age=60")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+	w.Header().Set("Content-Security-Policy", pagePolicy)
 	w.Write(out.Bytes())
 }
 
@@ -53,7 +63,7 @@ func HandleHome(w http.ResponseWriter, r *http.Request) {
 func HandleLinuxCVEs(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "public, max-age=3600")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+	w.Header().Set("Content-Security-Policy", pagePolicy)
 	w.Write(cvesPage)
 }
 
@@ -62,4 +72,12 @@ func HandleStyle(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/css; charset=utf-8")
 	w.Header().Set("Cache-Control", "public, max-age=3600")
 	w.Write(style)
+}
+
+// HandleFont serves the font the stylesheet names. It never changes under
+// its name, so it is cached for a year.
+func HandleFont(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "font/woff2")
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	w.Write(font)
 }
