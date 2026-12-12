@@ -19,6 +19,9 @@ type appInfo struct {
 	Hostname   string `json:"hostname"`
 	IP         string `json:"ip"`
 	AppVersion string `json:"app_version"`
+	// GohostRelease is the release of Ghost Linux the node booted, from
+	// GOHOST_RELEASE, such as 2026.12.7, or empty if GoHost does not say.
+	GohostRelease string `json:"gohost_release,omitempty"`
 	// Config is CHECK_CONFIG, from the config the app read when it started.
 	// GoHost's checks set it.
 	Config string `json:"config,omitempty"`
@@ -98,7 +101,8 @@ func describeApp() (appInfo, error) {
 	if err != nil {
 		return appInfo{}, err
 	}
-	return appInfo{Hostname: hostname, IP: appIPv4(), AppVersion: version, Config: config.Get("CHECK_CONFIG")}, nil
+	return appInfo{Hostname: hostname, IP: appIPv4(), AppVersion: version, GohostRelease: os.Getenv("GOHOST_RELEASE"),
+		Config: config.Get("CHECK_CONFIG")}, nil
 }
 
 func appIPv4() string {

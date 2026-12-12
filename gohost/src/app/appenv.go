@@ -3,8 +3,9 @@ package app
 import "os"
 
 // appVariables are the variables of GoHost's own environment that an app is
-// given: the node's public IPv4 address and whether to log more.
-var appVariables = []string{"GOHOST_APP_IPV4", "GOHOST_APP_DEBUG"}
+// given: the node's public IPv4 address, whether to log more, and the
+// release of Ghost Linux the node booted, as update.BootedRelease names it.
+var appVariables = []string{"GOHOST_APP_IPV4", "GOHOST_APP_DEBUG", "GOHOST_RELEASE"}
 
 // appEnvironment is the whole environment an app starts with: the port it
 // listens on, when port is not empty, and the appVariables that are set.

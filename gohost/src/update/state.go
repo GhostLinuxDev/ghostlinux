@@ -72,6 +72,34 @@ func (i Installed) attributes() map[string]any {
 	return map[string]any{"version": i.Version.String()}
 }
 
+// BootedRelease names the release or build the node booted, by the client's
+// state in dir, for its apps: a release's version, such as 2026.12.6, or
+// "build " and a local build's name. A node that tried a release, as
+// tried says GRUB booted, names that one. It is empty for an image's own
+// files, or when the state cannot be read. It reads the state before the
+// app starts and Open checks it, and it does not hash the files, so that
+// the app's start need not wait for that.
+func BootedRelease(dir string, tried bool) string {
+	state, err := loadState(dir)
+	if err != nil {
+		return ""
+	}
+	booted := state.Installed
+	if tried {
+		booted = state.Trying
+	}
+	switch {
+	case booted == nil:
+		return ""
+	case booted.Build != "":
+		return "build " + booted.Build
+	case booted.Version.IsZero():
+		return ""
+	default:
+		return booted.Version.String()
+	}
+}
+
 func loadState(dir string) (State, error) {
 	var state State
 	data, err := os.ReadFile(filepath.Join(dir, stateFile))

@@ -59,8 +59,12 @@ func nodeFacts() []fact {
 	facts := []fact{
 		{"Host", homeInfo.Hostname},
 		{"Address", homeInfo.IP},
-		{"Kernel", node.kernel},
 	}
+	// GoHost names its release only from release 2026.12.7.
+	if homeInfo.GohostRelease != "" {
+		facts = append(facts, fact{"Release", "Ghost Linux " + homeInfo.GohostRelease})
+	}
+	facts = append(facts, fact{"Kernel", node.kernel})
 	if node.uptime > 0 {
 		facts = append(facts, fact{"Uptime", formatUptime(node.uptime)})
 	}

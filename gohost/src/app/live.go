@@ -113,6 +113,13 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 		booted <- system{gohost, initramfs, kernel}
 	}()
 
+	// Apps are told the release the node booted, which a release changes
+	// only by restarting the node.
+	if name := update.BootedRelease(filepath.Join(releaseMount, updatesDir), tried); name != "" {
+		os.Setenv("GOHOST_RELEASE", name)
+		log.Printf("GoHost init: running Ghost Linux %s", name)
+	}
+
 	app := ""
 	node, bootErr := settings.Load(filepath.Join(releaseMount, deploy.SettingsFile))
 	switch {

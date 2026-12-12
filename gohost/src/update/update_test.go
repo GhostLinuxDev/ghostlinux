@@ -533,3 +533,31 @@ func TestCheckTimes(t *testing.T) {
 		t.Fatalf("a failed check: %+v: %v", s, err)
 	}
 }
+
+// TestBootedRelease names the release or build the state says the node
+// boots, or the one it tried when GRUB tried one, for the node's apps.
+func TestBootedRelease(t *testing.T) {
+	dir := t.TempDir()
+	if got := BootedRelease(dir, false); got != "" {
+		t.Fatalf("with no state, BootedRelease = %q, want none", got)
+	}
+	installed := Installed{Version: version(t, "2026.12.6"), Kernel: "k1", Initramfs: "i1"}
+	trying := Installed{Build: "local-1", Kernel: "k2", Initramfs: "i2"}
+	err := saveState(dir, State{Installed: &installed, Trying: &trying})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := BootedRelease(dir, false); got != "2026.12.6" {
+		t.Errorf("BootedRelease = %q, want 2026.12.6", got)
+	}
+	if got := BootedRelease(dir, true); got != "build local-1" {
+		t.Errorf("trying, BootedRelease = %q, want build local-1", got)
+	}
+	err = os.WriteFile(filepath.Join(dir, stateFile), []byte("{"), 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := BootedRelease(dir, false); got != "" {
+		t.Errorf("with a bad state, BootedRelease = %q, want none", got)
+	}
+}
