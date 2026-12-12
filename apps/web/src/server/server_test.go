@@ -19,6 +19,7 @@ func TestRoutes(t *testing.T) {
 		"/style.css":              "--accent",
 		"/health":                 "ok",
 		"/blog/recent-linux-cves": "Total still open",
+		"/blog/recent-go-cves":    "Keep Go up to date",
 		"/raleway-latin.woff2":    "wOF2",
 	} {
 		w := httptest.NewRecorder()

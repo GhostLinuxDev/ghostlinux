@@ -18,6 +18,9 @@ var style []byte
 //go:embed views/cves.html
 var cvesPage []byte
 
+//go:embed views/go-cves.html
+var goCVEsPage []byte
+
 // font is Raleway's Latin variable font, weights 300 to 700, from Google
 // Fonts under the SIL Open Font License 1.1. It is served from the site, so
 // that a visit sends nothing to another site.
@@ -65,6 +68,15 @@ func HandleLinuxCVEs(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "public, max-age=3600")
 	w.Header().Set("Content-Security-Policy", pagePolicy)
 	w.Write(cvesPage)
+}
+
+// HandleGoCVEs serves the page that compares the Go CVEs that apply to Ghost
+// Linux with those that apply to the same code built with an older Go.
+func HandleGoCVEs(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	w.Header().Set("Content-Security-Policy", pagePolicy)
+	w.Write(goCVEsPage)
 }
 
 // HandleStyle serves the home page's stylesheet.
