@@ -4,7 +4,7 @@ _Reducing Linux to a well-debugged set of device drivers._
 
 Ghost Linux is a small Linux server distribution. It minimises attack surface by taking almost everything out of Linux; there is no userland shell, no package manager, no systemd, and no ssh. The kernel is built with only the options a virtual server needs, listed in <a href="https://github.com/GhostLinuxDev/ghostlinux/blob/main/src/build/kernel.config">kernel.config</a>.
 
-This reduced attack surface makes Ghost Linux more secure by default. See how Ghost Linux compares to Debian for recent <a href="https://ghostlinux.dev/linux/cves">Linux CVEs</a>.
+This reduced attack surface makes Ghost Linux more secure by default. See how Ghost Linux compares to Debian for recent <a href="https://ghostlinux.dev/blog/recent-linux-cves">Linux CVEs</a>.
 
 ## What it does
 
