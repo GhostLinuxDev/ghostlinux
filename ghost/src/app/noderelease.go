@@ -60,9 +60,11 @@ func isNodeFile(name string) bool {
 
 // verifyRelease builds the release's files in the checkout at root with
 // build, checks that they are those CI built for the release's tag, and signs
-// their manifest with the deploy key. The checkout must be at the tag, with no
-// change to a tracked file. CI's build is fetched first, so a release CI has
-// not built stops verify before the longer build here.
+// their manifest with the deploy key. The checkout must have no change to a
+// tracked file. One not at the tag is checked out at it for the build, in
+// place, so that the build's caches are kept, and returned afterwards to the
+// branch or commit it was at. CI's build is fetched first, so a release CI
+// has not built stops verify before the longer build here.
 func verifyRelease(root, secrets string, version release.Version, oldestGhost string, build func() error, host releaseHost, out io.Writer) error {
 	tag := version.Tag()
 	commit, err := gitOutput(root, "rev-parse", "--verify", "--quiet", tag+"^{commit}")
@@ -74,9 +76,7 @@ func verifyRelease(root, secrets string, version release.Version, oldestGhost st
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(head) != commit {
-		return fmt.Errorf("the checkout is not at %s; check it out first", tag)
-	}
+	head = strings.TrimSpace(head)
 	changed, err := gitOutput(root, "status", "--porcelain", "--untracked-files=no")
 	if err != nil {
 		return err
@@ -109,8 +109,7 @@ func verifyRelease(root, secrets string, version release.Version, oldestGhost st
 	if err != nil {
 		return fmt.Errorf("CI's build: %w", err)
 	}
-	fmt.Fprintf(out, "Building %s here with make release-hashes, to compare with CI's build.\n", tag)
-	err = build()
+	err = buildAtTag(root, tag, commit, head, build, out)
 	if err != nil {
 		return err
 	}
@@ -145,6 +144,35 @@ func verifyRelease(root, secrets string, version release.Version, oldestGhost st
 	}
 	fmt.Fprintf(out, "Signed the manifest of release %s, for ghost %s or later, with key %s: %s\n", version, oldestGhost, signer.Public().Fingerprint(), path)
 	return nil
+}
+
+// buildAtTag runs build in the checkout at root with commit, the tag's,
+// checked out. A checkout at head, another commit, is checked out at the tag
+// first and returned to its branch, or to head if it was on none, afterwards,
+// whether or not the build succeeded.
+func buildAtTag(root, tag, commit, head string, build func() error, out io.Writer) error {
+	if head == commit {
+		fmt.Fprintf(out, "Building %s here with make release-hashes, to compare with CI's build.\n", tag)
+		return build()
+	}
+	back := head
+	branch, err := gitOutput(root, "symbolic-ref", "--quiet", "--short", "HEAD")
+	if err == nil {
+		back = strings.TrimSpace(branch)
+	}
+	_, err = gitOutput(root, "checkout", "--quiet", "--detach", commit)
+	if err != nil {
+		return fmt.Errorf("check out %s: %w", tag, err)
+	}
+	fmt.Fprintf(out, "Checked out %s. Building it here with make release-hashes, to compare with CI's build.\n", tag)
+	built := build()
+	_, err = gitOutput(root, "checkout", "--quiet", back)
+	if err != nil {
+		err = fmt.Errorf("the checkout is left at %s: return it to %s yourself: %w", tag, back, err)
+		return errors.Join(built, err)
+	}
+	fmt.Fprintf(out, "Returned the checkout to %s.\n", back)
+	return built
 }
 
 // publishRelease attaches the release's files and its signed manifest to its

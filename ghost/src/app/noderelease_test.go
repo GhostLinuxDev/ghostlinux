@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -300,23 +301,64 @@ func TestRelease(t *testing.T) {
 	}
 }
 
-// TestVerifyReleaseAtTag refuses a checkout that is not at the release's tag.
+// TestVerifyReleaseAtTag builds a checkout that is not at the release's tag
+// at the tag, and returns it afterwards to the branch it was on, or to the
+// commit it was at, whether or not the build succeeded.
 func TestVerifyReleaseAtTag(t *testing.T) {
 	root, secrets := releaseCheckout(t)
 	version, _ := release.ParseVersion("2026.12.2")
+	git := func(args ...string) string {
+		t.Helper()
+		output, err := gitOutput(root, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(output)
+	}
+	tagged := git("rev-parse", "r2026.12.2^{commit}")
+	writeText(t, filepath.Join(root, "README.md"), "GoHost, later\n")
+	git("commit", "--quiet", "-a", "-m", "third")
+	branch := git("symbolic-ref", "--short", "HEAD")
+	later := git("rev-parse", "HEAD")
+
 	builds := 0
+	at := ""
 	built := buildRelease(root, &builds)
+	build := func() error {
+		at = git("rev-parse", "HEAD")
+		return built()
+	}
 	github := newFakeGitHub()
 	github.builds["r2026.12.2"] = builtFiles
-	cmd := exec.Command("git", "checkout", "--quiet", "v0.1.0")
-	cmd.Dir = root
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("%v: %s", err, output)
+	err := verifyRelease(root, secrets, version, "", build, github, &strings.Builder{})
+	if err != nil || builds != 1 || at != tagged {
+		t.Fatalf("verified %v with %d builds at %s, not once at the tag %s", err, builds, at, tagged)
 	}
+	if git("symbolic-ref", "--short", "HEAD") != branch || git("rev-parse", "HEAD") != later {
+		t.Fatalf("the checkout was not returned to %s", branch)
+	}
+
+	// From a detached commit, and with a build that fails.
+	git("checkout", "--quiet", "--detach", "v0.1.0")
+	first := git("rev-parse", "HEAD")
+	failed := func() error {
+		at = git("rev-parse", "HEAD")
+		return errors.New("make failed")
+	}
+	err = verifyRelease(root, secrets, version, "", failed, github, &strings.Builder{})
+	if err == nil || !strings.Contains(err.Error(), "make failed") || at != tagged {
+		t.Fatalf("a failed build at %s gave %v", at, err)
+	}
+	if git("rev-parse", "HEAD") != first {
+		t.Fatalf("the checkout was not returned to %s", first)
+	}
+
+	// A change to a tracked file is refused before anything is checked out.
+	writeText(t, filepath.Join(root, ".gitignore"), "output/\nchanged/\n")
+	builds = 0
 	err = verifyRelease(root, secrets, version, "", built, github, &strings.Builder{})
-	if err == nil || !strings.Contains(err.Error(), "not at r2026.12.2") || builds != 0 {
-		t.Fatalf("verified a checkout not at the tag: %v, %d builds", err, builds)
+	if err == nil || !strings.Contains(err.Error(), "uncommitted") || builds != 0 || git("rev-parse", "HEAD") != first {
+		t.Fatalf("verified a changed checkout: %v, %d builds", err, builds)
 	}
 }
 
