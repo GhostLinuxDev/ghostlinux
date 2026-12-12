@@ -22,7 +22,10 @@ const (
 	// with a key finishes in a fraction of a second.
 	maxHandshakes = 16
 	// maxHandshakesPerAddress is how many of those one address may hold.
-	maxHandshakesPerAddress = 2
+	// ghost enrol opens three connections to a new node in quick succession,
+	// and the node may not yet have seen the first two end when the third
+	// arrives, so one address may hold a few.
+	maxHandshakesPerAddress = 4
 	// maxEstablished is how many connections may be open once a client has
 	// proved it holds an accepted key. They are counted apart from the
 	// handshakes, so that no client without a key can take their places.
