@@ -59,3 +59,44 @@ func TestFirstIPv4SkipsLoopbackAndIPv6(t *testing.T) {
 		t.Errorf("firstIPv4 without a usable address = %q, want empty", got)
 	}
 }
+
+// TestFormatMemory checks the memory line's figures, and that Kernel is not
+// below zero when free and the app's memory pass the total.
+func TestFormatMemory(t *testing.T) {
+	for _, c := range []struct {
+		total, free, app uint64
+		want             string
+	}{
+		{494 << 20, 366 << 20, 8 << 20, "512MB Total Kernel:138MB App:8MB Free:366MB"},
+		{120 << 20, 110 << 20, 20 << 20, "128MB Total Kernel:0MB App:20MB Free:110MB"},
+	} {
+		got := formatMemory(c.total, c.free, c.app)
+		if got != c.want {
+			t.Errorf("formatMemory(%d, %d, %d) = %q; want %q", c.total, c.free, c.app, got, c.want)
+		}
+	}
+	if appMemory() == 0 {
+		t.Error("appMemory is 0")
+	}
+}
+
+// TestInstalledMemory checks that the memory the kernel manages is rounded up
+// to the size of memory installed.
+func TestInstalledMemory(t *testing.T) {
+	for total, want := range map[uint64]uint64{
+		494 << 20:   512 << 20,
+		512 << 20:   512 << 20,
+		740 << 20:   768 << 20,
+		970 << 20:   1 << 30,
+		1480 << 20:  1536 << 20,
+		1950 << 20:  2 << 30,
+		3900 << 20:  4 << 30,
+		16 << 30:    16 << 30,
+		15800 << 20: 16 << 30,
+	} {
+		got := installedMemory(total)
+		if got != want {
+			t.Errorf("installedMemory(%dMB) = %dMB; want %dMB", total>>20, got>>20, want>>20)
+		}
+	}
+}

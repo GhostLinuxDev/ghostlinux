@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"runtime"
+	"runtime/metrics"
 	"time"
 )
 
@@ -69,7 +70,7 @@ func nodeFacts() []fact {
 		facts = append(facts, fact{"Uptime", formatUptime(node.uptime)})
 	}
 	if node.totalMemory > 0 {
-		facts = append(facts, fact{"Memory", fmt.Sprintf("%d MiB free of %d MiB", node.freeMemory>>20, node.totalMemory>>20)})
+		facts = append(facts, fact{"Memory", formatMemory(node.totalMemory, node.freeMemory, appMemory())})
 	}
 	facts = append(facts,
 		fact{"CPUs", fmt.Sprint(runtime.NumCPU())},
@@ -84,6 +85,60 @@ type nodeInfo struct {
 	uptime      time.Duration
 	totalMemory uint64
 	freeMemory  uint64
+}
+
+// appMemory is the memory the Go runtime holds from the kernel, less what it
+// has handed back: close to the canary's resident size, which it cannot read
+// without /proc.
+func appMemory() uint64 {
+	samples := []metrics.Sample{
+		{Name: "/memory/classes/total:bytes"},
+		{Name: "/memory/classes/heap/released:bytes"},
+	}
+	metrics.Read(samples)
+	for _, sample := range samples {
+		if sample.Value.Kind() != metrics.KindUint64 {
+			return 0
+		}
+	}
+	total, released := samples[0].Value.Uint64(), samples[1].Value.Uint64()
+	if released > total {
+		return 0
+	}
+	return total - released
+}
+
+// formatMemory describes the node's memory in megabytes, such as
+// "512MB Total Kernel:138MB App:8MB Free:366MB". total is the memory
+// the kernel manages, and the line gives the memory installed. Without /proc
+// the canary cannot see the kernel's own use, so Kernel is what is neither
+// free nor the app's: what boot reserved, the kernel, its file cache, GoHost
+// and any other apps.
+func formatMemory(total, free, app uint64) string {
+	installed := installedMemory(total)
+	kernel := uint64(0)
+	if installed > free+app {
+		kernel = installed - free - app
+	}
+	return fmt.Sprintf("%dMB Total Kernel:%dMB App:%dMB Free:%dMB",
+		installed>>20, kernel>>20, app>>20, free>>20)
+}
+
+// installedMemory guesses the memory installed from the memory the kernel
+// manages, which lacks what boot reserved: the kernel's image, its map of
+// pages and the firmware's regions, a few percent. Machines have a power of
+// two of memory or one and a half times one, such as 512MB, 768MB or 1GB,
+// so the next such size up is the one installed.
+func installedMemory(total uint64) uint64 {
+	for size := uint64(64 << 20); size != 0; size <<= 1 {
+		if total <= size {
+			return size
+		}
+		if total <= size+size/2 {
+			return size + size/2
+		}
+	}
+	return total
 }
 
 // formatUptime gives a duration in days, hours and minutes, such as
