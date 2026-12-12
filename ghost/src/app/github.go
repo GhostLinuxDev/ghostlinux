@@ -103,7 +103,7 @@ func (g githubReleases) publish(tag string, files []string, replace bool) error 
 			// its tag is made where the default branch is.
 			args = append(args, "--notes", "The channel files, each naming the release its channel points at, signed.", "--latest=false")
 		} else {
-			args = append(args, "--verify-tag", "--notes", "Release "+strings.TrimPrefix(tag, "r")+". Check its files against manifest.json, which ghost does.")
+			args = append(args, "--verify-tag", "--notes", "Ghost Linux "+strings.TrimPrefix(tag, "r")+": the kernel and GoHost. ghost upgrade --release checks each file against the signed manifest.json.")
 		}
 		_, err = g.gh(args...)
 		if err != nil {
