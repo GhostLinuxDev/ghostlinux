@@ -256,7 +256,7 @@ stop-image:
 # of checks for one kind of change: check-upgrade the kernel and GoHost upgrade
 # and the release feed, check-recovery rejected releases, rollback, recovery,
 # interrupted uploads and races, and check-claim claiming an unclaimed image.
-# check-deploy-extended runs every group.
+# check-deploy-extended runs every group, and then check-nodes.
 CHECK_DEPLOY = cd "$(GOHOST)" && go run ./src/tests/check-deploy -keys "$(abspath $(NODE_LIST))" -unclaimed "images/gohost-linux-$(LINUX_VERSION)-unclaimed.img"
 CHECK_IMAGE = "images/gohost-linux-$(LINUX_VERSION).img"
 
@@ -274,6 +274,7 @@ check-claim:
 
 check-deploy-extended:
 	$(CHECK_DEPLOY) -check all $(CHECK_IMAGE)
+	$(MAKE) --no-print-directory check-nodes
 
 # check-nodes boots two copies of the image as nodes of one app.
 check-nodes:
@@ -301,10 +302,8 @@ check-all:
 	@$(CHECK_ALL) check
 	@echo "== check-dhcp: boot with DHCP"
 	@$(CHECK_ALL) check-dhcp
-	@echo "== check-deploy-extended"
+	@echo "== check-deploy-extended, with check-nodes"
 	@$(CHECK_ALL) check-deploy-extended
-	@echo "== check-nodes"
-	@$(CHECK_ALL) check-nodes
 	@echo "== check-rotate"
 	@$(CHECK_ALL) check-rotate
 	@echo "All checks passed."
