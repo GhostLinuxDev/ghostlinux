@@ -24,7 +24,9 @@ You can see the kernel options which Ghost enables, with the reason for each, in
 
 ## GoHost
 
-GoHost replaces the usual Linux userspace with one small PID 1 supervisor that runs your app and its services. It installs new releases of your app and rolls back if one fails to start, and it updates itself and the kernel automatically from signed releases. The ghost CLI talks to it on port 44678 over mutual TLS, authenticated with your deploy keys.
+GoHost replaces the usual Linux userspace with one small PID 1 supervisor that runs your app and its services. It installs new releases of your app and rolls back if one fails to start, and it updates itself and the kernel automatically from signed releases. The ghost CLI talks to it on port 44678 over mutual TLS, authenticated with your deploy keys. The port spells "ghost" on a phone keypad.
+
+By default a node has two ports open: 443, where your app is served over HTTPS, and 44678, for ghost. Let's Encrypt checks your hostname on port 443, so port 80 stays closed. If your site has old `http://` links, set `"redirect_port_80": true` on the host in `ghost.json` and run `ghost enrol` to open port 80 and redirect it to HTTPS. On a hostname, GoHost adds an HSTS header to your app's responses, telling browsers to use HTTPS for a year, unless your app sends its own.
 
 ## Ghost command line app
 

@@ -202,7 +202,7 @@ func nodeSettings(secrets string, config appConfig, target deployHost, gohost ma
 		}
 		node.UpdateCA = string(ca)
 	}
-	node.HTTPS, node.RedirectFrom = target.HTTPS, target.RedirectFrom
+	node.HTTPS, node.RedirectFrom, node.RedirectPort80 = target.HTTPS, target.RedirectFrom, target.RedirectPort80
 	if node.HTTPS == "" {
 		host, _, err := net.SplitHostPort(target.Address)
 		if err != nil {

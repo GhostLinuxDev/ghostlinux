@@ -130,6 +130,25 @@ func TestNodeSettingsHoldTheRedirects(t *testing.T) {
 	if len(node.RedirectFrom) != 1 || node.RedirectFrom[0] != "www.example.com" {
 		t.Errorf("the node redirects %q", node.RedirectFrom)
 	}
+	if node.RedirectPort80 {
+		t.Error("the node opens port 80 though its host did not ask")
+	}
+}
+
+// A host that asks for port 80 redirects gets them.
+func TestNodeSettingsHoldPort80(t *testing.T) {
+	target := deployHost{Address: "203.0.113.10:44678", HTTPS: "example.com", RedirectPort80: true}
+	data, err := nodeSettings(t.TempDir(), appConfig{Name: "demo"}, target, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node, err := settings.Parse(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !node.RedirectPort80 {
+		t.Error("the node keeps port 80 closed though its host asked for redirects")
+	}
 }
 
 // A host's update channel and window reach the node, and a bad one stops

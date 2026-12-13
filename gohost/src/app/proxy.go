@@ -57,9 +57,10 @@ func failedHandshakes() any {
 	return failed
 }
 
-// startProxy opens ports 443 and 80, and runs the proxy that serves them until ctx is done. The
-// proxy gets certificates from certificate, whose keys stay here.
-func startProxy(ctx context.Context, config contact.Config, certificate func(*tls.ClientHelloInfo) (*tls.Certificate, error)) (*proxyhost.Supervisor, error) {
+// startProxy opens port 443, and port 80 at plain unless it is empty, and
+// runs the proxy that serves them until ctx is done. The proxy gets
+// certificates from certificate, whose keys stay here.
+func startProxy(ctx context.Context, config contact.Config, plain string, certificate func(*tls.ClientHelloInfo) (*tls.Certificate, error)) (*proxyhost.Supervisor, error) {
 	if certificate == nil {
 		return nil, errors.New("the node has no certificate to serve")
 	}
@@ -67,15 +68,18 @@ func startProxy(ctx context.Context, config contact.Config, certificate func(*tl
 	if err != nil {
 		return nil, err
 	}
-	plain, err := listenFile(":80")
-	if err != nil {
-		log.Printf("GoHost HTTP: no redirect to HTTPS: %v", err)
-	} else {
-		config.Plain = true
+	var plainFile *os.File
+	if plain != "" {
+		plainFile, err = listenFile(plain)
+		if err != nil {
+			log.Printf("GoHost HTTP: port 80 is closed: %v", err)
+		} else {
+			config.Plain = true
+		}
 	}
 	supervisor := proxyhost.NewSupervisor(config, certificate)
 	runningProxy.Store(supervisor)
-	go superviseProxy(ctx, supervisor, https, plain)
+	go superviseProxy(ctx, supervisor, https, plainFile)
 	return supervisor, nil
 }
 

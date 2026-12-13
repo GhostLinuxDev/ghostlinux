@@ -89,7 +89,8 @@ type Config struct {
 	// Redirects are the other hostnames sent to Host.
 	Redirects []string `json:"redirects,omitempty"`
 	// Plain is set when GoHost passed a listener for port 80, which
-	// redirects to HTTPS.
+	// redirects to HTTPS. GoHost opens it to the public only when the
+	// node's settings ask, and on loopback alone for Local.
 	Plain bool `json:"plain,omitempty"`
 	// Local is set on a node whose log URL is http://127.0.0.1. Port 80
 	// then passes requests from the node itself, GoHost's events, to the

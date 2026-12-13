@@ -12,6 +12,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"sync/atomic"
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/handshakes"
@@ -69,6 +70,7 @@ func Setup(host string, redirects []string, certificate func(*tls.ClientHelloInf
 		// Let's Encrypt checks that the node holds the name with a
 		// tls-alpn-01 challenge on this port.
 		config.NextProtos = []string{"h2", "http/1.1", acme.ALPNProto}
+		strictTransport.Store(true)
 		if len(redirects) != 0 {
 			handler = redirectNames(host, redirects, handler)
 		}
@@ -76,6 +78,18 @@ func Setup(host string, redirects []string, certificate func(*tls.ClientHelloInf
 
 	return limit(&http.Server{Handler: guard(handler), TLSConfig: config}), nil
 }
+
+// StrictTransportSecurity is the HSTS header the proxy adds to the app's
+// responses for a hostname, telling browsers to use only HTTPS for it for a
+// year. It leaves out includeSubDomains, as the node cannot know whether the
+// domain's other names serve HTTPS, and preload, which only the domain's
+// owner can choose. An app that sends the header itself, with those or a
+// max-age of 0, keeps its own.
+const StrictTransportSecurity = "max-age=31536000"
+
+// strictTransport is set when the node serves a hostname, which browsers
+// keep HSTS for. They ignore it for an IP address.
+var strictTransport atomic.Bool
 
 // Proxy forwards requests to the app listening at address, on a loopback
 // port. The proxy faces the client itself, so it sets the forwarding headers
@@ -92,9 +106,19 @@ func Proxy(address string) *httputil.ReverseProxy {
 			r.Out.Host = r.In.Host
 			r.SetXForwarded()
 		},
-		Transport:    Transport(address),
-		ErrorHandler: HandleAppError,
+		Transport:      Transport(address),
+		ModifyResponse: addStrictTransport,
+		ErrorHandler:   HandleAppError,
 	}
+}
+
+// addStrictTransport adds the HSTS header to a response from the app, on a
+// node that serves a hostname, unless the app sent its own.
+func addStrictTransport(response *http.Response) error {
+	if strictTransport.Load() && response.Header.Get("Strict-Transport-Security") == "" {
+		response.Header.Set("Strict-Transport-Security", StrictTransportSecurity)
+	}
+	return nil
 }
 
 // HandleAppError answers a request the app did not, as a release that is

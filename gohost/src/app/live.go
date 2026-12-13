@@ -350,9 +350,10 @@ func applySettings(ctx context.Context, stop context.CancelFunc, output io.Write
 			return fmt.Errorf("HTTPS setup failed: %w", err)
 		}
 		certificate = certs.Certificates(node.HTTPS, node.RedirectFrom)
+		go certs.Watch(ctx, certificate, append([]string{node.HTTPS}, node.RedirectFrom...))
 	}
 	config := contact.Config{Host: node.HTTPS, Redirects: node.RedirectFrom, Local: events.Local(node.LogURL)}
-	routes, err := startProxy(ctx, config, certificate)
+	routes, err := startProxy(ctx, config, plainAddress(node.RedirectPort80, config.Local), certificate)
 	if err != nil {
 		return fmt.Errorf("start the proxy: %w", err)
 	}

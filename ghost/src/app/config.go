@@ -79,6 +79,10 @@ type deployHost struct {
 	// RedirectFrom lists more hostnames pointed at the node, such as
 	// www.example.com, which it redirects to HTTPS.
 	RedirectFrom []string `json:"redirect_from,omitempty"`
+	// RedirectPort80 opens port 80 on the node to redirect plain HTTP to
+	// HTTPS. It is off by default, and only a site with old http:// links
+	// needs it: certificates do not.
+	RedirectPort80 bool `json:"redirect_port_80,omitempty"`
 	// Name is the node's Linux hostname and its name on events.
 	Name string `json:"name,omitempty"`
 	// LogURL is where GoHost on the node posts its events.

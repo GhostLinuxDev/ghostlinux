@@ -40,6 +40,10 @@ type Node struct {
 	// Let's Encrypt certificate, and every request for one is redirected to
 	// HTTPS, which must be a hostname.
 	RedirectFrom []string `json:"redirect_from,omitempty"`
+	// RedirectPort80 opens port 80 to the public, to redirect plain HTTP
+	// requests to HTTPS. Let's Encrypt checks names on port 443, so a new
+	// site has no need of it: it is for a site with old http:// links.
+	RedirectPort80 bool `json:"redirect_port_80,omitempty"`
 	// Name is the Linux hostname, and the node's name on its events.
 	Name string `json:"name,omitempty"`
 	// LogURL is where GoHost posts its own events, which it prints in any
