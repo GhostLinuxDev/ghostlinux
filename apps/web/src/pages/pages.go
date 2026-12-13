@@ -1,4 +1,5 @@
-package server
+// Package pages serves the website's pages and sitemap.
+package pages
 
 import (
 	"bytes"
@@ -6,15 +7,11 @@ import (
 	"html/template"
 	"net/http"
 
-	"github.com/ghostlinuxdev/ghostlinux/apps/web/assets"
 	"github.com/ghostlinuxdev/ghostlinux/apps/web/src/updates"
 )
 
 //go:embed views/home.html
 var homeSource string
-
-//go:embed style.css
-var style []byte
 
 //go:embed views/cves.html
 var cvesPage []byte
@@ -22,17 +19,24 @@ var cvesPage []byte
 //go:embed views/go-cves.html
 var goCVEsPage []byte
 
-// font is Raleway's Latin variable font, weights 300 to 700, from Google
-// Fonts under the SIL Open Font License 1.1. It is served from the site, so
-// that a visit sends nothing to another site.
+// sitemap lists the site's pages for search engines. Add a page here when
+// Register gains one.
 //
-//go:embed raleway-latin.woff2
-var font []byte
+//go:embed views/sitemap.xml
+var sitemap []byte
 
 // pagePolicy is the Content-Security-Policy of the site's pages.
 const pagePolicy = "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 var homeTemplate = template.Must(template.New("home").Parse(homeSource))
+
+// Register adds the pages and the sitemap to mux.
+func Register(mux *http.ServeMux) {
+	mux.HandleFunc("GET /{$}", HandleHome)
+	mux.HandleFunc("GET /sitemap.xml", HandleSitemap)
+	mux.HandleFunc("GET /blog/recent-linux-cves", HandleLinuxCVEs)
+	mux.HandleFunc("GET /blog/recent-go-cves", HandleGoCVEs)
+}
 
 // homePage is what the home page shows.
 type homePage struct {
@@ -63,7 +67,7 @@ func HandleHome(w http.ResponseWriter, r *http.Request) {
 }
 
 // HandleLinuxCVEs serves the page that compares the CVEs that apply to Ghost
-// Linux with those that apply to a Debian cloud server.
+// Linux with those that apply to Ubuntu and Debian servers.
 func HandleLinuxCVEs(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "public, max-age=3600")
@@ -80,31 +84,9 @@ func HandleGoCVEs(w http.ResponseWriter, r *http.Request) {
 	w.Write(goCVEsPage)
 }
 
-// HandleStyle serves the home page's stylesheet.
-func HandleStyle(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/css; charset=utf-8")
+// HandleSitemap serves the sitemap, which lists the site's pages.
+func HandleSitemap(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
 	w.Header().Set("Cache-Control", "public, max-age=3600")
-	w.Write(style)
-}
-
-// HandleGhost serves the ghost the home page shows.
-func HandleGhost(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "image/svg+xml")
-	w.Header().Set("Cache-Control", "public, max-age=3600")
-	w.Write(assets.Ghost)
-}
-
-// HandleFavicon serves the site's icon, which the pages name as an SVG.
-func HandleFavicon(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "image/svg+xml")
-	w.Header().Set("Cache-Control", "public, max-age=3600")
-	w.Write(assets.Favicon)
-}
-
-// HandleFont serves the font the stylesheet names. It never changes under
-// its name, so it is cached for a year.
-func HandleFont(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "font/woff2")
-	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-	w.Write(font)
+	w.Write(sitemap)
 }

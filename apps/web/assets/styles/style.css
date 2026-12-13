@@ -5,7 +5,7 @@
 	font-style: normal;
 	font-weight: 300 700;
 	font-display: swap;
-	src: url("/raleway-latin.woff2") format("woff2");
+	src: url("/assets/raleway-latin.woff2") format("woff2");
 }
 
 :root {
@@ -55,7 +55,7 @@ h1 {
 	inset: 0;
 	z-index: -1;
 	pointer-events: none;
-	background: url("/ghost.svg") no-repeat right 3.5vw bottom 5vh / min(18rem, 40vw);
+	background: url("/assets/ghost.svg") no-repeat right 3.5vw bottom 5vh / min(18rem, 40vw);
 	opacity: 0.08;
 }
 

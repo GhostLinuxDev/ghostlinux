@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/xml"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,14 +16,15 @@ func TestRoutes(t *testing.T) {
 	updates.Configure(updates.NewFeed(updates.DefaultUpstream, http.DefaultClient, nil))
 	handler := routes()
 	for path, want := range map[string]string{
-		"/":                       "none yet",
-		"/style.css":              "--accent",
-		"/health":                 "ok",
-		"/blog/recent-linux-cves": "Total still open",
-		"/blog/recent-go-cves":    "Keep Go up to date",
-		"/raleway-latin.woff2":    "wOF2",
-		"/ghost.svg":              "<svg",
-		"/favicon.svg":            "<svg",
+		"/":                           "none yet",
+		"/assets/style.css":           "--accent",
+		"/health":                     "ok",
+		"/blog/recent-linux-cves":     "Total still open",
+		"/blog/recent-go-cves":        "Keep Go up to date",
+		"/assets/raleway-latin.woff2": "wOF2",
+		"/assets/ghost.svg":           "<svg",
+		"/assets/favicon.svg":         "<svg",
+		"/sitemap.xml":                "https://ghostlinux.dev/blog/recent-linux-cves",
 	} {
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
@@ -31,13 +33,41 @@ func TestRoutes(t *testing.T) {
 		}
 	}
 	w := httptest.NewRecorder()
-	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/linux/cves", nil))
-	if w.Code != http.StatusMovedPermanently || w.Header().Get("Location") != "/blog/recent-linux-cves" {
-		t.Errorf("the CVEs page's old path: %d %q", w.Code, w.Header().Get("Location"))
-	}
-	w = httptest.NewRecorder()
 	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/channels/stable.json", nil))
 	if w.Code != http.StatusNotFound {
 		t.Errorf("a channel the feed has not checked: %d", w.Code)
+	}
+}
+
+// TestSitemap checks that the sitemap parses and that each page it lists is
+// served.
+func TestSitemap(t *testing.T) {
+	updates.Configure(updates.NewFeed(updates.DefaultUpstream, http.DefaultClient, nil))
+	handler := routes()
+	var set struct {
+		URLs []struct {
+			Loc string `xml:"loc"`
+		} `xml:"url"`
+	}
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/sitemap.xml", nil))
+	err := xml.Unmarshal(w.Body.Bytes(), &set)
+	if err != nil {
+		t.Fatalf("sitemap: %v", err)
+	}
+	if len(set.URLs) == 0 {
+		t.Fatal("sitemap lists no pages")
+	}
+	for _, u := range set.URLs {
+		path, ok := strings.CutPrefix(u.Loc, "https://ghostlinux.dev")
+		if !ok {
+			t.Errorf("%s: not on https://ghostlinux.dev", u.Loc)
+			continue
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if w.Code != http.StatusOK {
+			t.Errorf("%s: %d", u.Loc, w.Code)
+		}
 	}
 }
