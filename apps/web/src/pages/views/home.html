@@ -17,7 +17,7 @@
 
 <p>This reduced attack surface makes Ghost Linux more secure by default. See how Ghost Linux compares to Ubuntu and Debian for recent <a href="/blog/recent-linux-cves">Linux CVEs</a></p>
 
-<p>GoHost is a small init deamon running as the first process, PID 1, and supervises everything else on the node. Only ports 443 (https) and 44678 (updates) are open by default. Other services on the machine are run at a lower privilege level with a read-only filesystem, including your app. A built-in proxy for terminating TLS and rate limiting requests sits in front of your app and GoHost takes care of signed updates for the system and app, so your app can focus on the things it does best.</p>
+<p>GoHost is a small init daemon running as the first process, PID 1, and supervises everything else on the node. Only ports 443 (https) and 44678 (deploys) are open by default. Other services on the machine are run at a lower privilege level with a read-only filesystem, including your app. A built-in proxy for terminating TLS and rate limiting requests sits in front of your app and GoHost takes care of signed updates for the system and app, so your app can focus on the things it does best.</p>
 
 <p>System updates are applied automatically within a weekly window controlled by the node itself. This ensures that the system remains secure and up-to-date without requiring manual intervention from the operator. Instead of updating your apps with ssh or a package manager, you can use the <code>ghost</code> cli over mutual tls or a ci pipeline to deploy signed releases to the node.</p>
 
