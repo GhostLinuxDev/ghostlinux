@@ -14,6 +14,8 @@ func routes() http.Handler {
 	mux.HandleFunc("GET /{$}", HandleHome)
 	mux.HandleFunc("GET /style.css", HandleStyle)
 	mux.HandleFunc("GET /raleway-latin.woff2", HandleFont)
+	mux.HandleFunc("GET /ghost.svg", HandleGhost)
+	mux.HandleFunc("GET /favicon.svg", HandleFavicon)
 	mux.HandleFunc("GET /blog/recent-linux-cves", HandleLinuxCVEs)
 	mux.HandleFunc("GET /blog/recent-go-cves", HandleGoCVEs)
 	mux.Handle("GET /linux/cves", http.RedirectHandler("/blog/recent-linux-cves", http.StatusMovedPermanently))

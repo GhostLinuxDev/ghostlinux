@@ -21,6 +21,8 @@ func TestRoutes(t *testing.T) {
 		"/blog/recent-linux-cves": "Total still open",
 		"/blog/recent-go-cves":    "Keep Go up to date",
 		"/raleway-latin.woff2":    "wOF2",
+		"/ghost.svg":              "<svg",
+		"/favicon.svg":            "<svg",
 	} {
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))

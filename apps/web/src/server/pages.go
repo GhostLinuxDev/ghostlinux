@@ -6,6 +6,7 @@ import (
 	"html/template"
 	"net/http"
 
+	"github.com/ghostlinuxdev/ghostlinux/apps/web/assets"
 	"github.com/ghostlinuxdev/ghostlinux/apps/web/src/updates"
 )
 
@@ -84,6 +85,20 @@ func HandleStyle(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/css; charset=utf-8")
 	w.Header().Set("Cache-Control", "public, max-age=3600")
 	w.Write(style)
+}
+
+// HandleGhost serves the ghost the home page shows.
+func HandleGhost(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "image/svg+xml")
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	w.Write(assets.Ghost)
+}
+
+// HandleFavicon serves the site's icon, which the pages name as an SVG.
+func HandleFavicon(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "image/svg+xml")
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	w.Write(assets.Favicon)
 }
 
 // HandleFont serves the font the stylesheet names. It never changes under

@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <defs>
+    <filter id="ds" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow in="SourceGraphic" dx="0" dy="0" stdDeviation="0.6" flood-color="#000" flood-opacity="0.4" result="halo"/>
+      <feDropShadow in="halo" dx="-2" dy="2" stdDeviation="1.2" flood-color="#000" flood-opacity="0.5"/>
+    </filter>
+    <filter id="inset" x="-50%" y="-50%" width="200%" height="200%">
+      <feOffset in="SourceAlpha" dx="-0.8" dy="0.8"/>
+      <feGaussianBlur stdDeviation="0.5" result="off"/>
+      <feComposite in="SourceAlpha" in2="off" operator="arithmetic" k2="1" k3="-1" result="band"/>
+      <feFlood flood-color="#000" flood-opacity="0.45"/>
+      <feComposite in2="band" operator="in" result="shade"/>
+      <feComposite in="shade" in2="SourceGraphic" operator="over"/>
+    </filter>
+  </defs>
+  <g filter="url(#ds)">
+    <path d="M6 12A11 11 0 0 1 28 12V25A3.667 4 0 0 1 20.667 25A3.667 4 0 0 1 13.333 25A3.667 4 0 0 1 6 25Z" fill="#fff"/>
+    <g filter="url(#inset)">
+      <circle cx="13" cy="12" r="3.2" fill="#d1d5db"/>
+      <circle cx="21" cy="12" r="3.2" fill="#d1d5db"/>
+    </g>
+    <circle cx="11.9" cy="12" r="2" fill="#4b5563"/>
+    <circle cx="19.9" cy="12" r="2" fill="#4b5563"/>
+  </g>
+</svg>
