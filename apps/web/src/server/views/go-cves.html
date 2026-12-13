@@ -13,7 +13,7 @@
 <h1>Go CVEs</h1>
 <p class="tagline">December 2026, from Go 1.27.1 to Go 1.27.5.</p>
 
-<p>Ghost Linux has no C library and no OpenSSL. What a node runs on top of the kernel is written in Go: GoHost, its proxy and your apps. That moves the code that handles the network out of C libraries and into Go's standard library, which has its own CVEs. Since Go 1.27.1, four point releases have fixed <b>34</b> of them. This page counts the ones that apply to the same code built with Go 1.27.1, with Go 1.27.4, and with Go 1.27.5, the release Ghost Linux is built with now.</p>
+<p>Ghost Linux has no C library and no OpenSSL. What a node runs on top of the kernel is GoHost and its proxy, written in Go, and your app, which can be any static binary, such as one written in Go or Rust. That moves the code that handles the network out of C libraries and into Go's standard library, which has its own CVEs. Since Go 1.27.1, four point releases have fixed <b>34</b> of them. This page counts the ones that apply to the same code built with Go 1.27.1, with Go 1.27.4, and with Go 1.27.5, the release Ghost Linux is built with now.</p>
 
 <table class="cves">
 <thead>
@@ -34,21 +34,21 @@
 <h2>What the rows count</h2>
 <dl class="terms">
 <dt>Standard library CVEs</dt><dd>The bug is in a standard library package Go 1.27 ships, in the version the code was built with. Go links the standard library into every binary, so a binary keeps the bug until it is built again with a release that fixes it.</dd>
-<dt>Reached</dt><dd><a href="https://go.dev/doc/security/vuln/">govulncheck</a> finds a call from Ghost Linux's own code, GoHost, its proxy, the <code>ghost</code> command and the apps in its repository, to a function with the bug.</dd>
+<dt>Reached</dt><dd><a href="https://go.dev/doc/security/vuln/">govulncheck</a> finds a call from Ghost Linux's own code, GoHost, its proxy, the <code>ghost</code> command and the Go apps in its repository, to a function with the bug.</dd>
 <dt>Toolchain CVEs</dt><dd>The bug is in the <code>go</code> command, the compiler or the linker, and is hit while building rather than in the binary that is built.</dd>
 <dt>Toolchain CVEs applicable</dt><dd>The bug can be hit by a Ghost Linux build. Eleven of the thirteen need cgo, and Ghost Linux builds everything with <code>CGO_ENABLED=0</code>: a node has no C library, so <code>ghost deploy</code> refuses a binary that is linked dynamically. The other two need a malicious project and a malicious module proxy that the person building has chosen to use.</dd>
 </dl>
 
-<p>Go 1.27.1 was the current release until 8 October. An app built with it then, and deployed without being built again, carries all 21 of the standard library's bugs today. Go 1.27.4 is a month old, and still has six.</p>
+<p>Go 1.27.1 was the current release until 8 October. A Go app built with it then, and deployed without being built again, carries all 21 of the standard library's bugs today. Go 1.27.4 is a month old, and still has six.</p>
 
 <h2>Keep Go up to date</h2>
-<p>A fix in Go reaches a binary only when the binary is built again. Ghost Linux depends on Go more than most systems do, because Go replaces the C libraries a Debian server would update for you. So we build GoHost with each Go point release, and a Ghost Linux release follows it. Nodes update to each release themselves, within a week, in their update window: you need do nothing for GoHost to get Go's fixes. Your apps on Ghost Linux are Go binaries too, and those only you can build again. When Go makes a point release:</p>
+<p>A fix in Go reaches a binary only when the binary is built again. Ghost Linux depends on Go more than most systems do, because Go replaces the C libraries a Debian server would update for you. So we build GoHost with each Go point release, and a Ghost Linux release follows it. Nodes update to each release themselves, within a week, in their update window: you need do nothing for GoHost to get Go's fixes. Your app is yours to build again, and nothing on the node can do it for you. If it is written in Go, when Go makes a point release:</p>
 <ul>
 <li>Install it, and set the <code>go</code> or <code>toolchain</code> line in your app's <code>go.mod</code> to it.</li>
 <li>Run <code>govulncheck ./...</code> to see what your code reaches, and update any <code>golang.org/x</code> module it names. Some fixes, such as those to <code>golang.org/x/net</code>, ship in a module rather than in Go.</li>
 <li>Run <code>ghost deploy</code> from your app's folder, so that the node runs the new build.</li>
 </ul>
-<p>The <a href="https://groups.google.com/g/golang-announce">golang-announce</a> list says when a release is coming and what it fixes.</p>
+<p>The <a href="https://groups.google.com/g/golang-announce">golang-announce</a> list says when a release is coming and what it fixes. An app in another language needs the same care with its own toolchain and libraries: for Rust, update the toolchain and your crates, check them with <code>cargo audit</code>, and deploy a new build.</p>
 
 <h2>Examples that Go 1.27.1 has</h2>
 <p>Each of these applies to Ghost Linux built with Go 1.27.1: govulncheck finds a call to each of the library bugs, and a build can hit the toolchain bug. Each is fixed in the release named.</p>
