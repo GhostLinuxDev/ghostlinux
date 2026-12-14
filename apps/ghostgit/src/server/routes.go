@@ -5,17 +5,19 @@ import (
 	"net/http"
 )
 
-// routes serves the health check and nothing else yet. Every other path is
-// a 404, so the app holds no repository open to the public before it has
-// accounts.
+// routes serves the health check, the admin route that creates a
+// repository, and git's smart HTTP protocol for every repository.
 func routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", HandleHealth)
-	return mux
+	mux.HandleFunc("POST /admin/repos", HandleCreateRepo)
+	mux.HandleFunc("/", HandleGit)
+	return logRequests(mux)
 }
 
 // HandleHealth answers GoHost's health check: 200 when the git helper ran at
-// start, and 503 with the reason when it did not, which fails a deploy.
+// start and the volume holds the repositories, and 503 with the reason when
+// not, which fails a deploy.
 func HandleHealth(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
@@ -23,6 +25,12 @@ func HandleHealth(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		fmt.Fprintf(w, "the git helper at %s does not run: %v\n", gitPath, err)
+		return
+	}
+	err = storageState()
+	if err != nil {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		fmt.Fprintf(w, "the repositories can't be stored: %v\n", err)
 		return
 	}
 	fmt.Fprintf(w, "ok: %s\n", version)

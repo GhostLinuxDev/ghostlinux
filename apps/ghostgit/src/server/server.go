@@ -25,13 +25,24 @@ type Server struct {
 // the shorter of the two is the limit.
 const requestTimeout = time.Hour
 
-// Setup checks the git helper and listens for requests.
+// Setup reads the tokens, checks the git helper and the volume, and listens
+// for requests.
 func Setup() (*Server, error) {
 	// Log lines go to stdout as JSON.
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 	if os.Geteuid() == 0 || os.Getegid() == 0 {
 		return nil, errors.New("ghostgit must run without root privileges")
 	}
+	err := loadAccounts()
+	if err != nil {
+		return nil, err
+	}
+	err = prepareStorage()
+	if err != nil {
+		slog.Error("the volume can't hold repositories", "error", err.Error())
+	}
+	setStorage(err)
+
 	// The app starts without the helper, and fails its health check, so that
 	// a deploy to a node without it is refused with the reason.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
