@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -92,8 +93,8 @@ func useVolume(name string, uid int) (string, error) {
 	return target, nil
 }
 
-// volumeDevice returns the SCSI disk whose serial number is name, which is
-// how a host names an attached volume. The device's own name, such as sda,
+// volumeDevice returns the SCSI disk called name, by its serial number or
+// its device identification, which is how a host names an attached volume. The device's own name, such as sda,
 // says nothing: it is only the order the disks were found in.
 func volumeDevice(name string) (string, error) {
 	devices, err := filepath.Glob("/run/dev/sd*")
@@ -101,8 +102,8 @@ func volumeDevice(name string) (string, error) {
 		return "", err
 	}
 	found := ""
-	// seen says what each disk gave for its serial number, for the error
-	// when none is the volume.
+	// seen says what each disk is called, for the error when none is the
+	// volume.
 	var seen []string
 	for _, device := range devices {
 		// A whole disk, such as sda or sdaa, and not a partition of one.
@@ -110,13 +111,13 @@ func volumeDevice(name string) (string, error) {
 		if last >= '0' && last <= '9' {
 			continue
 		}
-		serial, err := scsiSerial(device)
+		names, err := diskNames(device)
 		if err != nil {
 			seen = append(seen, fmt.Sprintf("%s: %v", filepath.Base(device), err))
 			continue
 		}
-		if serial != name {
-			seen = append(seen, fmt.Sprintf("%s is called %q", filepath.Base(device), serial))
+		if !slices.Contains(names, name) {
+			seen = append(seen, fmt.Sprintf("%s is called %q", filepath.Base(device), strings.Join(names, `", "`)))
 			continue
 		}
 		if found != "" {
@@ -209,26 +210,50 @@ type sgIO struct {
 	info           uint32
 }
 
-// scsiSerial asks the SCSI disk at device for its serial number, with an
-// INQUIRY for its Unit Serial Number page. The node has no udev and mounts
-// no /sys, so it asks the disk itself.
-func scsiSerial(device string) (string, error) {
+// diskNames returns what the SCSI disk at device is called: its serial
+// number, or, from a disk that gives none, as DigitalOcean's volumes give
+// none, the names in its device identification. The node has no udev and
+// mounts no /sys, so it asks the disk itself.
+func diskNames(device string) ([]string, error) {
 	f, err := os.Open(device)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer f.Close()
+	page, serialErr := scsiInquiry(f, 0x80)
+	if serialErr == nil {
+		serial, ok := unitSerial(page)
+		if ok {
+			return []string{serial}, nil
+		}
+	}
+	page, err = scsiInquiry(f, 0x83)
+	if err != nil {
+		if serialErr != nil {
+			return nil, fmt.Errorf("the disk gave neither a serial number (%v) nor its identification (%v)", serialErr, err)
+		}
+		return nil, fmt.Errorf("the disk gave no serial number, nor its identification (%v)", err)
+	}
+	names := deviceNames(page)
+	if len(names) == 0 {
+		return nil, errors.New("the disk has no serial number, and no name in its identification")
+	}
+	return names, nil
+}
+
+// scsiInquiry asks the SCSI disk f for one of its Vital Product Data pages,
+// with an INQUIRY, and returns the page.
+func scsiInquiry(f *os.File, pageCode byte) ([]byte, error) {
 	const (
 		sgIOCommand   = 0x2285
 		fromDevice    = -3
 		inquiry       = 0x12
 		vitalPage     = 0x01
-		serialPage    = 0x80
 		timeoutMillis = 5000
 	)
 	var page [255]byte
 	var sense [32]byte
-	command := [6]byte{inquiry, vitalPage, serialPage, 0, byte(len(page)), 0}
+	command := [6]byte{inquiry, vitalPage, pageCode, 0, byte(len(page)), 0}
 	request := sgIO{
 		interfaceID:    'S',
 		dxferDirection: fromDevice,
@@ -245,20 +270,16 @@ func scsiSerial(device string) (string, error) {
 	runtime.KeepAlive(&command)
 	runtime.KeepAlive(&sense)
 	if errno != 0 {
-		return "", errno
+		return nil, errno
 	}
 	if request.status != 0 || request.hostStatus != 0 || request.driverStatus != 0 {
-		return "", errors.New("the disk refused to give its serial number")
+		return nil, fmt.Errorf("page %#x refused, status %#x", pageCode, request.status)
 	}
 	answered := len(page) - int(request.resid)
-	if answered < 0 || answered > len(page) {
-		return "", errors.New("the disk gave a serial number of no length")
+	if answered <= 0 || answered > len(page) {
+		return nil, fmt.Errorf("page %#x empty", pageCode)
 	}
-	serial, ok := unitSerial(page[:answered])
-	if !ok {
-		return "", errors.New("the disk has no serial number")
-	}
-	return serial, nil
+	return page[:answered], nil
 }
 
 // volumeSpace returns the size and free space of the volume called name, in

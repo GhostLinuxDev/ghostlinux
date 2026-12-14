@@ -901,11 +901,11 @@ func (c *checker) boot(number int, serving bool) (*machine, error) {
 		"-monitor", "stdio"}
 	if c.volumeSource != "" {
 		// An attached volume, as DigitalOcean attaches one: a SCSI disk,
-		// beside the virtio boot disk, whose serial number is its name.
+		// beside the virtio boot disk, which gives no serial number and gives its name as a vendor-specific identification.
 		args = append(args,
 			"-device", "virtio-scsi-pci",
 			"-drive", "file="+c.volumeImage+",format=raw,if=none,id=volume",
-			"-device", "scsi-hd,drive=volume,vendor=DO,product=Volume,serial="+volumeName)
+			"-device", "scsi-hd,drive=volume,vendor=DO,product=Volume,device_id="+volumeName)
 	}
 	vm.cmd = exec.CommandContext(c.ctx, "qemu-system-x86_64", args...)
 	vm.cmd.Stderr = c.log
