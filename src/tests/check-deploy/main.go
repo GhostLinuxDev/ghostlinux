@@ -13,15 +13,22 @@
 //     and upgrades from a local release feed and its refusals, including a
 //     release that cannot boot. For a change to boot, GRUB, the system
 //     upload or the update client.
+//
 //   - recovery: a rejected release and service release, rollback and
 //     pruning through ghost, a crashing release, recovery from a bad boot by
 //     rollback and by deploy, interrupted uploads, a power cut and a crash
 //     during a slow health check. For a change to activation or uploads.
+//
 //   - claim: a node from an image that carries no key list, claimed with the
 //     code on its console. For a change to claiming or enrolment. Alone, it
 //     runs without the essential checks.
 //
-// -check all runs every group.
+//   - git: the git helper built in apps/ghostgit/git and ghostgit deployed
+//     to a node with a volume, then clones and pushes through it with this
+//     machine's git, one push past the proxy's default request limit. It runs
+//     alone, without the essential checks, and -check all leaves it out.
+//
+// -check all runs every group but git.
 package main
 
 import (
@@ -91,6 +98,7 @@ const (
 	groupUpgrade  = "upgrade"
 	groupRecovery = "recovery"
 	groupClaim    = "claim"
+	groupGit      = "git"
 )
 
 var allGroups = []string{groupUpgrade, groupRecovery, groupClaim}
@@ -109,10 +117,10 @@ func parseGroups(text string) (map[string]bool, error) {
 			for _, group := range allGroups {
 				groups[group] = true
 			}
-		case slices.Contains(allGroups, name):
+		case slices.Contains(allGroups, name) || name == groupGit:
 			groups[name] = true
 		default:
-			return nil, fmt.Errorf("no group of checks %q: choose from %s, or all", name, strings.Join(allGroups, ", "))
+			return nil, fmt.Errorf("no group of checks %q: choose from %s, %s, or all", name, strings.Join(allGroups, ", "), groupGit)
 		}
 	}
 	return groups, nil
@@ -401,6 +409,12 @@ func (c *checker) prepare(image string) error {
 // scenario runs the essential checks and the groups chosen. The claim group
 // alone needs nothing from the essential checks, so it runs without them.
 func (c *checker) scenario() (err error) {
+	if c.groups[groupGit] {
+		if len(c.groups) != 1 {
+			return errors.New("the git group runs alone")
+		}
+		return c.checkGit()
+	}
 	if len(c.groups) == 1 && c.groups[groupClaim] {
 		return c.checkClaim(c.unclaimed)
 	}

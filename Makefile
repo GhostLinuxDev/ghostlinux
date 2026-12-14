@@ -37,7 +37,7 @@ LINUX_SHA256 ?= 0b4e36affa68dcfe85fee4575e1760060fbf5d47b1794d63f9509c1a5dcc34ae
 export LINUX_VERSION LINUX_SHA256
 export UPGRADE_MAKE = $(MAKE)
 
-.PHONY: build build-app ghost image image-build release-hashes check-reproducible builders start-image stop-image check check-dhcp check-deploy check-upgrade check-recovery check-claim check-deploy-extended check-nodes check-rotate check-all upgrade-kernel
+.PHONY: build build-app ghost image image-build release-hashes check-reproducible builders start-image stop-image check check-dhcp check-deploy check-upgrade check-recovery check-claim check-git check-deploy-extended check-nodes check-rotate check-all upgrade-kernel
 
 # The canary app goes into the initramfs that make check and make check-dhcp boot with
 # no disk. An image carries no app.
@@ -275,6 +275,20 @@ check-recovery:
 
 check-claim:
 	$(CHECK_DEPLOY) -check claim $(CHECK_IMAGE)
+
+# check-git deploys the git helper and ghostgit, from apps/ghostgit, to a node
+# with a volume of its own, larger than the volume checks', and clones and
+# pushes through it with this machine's git. The helper is built first if it
+# has not been, which needs Docker.
+CHECK_GIT_VOLUME = output/check-git-volume.img
+
+check-git:
+	$(MAKE) --no-print-directory -C "$(GOHOST)/apps/ghostgit/git" ghost-build
+	@if [ ! -f "$(GOHOST)/$(CHECK_GIT_VOLUME)" ]; then \
+		$(BUILDER) && \
+		docker run --rm --platform linux/amd64 $(BUILD_MOUNTS) gohost-builder sh -c 'truncate -s 384M /gohost/$(CHECK_GIT_VOLUME).tmp && mkfs.ext4 -q -F /gohost/$(CHECK_GIT_VOLUME).tmp && mv /gohost/$(CHECK_GIT_VOLUME).tmp /gohost/$(CHECK_GIT_VOLUME)'; \
+	fi
+	cd "$(GOHOST)" && go run ./src/tests/check-deploy -keys "$(abspath $(NODE_LIST))" -volume "$(CHECK_GIT_VOLUME)" -check git $(CHECK_IMAGE)
 
 check-deploy-extended:
 	$(CHECK_DEPLOY) -check all $(CHECK_IMAGE)
