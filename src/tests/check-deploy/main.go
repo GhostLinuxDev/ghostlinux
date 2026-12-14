@@ -420,13 +420,15 @@ func (c *checker) scenario() (err error) {
 		return fmt.Errorf("first deploy: %w", err)
 	}
 	c.step("ok  first deploy is running")
-	err = c.checkVolumeMissing(first)
-	if err != nil {
-		return fmt.Errorf("volume: %w", err)
-	}
 	err = c.checkHelperDeploy(first)
 	if err != nil {
 		return fmt.Errorf("helper: %w", err)
+	}
+	// After the helper's checks, which expect the last activation to have
+	// worked: this one leaves a release that was rolled back.
+	err = c.checkVolumeMissing(first)
+	if err != nil {
+		return fmt.Errorf("volume: %w", err)
 	}
 	// The node got its private address with its first settings.
 	if err := c.expectOnPrivate(first); err != nil {
@@ -880,7 +882,10 @@ func (c *checker) boot(number int, serving bool) (*machine, error) {
 	args := []string{
 		// No -no-reboot: ghost upgrade restarts the node, which must boot again.
 		"-accel", "tcg", "-m", "512M", "-display", "none",
-		"-drive", "file=" + c.image + ",format=raw,if=virtio",
+		// The boot disk says it is first to boot, as the BIOS might otherwise
+		// try an attached volume, which has nothing to boot.
+		"-drive", "file=" + c.image + ",format=raw,if=none,id=boot",
+		"-device", "virtio-blk-pci,drive=boot,bootindex=0",
 		"-device", "virtio-rng-pci",
 		"-nic", fmt.Sprintf("user,restrict=on,ipv6=off,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:%d-:443,hostfwd=tcp:127.0.0.1:%d-:44678%s", c.httpsPort, c.deployPort, c.feedForward()),
 		// A second card, which is eth1 as it comes second. Nothing answers
