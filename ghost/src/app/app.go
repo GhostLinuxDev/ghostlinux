@@ -267,7 +267,7 @@ func run(args []string, log *outputLog) error {
 	if *asJSON {
 		return json.NewEncoder(os.Stdout).Encode(manifest)
 	}
-	fmt.Printf("Built %s (%s, %d bytes)\n", binaryName, manifest.SHA256[:12], manifest.Size)
+	fmt.Printf("Built %s (%s, %d bytes)\n", binaryName, shortRelease(manifest.SHA256), manifest.Size)
 	return nil
 }
 

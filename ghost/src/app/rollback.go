@@ -92,7 +92,7 @@ func rollbackHost(dir string, config appConfig, host string, options deployOptio
 			return none, err
 		}
 		if !options.asJSON {
-			fmt.Printf("Rolling back %s to %s\n", host, target)
+			fmt.Printf("Rolling back %s to %s\n", host, shortRelease(target))
 		}
 	}
 	if before.Current == target && before.Selected == target {
@@ -141,19 +141,19 @@ func rollbackHost(dir string, config appConfig, host string, options deployOptio
 				return after, nil
 			case "pending_restart":
 				if !options.asJSON {
-					fmt.Printf("Release %s selected on %s. Restart GoHost to activate it.\n", target, host)
+					fmt.Printf("Release %s selected on %s. Restart GoHost to activate it.\n", shortRelease(target), host)
 				}
 				return after, nil
 			case "rolled_back":
 				if !options.asJSON {
 					printLogs(os.Stdout, after.Logs, resultLogLines)
 				}
-				return none, fmt.Errorf("rollback target %s did not activate: %s", target, after.Activation.Error)
+				return none, fmt.Errorf("rollback target %s did not activate: %s", shortRelease(target), after.Activation.Error)
 			}
 		}
 		select {
 		case <-ctx.Done():
-			return none, commandError{5, fmt.Errorf("waiting for rollback to %s: %w", target, ctx.Err())}
+			return none, commandError{5, fmt.Errorf("waiting for rollback to %s: %w", shortRelease(target), ctx.Err())}
 		case <-wait.C:
 		}
 		wait.Reset(activationPoll)

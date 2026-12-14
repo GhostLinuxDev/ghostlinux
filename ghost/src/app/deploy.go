@@ -232,7 +232,7 @@ func deploy(dir string, config appConfig, options deployOptions) error {
 			results = append(results, hostStatus{name, status})
 			if !options.asJSON {
 				if status.Activation.State == "pending_restart" {
-					fmt.Printf("%s: release %s staged. Restart GoHost to activate it.\n", name, manifest.SHA256)
+					fmt.Printf("%s: release %s staged. Restart GoHost to activate it.\n", name, shortRelease(manifest.SHA256))
 				}
 				if err := printDeployStatus(status, false); err != nil {
 					return err
@@ -309,7 +309,7 @@ func deployTo(dir string, config appConfig, host string, files releaseFiles, man
 		client.updateKeyList(ctx, dir, config, host, status, options.asJSON)
 	}
 	if !options.asJSON {
-		fmt.Printf("%s current release: %s\n", host, orNone(status.Current))
+		fmt.Printf("%s current release: %s\n", host, shortRelease(status.Current))
 		if status.StartupError != "" {
 			what := "app"
 			if config.background() {
@@ -337,9 +337,9 @@ func deployTo(dir string, config appConfig, host string, files releaseFiles, man
 	if running && !configPending {
 		if !options.asJSON {
 			if config.Kind == kindHelper {
-				fmt.Printf("%s: release %s is already selected. Nothing to deploy.\n", host, manifest.SHA256)
+				fmt.Printf("%s: release %s is already selected. Nothing to deploy.\n", host, shortRelease(manifest.SHA256))
 			} else {
-				fmt.Printf("%s: release %s is already running. Nothing to deploy.\n", host, manifest.SHA256)
+				fmt.Printf("%s: release %s is already running. Nothing to deploy.\n", host, shortRelease(manifest.SHA256))
 			}
 		}
 		return status, nil
@@ -348,7 +348,7 @@ func deployTo(dir string, config appConfig, host string, files releaseFiles, man
 		return status, nil
 	}
 	if running && !options.asJSON {
-		fmt.Printf("%s: config changed. Restarting release %s to apply it.\n", host, manifest.SHA256)
+		fmt.Printf("%s: config changed. Restarting release %s to apply it.\n", host, shortRelease(manifest.SHA256))
 	}
 
 	var releases struct {
@@ -372,7 +372,7 @@ func deployTo(dir string, config appConfig, host string, files releaseFiles, man
 			return status, err
 		}
 		if !options.asJSON {
-			fmt.Printf("%s: uploaded release %s\n", host, manifest.SHA256)
+			fmt.Printf("%s: uploaded release %s\n", host, shortRelease(manifest.SHA256))
 		}
 	}
 	request, err := authorize(dir, config, nonce, manifest.SHA256, serviceConfig)
@@ -408,12 +408,12 @@ func deployTo(dir string, config appConfig, host string, files releaseFiles, man
 			case "active", "pending_restart":
 				return status, nil
 			case "rolled_back":
-				return status, fmt.Errorf("release %s rolled back: %s", manifest.SHA256, status.Activation.Error)
+				return status, fmt.Errorf("release %s rolled back: %s", shortRelease(manifest.SHA256), status.Activation.Error)
 			}
 		}
 		select {
 		case <-ctx.Done():
-			return status, commandError{5, fmt.Errorf("waiting for activation of %s: %w", manifest.SHA256, ctx.Err())}
+			return status, commandError{5, fmt.Errorf("waiting for activation of %s: %w", shortRelease(manifest.SHA256), ctx.Err())}
 		case <-wait.C:
 		}
 		wait.Reset(activationPoll)
@@ -502,7 +502,7 @@ func printDeployStatus(status deployStatus, asJSON bool) error {
 	if asJSON {
 		return json.NewEncoder(os.Stdout).Encode(status)
 	}
-	fmt.Printf("Current: %s; previous: %s\n", orNone(status.Current), orNone(status.Previous))
+	fmt.Printf("Current: %s; previous: %s\n", shortRelease(status.Current), shortRelease(status.Previous))
 	printLogs(os.Stdout, status.Logs, resultLogLines)
 	return nil
 }
