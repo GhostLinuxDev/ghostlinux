@@ -1,4 +1,4 @@
-# ghost build and ghost deploy run make ghost-build, which writes the git app
+# ghost build and ghost deploy run make ghost-build, which writes ghostgit
 # as a static Linux executable to bin/app.
 .PHONY: ghost-build
 ghost-build:

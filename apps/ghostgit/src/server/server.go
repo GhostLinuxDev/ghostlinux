@@ -1,4 +1,4 @@
-// Package server is the git app's HTTP server.
+// Package server is ghostgit's HTTP server.
 package server
 
 import (
@@ -30,7 +30,7 @@ func Setup() (*Server, error) {
 	// Log lines go to stdout as JSON.
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 	if os.Geteuid() == 0 || os.Getegid() == 0 {
-		return nil, errors.New("the git app must run without root privileges")
+		return nil, errors.New("ghostgit must run without root privileges")
 	}
 	// The app starts without the helper, and fails its health check, so that
 	// a deploy to a node without it is refused with the reason.
@@ -63,7 +63,7 @@ func Setup() (*Server, error) {
 func appListener() (net.Listener, error) {
 	port := os.Getenv("PORT")
 	if port == "" {
-		return nil, errors.New("PORT is not set: the git app runs on a GoHost node")
+		return nil, errors.New("PORT is not set: ghostgit runs on a GoHost node")
 	}
 	return net.Listen("tcp4", net.JoinHostPort("127.0.0.1", port))
 }
@@ -75,7 +75,7 @@ func Run(srv *Server) error {
 	defer cancel()
 
 	done := make(chan error, 1)
-	fmt.Printf("git app listening on %s\n", srv.listener.Addr())
+	fmt.Printf("ghostgit listening on %s\n", srv.listener.Addr())
 	go func() { done <- srv.http.Serve(srv.listener) }()
 	select {
 	case err := <-done:
