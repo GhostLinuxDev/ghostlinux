@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
@@ -33,6 +34,8 @@ type deployClient struct {
 	kind    string
 	// peer is the certificate the host last presented.
 	peer *x509.Certificate
+	// window is the host's update window in ghost.json, if it names one.
+	window string
 }
 
 func newDeployClient(dir string, app appConfig, host, address string, verbose bool) (*deployClient, error) {
@@ -59,6 +62,7 @@ func newDeployClient(dir string, app appConfig, host, address string, verbose bo
 			CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
 		},
 		verbose: verbose,
+		window:  app.Hosts[host].UpdateWindow,
 	}
 	if app.background() {
 		client.service, client.kind = app.Name, app.Kind
@@ -176,7 +180,7 @@ func (client *deployClient) request(ctx context.Context, method, path, contentTy
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return commandError{5, fmt.Errorf("%s %s: %w", method, path, ctx.Err())}
 		}
-		return commandError{4, fmt.Errorf("%s %s: %w", method, path, err)}
+		return commandError{4, fmt.Errorf("%s %s: %w%s", method, path, err, restartHint(err, client.window))}
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -213,3 +217,16 @@ type statusError struct {
 }
 
 func (e statusError) Error() string { return e.message }
+
+// restartHint says, after an error that a host refused the connection, that
+// the node may be restarting, as it does to upgrade in its update window,
+// and is otherwise empty. GoHost's port for ghost is closed while it starts.
+func restartHint(err error, window string) string {
+	if !errors.Is(err, syscall.ECONNREFUSED) {
+		return ""
+	}
+	if window == "" {
+		return ". The node may be restarting, as it does to upgrade in its update window: try again in a minute"
+	}
+	return fmt.Sprintf(". The node may be restarting, as it does to upgrade in its update window, %s UTC: try again in a minute", window)
+}

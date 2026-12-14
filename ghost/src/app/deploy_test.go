@@ -17,6 +17,7 @@ import (
 	"reflect"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -225,5 +226,23 @@ func TestTargetHosts(t *testing.T) {
 	_, err = targetHosts(appConfig{Hosts: map[string]deployHost{"local": {Address: "c:1", Manual: true}}}, "")
 	if exitCode(err) != 2 {
 		t.Fatalf("only manual hosts: %v", err)
+	}
+}
+
+// A refused connection says that the node may be restarting, with its window
+// when ghost.json names one, and other errors say nothing more.
+func TestRestartHint(t *testing.T) {
+	refused := &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}
+	hint := restartHint(refused, "mon 22:30")
+	if !strings.Contains(hint, "may be restarting") || !strings.Contains(hint, "mon 22:30 UTC") {
+		t.Errorf("with a window: %q", hint)
+	}
+	hint = restartHint(refused, "")
+	if !strings.Contains(hint, "may be restarting") || strings.Contains(hint, "UTC") {
+		t.Errorf("without a window: %q", hint)
+	}
+	hint = restartHint(&net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ETIMEDOUT)}, "mon 22:30")
+	if hint != "" {
+		t.Errorf("a timeout: %q", hint)
 	}
 }
