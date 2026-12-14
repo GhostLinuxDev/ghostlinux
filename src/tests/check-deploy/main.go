@@ -669,12 +669,13 @@ func (c *checker) buildRelease(ldflags, health string) (string, error) {
 		return "", err
 	}
 	var manifest struct {
-		SHA256 string `json:"sha256"`
+		// Release is the release's ID, which a node names it by.
+		Release string `json:"release"`
 	}
 	if err := json.Unmarshal(output, &manifest); err != nil {
 		return "", fmt.Errorf("read build output: %w", err)
 	}
-	return manifest.SHA256, nil
+	return manifest.Release, nil
 }
 
 // deployBuilt deploys the release that was built last.

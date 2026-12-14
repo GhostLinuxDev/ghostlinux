@@ -202,8 +202,9 @@ func (c *checker) buildService(exitAfter string) (string, string, error) {
 		return "", "", err
 	}
 	var manifest struct {
-		SHA256 string `json:"sha256"`
-		Kind   string `json:"kind"`
+		// Release is the release's ID, which a node names it by.
+		Release string `json:"release"`
+		Kind    string `json:"kind"`
 	}
 	err = json.Unmarshal(output, &manifest)
 	if err != nil {
@@ -212,7 +213,7 @@ func (c *checker) buildService(exitAfter string) (string, string, error) {
 	if manifest.Kind != "service" {
 		return "", "", fmt.Errorf("the service's manifest has kind %q", manifest.Kind)
 	}
-	return manifest.SHA256, label, nil
+	return manifest.Release, label, nil
 }
 
 // deployService builds and deploys the sleeper. A deploy waits for it to stay

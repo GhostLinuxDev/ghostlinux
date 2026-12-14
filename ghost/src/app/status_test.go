@@ -11,7 +11,7 @@ import (
 
 func TestLocalBuild(t *testing.T) {
 	dir := t.TempDir()
-	local, err := localBuild(dir)
+	local, err := localBuild(dir, deployStatus{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,7 +26,7 @@ func TestLocalBuild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	local, err = localBuild(dir)
+	local, err = localBuild(dir, deployStatus{})
 	if err != nil {
 		t.Fatal(err)
 	}

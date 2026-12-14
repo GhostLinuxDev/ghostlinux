@@ -71,6 +71,10 @@ type deployStatus struct {
 	// UptimeMS how long its kernel has run. A service's status gives neither.
 	Boot     bootTimes `json:"boot,omitzero"`
 	UptimeMS int64     `json:"uptime_ms,omitempty"`
+	// ReleaseIDs is "manifest" from a node that names a release by the ID
+	// apprelease gives it, and empty from one that names it by the SHA-256 of
+	// its executable.
+	ReleaseIDs string `json:"release_ids,omitempty"`
 	// Nonce is the host's one-time value for a deploy intent.
 	Nonce string `json:"nonce,omitempty"`
 	// KeyLists is the version of each key list the node holds, by name. A
@@ -244,7 +248,7 @@ func deploy(dir string, config appConfig, options deployOptions) error {
 	live := !options.dryRun && !config.background() && manifest.VCSRevision != "" && !onThisMachine(config, names)
 	for i, name := range names {
 		status, err := deployTo(dir, config, name, files, manifest, options)
-		if status.Current != manifest.SHA256 || status.Activation.State == "pending_restart" {
+		if status.Current != manifest.idOn(status) || status.Activation.State == "pending_restart" {
 			live = false
 		}
 		if status.App == config.Name {
@@ -352,15 +356,18 @@ func deployTo(dir string, config appConfig, host string, files releaseFiles, man
 			return status, err
 		}
 	}
-	running := status.Current == manifest.SHA256
+	// A node says when it takes the ID apprelease gives a release. An older
+	// one takes the SHA-256 of its executable.
+	release := manifest.idOn(status)
+	running := status.Current == release
 	volume := config.Hosts[host].Volume
 	volumeChanged := status.volumeName() != volume
 	if running && !configPending && !volumeChanged {
 		if !options.asJSON {
 			if config.Kind == kindHelper {
-				fmt.Printf("%s: release %s is already selected. Nothing to deploy.\n", host, shortRelease(manifest.SHA256))
+				fmt.Printf("%s: release %s is already selected. Nothing to deploy.\n", host, shortRelease(release))
 			} else {
-				fmt.Printf("%s: release %s is already running. Nothing to deploy.\n", host, shortRelease(manifest.SHA256))
+				fmt.Printf("%s: release %s is already running. Nothing to deploy.\n", host, shortRelease(release))
 			}
 		}
 		return status, nil
@@ -370,9 +377,9 @@ func deployTo(dir string, config appConfig, host string, files releaseFiles, man
 	}
 	if running && !options.asJSON {
 		if configPending {
-			fmt.Printf("%s: config changed. Restarting release %s to apply it.\n", host, shortRelease(manifest.SHA256))
+			fmt.Printf("%s: config changed. Restarting release %s to apply it.\n", host, shortRelease(release))
 		} else {
-			fmt.Printf("%s: volume changed to %s. Restarting release %s to use it.\n", host, orNone(volume), shortRelease(manifest.SHA256))
+			fmt.Printf("%s: volume changed to %s. Restarting release %s to use it.\n", host, orNone(volume), shortRelease(release))
 		}
 	}
 
@@ -385,22 +392,22 @@ func deployTo(dir string, config appConfig, host string, files releaseFiles, man
 		return status, err
 	}
 	hasRelease := false
-	for _, release := range releases.Releases {
-		if release.SHA256 == manifest.SHA256 {
+	for _, kept := range releases.Releases {
+		if kept.SHA256 == release {
 			hasRelease = true
 			break
 		}
 	}
-	path := "/v1/releases/" + manifest.SHA256
+	path := "/v1/releases/" + release
 	if !hasRelease {
 		if err := client.upload(ctx, path, files); err != nil {
 			return status, err
 		}
 		if !options.asJSON {
-			fmt.Printf("%s: uploaded release %s\n", host, shortRelease(manifest.SHA256))
+			fmt.Printf("%s: uploaded release %s\n", host, shortRelease(release))
 		}
 	}
-	request, err := authorize(dir, config, host, nonce, manifest.SHA256, serviceConfig)
+	request, err := authorize(dir, config, host, nonce, release, serviceConfig)
 	if err != nil {
 		return status, err
 	}
@@ -428,23 +435,23 @@ func deployTo(dir string, config appConfig, host string, files releaseFiles, man
 			return status, err
 		}
 		status.Nonce = ""
-		if status.Activation.SHA256 == manifest.SHA256 {
+		if status.Activation.SHA256 == release {
 			switch status.Activation.State {
 			case "active":
 				// A GoHost from before volumes were per host ignores one.
 				if status.volumeName() != volume {
-					return status, fmt.Errorf("release %s is running, but not with the volume %s: upgrade the node", shortRelease(manifest.SHA256), orNone(volume))
+					return status, fmt.Errorf("release %s is running, but not with the volume %s: upgrade the node", shortRelease(release), orNone(volume))
 				}
 				return status, nil
 			case "pending_restart":
 				return status, nil
 			case "rolled_back":
-				return status, fmt.Errorf("release %s rolled back: %s", shortRelease(manifest.SHA256), status.Activation.Error)
+				return status, fmt.Errorf("release %s rolled back: %s", shortRelease(release), status.Activation.Error)
 			}
 		}
 		select {
 		case <-ctx.Done():
-			return status, commandError{5, fmt.Errorf("waiting for activation of %s: %w", shortRelease(manifest.SHA256), ctx.Err())}
+			return status, commandError{5, fmt.Errorf("waiting for activation of %s: %w", shortRelease(release), ctx.Err())}
 		case <-wait.C:
 		}
 		wait.Reset(activationPoll)

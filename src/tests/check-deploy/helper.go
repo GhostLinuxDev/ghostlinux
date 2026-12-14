@@ -101,8 +101,9 @@ func (c *checker) deployHelper() error {
 		return err
 	}
 	var manifest struct {
-		SHA256 string `json:"sha256"`
-		Kind   string `json:"kind"`
+		// Release is the release's ID, which a node names it by.
+		Release string `json:"release"`
+		Kind    string `json:"kind"`
 	}
 	err = json.Unmarshal(output, &manifest)
 	if err != nil {
@@ -115,7 +116,7 @@ func (c *checker) deployHelper() error {
 	if err != nil {
 		return err
 	}
-	c.helperRelease, c.helperLabel = manifest.SHA256, label
+	c.helperRelease, c.helperLabel = manifest.Release, label
 	return nil
 }
 

@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 )
 
 const (
@@ -70,20 +72,12 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "signature", "release signature could not be verified")
 		return
 	}
-	var manifest struct {
-		Schema          int      `json:"schema"`
-		App             string   `json:"app"`
-		Kind            string   `json:"kind"`
-		SHA256          string   `json:"sha256"`
-		Size            int64    `json:"size"`
-		Helpers         []string `json:"helpers"`
-		MaxRequestBytes int64    `json:"max_request_bytes"`
-		RequestTimeout  string   `json:"request_timeout"`
-	}
+	var manifest apprelease.Manifest
 	sum := sha256.Sum256(files["app"])
 	if err := json.Unmarshal(files["manifest"], &manifest); err != nil ||
-		manifest.Schema != 1 || manifest.App != app || manifest.Kind != s.Kind || manifest.SHA256 != id ||
-		manifest.Size <= 0 || manifest.Size != int64(len(files["app"])) || hex.EncodeToString(sum[:]) != id {
+		manifest.Schema != 1 || manifest.App != app || manifest.Kind != s.Kind ||
+		manifest.Size <= 0 || manifest.Size != int64(len(files["app"])) || hex.EncodeToString(sum[:]) != manifest.SHA256 ||
+		!namesRelease(id, manifest) {
 		fail(w, 400, "manifest", "manifest does not match the binary, app, kind, or release ID")
 		return
 	}

@@ -68,7 +68,7 @@ func tagRelease(dir string, manifest releaseManifest) (string, bool, error) {
 		last = max(last, releaseNumber(tag, prefix))
 	}
 	tag := prefix + strconv.Itoa(last+1)
-	message := fmt.Sprintf("%s release %s", manifest.App, manifest.SHA256)
+	message := fmt.Sprintf("%s release %s", manifest.App, manifest.releaseID())
 	_, err = gitOutput(dir, "tag", "--annotate", "--message", message, tag, revision)
 	if err != nil {
 		return "", false, err

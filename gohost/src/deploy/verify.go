@@ -14,6 +14,8 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/contact"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
+
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 )
 
 // Trust is what a host checks a stored release against before starting it.
@@ -76,18 +78,9 @@ func (t Trust) Release(root, id string) (Release, error) {
 	if !signedBy(t.startKeys(), manifest, signature) {
 		return Release{}, errors.New("release signature could not be verified")
 	}
-	var signed struct {
-		Schema          int      `json:"schema"`
-		App             string   `json:"app"`
-		Kind            string   `json:"kind"`
-		SHA256          string   `json:"sha256"`
-		Size            int64    `json:"size"`
-		Helpers         []string `json:"helpers"`
-		MaxRequestBytes int64    `json:"max_request_bytes"`
-		RequestTimeout  string   `json:"request_timeout"`
-	}
+	var signed apprelease.Manifest
 	err = json.Unmarshal(manifest, &signed)
-	if err != nil || signed.Schema != 1 || signed.App != t.App || signed.Kind != t.Kind || signed.SHA256 != id || signed.Size <= 0 {
+	if err != nil || signed.Schema != 1 || signed.App != t.App || signed.Kind != t.Kind || signed.Size <= 0 || !namesRelease(id, signed) {
 		return Release{}, errors.New("manifest does not match the app, its kind or the release ID")
 	}
 	err = checkHelpers(t.Kind, signed.Helpers)
@@ -107,6 +100,13 @@ func (t Trust) Release(root, id string) (Release, error) {
 		return Release{}, err
 	}
 	return Release{Helpers: signed.Helpers, Limits: limits}, nil
+}
+
+// namesRelease reports whether id names the release of the signed manifest:
+// the ID apprelease gives it, or the SHA-256 of its executable, the ID a
+// release had before, which a node keeps releases from then by.
+func namesRelease(id string, manifest apprelease.Manifest) bool {
+	return id == apprelease.ID(manifest) || id == manifest.SHA256
 }
 
 // CheckVolume checks the volume a deploy intent names for a store of kind:

@@ -19,6 +19,8 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
+
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 )
 
 type Activator func(id, healthPath string, timeout time.Duration, persist func() error) error
@@ -346,6 +348,9 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		s.nonce = newNonce()
 	}
 	result["nonce"] = s.nonce
+	// ghost names a release by the ID apprelease gives it to a node that
+	// says so, and by its executable's SHA-256 to one that does not.
+	result["release_ids"] = apprelease.IDs
 	if versions := s.keyring().Versions(); len(versions) != 0 {
 		result["key_lists"] = versions
 	}

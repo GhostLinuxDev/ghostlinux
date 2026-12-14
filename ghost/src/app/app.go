@@ -265,9 +265,13 @@ func run(args []string, log *outputLog) error {
 		return err
 	}
 	if *asJSON {
-		return json.NewEncoder(os.Stdout).Encode(manifest)
+		// The manifest, with the release's ID beside it.
+		return json.NewEncoder(os.Stdout).Encode(struct {
+			releaseManifest
+			Release string `json:"release"`
+		}{manifest, manifest.releaseID()})
 	}
-	fmt.Printf("Built %s (%s, %d bytes)\n", binaryName, shortRelease(manifest.SHA256), manifest.Size)
+	fmt.Printf("Built %s (release %s, %d bytes)\n", binaryName, shortRelease(manifest.releaseID()), manifest.Size)
 	return nil
 }
 

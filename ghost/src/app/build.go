@@ -16,6 +16,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 )
 
 type releaseManifest struct {
@@ -34,6 +36,25 @@ type releaseManifest struct {
 	VCSRevision     string    `json:"vcs_revision"`
 	VCSDirty        bool      `json:"vcs_dirty"`
 	BuiltAt         time.Time `json:"built_at"`
+}
+
+// releaseID is the release's ID: the SHA-256 of what its manifest asks of a
+// node, which changes with its executable, helpers or limits.
+func (m releaseManifest) releaseID() string {
+	return apprelease.ID(apprelease.Manifest{
+		Schema: m.Schema, App: m.App, Kind: m.Kind, Helpers: m.Helpers,
+		MaxRequestBytes: m.MaxRequestBytes, RequestTimeout: m.RequestTimeout, SHA256: m.SHA256, Size: m.Size,
+	})
+}
+
+// idOn is the release's ID on the node whose status is given: its
+// releaseID, or the SHA-256 of its executable on a node from before nodes
+// took those.
+func (m releaseManifest) idOn(status deployStatus) string {
+	if status.ReleaseIDs == apprelease.IDs {
+		return m.releaseID()
+	}
+	return m.SHA256
 }
 
 func buildApp(dir string, config appConfig, noSign, verbose bool) (releaseManifest, error) {

@@ -74,7 +74,7 @@ func TestTagRelease(t *testing.T) {
 		t.Fatal("tagged a release built with uncommitted changes")
 	}
 	message := git("tag", "--list", "--format=%(contents:subject)", "demo_r12")
-	if message != "demo release abc" {
+	if message != "demo release "+(releaseManifest{App: "demo", SHA256: "abc"}).releaseID() {
 		t.Fatalf("tag message %q", message)
 	}
 

@@ -86,7 +86,7 @@ func hostStatusOf(dir string, config appConfig, host string, options deployOptio
 	if options.asJSON {
 		return status, nil
 	}
-	local, err := localBuild(dir)
+	local, err := localBuild(dir, status)
 	if err != nil {
 		return status, err
 	}
@@ -103,7 +103,7 @@ func hostStatusOf(dir string, config appConfig, host string, options deployOptio
 type statusView struct {
 	host, address string
 	status        deployStatus
-	// local is the SHA-256 of the release in the app's bin folder, if any.
+	// local is the ID of the release in the app's bin folder, if any.
 	local string
 	// peer is the node's certificate, if the connection had one.
 	peer *x509.Certificate
@@ -404,9 +404,9 @@ func otherReleases(status deployStatus) []string {
 	return others
 }
 
-// localBuild returns the SHA-256 of the release in the app's bin folder, or
-// "" when there is none.
-func localBuild(dir string) (string, error) {
+// localBuild returns the ID on the node whose status is given of the
+// release in the app's bin folder, or "" when there is none.
+func localBuild(dir string, status deployStatus) (string, error) {
 	data, err := os.ReadFile(filepath.Join(dir, "bin", "manifest.json"))
 	if os.IsNotExist(err) {
 		return "", nil
@@ -419,7 +419,7 @@ func localBuild(dir string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("read local release manifest: %w", err)
 	}
-	return manifest.SHA256, nil
+	return manifest.idOn(status), nil
 }
 
 // localPlace says where the local build is on the host.

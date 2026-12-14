@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/contact"
+
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 )
 
 func TestAppLimits(t *testing.T) {
@@ -99,5 +101,22 @@ func TestCheckVolume(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), test.wantErr) {
 			t.Errorf("%s: got %v, want an error about %q", test.name, err, test.wantErr)
 		}
+	}
+}
+
+// A release is named by the ID apprelease gives it, or by the SHA-256 of its
+// executable, as releases were before.
+func TestNamesRelease(t *testing.T) {
+	manifest := apprelease.Manifest{Schema: 1, App: "canary", SHA256: "ab", Size: 10, Helpers: []string{"git"}}
+	if !namesRelease(apprelease.ID(manifest), manifest) {
+		t.Error("the manifest's ID was refused")
+	}
+	if !namesRelease("ab", manifest) {
+		t.Error("the executable's SHA-256 was refused")
+	}
+	other := manifest
+	other.Helpers = nil
+	if namesRelease(apprelease.ID(other), manifest) {
+		t.Error("the ID of a manifest with other helpers was taken")
 	}
 }

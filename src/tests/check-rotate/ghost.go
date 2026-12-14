@@ -224,7 +224,8 @@ func (c *checker) deploy() (string, error) {
 		return "", err
 	}
 	var manifest struct {
-		SHA256 string `json:"sha256"`
+		// Release is the release's ID, which a node names it by.
+		Release string `json:"release"`
 	}
 	err = json.Unmarshal(output, &manifest)
 	if err != nil {
@@ -236,7 +237,7 @@ func (c *checker) deploy() (string, error) {
 			return "", err
 		}
 	}
-	return manifest.SHA256, nil
+	return manifest.Release, nil
 }
 
 // nodeStatus is the part of a node's status the check reads.

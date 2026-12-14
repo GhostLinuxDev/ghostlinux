@@ -194,14 +194,15 @@ func (c *checker) deploy(s *service) (string, error) {
 		return "", err
 	}
 	var manifest struct {
-		SHA256 string `json:"sha256"`
+		// Release is the release's ID, which a node names it by.
+		Release string `json:"release"`
 	}
 	err = json.Unmarshal(output, &manifest)
 	if err != nil {
 		return "", fmt.Errorf("read build output: %w", err)
 	}
 	err = c.deployBuilt(s)
-	return manifest.SHA256, err
+	return manifest.Release, err
 }
 
 // deployBuilt deploys a service's built release to each of its nodes in
