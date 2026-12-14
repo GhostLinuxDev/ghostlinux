@@ -99,7 +99,8 @@ func (c *checker) checkVolume(first string) error {
 	if err != nil {
 		return err
 	}
-	want := fmt.Sprintf("owner=%d kept=%s", appUID, first)
+	// The app keeps the SHA-256 of its executable, its own name for itself.
+	want := fmt.Sprintf("owner=%d kept=%s", appUID, c.executableOf(first))
 	if data != want {
 		return fmt.Errorf("the app's /data reported %q, want %q", data, want)
 	}

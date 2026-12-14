@@ -176,6 +176,9 @@ type status struct {
 }
 
 type checker struct {
+	// releases are the app's releases built so far, by the SHA-256 of their
+	// executable, which the app reports as its version.
+	releases   map[string]string
 	ctx        context.Context
 	log        io.Writer
 	appDir     string // temporary app that ghost builds and deploys
@@ -257,7 +260,8 @@ func run(ctx context.Context, image, keyList, unclaimed, volume string, groups m
 		return err
 	}
 	c := &checker{
-		ctx: ctx, log: log,
+		releases: map[string]string{},
+		ctx:      ctx, log: log,
 		appDir:  filepath.Join(temp, "app"),
 		secrets: filepath.Join(temp, "secrets"),
 		keyList: keyList,
@@ -669,12 +673,15 @@ func (c *checker) buildRelease(ldflags, health string) (string, error) {
 		return "", err
 	}
 	var manifest struct {
-		// Release is the release's ID, which a node names it by.
+		// Release is the release's ID, which a node names it by, and SHA256
+		// that of its executable.
 		Release string `json:"release"`
+		SHA256  string `json:"sha256"`
 	}
 	if err := json.Unmarshal(output, &manifest); err != nil {
 		return "", fmt.Errorf("read build output: %w", err)
 	}
+	c.releases[manifest.SHA256] = manifest.Release
 	return manifest.Release, nil
 }
 
@@ -837,10 +844,31 @@ type appHome struct {
 }
 
 // appVersionOn asks for it through the local port that QEMU forwards to one of
-// the node's addresses.
+// the node's addresses. The app reports the SHA-256 of its executable, which
+// is given as the ID of the release built with it.
 func (c *checker) appVersionOn(port int) (string, error) {
 	home, err := c.appHomeOn(port)
-	return home.AppVersion, err
+	return c.releaseOf(home.AppVersion), err
+}
+
+// releaseOf returns the ID of the release built with the executable whose
+// SHA-256 is given, or the SHA-256 itself for one the check did not build.
+func (c *checker) releaseOf(executable string) string {
+	id, ok := c.releases[executable]
+	if !ok {
+		return executable
+	}
+	return id
+}
+
+// executableOf returns the SHA-256 of the executable of the release id.
+func (c *checker) executableOf(id string) string {
+	for executable, release := range c.releases {
+		if release == id {
+			return executable
+		}
+	}
+	return id
 }
 
 // appHomeOn asks for the app's /info through the local port that QEMU

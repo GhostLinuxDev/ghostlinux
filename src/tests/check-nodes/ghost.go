@@ -188,21 +188,21 @@ func (c *checker) deploy(s *service) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// Build separately, to learn the release's hash.
+	// Build separately, to learn the SHA-256 of the executable, which the
+	// app reports as its version.
 	output, err := c.run(s.dir, "build", "--json")
 	if err != nil {
 		return "", err
 	}
 	var manifest struct {
-		// Release is the release's ID, which a node names it by.
-		Release string `json:"release"`
+		SHA256 string `json:"sha256"`
 	}
 	err = json.Unmarshal(output, &manifest)
 	if err != nil {
 		return "", fmt.Errorf("read build output: %w", err)
 	}
 	err = c.deployBuilt(s)
-	return manifest.Release, err
+	return manifest.SHA256, err
 }
 
 // deployBuilt deploys a service's built release to each of its nodes in
