@@ -13,12 +13,16 @@
 <p><a href="/">Ghost Linux</a></p>
 <h1>Recent Linux CVEs</h1>
 
+<p>December 13, 2026</p>
+
 <p>So far in 2026, <b>11,147</b> Linux kernel CVEs have been published, nearly twice as many as in all of 2025. 575 are rated Critical and 3,492 High, and many of the rest have yet to be scored (<a href="https://linuxcvetracker.com/cve-statistics/2026/">Linux CVE Tracker</a>, from NVD). Most are in code your app doesn't need running. This page counts the CVEs that apply to a Ghost Linux node and to stock Ubuntu 26.04 and Debian 13 servers from 1 to 10 December, so they can be compared.</p>
+
+<p>At the time of writing, 13 December 2026, the latest Ghost Linux release is 2026.12.7, which runs Linux 7.3.8. The counts below are for that release, and for Ubuntu and Debian as they were then: each system has had updates since.</p>
 
 <p class="tagline">December 2026, from 1 to 10 December.</p>
 <table class="cves">
 <thead>
-<tr><th></th><th>Ubuntu 26.04</th><th>Debian 13</th><th>Ghost Linux</th></tr>
+<tr><th></th><th>Ubuntu 26.04</th><th>Debian 13</th><th>Ghost Linux 2026.12.7</th></tr>
 </thead>
 <tbody>
 <tr><td>Kernel CVEs</td><td>865</td><td>785</td><td>135</td></tr>
@@ -39,16 +43,16 @@
 <dl class="terms">
 <dt>CVEs</dt><dd>The bug is in code the system builds or installs. For the kernel, the code is compiled in, or built as a module, under that system's kernel config.</dd>
 <dt>Applicable</dt><dd>The bug is present in the version the system runs.</dd>
-<dt>Still open</dt><dd>Applicable, and no fix has been released for that system: in Ubuntu 26.04's updates, in Debian 13, or for the kernel Ghost Linux runs.</dd>
+<dt>Still open</dt><dd>Applicable, and no fix has been released for that system: in Ubuntu 26.04's updates, in Debian 13, or in Ghost Linux 2026.12.7.</dd>
 </dl>
 
-<p>The Ubuntu server is Ubuntu 26.04's official server cloud image, brought up to date, with the 7.0.0-48 generic kernel. The Debian server is Debian 13's official generic image, built on 9 December, with its 6.12.121 kernel. Both kernels build nearly every driver. Ghost Linux runs Linux 7.3.8, built with only the options in <a href="https://github.com/GhostLinuxDev/ghostlinux/blob/main/src/build/kernel.config">kernel.config</a>.</p>
+<p>The Ubuntu server is Ubuntu 26.04's official server cloud image, brought up to date, with the 7.0.0-48 generic kernel. The Debian server is Debian 13's official generic image, built on 9 December, with its 6.12.121 kernel. Both kernels build nearly every driver. Ghost Linux 2026.12.7 runs Linux 7.3.8, built with only the options in <a href="https://github.com/GhostLinuxDev/ghostlinux/blob/main/src/build/kernel.config">kernel.config</a>.</p>
 
 <h2>The most severe</h2>
 <p>Two CVEs this month are rated CVSS 9.8, and both are in networking code every Linux server builds, Ghost Linux included. Both can be reached by packets from the network.</p>
 <ul class="examples">
-<li><a href="https://www.cve.org/CVERecord?id=CVE-2026-143522">CVE-2026-143522</a>, kernel, CVSS 9.8. Repeated tunnel decapsulation can overflow a packet's 16-bit header offsets, so later header reads use unrelated bytes. Fixed in Ghost Linux 7.3.8 and in Debian 13, open on Ubuntu 26.04.</li>
-<li><a href="https://www.cve.org/CVERecord?id=CVE-2026-143152">CVE-2026-143152</a>, kernel, CVSS 9.8. TCP can coalesce several FIN segments into one buffer and lose track of its sequence numbers. Fixed in Ghost Linux 7.3.8 and in Debian 13, open on Ubuntu 26.04.</li>
+<li><a href="https://www.cve.org/CVERecord?id=CVE-2026-143522">CVE-2026-143522</a>, kernel, CVSS 9.8. Repeated tunnel decapsulation can overflow a packet's 16-bit header offsets, so later header reads use unrelated bytes. Fixed in Ghost Linux 2026.12.7 and in Debian 13, open on Ubuntu 26.04.</li>
+<li><a href="https://www.cve.org/CVERecord?id=CVE-2026-143152">CVE-2026-143152</a>, kernel, CVSS 9.8. TCP can coalesce several FIN segments into one buffer and lose track of its sequence numbers. Fixed in Ghost Linux 2026.12.7 and in Debian 13, open on Ubuntu 26.04.</li>
 </ul>
 <p>Leaving code out can't help with bugs like these: what helps is running a kernel that has the fix.</p>
 
