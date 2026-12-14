@@ -11,7 +11,7 @@ import (
 // handling. Set it with -ldflags "-X main.crashAfter=3s".
 var crashAfter string
 
-// startDelay makes a test release wait before serving requests, to try a slow
+// startDelay makes a test release wait before serving requests, to test a slow
 // health check. Set it with -ldflags "-X main.startDelay=30s".
 var startDelay string
 
