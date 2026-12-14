@@ -67,19 +67,22 @@ Deploys from CI with a signed and limited release key are planned but not yet do
 
 ### Volumes
 
-A release is read-only, so an app that keeps files needs a volume. Attach a volume to the node at your host, formatted as ext4, which is DigitalOcean's default. Then name it in your app's `ghost.json`, by the name your host shows for it:
+A release is read-only, so an app that keeps files needs a volume. Attach a volume to the node at your host, formatted as ext4, which is DigitalOcean's default. Then name it under the host in your app's `ghost.json`, by the name your host shows for it:
 
-```"volume": "volume-ghost"```
+```"hosts": {"production": {"address": "203.0.113.10", "volume": "volume-ghost"}}```
 
 GoHost mounts the volume and your app finds it at `/data`, writable and owned by the app. What the app writes there survives deploys, restarts and Linux upgrades.
 
-- A node mounts only a volume that a signed release names. An attached volume that nothing names is left alone.
-- An app has one volume, and a volume has one owner. A background service can name a volume of its own in the same way, but can't share the app's.
+- A node mounts only a volume that a signed deploy names. An attached volume that nothing names is left alone.
+- The volume belongs to a host, not the app as a whole. A top-level `volume` in `ghost.json` is refused as an unknown key.
+- A volume attaches to one node, and names are unique at DigitalOcean. An app on two nodes needs a separately named volume attached to each.
+- An app has one volume on a node, and a volume has one owner. A background service can name a volume of its own in the same way, but can't share the app's.
+- The volume travels in the signed deploy intent, not the release. A deploy that changes only the volume restarts the running release with it. A rollback keeps the current volume.
 - If the named volume is not attached, the release does not start, as running with no data would be worse. A deploy fails and the old release keeps running; a node that boots without its volume runs no app until it is attached.
 - GoHost never formats a disk, and refuses one whose filesystem has recorded errors.
 - Files on a volume can't be executed.
 - A name has only letters, digits, dots, hyphens and underscores.
-- A volume attaches to one node, so an app that uses one runs on one node.
+- `ghost status` shows the volume, and `ghost status --json` reports its name, size and free space.
 
 GoHost finds a volume by the serial number of its disk, which DigitalOcean sets to the volume's name.
 
