@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ghostlinuxdev/ghostlinux/gohost/src/uids"
 	"io"
 	"net"
 	"os"
@@ -21,9 +22,9 @@ const serviceName = "sleeper"
 // sleeper starts at once.
 const serviceSettle = "1s"
 
-// serviceUID is the user GoHost gives the first service it starts after a
-// boot, which here is the only one.
-const serviceUID = 20000
+// serviceUID is the user GoHost gives the service, which comes from its
+// name alone and so is the same after every restart.
+var serviceUID = uids.ServiceUser(serviceName)
 
 // sleeperSource is the background service: it reports how it was started,
 // then runs until it is stopped, or exits after exitAfter. A service runs as

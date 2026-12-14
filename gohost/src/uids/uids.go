@@ -5,7 +5,8 @@
 package uids
 
 import (
-	"errors"
+	"crypto/sha256"
+	"encoding/binary"
 	"fmt"
 	"strconv"
 	"sync"
@@ -23,34 +24,43 @@ const (
 	LastService  = 29999
 )
 
-// Services gives each background service a user of its own. The zero value
-// is ready to use, and safe for concurrent use.
-//
-// A service keeps its user until the node restarts, and may get another
-// then. That is safe while nothing on a disk belongs to a service's user: a
-// service has no file system it can write to.
-type Services struct {
-	mu     sync.Mutex
-	byName map[string]int
+// ServiceUser is the user and group of the service called name: FirstService
+// plus the first eight bytes of the SHA-256 of its name, as a big-endian
+// number, modulo the size of the range. Nothing is stored, so a name has the
+// same user on every node and after every restart, and files that a service
+// keeps on a volume are still its own when the volume moves to another node.
+// Renaming a service changes its user. The number is no secret: what keeps
+// services apart is that their numbers differ, which Services checks.
+func ServiceUser(name string) int {
+	sum := sha256.Sum256([]byte(name))
+	return FirstService + int(binary.BigEndian.Uint64(sum[:8])%(LastService-FirstService+1))
 }
 
-// For returns the user for the service called name, choosing the next free
-// one the first time it is asked.
+// Services gives each background service its user, and refuses one whose
+// user another service on the node already has. The zero value is ready to
+// use, and safe for concurrent use.
+type Services struct {
+	mu sync.Mutex
+	// names holds the service that has each user.
+	names map[int]string
+}
+
+// For returns the user for the service called name, which is ServiceUser's.
+// Two names may give the same number, about once in a thousand nodes of
+// five services. The second to ask is refused, and keeps being refused until
+// the node restarts, even if the first is removed.
 func (s *Services) For(name string) (int, error) {
+	uid := ServiceUser(name)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	uid, found := s.byName[name]
-	if found {
-		return uid, nil
+	other, taken := s.names[uid]
+	if taken && other != name {
+		return 0, fmt.Errorf("the service %s would run as user %d, which the service %s on this node already has: rename one of them", name, uid, other)
 	}
-	uid = FirstService + len(s.byName)
-	if uid > LastService {
-		return 0, errors.New("no user is left for another service; restart the node")
+	if s.names == nil {
+		s.names = map[int]string{}
 	}
-	if s.byName == nil {
-		s.byName = map[string]int{}
-	}
-	s.byName[name] = uid
+	s.names[uid] = name
 	return uid, nil
 }
 

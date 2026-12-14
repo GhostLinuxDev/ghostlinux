@@ -2,54 +2,67 @@ package uids
 
 import (
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 )
 
-func TestEachServiceHasItsOwnUser(t *testing.T) {
-	var services Services
-	agent, err := services.For("agent")
-	if err != nil {
-		t.Fatal(err)
+// A service's user comes from its name alone, so it is the same on every
+// node and after every restart.
+func TestServiceUserComesFromTheName(t *testing.T) {
+	if uid := ServiceUser("postgresql"); uid != 29184 {
+		t.Fatalf("postgresql has user %d, want 29184", uid)
 	}
-	other, err := services.For("other")
-	if err != nil {
-		t.Fatal(err)
-	}
-	again, err := services.For("agent")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if agent != FirstService || other != FirstService+1 || again != agent {
-		t.Fatalf("users %d, %d and %d again", agent, other, again)
-	}
-	for _, uid := range []int{agent, other} {
-		if uid == 0 || uid == App || CheckService(uid) != nil {
-			t.Fatalf("a service was given user %d", uid)
+	var first, second Services
+	for _, name := range []string{"agent", "other", "postgresql"} {
+		one, err := first.For(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Another node, which starts its services in another order.
+		defer func() {
+			two, err := second.For(name)
+			if err != nil || two != one {
+				t.Errorf("%s: user %d on one node and %d on another, %v", name, one, two, err)
+			}
+		}()
+		again, err := first.For(name)
+		if err != nil || again != one || one != ServiceUser(name) {
+			t.Fatalf("%s: users %d and %d, %v", name, one, again, err)
+		}
+		if one == 0 || one == App || one == Proxy || CheckService(one) != nil {
+			t.Fatalf("%s was given user %d", name, one)
 		}
 	}
 }
 
-func TestUsersRunOut(t *testing.T) {
-	var services Services
-	for i := range LastService - FirstService + 1 {
-		uid, err := services.For("service-" + strconv.Itoa(i))
-		if err != nil || uid != FirstService+i {
-			t.Fatalf("service %d: user %d, %v", i, uid, err)
+// Two names that give the same user cannot both run on a node.
+func TestServicesWithOneUserAreRefused(t *testing.T) {
+	// Find a second name with the user of the first.
+	first, second := "service-0", ""
+	for i := 1; second == ""; i++ {
+		name := "service-" + strconv.Itoa(i)
+		if ServiceUser(name) == ServiceUser(first) {
+			second = name
 		}
 	}
-	uid, err := services.For("one-more")
-	if err == nil {
-		t.Fatalf("a service past the range was given user %d", uid)
+	var services Services
+	uid, err := services.For(first)
+	if err != nil {
+		t.Fatal(err)
 	}
-	// One that already has a user keeps it.
-	uid, err = services.For("service-0")
-	if err != nil || uid != FirstService {
-		t.Fatalf("user %d, %v", uid, err)
+	_, err = services.For(second)
+	if err == nil || !strings.Contains(err.Error(), first) || !strings.Contains(err.Error(), "rename") {
+		t.Fatalf("%s has the user of %s, %d: got %v", second, first, uid, err)
+	}
+	// The first keeps its user.
+	again, err := services.For(first)
+	if err != nil || again != uid {
+		t.Fatalf("user %d, %v", again, err)
 	}
 }
 
-func TestConcurrentServicesGetDifferentUsers(t *testing.T) {
+func TestConcurrentServicesGetTheirUsers(t *testing.T) {
 	var services Services
 	var group sync.WaitGroup
 	seen := make([]int, 50)
@@ -57,16 +70,14 @@ func TestConcurrentServicesGetDifferentUsers(t *testing.T) {
 		group.Add(1)
 		go func() {
 			defer group.Done()
-			seen[i], _ = services.For("service-" + strconv.Itoa(i))
+			seen[i], _ = services.For("worker")
 		}()
 	}
 	group.Wait()
-	users := map[int]bool{}
 	for _, uid := range seen {
-		if users[uid] || CheckService(uid) != nil {
-			t.Fatalf("user %d was given twice, or is outside the range", uid)
+		if uid != ServiceUser("worker") {
+			t.Fatalf("worker was given user %d", uid)
 		}
-		users[uid] = true
 	}
 }
 
