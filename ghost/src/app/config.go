@@ -284,15 +284,15 @@ func checkService(dir string, config appConfig) error {
 // The most an app may ask for in place of the proxy's limits on a request,
 // which a node enforces.
 const (
-	maxRequestBytes   = 16 << 30
-	maxRequestTimeout = 6 * time.Hour
+	maxRequestBytes   = 8 << 30
+	maxRequestTimeout = 3 * time.Hour
 )
 
 // checkRequestLimits checks the limits on a request that an app asks for in
 // ghost.json.
 func checkRequestLimits(config appConfig) error {
 	if config.MaxRequestBytes < 0 || config.MaxRequestBytes > maxRequestBytes {
-		return fmt.Errorf("%s: max_request_bytes must be at most %d, which is 16 GiB", configName, int64(maxRequestBytes))
+		return fmt.Errorf("%s: max_request_bytes must be at most %d, which is 8 GiB", configName, int64(maxRequestBytes))
 	}
 	if config.RequestTimeout == "" {
 		return nil

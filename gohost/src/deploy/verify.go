@@ -112,8 +112,8 @@ func (t Trust) Release(root, id string) (Release, error) {
 // The most an app's release may ask for in place of the proxy's limits on a
 // request. A node gives a release no more than these whatever it signs.
 const (
-	MaxRequestBytes   = 16 << 30
-	MaxRequestTimeout = 6 * time.Hour
+	MaxRequestBytes   = 8 << 30
+	MaxRequestTimeout = 3 * time.Hour
 )
 
 // AppLimits checks the limits on a request that a manifest of kind asks
