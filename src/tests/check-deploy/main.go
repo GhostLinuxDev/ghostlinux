@@ -430,12 +430,6 @@ func (c *checker) scenario() (err error) {
 	if err != nil {
 		return fmt.Errorf("helper: %w", err)
 	}
-	// After the helper's checks, which expect the last activation to have
-	// worked: this one leaves a release that was rolled back.
-	err = c.checkVolumeMissing(first)
-	if err != nil {
-		return fmt.Errorf("volume: %w", err)
-	}
 	// The node got its private address with its first settings.
 	if err := c.expectOnPrivate(first); err != nil {
 		return err
@@ -454,7 +448,13 @@ func (c *checker) scenario() (err error) {
 	if err != nil {
 		return fmt.Errorf("helper: %w", err)
 	}
-	err = c.checkVolume(first)
+	// The last build is the running release, so a deploy with no build
+	// changes only its host's volume.
+	err = c.checkVolumeMissing(second)
+	if err != nil {
+		return fmt.Errorf("volume: %w", err)
+	}
+	err = c.checkVolume(second)
 	if err != nil {
 		return fmt.Errorf("volume: %w", err)
 	}
