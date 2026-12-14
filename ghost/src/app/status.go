@@ -175,7 +175,20 @@ func printStatus(w io.Writer, v statusView) {
 			fmt.Fprintf(w, "  Used:      %s\n", diskUsed(*status.Disk))
 		}
 	}
+	if status.Volume != nil {
+		fmt.Fprintf(w, "  Volume:    %s\n", volumeLine(*status.Volume))
+	}
 	printLogs(w, status.Logs, resultLogLines)
+}
+
+// volumeLine is a volume's name, with its free space and size once the node
+// has mounted it.
+func volumeLine(volume volumeSpace) string {
+	name := terminal.Clean(volume.Name)
+	if volume.Size == 0 {
+		return name
+	}
+	return fmt.Sprintf("%s, %s free of %s", name, mebibytes(volume.Free), mebibytes(volume.Size))
 }
 
 // printFullStatus prints everything ghost status knows about a host, for

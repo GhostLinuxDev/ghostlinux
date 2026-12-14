@@ -202,6 +202,32 @@ func TestPrintStatusShowsProblems(t *testing.T) {
 	}
 }
 
+// A volume shows under the disk by its name, with its free space and size
+// once the node has mounted it, and no line shows when there is none.
+func TestPrintStatusVolume(t *testing.T) {
+	tests := []struct {
+		volume *volumeSpace
+		want   string
+	}{
+		{nil, ""},
+		{&volumeSpace{Name: "volume-ghost"}, "  Volume:    volume-ghost\n"},
+		{&volumeSpace{Name: "volume-ghost", Size: 200 << 20, Free: 150 << 20}, "  Volume:    volume-ghost, 150.0 MiB free of 200.0 MiB\n"},
+	}
+	for _, test := range tests {
+		view := statusFixture()
+		view.status.Volume = test.volume
+		var out strings.Builder
+		printStatus(&out, view)
+		disk := "  Disk:      90.0 MiB free of 100.0 MiB\n"
+		if !strings.Contains(out.String(), disk+test.want) {
+			t.Errorf("volume %+v: got\n%s\nwant %q under the disk", test.volume, out.String(), test.want)
+		}
+		if test.volume == nil && strings.Contains(out.String(), "Volume:") {
+			t.Errorf("no volume: got a volume line\n%s", out.String())
+		}
+	}
+}
+
 // ghost status -v keeps every line, with full release IDs.
 func TestPrintFullStatus(t *testing.T) {
 	var out strings.Builder
