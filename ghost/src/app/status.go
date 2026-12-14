@@ -160,9 +160,11 @@ func hostStatusOf(dir string, config appConfig, host string, options deployOptio
 			fmt.Printf("  Used:      %s\n", diskUsed(*status.Disk))
 		}
 	}
+	// On a public address the failed handshakes are mostly scanners, so they
+	// are shown only with -v.
 	for _, port := range []string{"https", "deploy"} {
 		failed, ok := status.FailedHandshakes[port]
-		if ok {
+		if ok && options.verbose {
 			fmt.Printf("  TLS:       %s\n", handshakeLine(port, failed))
 		}
 	}
