@@ -65,6 +65,24 @@ Tells you what your node is doing and which release it is running. Again, this i
 
 Deploys from CI with a signed and limited release key are planned but not yet done.
 
+### Volumes
+
+A release is read-only, so an app that keeps files needs a volume. Attach a volume to the node at your host, formatted as ext4, which is DigitalOcean's default. Then name it in your app's `ghost.json`, by the name your host shows for it:
+
+```"volume": "volume-ghost"```
+
+GoHost mounts the volume and your app finds it at `/data`, writable and owned by the app. What the app writes there survives deploys, restarts and Linux upgrades.
+
+- A node mounts only a volume that a signed release names. An attached volume that nothing names is left alone.
+- An app has one volume, and a volume has one owner. A background service can name a volume of its own in the same way, but can't share the app's.
+- If the named volume is not attached, the release does not start, as running with no data would be worse. A deploy fails and the old release keeps running; a node that boots without its volume runs no app until it is attached.
+- GoHost never formats a disk, and refuses one whose filesystem has recorded errors.
+- Files on a volume can't be executed.
+- A name has only letters, digits, dots, hyphens and underscores.
+- A volume attaches to one node, so an app that uses one runs on one node.
+
+GoHost finds a volume by the serial number of its disk, which DigitalOcean sets to the volume's name.
+
 ### Linux Upgrades
 
 The server updates itself (kernel + supervisor) from updates.ghostlinux.dev, using the signed releases built on GitHub. It checks for a new release daily and installs it in the node's update window, weekly or daily. The deployed app is unaffected, and if the app does not start again on the new release, the node falls back to the one it had. So your server will never be very out of date, and because of the small footprint, checked releases and automatic fallback, Linux upgrades are frequent and low risk.
