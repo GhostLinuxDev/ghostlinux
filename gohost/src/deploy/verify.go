@@ -49,13 +49,16 @@ func (t Trust) Verify(root, id string) error {
 	return err
 }
 
-// Release is what a release's signed manifest asks of the node, which only
-// an app's may ask.
+// Release is what a release's signed manifest asks of the node.
 type Release struct {
-	// Helpers are the helpers the release may run.
+	// Helpers are the helpers the release may run, which only an app's may.
 	Helpers []string
-	// Limits are the limits on a request it asked for.
+	// Limits are the limits on a request it asked for, which only an app's
+	// may.
 	Limits contact.Limits
+	// Volume names the attached volume that an app's or a service's release
+	// keeps its data on, or is empty.
+	Volume string
 }
 
 // Release checks the release id in the store at root as Verify does, and
@@ -85,6 +88,7 @@ func (t Trust) Release(root, id string) (Release, error) {
 		Helpers         []string `json:"helpers"`
 		MaxRequestBytes int64    `json:"max_request_bytes"`
 		RequestTimeout  string   `json:"request_timeout"`
+		Volume          string   `json:"volume"`
 	}
 	err = json.Unmarshal(manifest, &signed)
 	if err != nil || signed.Schema != 1 || signed.App != t.App || signed.Kind != t.Kind || signed.SHA256 != id || signed.Size <= 0 {
@@ -98,6 +102,10 @@ func (t Trust) Release(root, id string) (Release, error) {
 	if err != nil {
 		return Release{}, err
 	}
+	err = CheckVolume(t.Kind, signed.Volume)
+	if err != nil {
+		return Release{}, err
+	}
 	limit := int64(maxUpload)
 	if t.Kind != "" {
 		limit = maxServiceUpload
@@ -106,7 +114,24 @@ func (t Trust) Release(root, id string) (Release, error) {
 	if err != nil {
 		return Release{}, err
 	}
-	return Release{Helpers: signed.Helpers, Limits: limits}, nil
+	return Release{Helpers: signed.Helpers, Limits: limits, Volume: signed.Volume}, nil
+}
+
+// CheckVolume checks the volume a manifest of kind names. An app's release
+// or a service's may name one, by the name its host gave it, which is the
+// serial number of its disk. A helper never runs, and uses the volume of the
+// app that runs it. "" names none.
+func CheckVolume(kind, volume string) error {
+	if volume == "" {
+		return nil
+	}
+	if kind == KindHelper {
+		return errors.New("a helper names no volume: it uses the volume of the app that runs it")
+	}
+	if !releaseID.MatchString(volume) {
+		return errors.New("volume must be the name of an attached volume: letters, digits, dots, hyphens and underscores")
+	}
+	return nil
 }
 
 // The most an app's release may ask for in place of the proxy's limits on a

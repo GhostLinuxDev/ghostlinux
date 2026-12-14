@@ -100,7 +100,7 @@ func checkConfigDir(dir string) error {
 // whose mounts are private.
 //
 // The release cannot leave it: it keeps no capabilities.
-func enterReleaseRoot(src, config string, service bool, helpers map[string]string) error {
+func enterReleaseRoot(src, config string, service bool, helpers map[string]string, data string) error {
 	err := os.MkdirAll(releaseRoot, 0700)
 	if err != nil {
 		return err
@@ -118,6 +118,9 @@ func enterReleaseRoot(src, config string, service bool, helpers map[string]strin
 	}
 	if len(helpers) != 0 {
 		dirs = append(dirs, "helpers")
+	}
+	if data != "" {
+		dirs = append(dirs, dataDir)
 	}
 	for _, dir := range dirs {
 		err = os.MkdirAll(filepath.Join(releaseRoot, dir), 0755)
@@ -142,6 +145,14 @@ func enterReleaseRoot(src, config string, service bool, helpers map[string]strin
 		err = bindReadOnly(executable, target, protect)
 		if err != nil {
 			return fmt.Errorf("mount helper %s: %w", name, err)
+		}
+	}
+	if data != "" {
+		// The one place a release can write: its volume, which holds data
+		// and runs nothing.
+		err = bindReadOnly(data, dataDir, volumeFlags)
+		if err != nil {
+			return fmt.Errorf("mount volume: %w", err)
 		}
 	}
 	if config != "" {
@@ -237,7 +248,7 @@ func switchRoot() error {
 }
 
 // bindReadOnly mounts source at target, a path in releaseRoot, with flags,
-// which include MS_RDONLY.
+// which include MS_RDONLY for everything but a release's volume.
 func bindReadOnly(source, target string, flags uintptr) error {
 	target = filepath.Join(releaseRoot, target)
 	err := syscall.Mount(source, target, "", syscall.MS_BIND, "")

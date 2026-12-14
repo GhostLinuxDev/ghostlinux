@@ -82,7 +82,15 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 		if err != nil {
 			return nil, fmt.Errorf("start release %s: %w", id, err)
 		}
-		process, err := launchApp(id, deploy.ConfigPath(releaseMount, candidate), helpers, output)
+		// Mounted here, by GoHost, so that a release that names a volume the
+		// node lacks does not start: starting with no data would be worse.
+		if release.Volume != "" {
+			_, err = useVolume(release.Volume, uids.App)
+			if err != nil {
+				return nil, fmt.Errorf("start release %s: %w", id, err)
+			}
+		}
+		process, err := launchApp(id, deploy.ConfigPath(releaseMount, candidate), release.Volume, helpers, output)
 		if err != nil {
 			return nil, err
 		}
@@ -436,11 +444,16 @@ func bootRelease(apps *live.Apps) error {
 // exits unexpectedly or is rejected.
 const exitOutputLines = 12
 
-// execVolumeApp runs in the child that starts an app's release. helpers are
+// execVolumeApp runs in the child that starts an app's release. volume is
+// the attached volume it names, which GoHost has mounted, or "". helpers are
 // the helper releases its supervisor chose for it, each as name:release.
-func execVolumeApp(id, config string, helpers []string) error {
+func execVolumeApp(id, config, volume string, helpers []string) error {
 	if !releaseID.MatchString(id) {
 		return fmt.Errorf("invalid release ID")
+	}
+	data, err := volumePath(volume)
+	if err != nil {
+		return err
 	}
 	if len(helpers) > deploy.MaxHelpers {
 		return fmt.Errorf("too many helpers")
@@ -453,17 +466,30 @@ func execVolumeApp(id, config string, helpers []string) error {
 		}
 		mounts[name] = filepath.Join(servicesDir, name, "releases", release, "app")
 	}
-	return execRelease(filepath.Join(releaseMount, "releases", id), config, uids.App, mounts)
+	return execRelease(filepath.Join(releaseMount, "releases", id), config, uids.App, mounts, data)
+}
+
+// volumePath returns where GoHost mounted the volume called name, for the
+// child that starts a release, or "" for no volume.
+func volumePath(name string) (string, error) {
+	if name == "" {
+		return "", nil
+	}
+	if !releaseID.MatchString(name) {
+		return "", fmt.Errorf("invalid volume name %q", name)
+	}
+	return filepath.Join(volumesDir, name), nil
 }
 
 // execRelease runs as root in a new mount namespace and becomes the release
 // in src, as the user and group uid, in a root of its own with the release
 // read-only at /app and the config folder config, when that is not empty, at
-// /run/config, and each of helpers, by name, at /helpers/<name>. It returns
+// /run/config, each of helpers, by name, at /helpers/<name>, and the volume
+// mounted at data, when that is not empty, writable at /data. It returns
 // an error, and the release does not start, unless uid is the app's
 // user or one for a service, and the process has become that user and no
 // other, in a root that holds nothing it should not.
-func execRelease(src, config string, uid int, helpers map[string]string) error {
+func execRelease(src, config string, uid int, helpers map[string]string, data string) error {
 	service := uid != uids.App
 	if service {
 		err := uids.CheckService(uid)
@@ -484,7 +510,7 @@ func execRelease(src, config string, uid int, helpers map[string]string) error {
 	if err != nil {
 		return fmt.Errorf("make child mount namespace private: %w", err)
 	}
-	err = enterReleaseRoot(src, config, service, helpers)
+	err = enterReleaseRoot(src, config, service, helpers, data)
 	if err != nil {
 		return err
 	}
@@ -525,8 +551,9 @@ func becomeUser(uid int) error {
 // that is not empty, which the release may read for configLife after it
 // starts. The app listens on a loopback port of its own, passed in PORT, so it
 // needs no code for GoHost and a candidate can start beside the running
-// release. helpers are the helper releases it may run, each as name:release.
-func launchApp(id, config string, helpers []string, console io.Writer) (*live.Process, error) {
+// release. volume is the attached volume it names, or "". helpers are the
+// helper releases it may run, each as name:release.
+func launchApp(id, config, volume string, helpers []string, console io.Writer) (*live.Process, error) {
 	staged := ""
 	if config != "" {
 		var err error
@@ -535,9 +562,9 @@ func launchApp(id, config string, helpers []string, console io.Writer) (*live.Pr
 			return nil, fmt.Errorf("provide app config: %w", err)
 		}
 	}
-	// The config folder is always given, empty for none, so that the helpers
-	// follow it.
-	args := append([]string{"--release-app", id, staged}, helpers...)
+	// The config folder and the volume are always given, empty for none, so
+	// that the helpers follow them.
+	args := append([]string{"--release-app", id, staged, volume}, helpers...)
 	port, err := freeLoopbackPort()
 	if err != nil {
 		os.RemoveAll(staged)

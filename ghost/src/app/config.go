@@ -64,10 +64,15 @@ type appConfig struct {
 	// app take a larger request body than 100 MiB, and a request longer
 	// than the 5 minutes its body and 10 its response may take. Only the
 	// app may set them, and a node allows no more than a ceiling of its own.
-	MaxRequestBytes int64                 `json:"max_request_bytes,omitempty"`
-	RequestTimeout  string                `json:"request_timeout,omitempty"`
-	Health          health                `json:"health"`
-	Hosts           map[string]deployHost `json:"hosts,omitempty"`
+	MaxRequestBytes int64  `json:"max_request_bytes,omitempty"`
+	RequestTimeout  string `json:"request_timeout,omitempty"`
+	// Volume names an attached volume, as its host names it, such as
+	// "volume-ghost". The node mounts it at /data for the app or the
+	// background service, which alone may write to it. A helper names none:
+	// it uses the volume of the app that runs it.
+	Volume string                `json:"volume,omitempty"`
+	Health health                `json:"health"`
+	Hosts  map[string]deployHost `json:"hosts,omitempty"`
 	// Secrets is the folder holding ghost's credentials, relative to the app
 	// folder or absolute. It defaults to the operator's config folder,
 	// ~/.config/ghost.
@@ -206,6 +211,10 @@ func findApp(dir string) (string, appConfig, error) {
 			if err != nil {
 				return "", config, err
 			}
+			err = checkVolume(config)
+			if err != nil {
+				return "", config, err
+			}
 			return dir, config, nil
 		}
 		if !os.IsNotExist(err) {
@@ -270,6 +279,10 @@ func checkService(dir string, config appConfig) error {
 	if config.MaxRequestBytes != 0 || config.RequestTimeout != "" {
 		return fmt.Errorf("%s: only the node's app may set max_request_bytes or request_timeout, as no request reaches a %s", configName, config.Kind)
 	}
+	err = checkVolume(config)
+	if err != nil {
+		return err
+	}
 	if config.Health.Path != "" {
 		return fmt.Errorf("%s: a %s has no health path", configName, config.Kind)
 	}
@@ -287,6 +300,21 @@ const (
 	maxRequestBytes   = 8 << 30
 	maxRequestTimeout = 3 * time.Hour
 )
+
+// checkVolume checks the volume an app or a background service names in
+// ghost.json.
+func checkVolume(config appConfig) error {
+	if config.Volume == "" {
+		return nil
+	}
+	if config.Kind == kindHelper {
+		return fmt.Errorf("%s: a helper names no volume: it uses the volume of the app that runs it", configName)
+	}
+	if !helperName.MatchString(config.Volume) {
+		return fmt.Errorf("%s: volume must be the name of an attached volume, such as \"volume-ghost\"", configName)
+	}
+	return nil
+}
 
 // checkRequestLimits checks the limits on a request that an app asks for in
 // ghost.json.

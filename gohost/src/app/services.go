@@ -25,8 +25,8 @@ import (
 // app's, on the boot disk.
 var servicesDir = filepath.Join(releaseMount, "services")
 
-// serviceUsers gives each background service a user of its own, kept until
-// the node restarts.
+// serviceUsers gives each background service a user of its own, which comes
+// from its name and so never changes.
 var serviceUsers uids.Services
 
 const (
@@ -143,7 +143,7 @@ func (s *service) run(id string, candidate bool) {
 		Console: io.MultiWriter(s.tail.Writer(""), s.console),
 		Command: func() (*exec.Cmd, error) {
 			// Checked at every start, as the app's release is.
-			err := s.trust.Verify(s.root(), id)
+			release, err := s.trust.Release(s.root(), id)
 			if err != nil {
 				return nil, fmt.Errorf("verify release %s: %w", id, err)
 			}
@@ -152,7 +152,14 @@ func (s *service) run(id string, candidate bool) {
 			if err != nil {
 				return nil, fmt.Errorf("start %s: %w", s.name, err)
 			}
-			cmd := exec.Command("/init", "--release-service", s.name, id, strconv.Itoa(uid))
+			// A service that names a volume the node lacks does not start.
+			if release.Volume != "" {
+				_, err = useVolume(release.Volume, uid)
+				if err != nil {
+					return nil, fmt.Errorf("start %s: %w", s.name, err)
+				}
+			}
+			cmd := exec.Command("/init", "--release-service", s.name, id, strconv.Itoa(uid), release.Volume)
 			cmd.Env = []string{}
 			cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWNS}
 			return cmd, nil
@@ -189,7 +196,7 @@ func (s *service) stop() {
 // execServiceRelease runs in the child that a service's supervisor starts,
 // as root in a new mount namespace, and becomes the service as the user its
 // supervisor chose. A user that is not one for a service stops it here.
-func execServiceRelease(name, id, user string) error {
+func execServiceRelease(name, id, user, volume string) error {
 	if !releaseID.MatchString(name) || !releaseID.MatchString(id) {
 		return fmt.Errorf("invalid service or release ID")
 	}
@@ -197,5 +204,9 @@ func execServiceRelease(name, id, user string) error {
 	if err != nil {
 		return fmt.Errorf("start service %s: %w", name, err)
 	}
-	return execRelease(filepath.Join(servicesDir, name, "releases", id), "", uid, nil)
+	data, err := volumePath(volume)
+	if err != nil {
+		return fmt.Errorf("start service %s: %w", name, err)
+	}
+	return execRelease(filepath.Join(servicesDir, name, "releases", id), "", uid, nil, data)
 }

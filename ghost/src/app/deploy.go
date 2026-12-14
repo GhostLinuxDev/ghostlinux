@@ -471,7 +471,7 @@ func readRelease(bin string, config appConfig) (releaseFiles, releaseManifest, e
 	}
 	sum := sha256.Sum256(files.binary)
 	if manifest.Schema != 1 || manifest.App != config.Name || manifest.Kind != config.Kind || !slices.Equal(manifest.Helpers, config.Helpers) ||
-		manifest.MaxRequestBytes != config.MaxRequestBytes || manifest.RequestTimeout != config.RequestTimeout || manifest.Size != int64(len(files.binary)) ||
+		manifest.MaxRequestBytes != config.MaxRequestBytes || manifest.RequestTimeout != config.RequestTimeout || manifest.Volume != config.Volume || manifest.Size != int64(len(files.binary)) ||
 		manifest.SHA256 != hex.EncodeToString(sum[:]) || len(files.signature) != ed25519.SignatureSize {
 		return files, manifest, fmt.Errorf("signed artifacts do not match the app and manifest; run ghost build")
 	}

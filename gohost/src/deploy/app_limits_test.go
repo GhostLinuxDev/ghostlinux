@@ -57,7 +57,7 @@ func TestReleaseLimitsComeFromTheManifest(t *testing.T) {
 	manifest := func(maxBytes int64, timeout string) []byte {
 		// Marshalling a map of these values cannot fail.
 		data, _ := json.Marshal(map[string]any{"schema": 1, "app": "demo", "sha256": id, "size": len(binary),
-			"max_request_bytes": maxBytes, "request_timeout": timeout})
+			"max_request_bytes": maxBytes, "request_timeout": timeout, "volume": "volume-ghost"})
 		return data
 	}
 	w := httptest.NewRecorder()
@@ -72,7 +72,32 @@ func TestReleaseLimitsComeFromTheManifest(t *testing.T) {
 	}
 	release, err := Trust{App: "demo", Keys: node.Keys}.Release(node.Root, id)
 	want := contact.Limits{MaxRequestBytes: 4 << 30, RequestTimeout: time.Hour}
-	if err != nil || release.Limits != want {
-		t.Fatalf("the release's limits: got %+v, %v; want %+v", release.Limits, err, want)
+	if err != nil || release.Limits != want || release.Volume != "volume-ghost" {
+		t.Fatalf("the release: got %+v, %v; want the limits %+v and the volume", release, err, want)
+	}
+}
+
+func TestCheckVolume(t *testing.T) {
+	for _, test := range []struct {
+		name, kind, volume, wantErr string
+	}{
+		{name: "none"},
+		{name: "none for a helper", kind: KindHelper},
+		{name: "an app's", volume: "volume-ghost"},
+		{name: "a service's", kind: KindService, volume: "volume-db"},
+		{name: "a helper's", kind: KindHelper, volume: "volume-ghost", wantErr: "a helper names no volume"},
+		{name: "a path", volume: "../boot", wantErr: "name of an attached volume"},
+		{name: "a device", volume: "/dev/sda", wantErr: "name of an attached volume"},
+	} {
+		err := CheckVolume(test.kind, test.volume)
+		if test.wantErr == "" {
+			if err != nil {
+				t.Errorf("%s: %v", test.name, err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), test.wantErr) {
+			t.Errorf("%s: got %v, want an error about %q", test.name, err, test.wantErr)
+		}
 	}
 }
