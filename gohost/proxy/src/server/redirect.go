@@ -97,7 +97,7 @@ func reportRefused(r *http.Request, host string) {
 	sendEvent(contact.Event{
 		Level:   contact.LevelWarn,
 		Event:   "gohost.plain_http_refused",
-		Message: "Refused a request over plain HTTP, which a client must send over HTTPS",
+		Message: "Refused a request over plain HTTP",
 		Status:  http.StatusMethodNotAllowed,
 		// No query, which may hold a secret.
 		URL:        "http://" + strings.ToLower(host) + path,
