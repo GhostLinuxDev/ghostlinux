@@ -117,3 +117,103 @@ func TestUpdatesLine(t *testing.T) {
 		}
 	}
 }
+
+func TestUpdatesShort(t *testing.T) {
+	checked := time.Date(2026, 12, 9, 2, 10, 0, 0, time.UTC)
+	earlier := checked.Add(-24 * time.Hour)
+	for _, test := range []struct {
+		updates nodeUpdates
+		want    string
+	}{
+		{nodeUpdates{Channel: "none", Window: "tue 01:30"}, "automatic upgrades are off"},
+		{nodeUpdates{Channel: "stable", Window: "tue 01:30"}, "follows stable, window tue 01:30 UTC; not checked yet"},
+		{nodeUpdates{Channel: "stable", Window: "tue 01:30", Running: "2026.12.2", Newest: "2026.12.3", Staged: "2026.12.3", LastCheck: &checked, LastSuccess: &checked},
+			"follows stable, window tue 01:30 UTC; 2026.12.3 is staged for the window"},
+		{nodeUpdates{Channel: "stable", Window: "tue 01:30", Running: "2026.12.2", Newest: "2026.12.3", LastCheck: &checked, LastSuccess: &checked},
+			"follows stable, window tue 01:30 UTC; stable names 2026.12.3, checked 9 Dec 02:10"},
+		{nodeUpdates{Channel: "stable", Window: "tue 01:30", Running: "2026.12.3", Newest: "2026.12.3", LastCheck: &checked, LastSuccess: &checked},
+			"follows stable, window tue 01:30 UTC; up to date, checked 9 Dec 02:10"},
+		{nodeUpdates{Channel: "testing", Window: "wed 03:00", Running: "2026.12.2", Failed: "2026.12.3", LastCheck: &checked, LastSuccess: &earlier},
+			"follows testing, window wed 03:00 UTC; the last check, 9 Dec 02:10, failed; fell back from 2026.12.3"},
+	} {
+		got := updatesShort(test.updates)
+		if got != test.want {
+			t.Errorf("got  %s\nwant %s", got, test.want)
+		}
+	}
+}
+
+// statusFixture is a healthy node running the local build, as ghost status
+// sees it.
+func statusFixture() statusView {
+	checked := time.Date(2026, 12, 13, 22, 0, 0, 0, time.UTC)
+	var restarts uint64
+	status := deployStatus{App: "web", Current: strings.Repeat("a", 64), Previous: strings.Repeat("b", 64), Restarts: &restarts,
+		GoHost: strings.Repeat("c", 64), Kernel: strings.Repeat("d", 64), KernelRelease: "7.3.8",
+		Updates: &nodeUpdates{Channel: "stable", Window: "sat 03:00", Running: "2026.12.5", Newest: "2026.12.6", Staged: "2026.12.6", LastCheck: &checked, LastSuccess: &checked},
+		Disk:    &diskSpace{Size: 100 << 20, Free: 90 << 20}}
+	status.Activation.State = "active"
+	status.Activation.HealthPath = "/health"
+	return statusView{host: "production", address: "203.0.113.10:44678", status: status, local: strings.Repeat("a", 64), now: checked}
+}
+
+// A healthy node's status is the app's state and releases, the system and
+// the disk, with releases by their first 12 characters.
+func TestPrintStatus(t *testing.T) {
+	var out strings.Builder
+	printStatus(&out, statusFixture())
+	want := `web on production (203.0.113.10:44678)
+  State:     active
+  Running:   aaaaaaaaaaaa (local build)
+  Previous:  bbbbbbbbbbbb
+  System:    release 2026.12.5, Linux 7.3.8
+  Updates:   follows stable, window sat 03:00 UTC; 2026.12.6 is staged for the window
+  Disk:      90.0 MiB free of 100.0 MiB
+`
+	if out.String() != want {
+		t.Errorf("got\n%s\nwant\n%s", out.String(), want)
+	}
+}
+
+// What is wrong shows without -v: a startup error, restarts, an activation
+// error, a selected release that is not running and a local build that is
+// not deployed.
+func TestPrintStatusShowsProblems(t *testing.T) {
+	view := statusFixture()
+	restarts := uint64(3)
+	view.status.Restarts = &restarts
+	view.status.StartupError = "the release did not start"
+	view.status.Activation.Error = "health check failed"
+	view.status.Selected = strings.Repeat("e", 64)
+	view.local = strings.Repeat("f", 64)
+	var out strings.Builder
+	printStatus(&out, view)
+	for _, line := range []string{
+		"  Startup:   the release did not start\n",
+		"  State:     active, 3 restarts since activation or boot\n",
+		"  Detail:    health check failed\n",
+		"  Running:   aaaaaaaaaaaa\n",
+		"  Selected:  eeeeeeeeeeee\n",
+		"  Local:     ffffffffffff (not on this host)\n",
+	} {
+		if !strings.Contains(out.String(), line) {
+			t.Errorf("the status lacks %q:\n%s", line, out.String())
+		}
+	}
+}
+
+// ghost status -v keeps every line, with full release IDs.
+func TestPrintFullStatus(t *testing.T) {
+	var out strings.Builder
+	printFullStatus(&out, statusFixture())
+	for _, line := range []string{
+		"  Running:   " + strings.Repeat("a", 64) + "\n",
+		"  Restarts:  0 since activation or boot\n",
+		"  Health:    /health\n",
+		"  GoHost:    " + strings.Repeat("c", 64) + "\n",
+	} {
+		if !strings.Contains(out.String(), line) {
+			t.Errorf("the full status lacks %q:\n%s", line, out.String())
+		}
+	}
+}

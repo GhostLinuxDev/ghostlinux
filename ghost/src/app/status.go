@@ -2,8 +2,10 @@ package app
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -84,88 +86,174 @@ func hostStatusOf(dir string, config appConfig, host string, options deployOptio
 	if options.asJSON {
 		return status, nil
 	}
-	kind := ""
-	if status.Kind == kindService || status.Kind == kindHelper {
-		kind = status.Kind + " "
-	}
-	fmt.Printf("%s%s on %s (%s)\n", kind, status.App, host, target.Address)
-	if status.Kind == kindHelper {
-		// A helper never runs: this is the release an app that lists it gets.
-		fmt.Printf("  Selected:  %s\n", orNone(status.Current))
-	} else {
-		fmt.Printf("  Running:   %s\n", orNone(status.Current))
-	}
-	if status.StartupError != "" {
-		fmt.Printf("  Startup:   %s\n", terminal.Clean(status.StartupError))
-	}
-	if status.Selected != "" && status.Selected != status.Current {
-		if status.Activation.State == "pending_restart" {
-			fmt.Printf("  Pending reboot: %s\n", status.Selected)
-		} else {
-			fmt.Printf("  Selected:  %s\n", status.Selected)
-		}
-	}
-	fmt.Printf("  Previous:  %s\n", orNone(status.Previous))
-	others := otherReleases(status)
-	if len(others) != 0 {
-		fmt.Printf("  Kept:      %s\n", strings.Join(others, ", "))
-	}
-	fmt.Printf("  State:     %s\n", status.Activation.State)
-	if status.Restarts != nil {
-		fmt.Printf("  Restarts:  %d since activation or boot\n", *status.Restarts)
-	}
-	if status.Activation.StartedAt != nil {
-		fmt.Printf("  Attempt:   %s at %s\n", status.Activation.SHA256, status.Activation.StartedAt.Format(time.RFC3339))
-	}
-	if status.Activation.HealthPath != "" {
-		fmt.Printf("  Health:    %s\n", status.Activation.HealthPath)
-	}
-	if status.Activation.FinishedAt != nil {
-		fmt.Printf("  Finished:  %s\n", status.Activation.FinishedAt.Format(time.RFC3339))
-	}
-	if status.Activation.Error != "" {
-		fmt.Printf("  Detail:    %s\n", status.Activation.Error)
-	}
 	local, err := localBuild(dir)
 	if err != nil {
 		return status, err
 	}
-	if local != "" {
-		fmt.Printf("  Local:     %s (%s)\n", local, localPlace(local, status))
+	view := statusView{host: host, address: target.Address, status: status, local: local, peer: client.peer, now: now}
+	if options.verbose {
+		printFullStatus(os.Stdout, view)
+	} else {
+		printStatus(os.Stdout, view)
 	}
-	if client.peer != nil {
+	return status, nil
+}
+
+// statusView is what ghost status prints for one host.
+type statusView struct {
+	host, address string
+	status        deployStatus
+	// local is the SHA-256 of the release in the app's bin folder, if any.
+	local string
+	// peer is the node's certificate, if the connection had one.
+	peer *x509.Certificate
+	now  time.Time
+}
+
+// statusTitle is the first line of a host's status.
+func statusTitle(v statusView) string {
+	kind := ""
+	if v.status.Kind == kindService || v.status.Kind == kindHelper {
+		kind = v.status.Kind + " "
+	}
+	return fmt.Sprintf("%s%s on %s (%s)", kind, v.status.App, v.host, v.address)
+}
+
+// printStatus prints what a quick look at a host needs: the app's state and
+// releases, the system and its updates, and the disk. Lines that say
+// something is wrong, such as a startup error, restarts or a certificate
+// due for renewal, appear only then. Releases are shown by the first 12
+// characters of their IDs, which ghost rollback -to accepts.
+func printStatus(w io.Writer, v statusView) {
+	status := v.status
+	fmt.Fprintln(w, statusTitle(v))
+	if status.StartupError != "" {
+		fmt.Fprintf(w, "  Startup:   %s\n", terminal.Clean(status.StartupError))
+	}
+	state := status.Activation.State
+	if status.Restarts != nil && *status.Restarts > 0 {
+		state += fmt.Sprintf(", %d restarts since activation or boot", *status.Restarts)
+	}
+	fmt.Fprintf(w, "  State:     %s\n", state)
+	if status.Activation.Error != "" {
+		fmt.Fprintf(w, "  Detail:    %s\n", status.Activation.Error)
+	}
+	running := shortRelease(status.Current)
+	if v.local != "" && v.local == status.Current {
+		running += " (local build)"
+	}
+	if status.Kind == kindHelper {
+		// A helper never runs: this is the release an app that lists it gets.
+		fmt.Fprintf(w, "  Selected:  %s\n", running)
+	} else {
+		fmt.Fprintf(w, "  Running:   %s\n", running)
+	}
+	if status.Selected != "" && status.Selected != status.Current {
+		if status.Activation.State == "pending_restart" {
+			fmt.Fprintf(w, "  Pending reboot: %s\n", shortRelease(status.Selected))
+		} else {
+			fmt.Fprintf(w, "  Selected:  %s\n", shortRelease(status.Selected))
+		}
+	}
+	fmt.Fprintf(w, "  Previous:  %s\n", shortRelease(status.Previous))
+	if v.local != "" && v.local != status.Current {
+		fmt.Fprintf(w, "  Local:     %s (%s)\n", shortRelease(v.local), localPlace(v.local, status))
+	}
+	if v.peer != nil && renewalDue(v.peer, v.now) {
+		fmt.Fprintf(w, "  Cert:      expires %s, in %d days; the next ghost deploy renews it\n", v.peer.NotAfter.Format("2 January 2006"), daysLeft(v.peer, v.now))
+	}
+	system := systemLine(status)
+	if system != "" {
+		fmt.Fprintf(w, "  System:    %s\n", system)
+	}
+	if status.Updates != nil {
+		fmt.Fprintf(w, "  Updates:   %s\n", updatesShort(*status.Updates))
+	}
+	if status.Disk != nil {
+		fmt.Fprintf(w, "  Disk:      %s free of %s\n", mebibytes(status.Disk.Free), mebibytes(status.Disk.Size))
+		if len(status.Disk.Used) != 0 {
+			fmt.Fprintf(w, "  Used:      %s\n", diskUsed(*status.Disk))
+		}
+	}
+	printLogs(w, status.Logs, resultLogLines)
+}
+
+// printFullStatus prints everything ghost status knows about a host, for
+// ghost status -v.
+func printFullStatus(w io.Writer, v statusView) {
+	status := v.status
+	fmt.Fprintln(w, statusTitle(v))
+	if status.Kind == kindHelper {
+		// A helper never runs: this is the release an app that lists it gets.
+		fmt.Fprintf(w, "  Selected:  %s\n", orNone(status.Current))
+	} else {
+		fmt.Fprintf(w, "  Running:   %s\n", orNone(status.Current))
+	}
+	if status.StartupError != "" {
+		fmt.Fprintf(w, "  Startup:   %s\n", terminal.Clean(status.StartupError))
+	}
+	if status.Selected != "" && status.Selected != status.Current {
+		if status.Activation.State == "pending_restart" {
+			fmt.Fprintf(w, "  Pending reboot: %s\n", status.Selected)
+		} else {
+			fmt.Fprintf(w, "  Selected:  %s\n", status.Selected)
+		}
+	}
+	fmt.Fprintf(w, "  Previous:  %s\n", orNone(status.Previous))
+	others := otherReleases(status)
+	if len(others) != 0 {
+		fmt.Fprintf(w, "  Kept:      %s\n", strings.Join(others, ", "))
+	}
+	fmt.Fprintf(w, "  State:     %s\n", status.Activation.State)
+	if status.Restarts != nil {
+		fmt.Fprintf(w, "  Restarts:  %d since activation or boot\n", *status.Restarts)
+	}
+	if status.Activation.StartedAt != nil {
+		fmt.Fprintf(w, "  Attempt:   %s at %s\n", status.Activation.SHA256, status.Activation.StartedAt.Format(time.RFC3339))
+	}
+	if status.Activation.HealthPath != "" {
+		fmt.Fprintf(w, "  Health:    %s\n", status.Activation.HealthPath)
+	}
+	if status.Activation.FinishedAt != nil {
+		fmt.Fprintf(w, "  Finished:  %s\n", status.Activation.FinishedAt.Format(time.RFC3339))
+	}
+	if status.Activation.Error != "" {
+		fmt.Fprintf(w, "  Detail:    %s\n", status.Activation.Error)
+	}
+	if v.local != "" {
+		fmt.Fprintf(w, "  Local:     %s (%s)\n", v.local, localPlace(v.local, status))
+	}
+	if v.peer != nil {
 		renewal := ""
-		if renewalDue(client.peer, now) {
+		if renewalDue(v.peer, v.now) {
 			renewal = "; the next ghost deploy renews it"
 		}
-		fmt.Printf("  Cert:      expires %s, in %d days%s\n", client.peer.NotAfter.Format("2 January 2006"), daysLeft(client.peer, now), renewal)
+		fmt.Fprintf(w, "  Cert:      expires %s, in %d days%s\n", v.peer.NotAfter.Format("2 January 2006"), daysLeft(v.peer, v.now), renewal)
 	}
 	if status.Trust != nil {
 		for _, line := range trustLines(*status.Trust) {
-			fmt.Printf("  %s\n", line)
+			fmt.Fprintf(w, "  %s\n", line)
 		}
 	}
 	if status.GoHost != "" {
-		fmt.Printf("  GoHost:    %s\n", status.GoHost)
+		fmt.Fprintf(w, "  GoHost:    %s\n", status.GoHost)
 	}
 	if status.Kernel != "" {
-		fmt.Printf("  Kernel:    %s\n", kernelName(status.KernelRelease, status.Kernel))
+		fmt.Fprintf(w, "  Kernel:    %s\n", kernelName(status.KernelRelease, status.Kernel))
 	}
 	if status.Updates != nil {
-		fmt.Printf("  Updates:   %s\n", updatesLine(*status.Updates))
+		fmt.Fprintf(w, "  Updates:   %s\n", updatesLine(*status.Updates))
 	}
 	if status.Disk != nil {
-		fmt.Printf("  Disk:      %s free of %s\n", mebibytes(status.Disk.Free), mebibytes(status.Disk.Size))
+		fmt.Fprintf(w, "  Disk:      %s free of %s\n", mebibytes(status.Disk.Free), mebibytes(status.Disk.Size))
 		if len(status.Disk.Used) != 0 {
-			fmt.Printf("  Used:      %s\n", diskUsed(*status.Disk))
+			fmt.Fprintf(w, "  Used:      %s\n", diskUsed(*status.Disk))
 		}
 	}
-	// On a public address the failed handshakes are mostly scanners, so they
-	// are shown only with -v.
 	for _, port := range []string{"https", "deploy"} {
 		failed, ok := status.FailedHandshakes[port]
-		if ok && options.verbose {
-			fmt.Printf("  TLS:       %s\n", handshakeLine(port, failed))
+		if ok {
+			fmt.Fprintf(w, "  TLS:       %s\n", handshakeLine(port, failed))
 		}
 	}
 	names := make([]string, 0, len(status.Services))
@@ -174,7 +262,7 @@ func hostStatusOf(dir string, config appConfig, host string, options deployOptio
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		fmt.Printf("  Service:   %s %s\n", name, status.Services[name])
+		fmt.Fprintf(w, "  Service:   %s %s\n", name, status.Services[name])
 	}
 	names = names[:0]
 	for name := range status.Helpers {
@@ -182,10 +270,61 @@ func hostStatusOf(dir string, config appConfig, host string, options deployOptio
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		fmt.Printf("  Helper:    %s %s\n", name, status.Helpers[name])
+		fmt.Fprintf(w, "  Helper:    %s %s\n", name, status.Helpers[name])
 	}
-	printLogs(os.Stdout, status.Logs, resultLogLines)
-	return status, nil
+	printLogs(w, status.Logs, resultLogLines)
+}
+
+// shortRelease gives a release ID by its first 12 characters, which ghost
+// rollback -to accepts, or none. A name that is not a full ID is kept.
+func shortRelease(id string) string {
+	if len(id) == 64 {
+		return id[:12]
+	}
+	return orNone(id)
+}
+
+// systemLine names the Ghost Linux release and the kernel a node runs, such
+// as "release 2026.12.5, Linux 7.3.8".
+func systemLine(status deployStatus) string {
+	var parts []string
+	switch {
+	case status.Updates != nil && status.Updates.Running != "":
+		parts = append(parts, "release "+status.Updates.Running)
+	case status.Updates != nil && status.Updates.Build != "":
+		parts = append(parts, "build "+status.Updates.Build)
+	case status.GoHost != "":
+		parts = append(parts, "GoHost "+short(status.GoHost))
+	}
+	if status.KernelRelease != "" {
+		parts = append(parts, "Linux "+status.KernelRelease)
+	}
+	return strings.Join(parts, ", ")
+}
+
+// updatesShort says how a node updates itself and what it will do next,
+// leaving out the release it runs, which systemLine gives.
+func updatesShort(u nodeUpdates) string {
+	if u.Channel == settings.ChannelNone {
+		return "automatic upgrades are off"
+	}
+	line := fmt.Sprintf("follows %s, window %s UTC", u.Channel, u.Window)
+	switch {
+	case u.LastCheck == nil:
+		line += "; not checked yet"
+	case u.LastSuccess == nil || u.LastSuccess.Before(*u.LastCheck):
+		line += fmt.Sprintf("; the last check, %s, failed", u.LastCheck.UTC().Format("2 Jan 15:04"))
+	case u.Staged != "":
+		line += "; " + u.Staged + " is staged for the window"
+	case u.Newest != "" && u.Newest != u.Running:
+		line += fmt.Sprintf("; %s names %s, checked %s", u.Channel, u.Newest, u.LastCheck.UTC().Format("2 Jan 15:04"))
+	default:
+		line += fmt.Sprintf("; up to date, checked %s", u.LastCheck.UTC().Format("2 Jan 15:04"))
+	}
+	if u.Failed != "" {
+		line += "; fell back from " + u.Failed
+	}
+	return line
 }
 
 // failedHandshakes counts the TLS handshakes from clients that failed on one
