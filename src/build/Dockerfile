@@ -1,4 +1,4 @@
-# Every stage is built for linux/amd64 from one Debian image, pinned by digest,
+# One image builds everything, for linux/amd64, from one Debian image pinned by digest,
 # with packages from one day's snapshot of the Debian archive. So the Mac and CI
 # install the same compiler, GRUB, e2fsprogs and CA bundle, and build the same
 # files. Move DEBIAN_SNAPSHOT forward to take package updates, such as a new CA
@@ -17,18 +17,17 @@ RUN rm -f /etc/apt/sources.list.d/debian.sources \
     && printf 'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian-security/%s bookworm-security main\n' "$DEBIAN_SNAPSHOT" >> /etc/apt/sources.list \
     && printf 'Acquire::Retries "5";\n' > /etc/apt/apt.conf.d/80retries
 
-FROM debian AS bios-image
-# e2fsprogs comes from backports: from 1.47.1, mkfs.ext4 -d adds files in
-# sorted order, and takes its times from SOURCE_DATE_EPOCH.
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends fdisk grub-pc-bin \
-    && apt-get install -y --no-install-recommends -t bookworm-backports e2fsprogs \
-    && rm -rf /var/lib/apt/lists/*
-
-# The kernel builder runs on amd64 too, under emulation on an Arm Mac, so the
-# compiler is the same build of GCC everywhere. On amd64, build-essential's GCC
-# answers to the x86_64-linux-gnu- prefix the kernel build uses.
+# The one build image: the kernel, GRUB's files, the disk image and static
+# helpers such as git are all built in it. It runs on amd64 everywhere, under
+# emulation on an Arm Mac, so the compiler is the same build of GCC. On amd64,
+# build-essential's GCC answers to the x86_64-linux-gnu- prefix the kernel
+# build uses.
 FROM debian
+# e2fsprogs comes from backports: from 1.47.1, mkfs.ext4 -d adds files in
+# sorted order, and takes its times from SOURCE_DATE_EPOCH. musl-tools gives
+# musl-gcc, for a helper that must be one static executable: glibc's static
+# programs still load its own libraries at run time to look up users.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends bc bison build-essential ca-certificates curl flex libelf-dev libssl-dev xz-utils \
+    && apt-get install -y --no-install-recommends bc bison build-essential ca-certificates curl fdisk flex grub-pc-bin libelf-dev libssl-dev musl-tools xz-utils \
+    && apt-get install -y --no-install-recommends -t bookworm-backports e2fsprogs \
     && rm -rf /var/lib/apt/lists/*
