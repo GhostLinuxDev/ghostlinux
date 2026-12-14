@@ -57,7 +57,7 @@ func TestReleaseLimitsComeFromTheManifest(t *testing.T) {
 	manifest := func(maxBytes int64, timeout string) []byte {
 		// Marshalling a map of these values cannot fail.
 		data, _ := json.Marshal(map[string]any{"schema": 1, "app": "demo", "sha256": id, "size": len(binary),
-			"max_request_bytes": maxBytes, "request_timeout": timeout, "volume": "volume-ghost"})
+			"max_request_bytes": maxBytes, "request_timeout": timeout})
 		return data
 	}
 	w := httptest.NewRecorder()
@@ -72,8 +72,8 @@ func TestReleaseLimitsComeFromTheManifest(t *testing.T) {
 	}
 	release, err := Trust{App: "demo", Keys: node.Keys}.Release(node.Root, id)
 	want := contact.Limits{MaxRequestBytes: 4 << 30, RequestTimeout: time.Hour}
-	if err != nil || release.Limits != want || release.Volume != "volume-ghost" {
-		t.Fatalf("the release: got %+v, %v; want the limits %+v and the volume", release, err, want)
+	if err != nil || release.Limits != want {
+		t.Fatalf("the release: got %+v, %v; want the limits %+v", release, err, want)
 	}
 }
 

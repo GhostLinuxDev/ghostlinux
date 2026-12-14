@@ -66,15 +66,10 @@ type appConfig struct {
 	// app take a larger request body than 100 MiB, and a request longer
 	// than the 5 minutes its body and 10 its response may take. Only the
 	// app may set them, and a node allows no more than a ceiling of its own.
-	MaxRequestBytes int64  `json:"max_request_bytes,omitempty"`
-	RequestTimeout  string `json:"request_timeout,omitempty"`
-	// Volume names an attached volume, as its host names it, such as
-	// "volume-ghost". The node mounts it at /data for the app or the
-	// background service, which alone may write to it. A helper names none:
-	// it uses the volume of the app that runs it.
-	Volume string                `json:"volume,omitempty"`
-	Health health                `json:"health"`
-	Hosts  map[string]deployHost `json:"hosts,omitempty"`
+	MaxRequestBytes int64                 `json:"max_request_bytes,omitempty"`
+	RequestTimeout  string                `json:"request_timeout,omitempty"`
+	Health          health                `json:"health"`
+	Hosts           map[string]deployHost `json:"hosts,omitempty"`
 	// Secrets is the folder holding ghost's credentials, relative to the app
 	// folder or absolute. It defaults to the operator's config folder,
 	// ~/.config/ghost.
@@ -104,6 +99,12 @@ type deployHost struct {
 	// Private is the node's address on a private network, with the size of
 	// that network, such as 10.131.0.7/16, for its second network card.
 	Private string `json:"private,omitempty"`
+	// Volume names the volume attached to this host that the app or the
+	// background service keeps its data on, as the host's provider names it,
+	// such as "volume-ghost". The node mounts it at /data for the release,
+	// which alone may write to it. A volume attaches to one host, so each
+	// host names its own. A helper names none: it uses the app's.
+	Volume string `json:"volume,omitempty"`
 	// Debug logs every request on the node.
 	Debug bool `json:"debug,omitempty"`
 	// RelaxLimits lifts the node's limits on connections and requests to
@@ -319,17 +320,19 @@ const (
 	maxRequestTimeout = 3 * time.Hour
 )
 
-// checkVolume checks the volume an app or a background service names in
-// ghost.json.
+// checkVolume checks the volume each host names in ghost.json, for an app
+// or a background service.
 func checkVolume(config appConfig) error {
-	if config.Volume == "" {
-		return nil
-	}
-	if config.Kind == kindHelper {
-		return fmt.Errorf("%s: a helper names no volume: it uses the volume of the app that runs it", configName)
-	}
-	if !helperName.MatchString(config.Volume) {
-		return fmt.Errorf("%s: volume must be the name of an attached volume, such as \"volume-ghost\"", configName)
+	for name, host := range config.Hosts {
+		if host.Volume == "" {
+			continue
+		}
+		if config.Kind == kindHelper {
+			return fmt.Errorf("%s: host %s: a helper names no volume: it uses the volume of the app that runs it", configName, name)
+		}
+		if !helperName.MatchString(host.Volume) {
+			return fmt.Errorf("%s: host %s: volume must be the name of an attached volume, such as \"volume-ghost\"", configName, name)
+		}
 	}
 	return nil
 }

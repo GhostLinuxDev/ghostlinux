@@ -79,7 +79,6 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		Helpers         []string `json:"helpers"`
 		MaxRequestBytes int64    `json:"max_request_bytes"`
 		RequestTimeout  string   `json:"request_timeout"`
-		Volume          string   `json:"volume"`
 	}
 	sum := sha256.Sum256(files["app"])
 	if err := json.Unmarshal(files["manifest"], &manifest); err != nil ||
@@ -94,11 +93,6 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, err = AppLimits(s.Kind, manifest.MaxRequestBytes, manifest.RequestTimeout)
-	if err != nil {
-		fail(w, 400, "manifest", err.Error())
-		return
-	}
-	err = CheckVolume(s.Kind, manifest.Volume)
 	if err != nil {
 		fail(w, 400, "manifest", err.Error())
 		return

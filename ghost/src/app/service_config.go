@@ -98,9 +98,9 @@ func (client *deployClient) sendConfig(ctx context.Context, dir string) ([]byte,
 }
 
 // authorize returns the request body that activates release with the config
-// serviceConfig: a deploy intent for the host's one-time value, signed with
-// the deploy key.
-func authorize(dir string, config appConfig, nonce, release string, serviceConfig []byte) (intent.Signed, error) {
+// serviceConfig and the volume the host names: a deploy intent for the
+// host's one-time value, signed with the deploy key.
+func authorize(dir string, config appConfig, host, nonce, release string, serviceConfig []byte) (intent.Signed, error) {
 	secrets, err := secretsDir(dir, config)
 	if err != nil {
 		return intent.Signed{}, commandError{3, err}
@@ -111,6 +111,6 @@ func authorize(dir string, config appConfig, nonce, release string, serviceConfi
 	}
 	return intent.Sign(key, intent.Intent{
 		App: config.Name, Kind: config.Kind, Release: release, Config: intent.ConfigHash(serviceConfig), Nonce: nonce,
-		HealthPath: config.Health.Path, HealthTimeout: config.Health.Timeout,
+		HealthPath: config.Health.Path, HealthTimeout: config.Health.Timeout, Volume: config.Hosts[host].Volume,
 	})
 }

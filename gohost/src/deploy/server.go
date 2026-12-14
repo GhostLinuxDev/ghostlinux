@@ -105,6 +105,9 @@ type Server struct {
 	// many requests a key may send, as the checks' do. Only the node's own
 	// store has it.
 	Relaxed func() bool
+	// VolumeSpace returns the size and free space of the volume called name,
+	// in bytes, if the node has mounted it. Status reports them.
+	VolumeSpace func(name string) (size, free int64, ok bool)
 
 	mu sync.Mutex
 	// running is empty when no release has started.
@@ -407,6 +410,9 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		result["disk"] = disk
+	}
+	if volume := s.volume(); volume != nil {
+		result["volume"] = volume
 	}
 	writeJSON(w, 200, result)
 }

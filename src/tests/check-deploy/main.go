@@ -158,6 +158,12 @@ type status struct {
 		Error  string `json:"error"`
 	} `json:"activation"`
 	Logs []string `json:"logs"`
+	// Volume is the volume the running release keeps its data on.
+	Volume *struct {
+		Name string `json:"name"`
+		Size int64  `json:"size"`
+		Free int64  `json:"free"`
+	} `json:"volume"`
 	// GoHost, Initramfs and Kernel are the SHA-256 of what the node booted.
 	GoHost        string `json:"gohost"`
 	Initramfs     string `json:"initramfs"`
@@ -448,7 +454,7 @@ func (c *checker) scenario() (err error) {
 	if err != nil {
 		return fmt.Errorf("helper: %w", err)
 	}
-	err = c.checkVolume(second)
+	err = c.checkVolume(first)
 	if err != nil {
 		return fmt.Errorf("volume: %w", err)
 	}
@@ -588,6 +594,9 @@ func (c *checker) configure(ldflags, health string) error {
 	if c.nodeName != "" {
 		node["name"] = c.nodeName
 	}
+	if c.volume != "" {
+		node["volume"] = c.volume
+	}
 	if c.updates {
 		node["update_channel"] = feedChannel
 		node["update_window"] = updateWindow(time.Now())
@@ -603,9 +612,6 @@ func (c *checker) configure(ldflags, health string) error {
 	}
 	if len(c.helpers) != 0 {
 		config["helpers"] = c.helpers
-	}
-	if c.volume != "" {
-		config["volume"] = c.volume
 	}
 	data, err := json.MarshalIndent(config, "", "  ")
 	if err != nil {

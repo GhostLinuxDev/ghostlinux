@@ -248,3 +248,21 @@ func scsiSerial(device string) (string, error) {
 	}
 	return serial, nil
 }
+
+// volumeSpace returns the size and free space of the volume called name, in
+// bytes, if GoHost has mounted it. Free counts what the volume's owner can
+// still write.
+func volumeSpace(name string) (int64, int64, bool) {
+	mountedVolumes.mu.Lock()
+	mounted := mountedVolumes.names[name]
+	mountedVolumes.mu.Unlock()
+	if !mounted {
+		return 0, 0, false
+	}
+	var stat syscall.Statfs_t
+	err := syscall.Statfs(filepath.Join(volumesDir, name), &stat)
+	if err != nil {
+		return 0, 0, false
+	}
+	return int64(stat.Blocks) * stat.Bsize, int64(stat.Bavail) * stat.Bsize, true
+}

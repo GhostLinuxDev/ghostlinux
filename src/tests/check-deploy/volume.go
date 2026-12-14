@@ -11,18 +11,23 @@ import (
 // the serial number of its disk, as a host makes a volume's name.
 const volumeName = "volume-check"
 
-// checkVolumeMissing deploys an app release that names a volume the node
-// does not have, which must not start, and leaves the app's ghost.json naming
-// the one it has, so every later release of the app does.
+// checkVolumeMissing deploys the running release again with its host
+// naming a volume the node does not have, which must not start, then with
+// the one it has, which restarts the same release with it. The app's
+// ghost.json is left naming that one, so every later deploy does.
 func (c *checker) checkVolumeMissing(running string) error {
 	if c.volumeSource == "" {
 		c.step("--  volume checks skipped: no -volume image")
 		return nil
 	}
 	c.volume = "volume-missing"
-	_, err := c.deploy("", healthPath)
+	err := c.configure("", healthPath)
+	if err != nil {
+		return err
+	}
+	err = c.deployBuilt()
 	if err == nil {
-		return errors.New("an app release that names a volume the node lacks was started")
+		return errors.New("a release whose host names a volume the node lacks was started")
 	}
 	if !strings.Contains(err.Error(), "volume-missing") {
 		return fmt.Errorf("a release that names a missing volume failed without naming it: %w", err)
@@ -37,12 +42,31 @@ func (c *checker) checkVolumeMissing(running string) error {
 	if err != nil {
 		return err
 	}
-	if state.Current != running || version != running || !strings.Contains(state.Activation.Error, "volume-missing") {
-		return fmt.Errorf("after the release that did not start: current %q, serving %q, activation %+v; want %q still running and an error naming the volume",
-			state.Current, version, state.Activation, running)
+	if state.Current != running || version != running || state.Volume != nil || !strings.Contains(state.Activation.Error, "volume-missing") {
+		return fmt.Errorf("after the release that did not start: current %q, serving %q, volume %+v, activation %+v; want %q still running with no volume and an error naming the volume",
+			state.Current, version, state.Volume, state.Activation, running)
 	}
-	c.step("ok  app release that names a volume the node lacks did not start, and the error names it")
+	c.step("ok  release whose host names a volume the node lacks did not start, and the error names it")
+
+	// Only the volume changes, so the same release restarts with it.
 	c.volume = volumeName
+	err = c.configure("", healthPath)
+	if err != nil {
+		return err
+	}
+	err = c.deployBuilt()
+	if err != nil {
+		return fmt.Errorf("deploy the running release with the volume: %w", err)
+	}
+	state, err = c.status()
+	if err != nil {
+		return err
+	}
+	if state.Current != running || state.Activation.State != "active" || state.Volume == nil || state.Volume.Name != volumeName || state.Volume.Size == 0 {
+		return fmt.Errorf("after naming the volume: current %q, activation %+v, volume %+v; want %q active on %s, with its size",
+			state.Current, state.Activation, state.Volume, running, volumeName)
+	}
+	c.step("ok  naming only a volume restarted the running release with it, and status reports it")
 	return nil
 }
 

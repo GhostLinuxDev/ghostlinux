@@ -91,10 +91,21 @@ func (s *Server) checkActivation(w http.ResponseWriter, signed intent.Intent) bo
 			fail(w, 400, "invalid_health", "a background service or a helper has no health path, and a timeout of at most 60s")
 			return false
 		}
-		return true
+		return checkIntentVolume(w, s.Kind, signed.Volume)
 	}
 	if err != nil || !validHealth(signed.HealthPath, duration) {
 		fail(w, 400, "invalid_health", "expected a local health path and timeout of at most 60s")
+		return false
+	}
+	return checkIntentVolume(w, s.Kind, signed.Volume)
+}
+
+// checkIntentVolume checks the volume an intent names, and answers the
+// request if it may not be used.
+func checkIntentVolume(w http.ResponseWriter, kind, volume string) bool {
+	err := CheckVolume(kind, volume)
+	if err != nil {
+		fail(w, 400, "volume", err.Error())
 		return false
 	}
 	return true
@@ -193,9 +204,20 @@ func (s *Server) beginActivation(w http.ResponseWriter, signed intent.Intent) {
 		fail(w, 404, "release_missing", err.Error())
 		return
 	}
-	// A staged config restarts the running release to apply it.
-	if s.running == id && !s.configPending() {
+	volume, err := VolumeName(s.Root, false)
+	if err != nil {
+		fail(w, 500, "storage", "could not read the volume")
+		return
+	}
+	// A staged config, or another volume, restarts the running release to
+	// apply it.
+	if s.running == id && !s.configPending() && signed.Volume == volume {
 		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+	err = s.stageVolume(signed.Volume)
+	if err != nil {
+		fail(w, 500, "storage", "could not store the volume")
 		return
 	}
 	// An unusable release cannot be a rollback target.
@@ -214,7 +236,11 @@ func (s *Server) beginActivation(w http.ResponseWriter, signed intent.Intent) {
 			if saveErr != nil {
 				return saveErr
 			}
-			return s.keepStagedConfig()
+			saveErr = s.keepStagedConfig()
+			if saveErr != nil {
+				return saveErr
+			}
+			return s.keepStagedVolume()
 		})
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -223,6 +249,10 @@ func (s *Server) beginActivation(w http.ResponseWriter, signed intent.Intent) {
 		if err != nil {
 			result.State, result.Error = "rolled_back", err.Error()
 			s.result = result
+			dropErr := s.dropStagedVolume()
+			if dropErr != nil {
+				log.Printf("GoHost deploy: drop the staged volume: %v", dropErr)
+			}
 			return
 		}
 		s.running, s.startupError = id, ""
@@ -270,6 +300,9 @@ func (s *Server) Revert(failed, reason string) error {
 	}
 	if err == nil {
 		err = s.dropStagedConfig()
+	}
+	if err == nil {
+		err = s.dropStagedVolume()
 	}
 	if err != nil {
 		s.result = activation{SHA256: failed, State: "active", HealthPath: s.health.path,

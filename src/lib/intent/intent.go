@@ -50,6 +50,10 @@ type Intent struct {
 	// time.
 	HealthPath    string `json:"health_path"`
 	HealthTimeout string `json:"health_timeout"`
+	// Volume names the volume attached to the host that the release keeps
+	// its data on, or is empty for none. It is the host's, not the
+	// release's: a later release and a rollback keep it.
+	Volume string `json:"volume,omitempty"`
 }
 
 // Signed is an intent as sent to the host. The signature covers the exact

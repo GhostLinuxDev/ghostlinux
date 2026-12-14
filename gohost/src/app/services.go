@@ -143,7 +143,7 @@ func (s *service) run(id string, candidate bool) {
 		Console: io.MultiWriter(s.tail.Writer(""), s.console),
 		Command: func() (*exec.Cmd, error) {
 			// Checked at every start, as the app's release is.
-			release, err := s.trust.Release(s.root(), id)
+			_, err := s.trust.Release(s.root(), id)
 			if err != nil {
 				return nil, fmt.Errorf("verify release %s: %w", id, err)
 			}
@@ -152,14 +152,18 @@ func (s *service) run(id string, candidate bool) {
 			if err != nil {
 				return nil, fmt.Errorf("start %s: %w", s.name, err)
 			}
-			// A service that names a volume the node lacks does not start.
-			if release.Volume != "" {
-				_, err = useVolume(release.Volume, uid)
+			// A service whose host named a volume the node lacks does not start.
+			volume, err := deploy.VolumeName(s.root(), candidate)
+			if err != nil {
+				return nil, fmt.Errorf("start %s: %w", s.name, err)
+			}
+			if volume != "" {
+				_, err = useVolume(volume, uid)
 				if err != nil {
 					return nil, fmt.Errorf("start %s: %w", s.name, err)
 				}
 			}
-			cmd := exec.Command("/init", "--release-service", s.name, id, strconv.Itoa(uid), release.Volume)
+			cmd := exec.Command("/init", "--release-service", s.name, id, strconv.Itoa(uid), volume)
 			cmd.Env = []string{}
 			cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWNS}
 			return cmd, nil

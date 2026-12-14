@@ -111,7 +111,7 @@ func rollbackHost(dir string, config appConfig, host string, options deployOptio
 			return none, err
 		}
 	}
-	request, err := authorize(dir, config, nonce, target, serviceConfig)
+	request, err := authorize(dir, config, host, nonce, target, serviceConfig)
 	if err != nil {
 		return none, err
 	}

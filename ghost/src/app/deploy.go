@@ -85,6 +85,9 @@ type deployStatus struct {
 	// Disk is the space on the node's boot disk, in bytes. A GoHost from
 	// before it was reported gives none.
 	Disk *diskSpace `json:"disk,omitempty"`
+	// Volume is the volume the running release keeps its data on, or nil
+	// for none. A GoHost from before volumes were per host gives none.
+	Volume *volumeSpace `json:"volume,omitempty"`
 	// FailedHandshakes counts the TLS handshakes from clients that failed
 	// on each of the node's ports since boot, by port: https or deploy.
 	FailedHandshakes map[string]failedHandshakes `json:"failed_handshakes,omitempty"`
@@ -133,6 +136,22 @@ type diskSpace struct {
 		Name  string `json:"name"`
 		Bytes int64  `json:"bytes"`
 	} `json:"used,omitempty"`
+}
+
+// volumeSpace is a volume a release keeps its data on: its name, and its
+// size and free space in bytes once the node has mounted it.
+type volumeSpace struct {
+	Name string `json:"name"`
+	Size int64  `json:"size,omitempty"`
+	Free int64  `json:"free,omitempty"`
+}
+
+// volumeName is the name of the volume a status reports, or "".
+func (status deployStatus) volumeName() string {
+	if status.Volume == nil {
+		return ""
+	}
+	return status.Volume.Name
 }
 
 type releaseFiles struct {
@@ -334,7 +353,9 @@ func deployTo(dir string, config appConfig, host string, files releaseFiles, man
 		}
 	}
 	running := status.Current == manifest.SHA256
-	if running && !configPending {
+	volume := config.Hosts[host].Volume
+	volumeChanged := status.volumeName() != volume
+	if running && !configPending && !volumeChanged {
 		if !options.asJSON {
 			if config.Kind == kindHelper {
 				fmt.Printf("%s: release %s is already selected. Nothing to deploy.\n", host, shortRelease(manifest.SHA256))
@@ -348,7 +369,11 @@ func deployTo(dir string, config appConfig, host string, files releaseFiles, man
 		return status, nil
 	}
 	if running && !options.asJSON {
-		fmt.Printf("%s: config changed. Restarting release %s to apply it.\n", host, shortRelease(manifest.SHA256))
+		if configPending {
+			fmt.Printf("%s: config changed. Restarting release %s to apply it.\n", host, shortRelease(manifest.SHA256))
+		} else {
+			fmt.Printf("%s: volume changed to %s. Restarting release %s to use it.\n", host, orNone(volume), shortRelease(manifest.SHA256))
+		}
 	}
 
 	var releases struct {
@@ -375,7 +400,7 @@ func deployTo(dir string, config appConfig, host string, files releaseFiles, man
 			fmt.Printf("%s: uploaded release %s\n", host, shortRelease(manifest.SHA256))
 		}
 	}
-	request, err := authorize(dir, config, nonce, manifest.SHA256, serviceConfig)
+	request, err := authorize(dir, config, host, nonce, manifest.SHA256, serviceConfig)
 	if err != nil {
 		return status, err
 	}
@@ -405,7 +430,13 @@ func deployTo(dir string, config appConfig, host string, files releaseFiles, man
 		status.Nonce = ""
 		if status.Activation.SHA256 == manifest.SHA256 {
 			switch status.Activation.State {
-			case "active", "pending_restart":
+			case "active":
+				// A GoHost from before volumes were per host ignores one.
+				if status.volumeName() != volume {
+					return status, fmt.Errorf("release %s is running, but not with the volume %s: upgrade the node", shortRelease(manifest.SHA256), orNone(volume))
+				}
+				return status, nil
+			case "pending_restart":
 				return status, nil
 			case "rolled_back":
 				return status, fmt.Errorf("release %s rolled back: %s", shortRelease(manifest.SHA256), status.Activation.Error)
@@ -471,7 +502,7 @@ func readRelease(bin string, config appConfig) (releaseFiles, releaseManifest, e
 	}
 	sum := sha256.Sum256(files.binary)
 	if manifest.Schema != 1 || manifest.App != config.Name || manifest.Kind != config.Kind || !slices.Equal(manifest.Helpers, config.Helpers) ||
-		manifest.MaxRequestBytes != config.MaxRequestBytes || manifest.RequestTimeout != config.RequestTimeout || manifest.Volume != config.Volume || manifest.Size != int64(len(files.binary)) ||
+		manifest.MaxRequestBytes != config.MaxRequestBytes || manifest.RequestTimeout != config.RequestTimeout || manifest.Size != int64(len(files.binary)) ||
 		manifest.SHA256 != hex.EncodeToString(sum[:]) || len(files.signature) != ed25519.SignatureSize {
 		return files, manifest, fmt.Errorf("signed artifacts do not match the app and manifest; run ghost build")
 	}

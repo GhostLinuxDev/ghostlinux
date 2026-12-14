@@ -196,7 +196,7 @@ func TestDeployOverMTLS(t *testing.T) {
 // Signing needs the deploy key.
 func TestAuthorizeNeedsKey(t *testing.T) {
 	config := appConfig{Name: "demo", Secrets: "missing", Health: health{Path: "/health", Timeout: "15s"}}
-	_, err := authorize(t.TempDir(), config, "one-time value", "v1", nil)
+	_, err := authorize(t.TempDir(), config, "production", "one-time value", "v1", nil)
 	if exitCode(err) != 3 {
 		t.Fatalf("signing without a key: %v", err)
 	}

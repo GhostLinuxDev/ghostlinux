@@ -52,6 +52,8 @@ type Services struct {
 	// New returns the service called name, of kind KindService or
 	// KindHelper, running nothing yet.
 	New func(name, kind string) Service
+	// VolumeSpace is each background service's store's, for status.
+	VolumeSpace func(name string) (size, free int64, ok bool)
 
 	// node is the app's store, whose settings say whether the node is set up.
 	node *Server
@@ -159,7 +161,8 @@ func (s *Services) add(name, kind string, run Service, bootErr error) *serviceSt
 		Activate: func(id, _ string, settle time.Duration, persist func() error) error {
 			return run.Activate(id, settle, persist)
 		},
-		BootError: bootErr,
+		BootError:   bootErr,
+		VolumeSpace: s.VolumeSpace,
 	}
 	// A helper is no process, so its status has no restarts and no output.
 	if kind != KindHelper {

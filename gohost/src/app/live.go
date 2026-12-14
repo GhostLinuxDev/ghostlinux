@@ -82,15 +82,20 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 		if err != nil {
 			return nil, fmt.Errorf("start release %s: %w", id, err)
 		}
-		// Mounted here, by GoHost, so that a release that names a volume the
-		// node lacks does not start: starting with no data would be worse.
-		if release.Volume != "" {
-			_, err = useVolume(release.Volume, uids.App)
+		// The volume is the host's, named in the deploy, not the release's.
+		// Mounted here, by GoHost, so that a release does not start without
+		// it: starting with no data would be worse.
+		volume, err := deploy.VolumeName(releaseMount, candidate)
+		if err != nil {
+			return nil, fmt.Errorf("start release %s: %w", id, err)
+		}
+		if volume != "" {
+			_, err = useVolume(volume, uids.App)
 			if err != nil {
 				return nil, fmt.Errorf("start release %s: %w", id, err)
 			}
 		}
-		process, err := launchApp(id, deploy.ConfigPath(releaseMount, candidate), release.Volume, helpers, output)
+		process, err := launchApp(id, deploy.ConfigPath(releaseMount, candidate), volume, helpers, output)
 		if err != nil {
 			return nil, err
 		}
@@ -110,7 +115,7 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 			})
 		}
 		return newService(ctx, name, keyring, output)
-	}}
+	}, VolumeSpace: volumeSpace}
 	defer services.Shutdown()
 	configure := func(node settings.Node) error {
 		nodeSettings.Store(&node)
@@ -174,6 +179,7 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 	store.Boot, store.Uptime = &clock.times, uptime
 	store.Handshakes = failedHandshakes
 	store.Relaxed = relaxedLimits
+	store.VolumeSpace = volumeSpace
 	updates := &update.Client{
 		Dir:     filepath.Join(releaseMount, updatesDir),
 		NewHTTP: updateClient,
