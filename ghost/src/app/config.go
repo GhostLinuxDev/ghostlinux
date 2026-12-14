@@ -1,7 +1,9 @@
 package app
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -184,12 +186,28 @@ func initialize(dir string, keys bool) (publicKey string, makefile bool, err err
 	return publicKey, true, nil
 }
 
+// decodeConfig reads ghost.json into config. A key ghost does not know is
+// refused, so that a misspelt or misplaced setting is not quietly ignored.
+func decodeConfig(data []byte, config *appConfig) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	err := decoder.Decode(config)
+	if err != nil {
+		return err
+	}
+	if decoder.More() {
+		return errors.New("unexpected data after the settings")
+	}
+	return nil
+}
+
 func findApp(dir string) (string, appConfig, error) {
 	var config appConfig
 	for {
 		data, err := os.ReadFile(filepath.Join(dir, configName))
 		if err == nil {
-			if err := json.Unmarshal(data, &config); err != nil {
+			err = decodeConfig(data, &config)
+			if err != nil {
 				return "", config, fmt.Errorf("read %s: %w", configName, err)
 			}
 			if config.Schema != 1 || strings.TrimSpace(config.Name) == "" {

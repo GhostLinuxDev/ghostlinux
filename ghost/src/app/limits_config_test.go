@@ -21,6 +21,9 @@ func TestRequestLimitsConfig(t *testing.T) {
 		{"a helper's volume", `{"schema":1,"name":"git","kind":"helper","volume":"volume-ghost"}`, "a helper names no volume"},
 		{"a volume given as a device", `{"schema":1,"name":"ghostgit","volume":"/dev/sda"}`, "name of an attached volume"},
 		{"a helper", `{"schema":1,"name":"git","kind":"helper","max_request_bytes":1024}`, "only the node's app"},
+		{"an unknown key", `{"schema":1,"name":"ghostgit","volumes":"volume-ghost"}`, `unknown field "volumes"`},
+		{"an unknown key in a host", `{"schema":1,"name":"ghostgit","hosts":{"production":{"address":"192.0.2.1","adress":"x"}}}`, `unknown field "adress"`},
+		{"two settings objects", `{"schema":1,"name":"ghostgit"} {}`, "unexpected data"},
 	} {
 		dir := writeGhostConfig(t, test.config)
 		_, _, err := findApp(dir)
