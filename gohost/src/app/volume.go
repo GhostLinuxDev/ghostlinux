@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -100,6 +101,9 @@ func volumeDevice(name string) (string, error) {
 		return "", err
 	}
 	found := ""
+	// seen says what each disk gave for its serial number, for the error
+	// when none is the volume.
+	var seen []string
 	for _, device := range devices {
 		// A whole disk, such as sda or sdaa, and not a partition of one.
 		last := device[len(device)-1]
@@ -107,7 +111,12 @@ func volumeDevice(name string) (string, error) {
 			continue
 		}
 		serial, err := scsiSerial(device)
-		if err != nil || serial != name {
+		if err != nil {
+			seen = append(seen, fmt.Sprintf("%s: %v", filepath.Base(device), err))
+			continue
+		}
+		if serial != name {
+			seen = append(seen, fmt.Sprintf("%s is called %q", filepath.Base(device), serial))
 			continue
 		}
 		if found != "" {
@@ -116,7 +125,10 @@ func volumeDevice(name string) (string, error) {
 		found = device
 	}
 	if found == "" {
-		return "", fmt.Errorf("the release names the volume %s, which is not attached to this node", name)
+		if len(seen) == 0 {
+			return "", fmt.Errorf("the host names the volume %s, which is not attached to this node: it has no SCSI disks", name)
+		}
+		return "", fmt.Errorf("the host names the volume %s, which is not attached to this node: %s", name, strings.Join(seen, "; "))
 	}
 	return found, nil
 }
