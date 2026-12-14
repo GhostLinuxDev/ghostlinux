@@ -249,3 +249,69 @@ func (zeros) Read(p []byte) (int, error) {
 	clear(p)
 	return len(p), nil
 }
+
+// deadlines records the deadlines a handler sets on its connection.
+type deadlines struct {
+	http.ResponseWriter
+	read, write time.Time
+}
+
+func (d *deadlines) SetReadDeadline(deadline time.Time) error {
+	d.read = deadline
+	return nil
+}
+
+func (d *deadlines) SetWriteDeadline(deadline time.Time) error {
+	d.write = deadline
+	return nil
+}
+
+func TestGuardUsesTheLimitsOfTheRelease(t *testing.T) {
+	freshGuard(t)
+	t.Cleanup(func() { appLimits.Store(nil) })
+	reached := false
+	app := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached = true })
+	send := func(length int64) (*deadlines, int) {
+		reached = false
+		r := httptest.NewRequest(http.MethodPost, "/upload", strings.NewReader("small"))
+		r.RemoteAddr = "192.0.2.1:1000"
+		r.ContentLength = length
+		recorder := httptest.NewRecorder()
+		w := &deadlines{ResponseWriter: recorder}
+		guard(app).ServeHTTP(w, r)
+		return w, recorder.Code
+	}
+
+	// A release that asks for more gets it, and one timeout for the request.
+	SetLimits(contact.Limits{MaxRequestBytes: 4 << 30, RequestTimeout: time.Hour})
+	start := time.Now()
+	w, code := send(maxBodyBytes + 1)
+	if code != http.StatusOK || !reached {
+		t.Fatalf("a body within the release's limit: got %d, reached %v", code, reached)
+	}
+	if w.read.Before(start.Add(time.Hour)) || w.read.After(time.Now().Add(time.Hour)) || !w.write.Equal(w.read) {
+		t.Fatalf("deadlines %s and %s, want both an hour from the request", w.read, w.write)
+	}
+	_, code = send(4<<30 + 1)
+	if code != http.StatusRequestEntityTooLarge || reached {
+		t.Fatalf("a body past the release's limit: got %d, reached %v", code, reached)
+	}
+
+	// A release may also ask for less.
+	SetLimits(contact.Limits{MaxRequestBytes: 4})
+	w, code = send(5)
+	if code != http.StatusRequestEntityTooLarge || reached {
+		t.Fatalf("a body past a lower limit: got %d, reached %v", code, reached)
+	}
+
+	// The next release asks for nothing, and has the proxy's own limits.
+	SetLimits(contact.Limits{})
+	w, code = send(maxBodyBytes)
+	if code != http.StatusOK || !w.read.IsZero() || !w.write.IsZero() {
+		t.Fatalf("a release with no limits: got %d, deadlines %s and %s", code, w.read, w.write)
+	}
+	_, code = send(maxBodyBytes + 1)
+	if code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("a body past the proxy's limit: got %d", code)
+	}
+}

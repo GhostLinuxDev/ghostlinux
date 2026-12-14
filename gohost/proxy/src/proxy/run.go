@@ -86,6 +86,9 @@ func Run(ctx context.Context, in io.Reader, out io.Writer, https net.Listener, p
 			}
 			switch m.Op {
 			case contact.OpRoute:
+				// Before the route, so that no request reaches the release
+				// under the limits of the one before it.
+				server.SetLimits(m.Limits)
 				routes.route(m.Address)
 			case contact.OpCertificate, contact.OpSignature:
 				c.answer(m)

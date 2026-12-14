@@ -32,9 +32,9 @@ const (
 	// banLength is how long a banned address is refused, before its
 	// connections reach TLS.
 	banLength = 10 * time.Minute
-	// maxBodyBytes is the largest request body that reaches an app. It is a
-	// ceiling, far above what an app should accept, and an app or proxyd
-	// should set its own lower limit.
+	// maxBodyBytes is the largest request body that reaches an app, unless
+	// its release asks for another limit. It is a ceiling, far above what an
+	// app should accept, and an app or proxyd should set its own lower limit.
 	maxBodyBytes = 100 << 20
 	// maxBans is how many addresses are banned at once, which bounds the
 	// memory a scanner with many addresses can take.
@@ -50,11 +50,52 @@ var (
 	unreportedBans atomic.Int64
 )
 
+// appLimits are the limits the active release asked for, which SetLimits
+// sets.
+var appLimits atomic.Pointer[contact.Limits]
+
+// SetLimits makes limits those of every request from now on, in place of
+// maxBodyBytes, ReadTimeout and WriteTimeout where it sets one. GoHost sends
+// them with the address of each release it routes to, and has checked them.
+func SetLimits(limits contact.Limits) {
+	appLimits.Store(&limits)
+}
+
+// bodyLimit is the largest request body that reaches the app now.
+func bodyLimit() int64 {
+	limits := appLimits.Load()
+	if limits == nil || limits.MaxRequestBytes <= 0 {
+		return maxBodyBytes
+	}
+	return limits.MaxRequestBytes
+}
+
+// allowTime gives a request the time the active release asked for, to send
+// its body and to be answered, in place of the server's ReadTimeout and
+// WriteTimeout. Like them it covers the whole request and does not start
+// again while data moves.
+func allowTime(w http.ResponseWriter) {
+	limits := appLimits.Load()
+	if limits == nil || limits.RequestTimeout <= 0 {
+		return
+	}
+	deadline := time.Now().Add(limits.RequestTimeout)
+	controller := http.NewResponseController(w)
+	err := controller.SetReadDeadline(deadline)
+	if err == nil {
+		err = controller.SetWriteDeadline(deadline)
+	}
+	if err != nil {
+		log.Printf("Proxy HTTPS: the request keeps the usual time limits: %v", err)
+	}
+}
+
 // guard refuses requests that no app should see before they reach next: a
 // path that only scanners ask for gets a 404, a malformed path a 400, a body
-// declared larger than maxBodyBytes a 413, and an address past its limit a
-// 429. A body that does not declare its size is cut off at maxBodyBytes. An address that keeps probing is banned, and
-// its connections are then closed before TLS.
+// declared larger than the limit a 413, and an address past its limit a 429.
+// A body that does not declare its size is cut off at the limit, which is
+// maxBodyBytes unless the active release asked for another. An address that
+// keeps probing is banned, and its connections are then closed before TLS.
 func guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// An IPv4 address, or an IPv6 /64, as for the connection limits.
@@ -78,13 +119,15 @@ func guard(next http.Handler) http.Handler {
 			http.Error(w, http.StatusText(http.StatusTooManyRequests), http.StatusTooManyRequests)
 			return
 		}
-		if r.ContentLength > maxBodyBytes {
+		maxBody := bodyLimit()
+		if r.ContentLength > maxBody {
 			http.Error(w, http.StatusText(http.StatusRequestEntityTooLarge), http.StatusRequestEntityTooLarge)
 			return
 		}
 		if r.Body != nil && r.Body != http.NoBody {
-			r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+			r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 		}
+		allowTime(w)
 		next.ServeHTTP(w, r)
 	})
 }

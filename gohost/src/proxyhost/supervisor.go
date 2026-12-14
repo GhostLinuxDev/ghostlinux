@@ -60,6 +60,8 @@ type Supervisor struct {
 	// pipe reaches the running proxy, and is nil while none runs.
 	pipe    *contact.Pipe
 	current string
+	// limits are the limits the current release asked for.
+	limits contact.Limits
 	// waiting holds, for each release requests moved away from, a channel
 	// closed once the proxy has finished its requests.
 	waiting map[string]chan struct{}
@@ -83,13 +85,14 @@ func NewSupervisor(config contact.Config, certificate func(*tls.ClientHelloInfo)
 	}
 }
 
-// Route sends the proxy's new requests to address, or answers them with
-// 503 when address is "". A proxy started later is told too.
-func (s *Supervisor) Route(address string) {
+// Route sends the proxy's new requests to address, under limits where that
+// sets any, or answers them with 503 when address is "". A proxy started
+// later is told too.
+func (s *Supervisor) Route(address string, limits contact.Limits) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	previous := s.current
-	s.current = address
+	s.current, s.limits = address, limits
 	// With no proxy running, no request is left with the previous one.
 	if s.pipe != nil && previous != "" && previous != address && s.waiting[previous] == nil {
 		s.waiting[previous] = make(chan struct{})
@@ -98,7 +101,7 @@ func (s *Supervisor) Route(address string) {
 	if s.pipe == nil {
 		return
 	}
-	err := s.pipe.Send(contact.Message{Op: contact.OpRoute, Address: address})
+	err := s.pipe.Send(contact.Message{Op: contact.OpRoute, Address: address, Limits: limits})
 	if err != nil {
 		log.Printf("GoHost proxy: tell the proxy to route to %q: %v", address, err)
 	}
@@ -223,7 +226,7 @@ func (s *Supervisor) start(p *contact.Pipe) error {
 	if err != nil {
 		return err
 	}
-	err = p.Send(contact.Message{Op: contact.OpRoute, Address: s.current})
+	err = p.Send(contact.Message{Op: contact.OpRoute, Address: s.current, Limits: s.limits})
 	if err != nil {
 		return err
 	}

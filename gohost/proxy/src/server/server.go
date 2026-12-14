@@ -19,8 +19,9 @@ import (
 	"golang.org/x/crypto/acme"
 )
 
-// The limits on one request to port 443, whatever app the node runs. They
-// are a ceiling: an app's own server may allow less, and cannot allow more.
+// The limits on one request to port 443. They are a ceiling: an app's own
+// server may allow less, and allows more only by asking for it in its
+// ghost.json, which replaces ReadTimeout and WriteTimeout with one timeout.
 // Each covers a whole request or response and does not start again while
 // data is moving, so they also bound the largest upload and download. A
 // connection upgraded to a WebSocket has no limit.

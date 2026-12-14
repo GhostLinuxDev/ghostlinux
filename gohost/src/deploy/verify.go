@@ -10,7 +10,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/contact"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
@@ -43,43 +45,58 @@ func (t Trust) startKeys() []ed25519.PublicKey {
 // manifest signed by one of the host's keys, for this app, which matches the
 // executable.
 func (t Trust) Verify(root, id string) error {
-	_, err := t.Helpers(root, id)
+	_, err := t.Release(root, id)
 	return err
 }
 
-// Helpers checks the release id in the store at root as Verify does, and
-// returns the helpers its signed manifest lists, which only an app's may.
-func (t Trust) Helpers(root, id string) ([]string, error) {
+// Release is what a release's signed manifest asks of the node, which only
+// an app's may ask.
+type Release struct {
+	// Helpers are the helpers the release may run.
+	Helpers []string
+	// Limits are the limits on a request it asked for.
+	Limits contact.Limits
+}
+
+// Release checks the release id in the store at root as Verify does, and
+// returns what its signed manifest asks of the node.
+func (t Trust) Release(root, id string) (Release, error) {
 	if !releaseID.MatchString(id) {
-		return nil, errors.New("invalid release ID")
+		return Release{}, errors.New("invalid release ID")
 	}
 	dir := filepath.Join(root, "releases", id)
 	manifest, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
 	if err != nil {
-		return nil, fmt.Errorf("release manifest: %w", err)
+		return Release{}, fmt.Errorf("release manifest: %w", err)
 	}
 	signature, err := os.ReadFile(filepath.Join(dir, "manifest.sig"))
 	if err != nil {
-		return nil, fmt.Errorf("release signature: %w", err)
+		return Release{}, fmt.Errorf("release signature: %w", err)
 	}
 	if !signedBy(t.startKeys(), manifest, signature) {
-		return nil, errors.New("release signature could not be verified")
+		return Release{}, errors.New("release signature could not be verified")
 	}
 	var signed struct {
-		Schema  int      `json:"schema"`
-		App     string   `json:"app"`
-		Kind    string   `json:"kind"`
-		SHA256  string   `json:"sha256"`
-		Size    int64    `json:"size"`
-		Helpers []string `json:"helpers"`
+		Schema          int      `json:"schema"`
+		App             string   `json:"app"`
+		Kind            string   `json:"kind"`
+		SHA256          string   `json:"sha256"`
+		Size            int64    `json:"size"`
+		Helpers         []string `json:"helpers"`
+		MaxRequestBytes int64    `json:"max_request_bytes"`
+		RequestTimeout  string   `json:"request_timeout"`
 	}
 	err = json.Unmarshal(manifest, &signed)
 	if err != nil || signed.Schema != 1 || signed.App != t.App || signed.Kind != t.Kind || signed.SHA256 != id || signed.Size <= 0 {
-		return nil, errors.New("manifest does not match the app, its kind or the release ID")
+		return Release{}, errors.New("manifest does not match the app, its kind or the release ID")
 	}
 	err = checkHelpers(t.Kind, signed.Helpers)
 	if err != nil {
-		return nil, err
+		return Release{}, err
+	}
+	limits, err := AppLimits(t.Kind, signed.MaxRequestBytes, signed.RequestTimeout)
+	if err != nil {
+		return Release{}, err
 	}
 	limit := int64(maxUpload)
 	if t.Kind != "" {
@@ -87,9 +104,40 @@ func (t Trust) Helpers(root, id string) ([]string, error) {
 	}
 	err = verifyExecutable(dir, signed.SHA256, signed.Size, limit)
 	if err != nil {
-		return nil, err
+		return Release{}, err
 	}
-	return signed.Helpers, nil
+	return Release{Helpers: signed.Helpers, Limits: limits}, nil
+}
+
+// The most an app's release may ask for in place of the proxy's limits on a
+// request. A node gives a release no more than these whatever it signs.
+const (
+	MaxRequestBytes   = 16 << 30
+	MaxRequestTimeout = 6 * time.Hour
+)
+
+// AppLimits checks the limits on a request that a manifest of kind asks
+// for, as it writes them, and returns them. Only the app's may ask for any:
+// no request reaches a service or a helper. Zero and "" ask for none.
+func AppLimits(kind string, maxBytes int64, timeout string) (contact.Limits, error) {
+	if maxBytes == 0 && timeout == "" {
+		return contact.Limits{}, nil
+	}
+	if kind != "" {
+		return contact.Limits{}, errors.New("only an app's release may set request limits")
+	}
+	if maxBytes < 0 || maxBytes > MaxRequestBytes {
+		return contact.Limits{}, fmt.Errorf("max_request_bytes must be at most %d", int64(MaxRequestBytes))
+	}
+	limits := contact.Limits{MaxRequestBytes: maxBytes}
+	if timeout != "" {
+		length, err := time.ParseDuration(timeout)
+		if err != nil || length < time.Second || length > MaxRequestTimeout {
+			return contact.Limits{}, fmt.Errorf("request_timeout must be between 1s and %s", MaxRequestTimeout)
+		}
+		limits.RequestTimeout = length
+	}
+	return limits, nil
 }
 
 // MaxHelpers is how many helpers an app release may list.

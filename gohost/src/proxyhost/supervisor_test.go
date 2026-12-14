@@ -156,10 +156,15 @@ func TestSignRefusals(t *testing.T) {
 // at once when the proxy goes.
 func TestDrained(t *testing.T) {
 	p := connect(t, nil)
-	p.supervisor.Route("127.0.0.1:1001")
+	p.supervisor.Route("127.0.0.1:1001", contact.Limits{})
 	p.receive(t)
-	p.supervisor.Route("127.0.0.1:1002")
-	p.receive(t)
+	// The proxy is told the limits a release asked for with its address.
+	limits := contact.Limits{MaxRequestBytes: 4 << 30, RequestTimeout: time.Hour}
+	p.supervisor.Route("127.0.0.1:1002", limits)
+	routed := p.receive(t)
+	if routed.Op != contact.OpRoute || routed.Address != "127.0.0.1:1002" || routed.Limits != limits {
+		t.Fatalf("the route sent to the proxy: %+v", routed)
+	}
 	first := p.supervisor.Drained("127.0.0.1:1001")
 	if closed(first) {
 		t.Fatal("drained before the proxy said so")
@@ -171,7 +176,7 @@ func TestDrained(t *testing.T) {
 		t.Fatal("a drained address is waited for")
 	}
 
-	p.supervisor.Route("127.0.0.1:1003")
+	p.supervisor.Route("127.0.0.1:1003", contact.Limits{})
 	p.receive(t)
 	second := p.supervisor.Drained("127.0.0.1:1002")
 	if closed(second) {
@@ -187,8 +192,8 @@ func TestDrained(t *testing.T) {
 // With no proxy running, a deploy does not wait for a drain.
 func TestDrainedWithNoProxy(t *testing.T) {
 	s := NewSupervisor(contact.Config{}, nil)
-	s.Route("127.0.0.1:1001")
-	s.Route("127.0.0.1:1002")
+	s.Route("127.0.0.1:1001", contact.Limits{})
+	s.Route("127.0.0.1:1002", contact.Limits{})
 	if !closed(s.Drained("127.0.0.1:1001")) {
 		t.Fatal("waiting for a proxy that is not running")
 	}

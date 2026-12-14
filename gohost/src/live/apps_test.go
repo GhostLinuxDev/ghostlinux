@@ -3,6 +3,7 @@ package live
 import (
 	"context"
 	"errors"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/contact"
 	"io"
 	"net/http"
 	"strings"
@@ -110,12 +111,13 @@ func closed(channel <-chan struct{}) bool {
 type fakeRouter struct {
 	mu      sync.Mutex
 	address string
+	limits  contact.Limits
 }
 
-func (r *fakeRouter) Route(address string) {
+func (r *fakeRouter) Route(address string, limits contact.Limits) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.address = address
+	r.address, r.limits = address, limits
 }
 
 func (r *fakeRouter) Drained(string) <-chan struct{} {

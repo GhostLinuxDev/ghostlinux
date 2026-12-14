@@ -162,7 +162,8 @@ func TestHelperDeployAndRemove(t *testing.T) {
 	if w.Code != http.StatusCreated {
 		t.Fatalf("app release with its helper: %d %s", w.Code, w.Body)
 	}
-	listed, err := Trust{App: "demo", Keys: node.Keys}.Helpers(node.Root, appID)
+	release, err := Trust{App: "demo", Keys: node.Keys}.Release(node.Root, appID)
+	listed := release.Helpers
 	if err != nil || fmt.Sprint(listed) != "[git]" {
 		t.Fatalf("the release's helpers: %v, %v", listed, err)
 	}

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/operator"
 )
@@ -58,9 +59,15 @@ type appConfig struct {
 	Kind string `json:"kind,omitempty"`
 	// Helpers names the helpers the app runs, each deployed to the node from
 	// a folder of its own. Only the app may list any.
-	Helpers []string              `json:"helpers,omitempty"`
-	Health  health                `json:"health"`
-	Hosts   map[string]deployHost `json:"hosts,omitempty"`
+	Helpers []string `json:"helpers,omitempty"`
+	// MaxRequestBytes and RequestTimeout ask the node's proxy to let this
+	// app take a larger request body than 100 MiB, and a request longer
+	// than the 5 minutes its body and 10 its response may take. Only the
+	// app may set them, and a node allows no more than a ceiling of its own.
+	MaxRequestBytes int64                 `json:"max_request_bytes,omitempty"`
+	RequestTimeout  string                `json:"request_timeout,omitempty"`
+	Health          health                `json:"health"`
+	Hosts           map[string]deployHost `json:"hosts,omitempty"`
 	// Secrets is the folder holding ghost's credentials, relative to the app
 	// folder or absolute. It defaults to the operator's config folder,
 	// ~/.config/ghost.
@@ -195,6 +202,10 @@ func findApp(dir string) (string, appConfig, error) {
 			if err != nil {
 				return "", config, err
 			}
+			err = checkRequestLimits(config)
+			if err != nil {
+				return "", config, err
+			}
 			return dir, config, nil
 		}
 		if !os.IsNotExist(err) {
@@ -256,6 +267,9 @@ func checkService(dir string, config appConfig) error {
 	if len(config.Helpers) != 0 {
 		return fmt.Errorf("%s: only the node's app may list helpers", configName)
 	}
+	if config.MaxRequestBytes != 0 || config.RequestTimeout != "" {
+		return fmt.Errorf("%s: only the node's app may set max_request_bytes or request_timeout, as no request reaches a %s", configName, config.Kind)
+	}
 	if config.Health.Path != "" {
 		return fmt.Errorf("%s: a %s has no health path", configName, config.Kind)
 	}
@@ -263,6 +277,29 @@ func checkService(dir string, config appConfig) error {
 		if exists(filepath.Join(dir, name)) {
 			return fmt.Errorf("a %s takes no config, so remove %s", config.Kind, filepath.Join(dir, name))
 		}
+	}
+	return nil
+}
+
+// The most an app may ask for in place of the proxy's limits on a request,
+// which a node enforces.
+const (
+	maxRequestBytes   = 16 << 30
+	maxRequestTimeout = 6 * time.Hour
+)
+
+// checkRequestLimits checks the limits on a request that an app asks for in
+// ghost.json.
+func checkRequestLimits(config appConfig) error {
+	if config.MaxRequestBytes < 0 || config.MaxRequestBytes > maxRequestBytes {
+		return fmt.Errorf("%s: max_request_bytes must be at most %d, which is 16 GiB", configName, int64(maxRequestBytes))
+	}
+	if config.RequestTimeout == "" {
+		return nil
+	}
+	timeout, err := time.ParseDuration(config.RequestTimeout)
+	if err != nil || timeout < time.Second || timeout > maxRequestTimeout {
+		return fmt.Errorf("%s: request_timeout must be a length of time between 1s and %s, such as \"1h\"", configName, maxRequestTimeout)
 	}
 	return nil
 }

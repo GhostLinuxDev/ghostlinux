@@ -48,7 +48,8 @@ const (
 const (
 	// OpConfig is the first message, and carries Config.
 	OpConfig = "config"
-	// OpRoute carries the Address of the active release, or none.
+	// OpRoute carries the Address of the active release, or none, and the
+	// Limits that release asked for.
 	OpRoute = "route"
 	// OpCertificate answers OpGetCertificate with Chain and Key.
 	OpCertificate = "certificate"
@@ -174,6 +175,7 @@ type Message struct {
 
 	Config  *Config `json:"config,omitempty"`
 	Address string  `json:"address,omitempty"`
+	Limits  Limits  `json:"limits,omitzero"`
 
 	Hello *Hello `json:"hello,omitempty"`
 	// Chain is a certificate chain, leaf first, in DER.
@@ -190,6 +192,16 @@ type Message struct {
 
 	Event      *Event                      `json:"event,omitempty"`
 	Handshakes map[string]handshakes.Count `json:"handshakes,omitempty"`
+}
+
+// Limits are the limits on a request that an app's release asked for in
+// place of the proxy's own. A zero field leaves the proxy's limit as it is.
+type Limits struct {
+	// MaxRequestBytes is the largest request body that reaches the app.
+	MaxRequestBytes int64 `json:"max_request_bytes,omitempty"`
+	// RequestTimeout is how long a whole request may take, from the arrival
+	// of its headers to the end of its response.
+	RequestTimeout time.Duration `json:"request_timeout,omitempty"`
 }
 
 // ErrClosed is returned once a pipe's other end has gone.

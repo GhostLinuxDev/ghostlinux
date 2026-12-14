@@ -74,15 +74,21 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 		if name := appName.Load(); name != nil {
 			trust.App = *name
 		}
-		listed, err := trust.Helpers(releaseMount, id)
+		release, err := trust.Release(releaseMount, id)
 		if err != nil {
 			return nil, fmt.Errorf("verify release %s: %w", id, err)
 		}
-		helpers, err := selectHelpers(listed, keyring)
+		helpers, err := selectHelpers(release.Helpers, keyring)
 		if err != nil {
 			return nil, fmt.Errorf("start release %s: %w", id, err)
 		}
-		return launchApp(id, deploy.ConfigPath(releaseMount, candidate), helpers, output)
+		process, err := launchApp(id, deploy.ConfigPath(releaseMount, candidate), helpers, output)
+		if err != nil {
+			return nil, err
+		}
+		// The proxy applies these to requests once it routes to the release.
+		process.Limits = release.Limits
+		return process, nil
 	})
 	defer apps.Shutdown()
 	// store is the app's release store, made below.

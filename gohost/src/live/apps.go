@@ -17,6 +17,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/crashloop"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/events"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/contact"
 )
 
 // drainWait is how long a replaced app has to finish its requests.
@@ -26,6 +27,8 @@ const drainWait = 4 * time.Second
 type Process struct {
 	// Address is the loopback address the process listens on.
 	Address string
+	// Limits are the limits on a request that the release asked for.
+	Limits contact.Limits
 	// Transport reaches the process for health checks.
 	Transport http.RoundTripper
 	// Done is closed when the process has exited.
@@ -39,9 +42,9 @@ type Process struct {
 
 // Router sends requests to the active release.
 type Router interface {
-	// Route sends new requests to address, or answers them with 503 when
-	// address is "".
-	Route(address string)
+	// Route sends new requests to address, under limits where that sets
+	// any, or answers them with 503 when address is "".
+	Route(address string, limits contact.Limits)
 	// Drained returns a channel that is closed once no request that was sent
 	// to address is left. Call it after a Route that moved requests away.
 	Drained(address string) <-chan struct{}
@@ -111,7 +114,8 @@ func (m *Apps) SetRouter(router Router) {
 	m.routerMu.Lock()
 	m.router = router
 	m.routerMu.Unlock()
-	router.Route(m.activeAddress())
+	address, limits := m.activeAddress()
+	router.Route(address, limits)
 }
 
 // currentRouter returns the router, or nil before SetRouter.
@@ -121,15 +125,15 @@ func (m *Apps) currentRouter() Router {
 	return m.router
 }
 
-// activeAddress is the active release's address, or "" when none is
-// active. The caller holds mu.
-func (m *Apps) activeAddress() string {
+// activeAddress is the active release's address and the limits it asked
+// for, or "" when none is active. The caller holds mu.
+func (m *Apps) activeAddress() (string, contact.Limits) {
 	m.route.RLock()
 	defer m.route.RUnlock()
 	if m.active == nil {
-		return ""
+		return "", contact.Limits{}
 	}
-	return m.active.Address
+	return m.active.Address, m.active.Limits
 }
 
 // Activate starts a release and switches requests to it once it passes the
@@ -207,7 +211,7 @@ func (m *Apps) Shutdown() {
 	m.route.Unlock()
 	router := m.currentRouter()
 	if router != nil {
-		router.Route("")
+		router.Route("", contact.Limits{})
 	}
 	if active != nil {
 		m.drain(active)
@@ -251,7 +255,7 @@ func (m *Apps) swap(next *app) *app {
 	m.route.Unlock()
 	router := m.currentRouter()
 	if router != nil {
-		router.Route(next.Address)
+		router.Route(next.Address, next.Limits)
 	}
 	go m.watch(next)
 	return old

@@ -23,13 +23,17 @@ type releaseManifest struct {
 	App    string `json:"app"`
 	Kind   string `json:"kind,omitempty"`
 	// Helpers are the helpers an app's release may run on a node.
-	Helpers     []string  `json:"helpers,omitempty"`
-	SHA256      string    `json:"sha256"`
-	Size        int64     `json:"size"`
-	GoVersion   string    `json:"go_version,omitempty"`
-	VCSRevision string    `json:"vcs_revision"`
-	VCSDirty    bool      `json:"vcs_dirty"`
-	BuiltAt     time.Time `json:"built_at"`
+	Helpers []string `json:"helpers,omitempty"`
+	// MaxRequestBytes and RequestTimeout are the limits on a request the
+	// app asks a node's proxy for, in place of its own.
+	MaxRequestBytes int64     `json:"max_request_bytes,omitempty"`
+	RequestTimeout  string    `json:"request_timeout,omitempty"`
+	SHA256          string    `json:"sha256"`
+	Size            int64     `json:"size"`
+	GoVersion       string    `json:"go_version,omitempty"`
+	VCSRevision     string    `json:"vcs_revision"`
+	VCSDirty        bool      `json:"vcs_dirty"`
+	BuiltAt         time.Time `json:"built_at"`
 }
 
 func buildApp(dir string, config appConfig, noSign, verbose bool) (releaseManifest, error) {
@@ -138,6 +142,7 @@ func makeRelease(dir string, config appConfig, binary string, verbose bool) (rel
 	}
 	manifest.Kind = config.Kind
 	manifest.Helpers = config.Helpers
+	manifest.MaxRequestBytes, manifest.RequestTimeout = config.MaxRequestBytes, config.RequestTimeout
 	manifest.VCSRevision, err = gitRevision(dir)
 	if err != nil {
 		return manifest, err
