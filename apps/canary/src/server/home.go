@@ -3,12 +3,16 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/config"
@@ -31,6 +35,10 @@ type appInfo struct {
 	// as name=line, in order of name and separated by "; ", for GoHost's
 	// checks.
 	Helpers string `json:"helpers,omitempty"`
+	// Data says what the app found at /data, the volume its release names:
+	// the owner of its top folder and the release that first wrote to it.
+	// It is empty for an app with no volume.
+	Data string `json:"data,omitempty"`
 }
 
 var homeInfo appInfo
@@ -42,7 +50,36 @@ func infoHandler(w http.ResponseWriter, r *http.Request) {
 	info := homeInfo
 	info.Root = describeRoot()
 	info.Helpers = runHelpers(r.Context())
+	info.Data = describeData(info.AppVersion)
 	json.NewEncoder(w).Encode(info)
+}
+
+// dataDir is where GoHost puts the volume an app names in ghost.json.
+const dataDir = "/data"
+
+// describeData says who owns the app's volume and which release first wrote
+// to it, such as "owner=65534 kept=4f2a…", writing that release's name the
+// first time. An app with no volume has no /data, and gets "".
+func describeData(version string) string {
+	info, err := os.Stat(dataDir)
+	if err != nil {
+		return ""
+	}
+	owner := "unknown"
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if ok {
+		owner = strconv.FormatUint(uint64(stat.Uid), 10)
+	}
+	kept := filepath.Join(dataDir, "kept")
+	content, err := os.ReadFile(kept)
+	if errors.Is(err, fs.ErrNotExist) {
+		content = []byte(version)
+		err = os.WriteFile(kept, content, 0600)
+	}
+	if err != nil {
+		return "owner=" + owner + " error=" + err.Error()
+	}
+	return "owner=" + owner + " kept=" + string(content)
 }
 
 // helpersDir is where GoHost puts the helpers an app lists in ghost.json.

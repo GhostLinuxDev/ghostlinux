@@ -122,6 +122,7 @@ func main() {
 	check := flag.String("check", "", "groups of checks to run beside the essential ones, separated by commas: "+strings.Join(allGroups, ", ")+", or all")
 	keyList := flag.String("keys", defaultKeyList, "the signed key list the image was built with")
 	unclaimed := flag.String("unclaimed", "", "an image that carries no key list, which the claim group claims with the code on its console")
+	volume := flag.String("volume", "", "an empty ext4 disk image, which the node gets a copy of as an attached volume; without it the volume checks are skipped")
 	flag.Parse()
 	groups, err := parseGroups(*check)
 	if err != nil {
@@ -138,7 +139,7 @@ func main() {
 	if *check != "" {
 		name += " -check " + *check
 	}
-	err = run(ctx, flag.Arg(0), *keyList, *unclaimed, groups)
+	err = run(ctx, flag.Arg(0), *keyList, *unclaimed, *volume, groups)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%s failed: %v\nSee %s and %s/check-deploy-boot*.log\n", name, err, ghostLog, logDir)
 		os.Exit(1)
@@ -210,6 +211,12 @@ type checker struct {
 	// and the label it prints.
 	helpers                    []string
 	helperRelease, helperLabel string
+	// volumeSource is the empty ext4 image the node's volume is a copy of,
+	// or "" to skip the volume checks, and volumeImage that copy, which QEMU
+	// attaches as a SCSI disk. volume is the volume the app's ghost.json
+	// names, once set, and volumeData what the app first reported of it.
+	volumeSource, volumeImage string
+	volume, volumeData        string
 	// groups are the groups of checks to run beside the essential ones.
 	groups map[string]bool
 	// unclaimed is an image that carries no key list, which the claim group
@@ -219,7 +226,7 @@ type checker struct {
 	claim     bool
 }
 
-func run(ctx context.Context, image, keyList, unclaimed string, groups map[string]bool) (err error) {
+func run(ctx context.Context, image, keyList, unclaimed, volume string, groups map[string]bool) (err error) {
 	info, err := os.Stat(image)
 	if err != nil {
 		return fmt.Errorf("open image (run make image first): %w", err)
@@ -254,6 +261,8 @@ func run(ctx context.Context, image, keyList, unclaimed string, groups map[strin
 		serviceDir:    filepath.Join(temp, serviceName),
 		serviceSource: filepath.Join(temp, serviceName+"-source"),
 		helperDir:     filepath.Join(temp, helperName),
+		volumeSource:  volume,
+		volumeImage:   filepath.Join(temp, "volume.img"),
 		helperSource:  filepath.Join(temp, helperName+"-source"),
 		nonce:         strconv.FormatInt(time.Now().UnixNano(), 36),
 		groups:        groups,
@@ -310,6 +319,12 @@ func (c *checker) deployPublic() (ed25519.PublicKey, error) {
 func (c *checker) prepare(image string) error {
 	if err := copyFile(c.image, image); err != nil {
 		return err
+	}
+	if c.volumeSource != "" {
+		err := copyFile(c.volumeImage, c.volumeSource)
+		if err != nil {
+			return fmt.Errorf("copy the volume (run make image first): %w", err)
+		}
 	}
 	// The node starts as one made before GoHost carried GRUB's files.
 	if err := useOldBootLoader(c.image); err != nil {
@@ -405,6 +420,10 @@ func (c *checker) scenario() (err error) {
 		return fmt.Errorf("first deploy: %w", err)
 	}
 	c.step("ok  first deploy is running")
+	err = c.checkVolumeMissing(first)
+	if err != nil {
+		return fmt.Errorf("volume: %w", err)
+	}
 	err = c.checkHelperDeploy(first)
 	if err != nil {
 		return fmt.Errorf("helper: %w", err)
@@ -426,6 +445,10 @@ func (c *checker) scenario() (err error) {
 	err = c.checkHelper()
 	if err != nil {
 		return fmt.Errorf("helper: %w", err)
+	}
+	err = c.checkVolume(second)
+	if err != nil {
+		return fmt.Errorf("volume: %w", err)
 	}
 
 	err = c.checkService()
@@ -490,6 +513,10 @@ func (c *checker) scenario() (err error) {
 		return fmt.Errorf("helper after restart: %w", err)
 	}
 	c.step("ok  app found its helper again after a restart")
+	err = c.checkVolumeAfterRestart()
+	if err != nil {
+		return fmt.Errorf("volume after restart: %w", err)
+	}
 
 	if c.groups[groupUpgrade] {
 		err = c.upgradeSystem(current, previous)
@@ -574,6 +601,9 @@ func (c *checker) configure(ldflags, health string) error {
 	}
 	if len(c.helpers) != 0 {
 		config["helpers"] = c.helpers
+	}
+	if c.volume != "" {
+		config["volume"] = c.volume
 	}
 	data, err := json.MarshalIndent(config, "", "  ")
 	if err != nil {
@@ -793,6 +823,8 @@ type appHome struct {
 	Root       string `json:"root"`
 	// Helpers is what each helper printed when the app ran it, as name=line.
 	Helpers string `json:"helpers"`
+	// Data is what the app found at /data, or "" with no volume.
+	Data string `json:"data"`
 }
 
 // appVersionOn asks for it through the local port that QEMU forwards to one of
@@ -845,17 +877,26 @@ type machine struct {
 // for the app.
 func (c *checker) boot(number int, serving bool) (*machine, error) {
 	vm := &machine{console: fmt.Sprintf("%s/check-deploy-boot%d.log", logDir, number), exited: make(chan struct{})}
-	vm.cmd = exec.CommandContext(c.ctx, "qemu-system-x86_64",
+	args := []string{
 		// No -no-reboot: ghost upgrade restarts the node, which must boot again.
 		"-accel", "tcg", "-m", "512M", "-display", "none",
-		"-drive", "file="+c.image+",format=raw,if=virtio",
+		"-drive", "file=" + c.image + ",format=raw,if=virtio",
 		"-device", "virtio-rng-pci",
 		"-nic", fmt.Sprintf("user,restrict=on,ipv6=off,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:%d-:443,hostfwd=tcp:127.0.0.1:%d-:44678%s", c.httpsPort, c.deployPort, c.feedForward()),
 		// A second card, which is eth1 as it comes second. Nothing answers
 		// DHCP for the node here: GoHost sets the address from its settings.
 		"-nic", fmt.Sprintf("user,restrict=on,ipv6=off,model=virtio-net-pci,net=%s,hostfwd=tcp:127.0.0.1:%d-%s:443", privateNetwork, c.privatePort, privateAddress),
-		"-serial", "file:"+vm.console,
-		"-monitor", "stdio")
+		"-serial", "file:" + vm.console,
+		"-monitor", "stdio"}
+	if c.volumeSource != "" {
+		// An attached volume, as DigitalOcean attaches one: a SCSI disk,
+		// beside the virtio boot disk, whose serial number is its name.
+		args = append(args,
+			"-device", "virtio-scsi-pci",
+			"-drive", "file="+c.volumeImage+",format=raw,if=none,id=volume",
+			"-device", "scsi-hd,drive=volume,vendor=DO,product=Volume,serial="+volumeName)
+	}
+	vm.cmd = exec.CommandContext(c.ctx, "qemu-system-x86_64", args...)
 	vm.cmd.Stderr = c.log
 	// An earlier run's console would look like this boot's until QEMU replaced it.
 	err := os.Remove(vm.console)

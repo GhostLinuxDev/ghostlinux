@@ -112,7 +112,13 @@ func main() {
 		time.Sleep(20 * time.Millisecond)
 		access = appAccess()
 	}
-	fmt.Printf("sleeper %s uid=%d env=%d pid1=%s app=%s\n", build, os.Getuid(), len(os.Environ()), proc, access)
+	// A service that names no volume has no /data, whatever the app has.
+	data := "present"
+	_, err = os.Stat("/data")
+	if errors.Is(err, fs.ErrNotExist) {
+		data = "absent"
+	}
+	fmt.Printf("sleeper %s uid=%d env=%d pid1=%s app=%s data=%s\n", build, os.Getuid(), len(os.Environ()), proc, access, data)
 	if exitAfter != "" {
 		delay, _ := time.ParseDuration(exitAfter)
 		time.Sleep(delay)
@@ -240,7 +246,7 @@ func (c *checker) expectService(current, previous, activation, label string) err
 		return fmt.Errorf("service current %q, previous %q, state %q; want %q, %q, %q",
 			state.Current, state.Previous, state.Activation.State, current, previous, activation)
 	}
-	want := fmt.Sprintf("sleeper %s uid=%d env=0 pid1=init app=denied", label, serviceUID)
+	want := fmt.Sprintf("sleeper %s uid=%d env=0 pid1=init app=denied data=absent", label, serviceUID)
 	if !slicesContain(state.Logs, want) {
 		return fmt.Errorf("the service's lines do not include %q: %q", want, state.Logs)
 	}

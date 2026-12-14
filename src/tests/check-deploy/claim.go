@@ -24,6 +24,8 @@ func (c *checker) checkClaim(unclaimed string) error {
 	claiming.image = filepath.Join(filepath.Dir(c.image), "unclaimed.img")
 	claiming.enrolled = false
 	claiming.claim = true
+	// The claimed node has no volume: the first node's is still in use.
+	claiming.volumeSource, claiming.volume = "", ""
 	// The new node follows no feed, so that nothing restarts it here.
 	claiming.updates = false
 	err := claiming.configure("", healthPath)

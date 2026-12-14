@@ -122,6 +122,9 @@ image-build: build
 	$(BUILDER)
 	docker run --rm --platform linux/amd64 -e LINUX_VERSION -e SOURCE_DATE_EPOCH $(BUILD_MOUNTS) gohost-builder sh /gohost/src/build/build-kernel.sh image
 	chmod 600 "$(IMAGE_BUILT)" "$(IMAGE_UNCLAIMED)"
+	# An empty ext4 disk, formatted on the whole disk with no label as
+	# DigitalOcean formats a volume, which check-deploy attaches a copy of.
+	docker run --rm --platform linux/amd64 $(BUILD_MOUNTS) gohost-builder sh -c 'rm -f /gohost/output/check-volume.img && truncate -s 16M /gohost/output/check-volume.img && mkfs.ext4 -q -F /gohost/output/check-volume.img'
 
 # release-hashes builds the image and ghost for each platform it is released
 # for, and prints the SHA-256 of each file a release would hold. The same
@@ -256,8 +259,10 @@ stop-image:
 # and the release feed, check-recovery rejected releases, rollback, recovery,
 # interrupted uploads and races, and check-claim claiming an unclaimed image.
 # check-deploy-extended runs every group, and then check-nodes.
-CHECK_DEPLOY = cd "$(GOHOST)" && go run ./src/tests/check-deploy -keys "$(abspath $(NODE_LIST))" -unclaimed "images/gohost-linux-$(LINUX_VERSION)-unclaimed.img"
+CHECK_DEPLOY = cd "$(GOHOST)" && go run ./src/tests/check-deploy -keys "$(abspath $(NODE_LIST))" -unclaimed "images/gohost-linux-$(LINUX_VERSION)-unclaimed.img" -volume "$(CHECK_VOLUME)"
 CHECK_IMAGE = "images/gohost-linux-$(LINUX_VERSION).img"
+# CHECK_VOLUME is the empty ext4 disk make image writes for the volume checks.
+CHECK_VOLUME = output/check-volume.img
 
 check-deploy:
 	$(CHECK_DEPLOY) $(CHECK_IMAGE)
