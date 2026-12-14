@@ -31,7 +31,7 @@ const (
 
 // uploadTimeout is how long a client has to send an app release. A full
 // upload fits at about 1.1 Mbit/s. It replaces the server's shorter timeouts.
-// A service or a helper has twice as long for twice the size.
+// A background service or a helper has twice as long for twice the size.
 var uploadTimeout = 2 * time.Minute
 
 // uploadWait is how long a client has to send a release to this store.

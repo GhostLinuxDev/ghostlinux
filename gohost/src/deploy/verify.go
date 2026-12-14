@@ -143,7 +143,7 @@ const (
 
 // AppLimits checks the limits on a request that a manifest of kind asks
 // for, as it writes them, and returns them. Only the app's may ask for any:
-// no request reaches a service or a helper. Zero and "" ask for none.
+// no request reaches a background service or a helper. Zero and "" ask for none.
 func AppLimits(kind string, maxBytes int64, timeout string) (contact.Limits, error) {
 	if maxBytes == 0 && timeout == "" {
 		return contact.Limits{}, nil
@@ -169,7 +169,7 @@ func AppLimits(kind string, maxBytes int64, timeout string) (contact.Limits, err
 const MaxHelpers = 8
 
 // checkHelpers checks the helpers a manifest of kind lists. Only the app's
-// may list any: a service or a helper runs none.
+// may list any: a background service or a helper runs none.
 func checkHelpers(kind string, helpers []string) error {
 	if len(helpers) == 0 {
 		return nil

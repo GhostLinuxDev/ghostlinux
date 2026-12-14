@@ -149,7 +149,7 @@ func (s *Services) Shutdown() {
 	}
 }
 
-// add makes the store for a service or a helper. The caller holds mu.
+// add makes the store for a background service or a helper. The caller holds mu.
 func (s *Services) add(name, kind string, run Service, bootErr error) *serviceStore {
 	if s.stores == nil {
 		s.stores = map[string]*serviceStore{}
@@ -209,7 +209,7 @@ func (s *Services) forgetEmpty() {
 // releases of the other.
 var errOtherKind = errors.New("the name belongs to a store of another kind")
 
-// store returns the store for a service or a helper, which need not exist
+// store returns the store for a background service or a helper, which need not exist
 // on the disk. kind is the kind the client asked for, or "" for whatever
 // the store is. An empty store becomes that kind, and one that holds
 // releases of the other kind is refused.
@@ -375,7 +375,7 @@ func (s *Services) serve(handler func(*Server, http.ResponseWriter, *http.Reques
 		}
 		store, err := s.store(name, kind)
 		if err != nil {
-			fail(w, 409, "other_kind", fmt.Sprintf("%s is not a %s on this node: a service and a helper cannot share a name", name, kind))
+			fail(w, 409, "other_kind", fmt.Sprintf("%s is not a %s on this node: a background service and a helper cannot share a name", name, kind))
 			return
 		}
 		handler(store.server, w, r)
