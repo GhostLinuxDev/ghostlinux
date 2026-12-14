@@ -138,7 +138,7 @@ func run(args []string, log *outputLog) error {
 			flags.BoolVar(&deployment.allowDirty, "allow-dirty", false, "allow uncommitted changes in the app folder")
 			flags.BoolVar(&deployment.dryRun, "dry-run", false, "check release and target without uploading")
 		} else if command == "rollback" {
-			flags.StringVar(&rollbackTarget, "to", "", "specific release ID or unique hash prefix")
+			flags.StringVar(&rollbackTarget, "to", "", "release ID, or at least its first 12 characters")
 		} else if command == "upgrade" {
 			flags.StringVar(&upgradeChoice.release, "release", "", "project release to send, such as 2026.12.2, downloaded from GitHub and checked against its signed manifest (default the one the hosts' channel names)")
 			flags.BoolVar(&upgradeChoice.local, "local", false, "send the kernel and boot file make image built, in output/, as a local build")

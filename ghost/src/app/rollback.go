@@ -91,6 +91,9 @@ func rollbackHost(dir string, config appConfig, host string, options deployOptio
 		if err != nil {
 			return none, err
 		}
+		if !options.asJSON {
+			fmt.Printf("Rolling back %s to %s\n", host, target)
+		}
 	}
 	if before.Current == target && before.Selected == target {
 		return before, nil
@@ -157,22 +160,56 @@ func rollbackHost(dir string, config appConfig, host string, options deployOptio
 	}
 }
 
+// minReleasePrefix is the fewest characters of a release ID ghost rollback
+// -to accepts: as many as ghost status shows. A shorter prefix could match a
+// release by a typo, or the start of an ID pasted by half.
+const minReleasePrefix = 12
+
+// resolveReleasePrefix returns the ID of the one release on the host that
+// begins with prefix.
 func (client *deployClient) resolveReleasePrefix(ctx context.Context, prefix string) (string, error) {
+	err := checkReleasePrefix(prefix)
+	if err != nil {
+		return "", err
+	}
 	var releases struct {
 		Releases []struct {
 			SHA256 string `json:"sha256"`
 		} `json:"releases"`
 	}
-	if err := client.request(ctx, http.MethodGet, "/v1/releases", "", nil, &releases); err != nil {
+	err = client.request(ctx, http.MethodGet, "/v1/releases", "", nil, &releases)
+	if err != nil {
 		return "", err
 	}
-	var match string
+	ids := make([]string, 0, len(releases.Releases))
 	for _, release := range releases.Releases {
-		if strings.HasPrefix(release.SHA256, prefix) {
+		ids = append(ids, release.SHA256)
+	}
+	return matchRelease(ids, strings.ToLower(prefix))
+}
+
+// checkReleasePrefix refuses a release prefix that is not hex or is shorter
+// than minReleasePrefix.
+func checkReleasePrefix(prefix string) error {
+	notHex := strings.TrimLeft(prefix, "0123456789abcdefABCDEF") != ""
+	if notHex || len(prefix) > 64 {
+		return fmt.Errorf("the release %q is not a release ID: give its ID, or at least its first %d characters, as ghost status shows them", prefix, minReleasePrefix)
+	}
+	if len(prefix) < minReleasePrefix {
+		return fmt.Errorf("the release prefix %q is too short: give at least the first %d characters of the release ID, as ghost status shows them", prefix, minReleasePrefix)
+	}
+	return nil
+}
+
+// matchRelease returns the one ID in ids that begins with prefix.
+func matchRelease(ids []string, prefix string) (string, error) {
+	var match string
+	for _, id := range ids {
+		if strings.HasPrefix(id, prefix) {
 			if match != "" {
 				return "", fmt.Errorf("release prefix %q is ambiguous", prefix)
 			}
-			match = release.SHA256
+			match = id
 		}
 	}
 	if match == "" {
