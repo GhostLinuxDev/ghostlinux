@@ -81,18 +81,63 @@ It signs in as `$USER`, and curl asks for the password, which is a token with th
 - `BRANCH=trunk` starts it on another branch than `main`.
 - `DENY_FORCE_PUSH=true` refuses pushes that rewrite history.
 
-A repository is private unless it's made public, and to a token that can't read it, it doesn't exist: the server answers "not found". Then clone it, or push an existing one:
+A repository is private unless it's made public, and to a token that can't read it, it doesn't exist: the server answers "not found". Then clone it:
 
 ```
 git clone https://git.example.com/project.git
 ```
 
+## Move an existing repository
+
+To move a repository from another host, such as GitHub, make an empty one with `make repo project`, then copy every branch and tag into it from a bare copy of the old one. A bare copy has the old host's branches as its own, not only the one a checkout has:
+
 ```
-git push https://git.example.com/project.git main --tags
+git clone --bare https://github.com/owner/project.git project-move.git
 ```
+
+```
+cd project-move.git
+```
+
+```
+git push https://git.example.com/project.git --all
+```
+
+```
+git push https://git.example.com/project.git --tags
+```
+
+Avoid `git clone --mirror` and `git push --mirror`. A mirror also copies the old host's own refs, such as GitHub's `refs/pull/` for every pull request, which the new repository doesn't need.
+
+Check the copy by cloning it back:
+
+```
+git clone https://git.example.com/project.git project-check
+```
+
+```
+git -C project-check fsck
+```
+
+`fsck` should report no errors. Compare `git branch -r` and `git tag` in the clone with the old repository.
+
+Then point your checkouts at the new server. In each one:
+
+```
+git remote set-url origin https://git.example.com/project.git
+```
+
+To keep pushing to both while you move, add the new server as a second remote instead, with `git remote add ghost https://git.example.com/project.git`, and push to each.
+
+Things that don't move with git:
+
+- Issues, pull requests, wikis, releases and CI settings stay on the old host.
+- Git LFS files aren't served: a repository that uses LFS keeps only the pointer files.
+- A repository's first push is its whole history, so a large one needs the limits in Large pushes and clones above.
 
 ## Limitations
 
+- No Git LFS. Large files stored with LFS can't be pushed or fetched: only their pointer files are kept.
 - There's no route to delete or rename a repository, or to change whether it's public or takes force pushes, after it's made. The node has no shell, so these wait for routes of their own.
 - Only git's smart HTTP protocol is served, over HTTPS: no SSH, no plain HTTP, no dumb HTTP, and no web pages for browsing.
 - Tokens are changed only by editing `secrets/app.env` and deploying.
