@@ -24,6 +24,8 @@ ARCHIVE = build/git-$(VERSION).tar.xz
 ZLIB_VERSION ?= 1.4
 ZLIB_SHA256 ?= 4f11c512053d7bab8d9e9b89bde3575add3e4c50a383b42ef6cb837035fc5a7c
 ZLIB_ARCHIVE = build/zlib-$(ZLIB_VERSION).tar.xz
+# Each download retries any error, not only those curl retries by default, as
+# the CDNs drop HTTP/2 streams now and then. The checksum catches a bad copy.
 # The published helper: a release on a git_ tag, such as git_2.56.1-1, with
 # the file git-linux-amd64. The number after git's version counts helpers
 # built from that version, so a new zlib, new flags or a new build image give
@@ -54,19 +56,19 @@ endif
 
 $(HELPER_FILE):
 	mkdir -p build
-	curl -fsSL --retry 3 -o "$@.part" "https://github.com/$(HELPER_REPO)/releases/download/$(HELPER_RELEASE)/$(HELPER_ASSET)"
+	curl -fsSL --retry 3 --retry-all-errors -o "$@.part" "https://github.com/$(HELPER_REPO)/releases/download/$(HELPER_RELEASE)/$(HELPER_ASSET)"
 	printf '%s  %s\n' "$(HELPER_SHA256)" "$@.part" | shasum -a 256 -c -
 	mv "$@.part" "$@"
 
 $(ARCHIVE):
 	mkdir -p build
-	curl -fsSL --retry 3 -o "$@.part" "https://cdn.kernel.org/pub/software/scm/git/git-$(VERSION).tar.xz"
+	curl -fsSL --retry 3 --retry-all-errors -o "$@.part" "https://cdn.kernel.org/pub/software/scm/git/git-$(VERSION).tar.xz"
 	printf '%s  %s\n' "$(SHA256)" "$@.part" | shasum -a 256 -c -
 	mv "$@.part" "$@"
 
 $(ZLIB_ARCHIVE):
 	mkdir -p build
-	curl -fsSL --retry 3 -o "$@.part" "https://github.com/madler/zlib/releases/download/v$(ZLIB_VERSION)/zlib-$(ZLIB_VERSION).tar.xz"
+	curl -fsSL --retry 3 --retry-all-errors -o "$@.part" "https://github.com/madler/zlib/releases/download/v$(ZLIB_VERSION)/zlib-$(ZLIB_VERSION).tar.xz"
 	printf '%s  %s\n' "$(ZLIB_SHA256)" "$@.part" | shasum -a 256 -c -
 	mv "$@.part" "$@"
 
