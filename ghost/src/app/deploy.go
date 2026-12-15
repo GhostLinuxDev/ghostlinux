@@ -161,8 +161,12 @@ func (status deployStatus) volumeName() string {
 	return status.Volume.Name
 }
 
+// releaseFiles are a signed release: the path of its executable, which is
+// read as it is uploaded and never held in memory, and its manifest and
+// signature.
 type releaseFiles struct {
-	binary, manifest, signature []byte
+	binary              string
+	manifest, signature []byte
 }
 
 // resolveDeployHost returns the host named, which must be one in ghost.json.
@@ -499,12 +503,12 @@ func withHealth(config appConfig) (appConfig, error) {
 }
 
 func readRelease(bin string, config appConfig) (releaseFiles, releaseManifest, error) {
-	var files releaseFiles
+	files := releaseFiles{binary: filepath.Join(bin, "app")}
 	var manifest releaseManifest
 	for _, file := range []struct {
 		name string
 		data *[]byte
-	}{{"app", &files.binary}, {"manifest.json", &files.manifest}, {"manifest.sig", &files.signature}} {
+	}{{"manifest.json", &files.manifest}, {"manifest.sig", &files.signature}} {
 		data, err := os.ReadFile(filepath.Join(bin, file.name))
 		if err != nil {
 			return files, manifest, fmt.Errorf("read signed artifact %s: %w", file.name, err)
@@ -514,11 +518,14 @@ func readRelease(bin string, config appConfig) (releaseFiles, releaseManifest, e
 	if err := json.Unmarshal(files.manifest, &manifest); err != nil {
 		return files, manifest, fmt.Errorf("decode release manifest: %w", err)
 	}
-	sum := sha256.Sum256(files.binary)
+	size, sum, err := hashFile(files.binary)
+	if err != nil {
+		return files, manifest, fmt.Errorf("read signed artifact app: %w", err)
+	}
 	if manifest.Schema != 1 || manifest.App != config.Name || manifest.Kind != config.Kind || !slices.Equal(manifest.Helpers, config.Helpers) ||
 		manifest.MaxRequestBytes != config.MaxRequestBytes || manifest.RequestTimeout != config.RequestTimeout ||
-		manifest.MaxReleaseMB != config.MaxReleaseMB || manifest.Size != int64(len(files.binary)) ||
-		manifest.SHA256 != hex.EncodeToString(sum[:]) || len(files.signature) != ed25519.SignatureSize {
+		manifest.MaxReleaseMB != config.MaxReleaseMB || manifest.Size != size ||
+		manifest.SHA256 != sum || len(files.signature) != ed25519.SignatureSize {
 		return files, manifest, fmt.Errorf("signed artifacts do not match the app and manifest; run ghost build")
 	}
 	return files, manifest, nil
@@ -537,27 +544,110 @@ func checkReleaseLimitOn(host string, manifest releaseManifest, status deploySta
 	return fmt.Errorf("%s takes max_release_mb up to %d, less than %s asks for", host, status.MaxReleaseMB, configName)
 }
 
+// hashFile returns the size of the file at path and its SHA-256, as hex.
+func hashFile(path string) (int64, string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, "", err
+	}
+	defer f.Close()
+	hash := sha256.New()
+	size, err := io.Copy(hash, f)
+	if err != nil {
+		return 0, "", err
+	}
+	return size, hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+// upload sends a release to path, reading its executable from disk as it
+// goes. The node checks the executable against the signed manifest, so one
+// changed since readRelease is refused there.
 func (client *deployClient) upload(ctx context.Context, path string, files releaseFiles) error {
-	var body bytes.Buffer
-	writer := multipart.NewWriter(&body)
-	// The signed manifest goes first, so a node can take the executable's
-	// limit from its max_release_mb before the executable arrives.
+	body, contentType, err := releaseBody(files)
+	if err != nil {
+		return fmt.Errorf("read signed artifact app: %w", err)
+	}
+	defer body.Close()
+	return client.request(ctx, http.MethodPut, path, contentType, body, nil)
+}
+
+// releaseBody returns the multipart body of a release upload and its
+// content type. The signed manifest goes first, so a node can take the
+// executable's limit from its max_release_mb before the executable arrives,
+// and the executable is read from its file as the body is read.
+func releaseBody(files releaseFiles) (*fileBody, string, error) {
+	var framing bytes.Buffer
+	writer := multipart.NewWriter(&framing)
 	for _, file := range []struct {
 		field, name string
 		data        []byte
-	}{{"manifest", "manifest.json", files.manifest}, {"signature", "manifest.sig", files.signature}, {"app", "app", files.binary}} {
+	}{{"manifest", "manifest.json", files.manifest}, {"signature", "manifest.sig", files.signature}} {
 		part, err := writer.CreateFormFile(file.field, file.name)
 		if err != nil {
-			return err
+			return nil, "", err
 		}
-		if _, err := part.Write(file.data); err != nil {
-			return err
+		_, err = part.Write(file.data)
+		if err != nil {
+			return nil, "", err
 		}
 	}
-	if err := writer.Close(); err != nil {
+	_, err := writer.CreateFormFile("app", "app")
+	if err != nil {
+		return nil, "", err
+	}
+	head := bytes.Clone(framing.Bytes())
+	framing.Reset()
+	err = writer.Close()
+	if err != nil {
+		return nil, "", err
+	}
+	tail := bytes.Clone(framing.Bytes())
+	info, err := os.Stat(files.binary)
+	if err != nil {
+		return nil, "", err
+	}
+	body := &fileBody{path: files.binary, head: head, tail: tail, length: int64(len(head)) + info.Size() + int64(len(tail))}
+	err = body.open()
+	if err != nil {
+		return nil, "", err
+	}
+	return body, writer.FormDataContentType(), nil
+}
+
+// fileBody is a request body that is a file between a head and a tail,
+// read from the file as it is sent. It has a known length and can be read
+// again from the start, so a request whose connection fails before it is
+// sent can be retried.
+type fileBody struct {
+	path       string
+	head, tail []byte
+	length     int64
+	file       *os.File
+	reader     io.Reader
+}
+
+func (b *fileBody) open() error {
+	file, err := os.Open(b.path)
+	if err != nil {
 		return err
 	}
-	return client.request(ctx, http.MethodPut, path, writer.FormDataContentType(), &body, nil)
+	b.file = file
+	b.reader = io.MultiReader(bytes.NewReader(b.head), file, bytes.NewReader(b.tail))
+	return nil
+}
+
+func (b *fileBody) Read(p []byte) (int, error) { return b.reader.Read(p) }
+
+func (b *fileBody) Close() error { return b.file.Close() }
+
+// again returns a copy of the body to read from the start.
+func (b *fileBody) again() (io.ReadCloser, error) {
+	fresh := &fileBody{path: b.path, head: b.head, tail: b.tail, length: b.length}
+	err := fresh.open()
+	if err != nil {
+		return nil, err
+	}
+	return fresh, nil
 }
 
 func printDeployStatus(status deployStatus, asJSON bool) error {

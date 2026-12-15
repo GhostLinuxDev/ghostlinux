@@ -169,6 +169,12 @@ func (client *deployClient) request(ctx context.Context, method, path, contentTy
 	if err != nil {
 		return err
 	}
+	// A body read from a file says its length and how to read it again, as
+	// one in memory does.
+	if file, ok := body.(*fileBody); ok {
+		req.ContentLength = file.length
+		req.GetBody = file.again
+	}
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
