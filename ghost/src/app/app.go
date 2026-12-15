@@ -49,6 +49,8 @@ Commands:
               GitHub, checked against its signed manifest. --local sends what make image
               built, and --kernel or --initramfs another file in place of either.
   restart     Restart each host in turn, and say how long each took to come back.
+  unlock      Let this machine's address reach a host for a while, when its deploy_from
+              leaves it out. It needs --host, and --for sets how long, up to 30m.
   version     Show the Ghost CLI version and build revision.
   help        Show this help.
 
@@ -103,6 +105,7 @@ func run(args []string, log *outputLog) error {
 	var keyChange keyOptions
 	var releaseChoice releaseOptions
 	var subcommand string
+	var unlockFor time.Duration
 	rest := args[1:]
 	// ghost root and ghost keys name what to do before their options.
 	if (command == "root" || command == "keys" || command == "release") && len(rest) != 0 && !strings.HasPrefix(rest[0], "-") {
@@ -123,7 +126,7 @@ func run(args []string, log *outputLog) error {
 		flags.BoolVar(&keys, "keys", false, "generate a deploy key pair")
 	case "build":
 		flags.BoolVar(&noSign, "no-sign", false, "build without signing the release")
-	case "deploy", "rollback", "status", "enrol", "remove", "upgrade", "restart":
+	case "deploy", "rollback", "status", "enrol", "remove", "upgrade", "restart", "unlock":
 		flags.StringVar(&deployment.host, "host", "", "the one host in ghost.json to act on, in place of every host not marked manual")
 		timeout := time.Minute
 		if command == "deploy" || command == "upgrade" || command == "restart" {
@@ -144,6 +147,8 @@ func run(args []string, log *outputLog) error {
 			flags.BoolVar(&upgradeChoice.local, "local", false, "send the kernel and boot file make image built, in output/, as a local build")
 			flags.StringVar(&upgradeChoice.kernel, "kernel", "", "with --local, the kernel to send in place of output/bzImage")
 			flags.StringVar(&upgradeChoice.initramfs, "initramfs", "", "with --local, the boot file to send in place of output/initramfs-node.cpio.gz")
+		} else if command == "unlock" {
+			flags.DurationVar(&unlockFor, "for", 10*time.Minute, "how long the host lets this machine's address in, from 1m to 30m")
 		} else if command == "enrol" {
 			flags.StringVar(&enrolment.names, "names", "", "more names or addresses for the certificate, separated by commas")
 			flags.StringVar(&enrolment.fingerprint, "fingerprint", "", "the node key fingerprint from the host's console, for a host not yet enrolled")
@@ -260,6 +265,8 @@ func run(args []string, log *outputLog) error {
 		return upgrade(dir, config, deployment, upgradeChoice)
 	case "restart":
 		return restart(dir, config, deployment)
+	case "unlock":
+		return unlockHost(dir, config, deployment, unlockFor)
 	}
 	manifest, err := buildApp(dir, config, noSign, *verbose)
 	if err != nil {

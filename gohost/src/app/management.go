@@ -178,11 +178,31 @@ func relaxedLimits() bool {
 	return node != nil && node.RelaxLimits
 }
 
-// deployAllowed reports whether address may connect to the deploy API: if
-// the node's settings list it in deploy_from, or list nothing.
-func deployAllowed(address netip.Addr) bool {
+// deployAllowed returns whether an address may connect to the deploy API: if
+// the node's settings list it in deploy_from, or list nothing, or a knock
+// from ghost unlock let it in.
+func deployAllowed(unlocks *deploy.Unlocks) func(netip.Addr) bool {
+	return func(address netip.Addr) bool {
+		node := nodeSettings.Load()
+		return node == nil || node.DeployAllows(address) || unlocks.Allows(address)
+	}
+}
+
+// settingsApp returns the app the node's settings name, or "" for none.
+func settingsApp() string {
 	node := nodeSettings.Load()
-	return node == nil || node.DeployAllows(address)
+	if node == nil {
+		return ""
+	}
+	return node.App
+}
+
+// reportUnlock logs and sends an event about an address ghost unlock let in.
+func reportUnlock(address netip.Addr, key string, until time.Time) {
+	log.Printf("GoHost deploy: key %s unlocked the deploy API for %s until %s", key, address, until.UTC().Format(time.RFC3339))
+	events.Send(events.Event{Level: events.LevelWarn, Event: "gohost.deploy_unlocked",
+		Message:    "Let an address past deploy_from for a while, for a knock from ghost unlock",
+		Attributes: events.Attributes(map[string]any{"remote": address.String(), "key": key, "until": until.UTC()})})
 }
 
 // reportDeployBan sends an event about an address banned from the deploy
@@ -226,7 +246,16 @@ func startDeployAPI(ctx context.Context, store *deploy.Server, apps *live.Apps, 
 	listener := deploy.LimitConnections(port)
 	listener.TLS, listener.ErrorLog = api.TLSConfig, api.ErrorLog
 	listener.Relaxed = relaxedLimits
-	listener.Allowed = deployAllowed
+	// ghost unlock knocks on the same port number over UDP.
+	knocks, err := net.ListenPacket("udp4", ":44678")
+	if err != nil {
+		port.Close()
+		return err
+	}
+	unlocks := deploy.NewUnlocks(store.Keyring, settingsApp)
+	unlocks.Unlocked = reportUnlock
+	listener.Allowed = deployAllowed(unlocks)
+	go unlocks.Serve(knocks)
 	listener.Banned = reportDeployBan
 	store.Connections = func() any { return listener.Counts() }
 	log.Print("GoHost deploy: serving mTLS on port 44678")
@@ -241,6 +270,7 @@ func startDeployAPI(ctx context.Context, store *deploy.Server, apps *live.Apps, 
 	go func() {
 		<-ctx.Done()
 		api.Close()
+		knocks.Close()
 	}()
 	return nil
 }

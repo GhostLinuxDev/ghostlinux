@@ -26,6 +26,8 @@ By default a node has two ports open: 443, where your app is served over HTTPS, 
 
 To let only some addresses reach port 44678, list them on the host in `ghost.json` with `"deploy_from": ["203.0.113.7", "198.51.100.0/24"]` and run `ghost enrol`. The node resets a connection from any other address before its TLS handshake, so a scanner learns nothing about what listens there. The node refuses a list that leaves out the address you enrol from, so you can't lock yourself out by mistake; `ghost enrol --force` sends it anyway. A change to the list takes effect when the node next restarts, as other settings do.
 
+If you need to reach a node from an address the list leaves out, run `ghost unlock --host <host>`. It sends the node one UDP packet on port 44678, signed with your deploy key, and the node lets your address in for 10 minutes, or as long as `--for` says, up to 30 minutes. The node never answers the packet, and checks that its key may deploy the node's app, that it was made in the last two minutes, and that it hasn't seen it before. Your address still needs a deploy key to get past the TLS handshake, so an unlock only lets you try. Add the address to `deploy_from` and run `ghost enrol` to keep it.
+
 ## Ghost command line app
 
 The ghost command allows you to deploy apps from a local checkout and upgrade nodes to the latest releases (though upgrades happen automatically in the background). It secures deploys with keys generated locally that stay on your device: a deploy key, which can have a passphrase, and a root key sealed with a passphrase, which signs the list of deploy keys your nodes trust. Without these keys, nobody can talk to your nodes.
