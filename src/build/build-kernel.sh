@@ -261,8 +261,11 @@ if [ ! -s "$key_list" ]; then
 	echo "No keys initramfs was built: there is no key list. NODE_LIST, keys/operator.json by default, names no file."
 	exit 0
 fi
-cp /tmp/initramfs-node.list /tmp/initramfs-keys.list
-printf 'file /run/private/deploy/keys.json %s 0400 0 0\n' "$key_list" >> /tmp/initramfs-keys.list
+# The keys initramfs is the node one with a second archive after it that
+# holds only the key list. The kernel unpacks each gzipped cpio archive in
+# turn, so the key list lands in /run/private/deploy, which the node one
+# makes, and the node one is not packed a second time.
+printf 'file /run/private/deploy/keys.json %s 0400 0 0\n' "$key_list" > /tmp/initramfs-keys.list
 /gohost/output/gen_init_cpio -t 0 /tmp/initramfs-keys.list > /tmp/initramfs-keys.cpio
-gzip -n -9 -c /tmp/initramfs-keys.cpio > /gohost/output/initramfs-keys.cpio.gz.tmp
+{ cat /gohost/output/initramfs-node.cpio.gz; gzip -n -9 -c /tmp/initramfs-keys.cpio; } > /gohost/output/initramfs-keys.cpio.gz.tmp
 mv /gohost/output/initramfs-keys.cpio.gz.tmp /gohost/output/initramfs-keys.cpio.gz

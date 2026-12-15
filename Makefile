@@ -48,7 +48,7 @@ LINUX_SHA256 ?= 0b4e36affa68dcfe85fee4575e1760060fbf5d47b1794d63f9509c1a5dcc34ae
 export LINUX_VERSION LINUX_SHA256
 export UPGRADE_MAKE = $(MAKE)
 
-.PHONY: build build-app ghost image image-build release-hashes check-reproducible builders start-image stop-image check check-dhcp check-deploy check-upgrade check-recovery check-claim check-git check-deploy-extended check-nodes check-rotate check-all upgrade-kernel
+.PHONY: build build-go build-app ghost image image-build release-hashes check-reproducible builders start-image stop-image check check-dhcp check-deploy check-upgrade check-recovery check-claim check-git check-deploy-extended check-nodes check-rotate check-all upgrade-kernel
 
 # The canary app goes into the initramfs that make check and make check-dhcp boot with
 # no disk. An image carries no app.
@@ -105,16 +105,31 @@ BUILD_MOUNTS = -v "$(GOHOST)/src/build:/gohost/src/build:ro" \
 	-v "$(GOHOST)/images:/gohost/images" \
 	$(if $(wildcard $(NODE_LIST)),-v "$(abspath $(NODE_LIST)):/gohost/keys/keys.json:ro")
 
-build: build-app
+# build-go builds GoHost and its proxy for the node, and the canary app.
+build-go: build-app
 	mkdir -p "$(GOHOST)/output/tmp" "$(GOHOST)/output/log" "$(GOHOST)/images" "$(GOHOST)/gohost/bin"
 	cd "$(GOHOST)" && GOTMPDIR="$(GOHOST)/output/tmp" GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='$(GOHOST_LDFLAGS)' -o gohost/bin/app ./gohost
 	cd "$(GOHOST)" && GOTMPDIR="$(GOHOST)/output/tmp" GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-s -w' -o gohost/bin/proxy ./gohost/proxy
-	# GRUB's modules come from the image builder, which has the PC GRUB.
+
+# Each container start costs a second or two under emulation on an Arm Mac,
+# so every step of a build runs in one container. BUILD_STEPS copies GRUB's
+# modules from the builder, which has the PC GRUB, then builds the kernel,
+# or reuses the cached one, and the initramfs files. The kernel step runs
+# without SOURCE_DATE_EPOCH, which is only the image's file times and is not
+# part of the kernel's cache key.
+BUILD_RUN = docker run --rm --platform linux/amd64 -e LINUX_VERSION -e LINUX_SHA256 -e SOURCE_DATE_EPOCH $(BUILD_MOUNTS) gohost-builder sh -c
+BUILD_STEPS = sh /gohost/src/build/build-kernel.sh grub && env -u SOURCE_DATE_EPOCH sh /gohost/src/build/build-kernel.sh
+# An empty ext4 disk, formatted on the whole disk with no label as
+# DigitalOcean formats a volume, which check-deploy attaches a copy of.
+VOLUME_STEP = rm -f /gohost/output/check-volume.img && truncate -s 16M /gohost/output/check-volume.img && mkfs.ext4 -q -F /gohost/output/check-volume.img
+CHMOD_INITRAMFS = chmod 600 "$(GOHOST)/output/initramfs.cpio.gz" "$(GOHOST)/output/initramfs-node.cpio.gz"; \
+	if [ -f "$(GOHOST)/output/initramfs-keys.cpio.gz" ]; then chmod 600 "$(GOHOST)/output/initramfs-keys.cpio.gz"; fi
+
+# build makes the kernel and initramfs files, for make check, with no image.
+build: build-go
 	$(BUILDER)
-	docker run --rm --platform linux/amd64 -e LINUX_VERSION $(BUILD_MOUNTS) gohost-builder sh /gohost/src/build/build-kernel.sh grub
-	docker run --rm --platform linux/amd64 -e LINUX_VERSION -e LINUX_SHA256 $(BUILD_MOUNTS) gohost-builder sh /gohost/src/build/build-kernel.sh
-	chmod 600 "$(GOHOST)/output/initramfs.cpio.gz" "$(GOHOST)/output/initramfs-node.cpio.gz"
-	@if [ -f "$(GOHOST)/output/initramfs-keys.cpio.gz" ]; then chmod 600 "$(GOHOST)/output/initramfs-keys.cpio.gz"; fi
+	$(BUILD_RUN) '$(BUILD_STEPS)'
+	@$(CHMOD_INITRAMFS)
 
 IMAGE_LOG = $(GOHOST)/output/log/gohost-image.log
 
@@ -129,14 +144,12 @@ image:
 		exit 1; \
 	fi
 
-image-build: build
+image-build: build-go
 	$(BUILDER)
-	docker run --rm --platform linux/amd64 -e LINUX_VERSION -e SOURCE_DATE_EPOCH $(BUILD_MOUNTS) gohost-builder sh /gohost/src/build/build-kernel.sh image
+	$(BUILD_RUN) '$(BUILD_STEPS) && sh /gohost/src/build/build-kernel.sh image && $(VOLUME_STEP)'
+	@$(CHMOD_INITRAMFS)
 	chmod 600 "$(IMAGE_BUILT)"
 	@if [ -f "$(IMAGE_KEYS)" ]; then chmod 600 "$(IMAGE_KEYS)"; fi
-	# An empty ext4 disk, formatted on the whole disk with no label as
-	# DigitalOcean formats a volume, which check-deploy attaches a copy of.
-	docker run --rm --platform linux/amd64 $(BUILD_MOUNTS) gohost-builder sh -c 'rm -f /gohost/output/check-volume.img && truncate -s 16M /gohost/output/check-volume.img && mkfs.ext4 -q -F /gohost/output/check-volume.img'
 
 # release-hashes builds the image and ghost for each platform it is released
 # for, and prints the SHA-256 of each file a release would hold. The image is
