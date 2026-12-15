@@ -1,9 +1,12 @@
 package deploy
 
 import (
+	"bytes"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -118,5 +121,122 @@ func TestNamesRelease(t *testing.T) {
 	other.Helpers = nil
 	if namesRelease(apprelease.ID(other), manifest) {
 		t.Error("the ID of a manifest with other helpers was taken")
+	}
+}
+
+func TestReleaseLimit(t *testing.T) {
+	for _, test := range []struct {
+		name, kind string
+		mb         int64
+		want       int64
+		wantErr    bool
+	}{
+		{name: "an app's own", want: maxUpload},
+		{name: "a service's own", kind: KindService, want: maxServiceUpload},
+		{name: "a helper's own", kind: KindHelper, want: maxServiceUpload},
+		{name: "a larger one", mb: 32, want: 32 << 20},
+		{name: "a smaller one", mb: 1, want: 1 << 20},
+		{name: "a service's larger one", kind: KindService, mb: 64, want: 64 << 20},
+		{name: "the ceiling", mb: 500, want: 500 << 20},
+		{name: "past the ceiling", mb: 501, wantErr: true},
+		{name: "negative", mb: -1, wantErr: true},
+	} {
+		got, err := ReleaseLimit(test.kind, test.mb)
+		if test.wantErr {
+			if err == nil || !strings.Contains(err.Error(), "max_release_mb") {
+				t.Errorf("%s: got %d, %v; want an error about max_release_mb", test.name, got, err)
+			}
+			continue
+		}
+		if err != nil || got != test.want {
+			t.Errorf("%s: got %d, %v; want %d", test.name, got, err, test.want)
+		}
+	}
+}
+
+// manifestFirstUpload returns a multipart upload of a release signed by
+// testKey, with its manifest and signature before its executable, as ghost
+// sends them.
+func manifestFirstUpload(t *testing.T, path string, binary, manifest []byte) *http.Request {
+	t.Helper()
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	for _, field := range []struct {
+		name string
+		data []byte
+	}{{"manifest", manifest}, {"signature", ed25519.Sign(testKey, manifest)}, {"app", binary}} {
+		part, err := writer.CreateFormFile(field.name, field.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		part.Write(field.data)
+	}
+	writer.Close()
+	r := httptest.NewRequest(http.MethodPut, path, &body)
+	r.Header.Set("Content-Type", writer.FormDataContentType())
+	return r
+}
+
+// An executable larger than the node's own limit is taken when its signed
+// manifest, sent before it, sets max_release_mb, and the release then
+// passes the check at boot.
+func TestMaxReleaseMBComesFromTheManifest(t *testing.T) {
+	node, handler, _ := helperNode(t)
+	binary := bytes.Repeat([]byte("a"), maxUpload+1)
+	sum := sha256.Sum256(binary)
+	id := hex.EncodeToString(sum[:])
+	path := "/v1/releases/" + id
+	manifest := func(mb int64) []byte {
+		fields := map[string]any{"schema": 1, "app": "demo", "sha256": id, "size": len(binary)}
+		if mb != 0 {
+			fields["max_release_mb"] = mb
+		}
+		// Marshalling a map of these values cannot fail.
+		data, _ := json.Marshal(fields)
+		return data
+	}
+	for _, test := range []struct {
+		name    string
+		request *http.Request
+		want    int
+	}{
+		{"no setting", manifestFirstUpload(t, path, binary, manifest(0)), http.StatusRequestEntityTooLarge},
+		{"the setting after the executable", uploadRequest(t, path, binary, manifest(32)), http.StatusRequestEntityTooLarge},
+		{"a setting smaller than the executable", manifestFirstUpload(t, path, binary, manifest(1)), http.StatusRequestEntityTooLarge},
+		{"a setting past the ceiling", manifestFirstUpload(t, path, binary, manifest(MaxReleaseMB+1)), http.StatusBadRequest},
+		{"a larger setting", manifestFirstUpload(t, path, binary, manifest(32)), http.StatusCreated},
+	} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, test.request)
+		if w.Code != test.want {
+			t.Fatalf("%s: %d %s, want %d", test.name, w.Code, w.Body, test.want)
+		}
+	}
+	_, err := Trust{App: "demo", Keys: node.Keys}.Release(node.Root, id)
+	if err != nil {
+		t.Fatalf("the release failed its check: %v", err)
+	}
+	w := call(t, handler, http.MethodGet, "/v1/status", "")
+	var status struct {
+		MaxReleaseMB int64 `json:"max_release_mb"`
+	}
+	err = json.Unmarshal(w.Body.Bytes(), &status)
+	if err != nil || status.MaxReleaseMB != MaxReleaseMB {
+		t.Fatalf("status gives max_release_mb %d, %v; want %d", status.MaxReleaseMB, err, MaxReleaseMB)
+	}
+}
+
+// A larger executable has longer to arrive, in proportion.
+func TestUploadWaitFor(t *testing.T) {
+	app := &Server{}
+	if got := app.uploadWaitFor(maxUpload); got != uploadTimeout {
+		t.Errorf("the app's own limit: %s, want %s", got, uploadTimeout)
+	}
+	if got := app.uploadWaitFor(4 * maxUpload); got != 4*uploadTimeout {
+		t.Errorf("four times the limit: %s, want %s", got, 4*uploadTimeout)
+	}
+	service := &Server{Kind: KindService}
+	if got := service.uploadWaitFor(1 << 20); got != 2*uploadTimeout {
+		t.Errorf("a small service: %s, want %s", got, 2*uploadTimeout)
 	}
 }

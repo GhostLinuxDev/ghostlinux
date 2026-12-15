@@ -21,8 +21,12 @@ type Manifest struct {
 	Helpers         []string `json:"helpers,omitempty"`
 	MaxRequestBytes int64    `json:"max_request_bytes,omitempty"`
 	RequestTimeout  string   `json:"request_timeout,omitempty"`
-	SHA256          string   `json:"sha256"`
-	Size            int64    `json:"size"`
+	// MaxReleaseMB is the largest executable the release asks a node to
+	// take in place of its own limit, in MiB, which a node allows up to a
+	// ceiling.
+	MaxReleaseMB int64  `json:"max_release_mb,omitempty"`
+	SHA256       string `json:"sha256"`
+	Size         int64  `json:"size"`
 }
 
 // prefix keeps a release ID from matching the hash of anything else.

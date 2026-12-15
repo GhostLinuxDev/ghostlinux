@@ -242,8 +242,9 @@ func (s *Server) upgradeRelease(w http.ResponseWriter, r *http.Request) {
 	defer uploading.Unlock()
 	extendUploadDeadlines(w, uploadTimeout)
 	r.Body = http.MaxBytesReader(w, r.Body, 2*maxSystemUpload+maxManifestUpload+maxUploadFields)
-	files, ok := readFields(w, r, map[string]int64{"manifest": maxManifestUpload, "kernel": maxSystemUpload,
-		"initramfs": maxSystemUpload, "statement": 4096}, uploadTimeout)
+	sizes := map[string]int64{"manifest": maxManifestUpload, "kernel": maxSystemUpload, "initramfs": maxSystemUpload, "statement": 4096}
+	limits := &fieldLimits{sizes: sizes, timeout: uploadTimeout}
+	files, ok := readFields(w, r, limits)
 	if !ok {
 		return
 	}

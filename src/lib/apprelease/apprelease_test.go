@@ -23,6 +23,7 @@ func TestID(t *testing.T) {
 		"helpers": {Schema: 1, App: "canary", SHA256: "ab", Size: 10, Helpers: []string{"git"}},
 		"limits":  {Schema: 1, App: "canary", SHA256: "ab", Size: 10, MaxRequestBytes: 1 << 30},
 		"timeout": {Schema: 1, App: "canary", SHA256: "ab", Size: 10, RequestTimeout: "1h"},
+		"release": {Schema: 1, App: "canary", SHA256: "ab", Size: 10, MaxReleaseMB: 32},
 		"kind":    {Schema: 1, App: "canary", Kind: "service", SHA256: "ab", Size: 10},
 		"app":     {Schema: 1, App: "web", SHA256: "ab", Size: 10},
 		"binary":  {Schema: 1, App: "canary", SHA256: "cd", Size: 10},

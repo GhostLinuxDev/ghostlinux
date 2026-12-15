@@ -91,9 +91,9 @@ func (t Trust) Release(root, id string) (Release, error) {
 	if err != nil {
 		return Release{}, err
 	}
-	limit := int64(maxUpload)
-	if t.Kind != "" {
-		limit = maxServiceUpload
+	limit, err := ReleaseLimit(t.Kind, signed.MaxReleaseMB)
+	if err != nil {
+		return Release{}, err
 	}
 	err = verifyExecutable(dir, signed.SHA256, signed.Size, limit)
 	if err != nil {
@@ -155,6 +155,28 @@ func AppLimits(kind string, maxBytes int64, timeout string) (contact.Limits, err
 		limits.RequestTimeout = length
 	}
 	return limits, nil
+}
+
+// MaxReleaseMB is the most a release may ask for, in MiB, in place of a
+// node's limit on the size of its executable. It is generous, as raising it
+// takes a new GoHost on every node. The node grows its boot disk to fill the
+// disk, which keeps a few releases of each app.
+const MaxReleaseMB = 500
+
+// ReleaseLimit checks the limit on its executable's size, in MiB, that a
+// manifest of kind asks for, and returns the limit that applies, in bytes:
+// the one it asks for, or the node's own for kind when it asks for none.
+func ReleaseLimit(kind string, mb int64) (int64, error) {
+	if mb < 0 || mb > MaxReleaseMB {
+		return 0, fmt.Errorf("max_release_mb must be a number of MiB up to %d", MaxReleaseMB)
+	}
+	if mb != 0 {
+		return mb << 20, nil
+	}
+	if kind != "" {
+		return maxServiceUpload, nil
+	}
+	return maxUpload, nil
 }
 
 // MaxHelpers is how many helpers an app release may list.

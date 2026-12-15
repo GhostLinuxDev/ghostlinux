@@ -28,14 +28,17 @@ type releaseManifest struct {
 	Helpers []string `json:"helpers,omitempty"`
 	// MaxRequestBytes and RequestTimeout are the limits on a request the
 	// app asks a node's proxy for, in place of its own.
-	MaxRequestBytes int64     `json:"max_request_bytes,omitempty"`
-	RequestTimeout  string    `json:"request_timeout,omitempty"`
-	SHA256          string    `json:"sha256"`
-	Size            int64     `json:"size"`
-	GoVersion       string    `json:"go_version,omitempty"`
-	VCSRevision     string    `json:"vcs_revision"`
-	VCSDirty        bool      `json:"vcs_dirty"`
-	BuiltAt         time.Time `json:"built_at"`
+	MaxRequestBytes int64  `json:"max_request_bytes,omitempty"`
+	RequestTimeout  string `json:"request_timeout,omitempty"`
+	// MaxReleaseMB is the largest executable the release asks a node to
+	// take, in MiB, in place of its own limit.
+	MaxReleaseMB int64     `json:"max_release_mb,omitempty"`
+	SHA256       string    `json:"sha256"`
+	Size         int64     `json:"size"`
+	GoVersion    string    `json:"go_version,omitempty"`
+	VCSRevision  string    `json:"vcs_revision"`
+	VCSDirty     bool      `json:"vcs_dirty"`
+	BuiltAt      time.Time `json:"built_at"`
 }
 
 // releaseID is the release's ID: the SHA-256 of what its manifest asks of a
@@ -43,7 +46,8 @@ type releaseManifest struct {
 func (m releaseManifest) releaseID() string {
 	return apprelease.ID(apprelease.Manifest{
 		Schema: m.Schema, App: m.App, Kind: m.Kind, Helpers: m.Helpers,
-		MaxRequestBytes: m.MaxRequestBytes, RequestTimeout: m.RequestTimeout, SHA256: m.SHA256, Size: m.Size,
+		MaxRequestBytes: m.MaxRequestBytes, RequestTimeout: m.RequestTimeout, MaxReleaseMB: m.MaxReleaseMB,
+		SHA256: m.SHA256, Size: m.Size,
 	})
 }
 
@@ -161,9 +165,14 @@ func makeRelease(dir string, config appConfig, binary string, verbose bool) (rel
 	if err != nil {
 		return manifest, err
 	}
+	limit := releaseLimit(config)
+	if manifest.Size > limit {
+		return manifest, fmt.Errorf("%s is %.1f MiB, more than the %d MiB a node takes; set max_release_mb in %s to raise the limit, up to %d", binaryName, float64(manifest.Size)/(1<<20), limit>>20, configName, maxReleaseMB)
+	}
 	manifest.Kind = config.Kind
 	manifest.Helpers = config.Helpers
 	manifest.MaxRequestBytes, manifest.RequestTimeout = config.MaxRequestBytes, config.RequestTimeout
+	manifest.MaxReleaseMB = config.MaxReleaseMB
 	manifest.VCSRevision, err = gitRevision(dir)
 	if err != nil {
 		return manifest, err

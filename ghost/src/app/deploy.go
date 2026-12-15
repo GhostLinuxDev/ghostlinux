@@ -75,6 +75,9 @@ type deployStatus struct {
 	// apprelease gives it, and empty from one that names it by the SHA-256 of
 	// its executable.
 	ReleaseIDs string `json:"release_ids,omitempty"`
+	// MaxReleaseMB is the most a release may set max_release_mb to on
+	// the node, in MiB. A GoHost from before releases could set it gives none.
+	MaxReleaseMB int64 `json:"max_release_mb,omitempty"`
 	// Nonce is the host's one-time value for a deploy intent.
 	Nonce string `json:"nonce,omitempty"`
 	// KeyLists is the version of each key list the node holds, by name. A
@@ -348,6 +351,10 @@ func deployTo(dir string, config appConfig, host string, files releaseFiles, man
 	// The one-time value is for signing, not for output.
 	nonce := status.Nonce
 	status.Nonce = ""
+	err = checkReleaseLimitOn(host, manifest, status)
+	if err != nil {
+		return status, err
+	}
 	configPending := false
 	var serviceConfig []byte
 	if !options.dryRun && !config.background() {
@@ -509,20 +516,36 @@ func readRelease(bin string, config appConfig) (releaseFiles, releaseManifest, e
 	}
 	sum := sha256.Sum256(files.binary)
 	if manifest.Schema != 1 || manifest.App != config.Name || manifest.Kind != config.Kind || !slices.Equal(manifest.Helpers, config.Helpers) ||
-		manifest.MaxRequestBytes != config.MaxRequestBytes || manifest.RequestTimeout != config.RequestTimeout || manifest.Size != int64(len(files.binary)) ||
+		manifest.MaxRequestBytes != config.MaxRequestBytes || manifest.RequestTimeout != config.RequestTimeout ||
+		manifest.MaxReleaseMB != config.MaxReleaseMB || manifest.Size != int64(len(files.binary)) ||
 		manifest.SHA256 != hex.EncodeToString(sum[:]) || len(files.signature) != ed25519.SignatureSize {
 		return files, manifest, fmt.Errorf("signed artifacts do not match the app and manifest; run ghost build")
 	}
 	return files, manifest, nil
 }
 
+// checkReleaseLimitOn refuses a release whose max_release_mb the host
+// would not take: one larger than the host allows, or any to a GoHost from
+// before releases could set it, which would take the release for another.
+func checkReleaseLimitOn(host string, manifest releaseManifest, status deployStatus) error {
+	if manifest.MaxReleaseMB <= status.MaxReleaseMB {
+		return nil
+	}
+	if status.MaxReleaseMB == 0 {
+		return fmt.Errorf("%s runs a GoHost that does not take max_release_mb from %s; upgrade it first", host, configName)
+	}
+	return fmt.Errorf("%s takes max_release_mb up to %d, less than %s asks for", host, status.MaxReleaseMB, configName)
+}
+
 func (client *deployClient) upload(ctx context.Context, path string, files releaseFiles) error {
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
+	// The signed manifest goes first, so a node can take the executable's
+	// limit from its max_release_mb before the executable arrives.
 	for _, file := range []struct {
 		field, name string
 		data        []byte
-	}{{"app", "app", files.binary}, {"manifest", "manifest.json", files.manifest}, {"signature", "manifest.sig", files.signature}} {
+	}{{"manifest", "manifest.json", files.manifest}, {"signature", "manifest.sig", files.signature}, {"app", "app", files.binary}} {
 		part, err := writer.CreateFormFile(file.field, file.name)
 		if err != nil {
 			return err

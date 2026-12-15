@@ -246,8 +246,8 @@ func (s *Server) prepare() {
 	}
 }
 
-// maxRelease is the largest executable the store accepts. A helper's may be
-// as large as a service's.
+// maxRelease is the largest executable the store accepts from a release that
+// sets no max_release_mb. A helper's may be as large as a service's.
 func (s *Server) maxRelease() int64 {
 	if s.Kind != "" {
 		return maxServiceUpload
@@ -351,6 +351,8 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	// ghost names a release by the ID apprelease gives it to a node that
 	// says so, and by its executable's SHA-256 to one that does not.
 	result["release_ids"] = apprelease.IDs
+	// ghost sends max_release_mb only to a node that takes it.
+	result["max_release_mb"] = MaxReleaseMB
 	if versions := s.keyring().Versions(); len(versions) != 0 {
 		result["key_lists"] = versions
 	}

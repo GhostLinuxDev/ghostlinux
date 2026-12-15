@@ -66,10 +66,13 @@ type appConfig struct {
 	// app take a larger request body than 100 MiB, and a request longer
 	// than the 5 minutes its body and 10 its response may take. Only the
 	// app may set them, and a node allows no more than a ceiling of its own.
-	MaxRequestBytes int64                 `json:"max_request_bytes,omitempty"`
-	RequestTimeout  string                `json:"request_timeout,omitempty"`
-	Health          health                `json:"health"`
-	Hosts           map[string]deployHost `json:"hosts,omitempty"`
+	MaxRequestBytes int64  `json:"max_request_bytes,omitempty"`
+	RequestTimeout  string `json:"request_timeout,omitempty"`
+	// MaxReleaseMB asks a node to take a larger executable than its own
+	// limit, in MiB: 16 for an app and 32 for a service or a helper.
+	MaxReleaseMB int64                 `json:"max_release_mb,omitempty"`
+	Health       health                `json:"health"`
+	Hosts        map[string]deployHost `json:"hosts,omitempty"`
 	// Secrets is the folder holding ghost's credentials, relative to the app
 	// folder or absolute. It defaults to the operator's config folder,
 	// ~/.config/ghost.
@@ -230,6 +233,10 @@ func findApp(dir string) (string, appConfig, error) {
 			if err != nil {
 				return "", config, err
 			}
+			err = checkReleaseLimit(config)
+			if err != nil {
+				return "", config, err
+			}
 			err = checkVolume(config)
 			if err != nil {
 				return "", config, err
@@ -298,6 +305,10 @@ func checkService(dir string, config appConfig) error {
 	if config.MaxRequestBytes != 0 || config.RequestTimeout != "" {
 		return fmt.Errorf("%s: only the node's app may set max_request_bytes or request_timeout, as no request reaches a %s", configName, config.Kind)
 	}
+	err = checkReleaseLimit(config)
+	if err != nil {
+		return err
+	}
 	err = checkVolume(config)
 	if err != nil {
 		return err
@@ -335,6 +346,36 @@ func checkVolume(config appConfig) error {
 		}
 	}
 	return nil
+}
+
+// The limits on the size of a release's executable: a node's own, in bytes,
+// for an app and for a service or a helper, and the most max_release_mb may
+// ask for, in MiB, which a node enforces.
+const (
+	defaultReleaseBytes = 16 << 20
+	serviceReleaseBytes = 32 << 20
+	maxReleaseMB        = 500
+)
+
+// checkReleaseLimit checks the limit on the size of its executable that an
+// app, a service or a helper asks for in ghost.json.
+func checkReleaseLimit(config appConfig) error {
+	if config.MaxReleaseMB < 0 || config.MaxReleaseMB > maxReleaseMB {
+		return fmt.Errorf("%s: max_release_mb must be a number of MiB up to %d", configName, maxReleaseMB)
+	}
+	return nil
+}
+
+// releaseLimit is the largest executable a node takes from the release of
+// config, in bytes.
+func releaseLimit(config appConfig) int64 {
+	if config.MaxReleaseMB != 0 {
+		return config.MaxReleaseMB << 20
+	}
+	if config.Kind != "" {
+		return serviceReleaseBytes
+	}
+	return defaultReleaseBytes
 }
 
 // checkRequestLimits checks the limits on a request that an app asks for in

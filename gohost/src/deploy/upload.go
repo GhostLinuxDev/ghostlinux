@@ -20,7 +20,8 @@ import (
 )
 
 const (
-	// maxUpload bounds the app's executable. The boot disk keeps three.
+	// maxUpload bounds the app's executable, unless its manifest sets
+	// max_release_mb.
 	maxUpload = 16 << 20
 	// maxServiceUpload bounds a background service's executable, which is
 	// often a third party's and larger than the app.
@@ -44,6 +45,16 @@ func (s *Server) uploadWait() time.Duration {
 	return uploadTimeout
 }
 
+// uploadWaitFor is how long a client has to send a release whose executable
+// may be as large as size: uploadWait, longer in proportion for a larger one.
+func (s *Server) uploadWaitFor(size int64) time.Duration {
+	wait := s.uploadWait()
+	if size <= s.maxRelease() {
+		return wait
+	}
+	return time.Duration(float64(wait) * float64(size) / float64(s.maxRelease()))
+}
+
 func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("sha256")
 	if !digest.MatchString(id) {
@@ -60,15 +71,41 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer uploading.Unlock()
-	timeout := s.uploadWait()
-	extendUploadDeadlines(w, timeout)
-	r.Body = http.MaxBytesReader(w, r.Body, s.maxRelease()+maxUploadFields)
-	limits := map[string]int64{"app": s.maxRelease(), "manifest": 64 << 10, "signature": ed25519.SignatureSize}
-	files, ok := readFields(w, r, limits, timeout)
+	sizes := map[string]int64{"app": s.maxRelease(), "manifest": 64 << 10, "signature": ed25519.SignatureSize}
+	limits := &fieldLimits{sizes: sizes, timeout: s.uploadWait()}
+	// A signed manifest sent before the executable may set its limit, and
+	// the time to send it. One sent after it, as an older ghost sends it,
+	// leaves the executable to the store's own limit.
+	limits.before = func(name string, files map[string][]byte) error {
+		if name != "app" || files["manifest"] == nil || files["signature"] == nil {
+			return nil
+		}
+		// A manifest that cannot be read or verified is refused once every
+		// field has arrived.
+		if !s.signedBy(files["manifest"], files["signature"]) {
+			return nil
+		}
+		var signed apprelease.Manifest
+		err := json.Unmarshal(files["manifest"], &signed)
+		if err != nil {
+			return nil
+		}
+		size, err := ReleaseLimit(s.Kind, signed.MaxReleaseMB)
+		if err != nil {
+			return err
+		}
+		sizes["app"] = size
+		limits.timeout = s.uploadWaitFor(size)
+		extendUploadDeadlines(w, limits.timeout)
+		return nil
+	}
+	extendUploadDeadlines(w, limits.timeout)
+	r.Body = http.MaxBytesReader(w, r.Body, MaxReleaseMB<<20+maxUploadFields)
+	files, ok := readFields(w, r, limits)
 	if !ok {
 		return
 	}
-	if len(files) != len(limits) || !s.signedBy(files["manifest"], files["signature"]) {
+	if len(files) != len(sizes) || !s.signedBy(files["manifest"], files["signature"]) {
 		fail(w, 400, "signature", "release signature could not be verified")
 		return
 	}
@@ -81,7 +118,16 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "manifest", "manifest does not match the binary, app, kind, or release ID")
 		return
 	}
-	err := checkHelpers(s.Kind, manifest.Helpers)
+	limit, err := ReleaseLimit(s.Kind, manifest.MaxReleaseMB)
+	if err != nil {
+		fail(w, 400, "manifest", err.Error())
+		return
+	}
+	if manifest.Size > limit {
+		fail(w, 413, "too_large", "release field exceeds the size limit")
+		return
+	}
+	err = checkHelpers(s.Kind, manifest.Helpers)
 	if err != nil {
 		fail(w, 400, "manifest", err.Error())
 		return
@@ -122,11 +168,21 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusCreated)
 }
 
-// readFields reads the fields of a multipart upload, each up to its limit in
+// fieldLimits are the limits on the fields of a multipart upload: the size of
+// each, by name, and the time to send them all. before, if set, is called
+// before each field is read, with the fields read so far, and may change the
+// limits; an error from it refuses the upload's manifest.
+type fieldLimits struct {
+	sizes   map[string]int64
+	timeout time.Duration
+	before  func(name string, files map[string][]byte) error
+}
+
+// readFields reads the fields of a multipart upload, each up to its size in
 // limits. It answers the request and returns false if the upload cannot be
 // read, or has a field that is unknown, repeated or too large. A caller
 // checks that every field arrived.
-func readFields(w http.ResponseWriter, r *http.Request, limits map[string]int64, timeout time.Duration) (map[string][]byte, bool) {
+func readFields(w http.ResponseWriter, r *http.Request, limits *fieldLimits) (map[string][]byte, bool) {
 	parts, err := r.MultipartReader()
 	if err != nil {
 		fail(w, 400, "multipart", "expected a multipart release")
@@ -139,18 +195,26 @@ func readFields(w http.ResponseWriter, r *http.Request, limits map[string]int64,
 			return files, true
 		}
 		if err != nil {
-			invalidUpload(w, err, timeout)
+			invalidUpload(w, err, limits.timeout)
 			return nil, false
 		}
 		name := part.FormName()
-		limit, known := limits[name]
+		_, known := limits.sizes[name]
 		if !known || files[name] != nil {
 			fail(w, 400, "multipart", "unexpected or duplicate release field")
 			return nil, false
 		}
+		if limits.before != nil {
+			err = limits.before(name, files)
+			if err != nil {
+				fail(w, 400, "manifest", err.Error())
+				return nil, false
+			}
+		}
+		limit := limits.sizes[name]
 		data, err := io.ReadAll(io.LimitReader(part, limit+1))
 		if err != nil {
-			invalidUpload(w, err, timeout)
+			invalidUpload(w, err, limits.timeout)
 			return nil, false
 		}
 		if int64(len(data)) > limit {
