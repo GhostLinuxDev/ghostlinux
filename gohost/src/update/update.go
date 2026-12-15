@@ -61,9 +61,14 @@ const (
 )
 
 // Booted is what the node started from: the SHA-256 of its kernel and
-// initramfs.
+// initramfs, and the release its GoHost was built as.
 type Booted struct {
 	Kernel, Initramfs string
+	// Release is the release the running GoHost was built as, from the tag
+	// it was built at, or zero for a build at no release tag. It says what
+	// a node runs when no release the client installed gave it its files,
+	// as when it booted an image.
+	Release release.Version
 }
 
 // Client checks for releases and installs them in the window.
@@ -146,8 +151,8 @@ func (c *Client) Open(kept bool) error {
 }
 
 // Running returns the release the node runs, or false when it runs files
-// that no release it installed gave it, such as an image's or a local
-// build's.
+// from no release, such as a local build's or an image built at no release
+// tag.
 func (c *Client) Running() (release.Version, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -156,10 +161,13 @@ func (c *Client) Running() (release.Version, bool) {
 
 func (c *Client) running() (release.Version, bool) {
 	installed := c.installed()
-	if installed == nil || installed.Build != "" {
-		return release.Version{}, false
+	if installed != nil && installed.Build == "" {
+		return installed.Version, true
 	}
-	return installed.Version, true
+	if !c.Booted.Release.IsZero() {
+		return c.Booted.Release, true
+	}
+	return release.Version{}, false
 }
 
 // installed returns the release or build the node booted, or nil when it
@@ -173,7 +181,8 @@ func (c *Client) installed() *Installed {
 }
 
 // newer reports whether version is newer than the release the node runs.
-// Any release is newer than an image's files or a local build.
+// Any release is newer than files from no release, such as a local build's
+// or an image built at no release tag.
 func (c *Client) newer(version release.Version) bool {
 	running, ok := c.running()
 	return !ok || version.Compare(running) > 0

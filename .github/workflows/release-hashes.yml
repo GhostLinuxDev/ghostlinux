@@ -59,13 +59,16 @@ jobs:
 
       # The build containers run as root and write output/ as root, as Docker
       # does on Linux, so make runs as root too. Git refuses a checkout owned by
-      # another user, so the commit time is read here and passed on.
+      # another user, so the commit time and the release tag are read here
+      # and passed on.
       # DOCKER_CONFIG keeps root's docker on the builder made above.
       - name: Build
         run: |
           export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          NODE_RELEASE="$(git describe --exact-match --tags --dirty --match 'r[0-9]*' 2>/dev/null || true)"
+          export NODE_RELEASE="${NODE_RELEASE%-dirty}"
           export DOCKER_CONFIG="$HOME/.docker"
-          sudo --preserve-env=SOURCE_DATE_EPOCH,GOTOOLCHAIN,GOPROXY,GOFLAGS,DOCKER_CONFIG,ACTIONS_RUNTIME_TOKEN,ACTIONS_CACHE_URL,ACTIONS_RESULTS_URL,ACTIONS_CACHE_SERVICE_V2 env "PATH=$PATH" make release-hashes DOCKER_CACHE=gha
+          sudo --preserve-env=SOURCE_DATE_EPOCH,NODE_RELEASE,GOTOOLCHAIN,GOPROXY,GOFLAGS,DOCKER_CONFIG,ACTIONS_RUNTIME_TOKEN,ACTIONS_CACHE_URL,ACTIONS_RESULTS_URL,ACTIONS_CACHE_SERVICE_V2 env "PATH=$PATH" make release-hashes DOCKER_CACHE=gha
           sudo chown -R "$(id -u):$(id -g)" output
 
       - name: Hashes

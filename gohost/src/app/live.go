@@ -180,6 +180,10 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 	store.Handshakes = failedHandshakes
 	store.Relaxed = relaxedLimits
 	store.VolumeSpace = volumeSpace
+	built, err := builtRelease(builtTag)
+	if err != nil {
+		log.Printf("GoHost update: %v, so the node takes any release its channel names", err)
+	}
 	updates := &update.Client{
 		Dir:     filepath.Join(releaseMount, updatesDir),
 		NewHTTP: updateClient,
@@ -192,7 +196,7 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 			}
 			return *node
 		},
-		Booted: update.Booted{Kernel: running.kernel, Initramfs: running.initramfs},
+		Booted: update.Booted{Kernel: running.kernel, Initramfs: running.initramfs, Release: built},
 		Try:    store.TryRelease,
 	}
 	store.Release = updates.Push
@@ -277,7 +281,9 @@ func bootedSystem(tried bool) (gohost, initramfs, kernel string) {
 	if err != nil {
 		log.Printf("GoHost init: read %v", err)
 	}
-	if gohost != "" {
+	if gohost != "" && builtTag != "" {
+		log.Printf("GoHost init: running GoHost %s, built at %s", gohost, builtTag)
+	} else if gohost != "" {
 		log.Printf("GoHost init: running GoHost %s", gohost)
 	}
 	if kernel != "" {

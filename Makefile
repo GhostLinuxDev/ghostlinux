@@ -32,6 +32,17 @@ SOURCE_DATE_EPOCH := $(or $(shell git -C "$(GOHOST)" log -1 --format=%ct 2>/dev/
 endif
 export SOURCE_DATE_EPOCH
 
+# The release tag the checkout is at exactly, such as r2026.12.8, with no
+# changes to tracked files, or empty. GoHost is stamped with it, so that a
+# node booted from a release's image knows which release it runs and never
+# takes an older one from its channel. A release is built at its tag, here
+# and in CI, so both stamp the same tag and build the same files. CI passes
+# it in, as its make runs as root, which git refuses there.
+ifndef NODE_RELEASE
+NODE_RELEASE := $(filter-out %-dirty,$(shell git -C "$(GOHOST)" describe --exact-match --tags --dirty --match 'r[0-9]*' 2>/dev/null))
+endif
+GOHOST_LDFLAGS = -s -w -X github.com/ghostlinuxdev/ghostlinux/gohost/src/app.builtTag=$(NODE_RELEASE)
+
 LINUX_VERSION ?= 7.3.9
 LINUX_SHA256 ?= 0b4e36affa68dcfe85fee4575e1760060fbf5d47b1794d63f9509c1a5dcc34ae
 export LINUX_VERSION LINUX_SHA256
@@ -95,7 +106,7 @@ BUILD_MOUNTS = -v "$(GOHOST)/src/build:/gohost/src/build:ro" \
 
 build: build-app
 	mkdir -p "$(GOHOST)/output/tmp" "$(GOHOST)/output/log" "$(GOHOST)/images" "$(GOHOST)/gohost/bin"
-	cd "$(GOHOST)" && GOTMPDIR="$(GOHOST)/output/tmp" GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-s -w' -o gohost/bin/app ./gohost
+	cd "$(GOHOST)" && GOTMPDIR="$(GOHOST)/output/tmp" GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='$(GOHOST_LDFLAGS)' -o gohost/bin/app ./gohost
 	cd "$(GOHOST)" && GOTMPDIR="$(GOHOST)/output/tmp" GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-s -w' -o gohost/bin/proxy ./gohost/proxy
 	# GRUB's modules come from the image builder, which has the PC GRUB.
 	$(BUILDER)

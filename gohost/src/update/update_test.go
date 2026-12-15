@@ -561,3 +561,45 @@ func TestBootedRelease(t *testing.T) {
 		t.Errorf("with a bad state, BootedRelease = %q, want none", got)
 	}
 }
+
+// TestImageOfARelease takes nothing older than the release a node's image was
+// built as, though no release the client installed gave it its files, and
+// stages a newer one as usual.
+func TestImageOfARelease(t *testing.T) {
+	p := newProject(t)
+	p.publish("2026.12.7", p.signer)
+	p.point("stable", 1, "2026.12.7", p.signer)
+	booted := imageBoot
+	booted.Release = version(t, "2026.12.8")
+	n := newNode(t, p, t.TempDir(), booted)
+	ctx := context.Background()
+
+	n.Tick(ctx)
+	if n.staged() != "" {
+		t.Fatalf("a node on the image of 2026.12.8 staged %q", n.staged())
+	}
+	running, ok := n.Running()
+	if !ok || running.String() != "2026.12.8" {
+		t.Fatalf("running %s %v, want the image's release", running, ok)
+	}
+	older := p.feed[base+"/r2026.12.7/"+manifestFile]
+	kernel, initramfs := files("2026.12.7")
+	_, err := n.Push(older, kernel, initramfs)
+	if err == nil {
+		t.Fatal("took a push of an older release than the image's")
+	}
+
+	p.publish("2026.12.9", p.signer)
+	p.point("stable", 2, "2026.12.9", p.signer)
+	err = n.Check(ctx, n.Settings())
+	if err != nil || n.staged() != "2026.12.9" {
+		t.Fatalf("staged %q: %v", n.staged(), err)
+	}
+	n.now = time.Date(2026, 12, 2, 3, 30, 0, 0, time.UTC)
+	n.Tick(ctx)
+	n = n.boot(t, p, true)
+	running, ok = n.Running()
+	if !ok || running.String() != "2026.12.9" || n.staged() != "" {
+		t.Fatalf("running %s %v, staged %q", running, ok, n.staged())
+	}
+}
