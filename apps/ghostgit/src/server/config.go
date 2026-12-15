@@ -34,8 +34,10 @@ var (
 	// failedLogins limits the passwords each client may get wrong.
 	failedLogins = ratelimit.New(20, time.Minute)
 	// maxRequestBytes is the most a request body may hold, after gzip is
-	// undone. It matches max_request_bytes in ghost.json.
-	maxRequestBytes int64 = 4 << 30
+	// undone. The node's proxy counts only the bytes sent, up to
+	// max_request_bytes in ghost.json, so this caps what they unzip to. It
+	// is the most max_request_bytes may be.
+	maxRequestBytes int64 = 8 << 30
 )
 
 func reposDir() string { return filepath.Join(dataDir, "repos") }

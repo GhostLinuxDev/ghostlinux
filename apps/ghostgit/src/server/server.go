@@ -19,11 +19,11 @@ type Server struct {
 	listener net.Listener
 }
 
-// requestTimeout is how long one request may take, body and response. A
-// push or a clone of a large repository is one long request. It matches
-// request_timeout in ghost.json, which asks the node's proxy for as long:
-// the shorter of the two is the limit.
-const requestTimeout = time.Hour
+// requestTimeout is the longest one request may take, body and response. A
+// push or a clone of a large repository is one long request. It is the most
+// request_timeout in ghost.json may ask the node's proxy for, so that the
+// proxy's limit, which ghost.json sets, is the one that applies.
+const requestTimeout = 3 * time.Hour
 
 // Setup reads the tokens, checks the git helper and the volume, and listens
 // for requests.
