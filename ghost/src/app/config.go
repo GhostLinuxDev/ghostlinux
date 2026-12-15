@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/operator"
 )
 
@@ -144,16 +145,16 @@ type health struct {
 func initialize(dir string, keys bool) (publicKey string, makefile bool, err error) {
 	err = checkRuntime(dir)
 	if err != nil {
-		return "", false, commandError{2, err}
+		return "", false, exit.Usage(err)
 	}
 	name := filepath.Join(dir, configName)
 	err = os.MkdirAll(filepath.Dir(name), 0700)
 	if err != nil {
-		return "", false, commandError{2, fmt.Errorf("create %s: %w", filepath.Dir(configName), err)}
+		return "", false, exit.Usage(fmt.Errorf("create %s: %w", filepath.Dir(configName), err))
 	}
 	f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
-		return "", false, commandError{2, fmt.Errorf("create %s: %w", configName, err)}
+		return "", false, exit.Usage(fmt.Errorf("create %s: %w", configName, err))
 	}
 	config := appConfig{
 		Schema: 1,
@@ -175,12 +176,12 @@ func initialize(dir string, keys bool) (publicKey string, makefile bool, err err
 		secrets, err := secretsDir(dir, config)
 		if err != nil {
 			os.Remove(name)
-			return "", false, commandError{3, err}
+			return "", false, exit.Failed(err)
 		}
 		publicKey, err = generateDeployKey(secrets)
 		if err != nil {
 			os.Remove(name)
-			return "", false, commandError{3, err}
+			return "", false, exit.Failed(err)
 		}
 	}
 	// A Makefile already there is the app's own, and is left as it is.

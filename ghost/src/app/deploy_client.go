@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/identity"
 )
@@ -42,15 +43,15 @@ func newDeployClient(dir string, app appConfig, host, address string, verbose bo
 	name, port, err := net.SplitHostPort(address)
 	parsed, urlErr := url.Parse("https://" + address)
 	if err != nil || urlErr != nil || name == "" || port == "" || parsed.Host != address || parsed.User != nil {
-		return nil, commandError{2, fmt.Errorf("host %q requires an address in host:port form", host)}
+		return nil, exit.Usage(fmt.Errorf("host %q requires an address in host:port form", host))
 	}
 	secrets, err := secretsDir(dir, app)
 	if err != nil {
-		return nil, commandError{3, err}
+		return nil, exit.Failed(err)
 	}
 	config, verifier, err := deployTLSConfig(secrets, host)
 	if err != nil {
-		return nil, commandError{3, err}
+		return nil, exit.Failed(err)
 	}
 	client := &deployClient{
 		baseURL: parsed.String(),
@@ -184,17 +185,17 @@ func (client *deployClient) request(ctx context.Context, method, path, contentTy
 	resp, err := client.http.Do(req)
 	if err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return commandError{5, fmt.Errorf("%s %s: %w", method, path, ctx.Err())}
+			return exit.Timeout(fmt.Errorf("%s %s: %w", method, path, ctx.Err()))
 		}
-		return commandError{4, fmt.Errorf("%s %s: %w%s", method, path, err, restartHint(err, client.window))}
+		return exit.Unreachable(fmt.Errorf("%s %s: %w%s", method, path, err, restartHint(err, client.window)))
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return commandError{5, fmt.Errorf("read %s response: %w", path, ctx.Err())}
+			return exit.Timeout(fmt.Errorf("read %s response: %w", path, ctx.Err()))
 		}
-		return commandError{4, fmt.Errorf("read %s response: %w", path, err)}
+		return exit.Unreachable(fmt.Errorf("read %s response: %w", path, err))
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var failure struct {

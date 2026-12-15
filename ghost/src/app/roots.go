@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/operator"
 )
@@ -559,11 +560,11 @@ func splitList(text string) []string {
 func keyCommand(command, subcommand string, args []string, options keyOptions) error {
 	secrets, err := keySecrets()
 	if err != nil {
-		return commandError{3, err}
+		return exit.Failed(err)
 	}
 	argument := ""
 	if len(args) > 1 {
-		return commandError{2, fmt.Errorf("unexpected argument %q", args[1])}
+		return exit.Usage(fmt.Errorf("unexpected argument %q", args[1]))
 	}
 	if len(args) == 1 {
 		argument = args[0]
@@ -577,34 +578,34 @@ func keyCommand(command, subcommand string, args []string, options keyOptions) e
 		err = makeRoot(secrets, argument, out)
 	case "root add":
 		if argument == "" {
-			return commandError{2, errors.New("ghost root add needs a label for the new root")}
+			return exit.Usage(errors.New("ghost root add needs a label for the new root"))
 		}
 		err = addRoot(secrets, argument, options, out)
 	case "root remove":
 		if argument == "" {
-			return commandError{2, errors.New("ghost root remove needs the root's label or fingerprint")}
+			return exit.Usage(errors.New("ghost root remove needs the root's label or fingerprint"))
 		}
 		err = removeKey(secrets, argument, true, options, out)
 	case "keys ":
 		if argument != "" {
-			return commandError{2, fmt.Errorf("unexpected argument %q", argument)}
+			return exit.Usage(fmt.Errorf("unexpected argument %q", argument))
 		}
 		err = showKeys(secrets, options.asJSON, out)
 	case "keys add":
 		if argument == "" {
-			return commandError{2, errors.New("ghost keys add needs a key, or a file holding one")}
+			return exit.Usage(errors.New("ghost keys add needs a key, or a file holding one"))
 		}
 		err = addKey(secrets, argument, options, out)
 	case "keys remove":
 		if argument == "" {
-			return commandError{2, errors.New("ghost keys remove needs a key's label or fingerprint")}
+			return exit.Usage(errors.New("ghost keys remove needs a key's label or fingerprint"))
 		}
 		err = removeKey(secrets, argument, false, options, out)
 	default:
-		return commandError{2, fmt.Errorf("unknown command ghost %s %s", command, subcommand)}
+		return exit.Usage(fmt.Errorf("unknown command ghost %s %s", command, subcommand))
 	}
 	if err != nil {
-		return commandError{3, err}
+		return exit.Failed(err)
 	}
 	return nil
 }

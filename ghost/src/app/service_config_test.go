@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 )
 
 func TestReadServiceConfig(t *testing.T) {
@@ -22,7 +24,7 @@ func TestReadServiceConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _, err = readServiceConfig(dir)
-	if exitCode(err) != 3 {
+	if exit.Code(err) != exit.CodeFailed {
 		t.Fatalf("a config other users can read: %v", err)
 	}
 	err = os.Chmod(path, 0600)
@@ -39,7 +41,7 @@ func TestReadServiceConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _, err = readServiceConfig(dir)
-	if exitCode(err) != 3 {
+	if exit.Code(err) != exit.CodeFailed {
 		t.Fatalf("a config in a folder other users can read: %v", err)
 	}
 	err = os.Chmod(filepath.Dir(path), 0700)
@@ -51,7 +53,7 @@ func TestReadServiceConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _, err = readServiceConfig(dir)
-	if exitCode(err) != 2 {
+	if exit.Code(err) != exit.CodeUsage {
 		t.Fatalf("an oversized config: %v", err)
 	}
 }
@@ -69,7 +71,7 @@ func TestReadServiceConfigRefusesTheOldName(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _, err = readServiceConfig(dir)
-	if exitCode(err) != 3 {
+	if exit.Code(err) != exit.CodeFailed {
 		t.Fatalf("a config under its old name: %v", err)
 	}
 	err = os.WriteFile(filepath.Join(dir, serviceConfigName), []byte("API_KEY=secret\n"), 0600)
@@ -77,16 +79,7 @@ func TestReadServiceConfigRefusesTheOldName(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _, err = readServiceConfig(dir)
-	if exitCode(err) != 3 {
+	if exit.Code(err) != exit.CodeFailed {
 		t.Fatalf("a config under both names: %v", err)
 	}
-}
-
-// exitCode returns the exit code a command error carries, or 0.
-func exitCode(err error) int {
-	failure, ok := err.(commandError)
-	if !ok {
-		return 0
-	}
-	return failure.code
 }

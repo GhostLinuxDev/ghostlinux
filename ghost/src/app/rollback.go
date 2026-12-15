@@ -9,6 +9,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 )
 
 // rollback selects the previous release, or the one target names, on each
@@ -19,7 +21,7 @@ func rollback(dir string, config appConfig, options deployOptions, target string
 		return err
 	}
 	if options.timeout <= 0 {
-		return commandError{2, fmt.Errorf("--timeout must be positive")}
+		return exit.Usage(fmt.Errorf("--timeout must be positive"))
 	}
 	var results []hostStatus
 	var rollbackErr error
@@ -153,7 +155,7 @@ func rollbackHost(dir string, config appConfig, host string, options deployOptio
 		}
 		select {
 		case <-ctx.Done():
-			return none, commandError{5, fmt.Errorf("waiting for rollback to %s: %w", shortRelease(target), ctx.Err())}
+			return none, exit.Timeout(fmt.Errorf("waiting for rollback to %s: %w", shortRelease(target), ctx.Err()))
 		case <-wait.C:
 		}
 		wait.Reset(activationPoll)

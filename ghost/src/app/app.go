@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
 )
 
@@ -59,15 +60,6 @@ not marked manual, in name order, and stop at the first to fail. --host names on
 
 Run ghost <command> --help for command options.`
 
-type commandError struct {
-	code int
-	err  error
-}
-
-func (e commandError) Error() string { return e.err.Error() }
-
-func (e commandError) Unwrap() error { return e.err }
-
 // Run runs the command in args and returns the process's exit code.
 func Run(args []string) int {
 	var log outputLog
@@ -76,14 +68,7 @@ func Run(args []string) int {
 		fmt.Fprintln(os.Stderr, "ghost:", err)
 	}
 	log.stop()
-	if err == nil {
-		return 0
-	}
-	var failure commandError
-	if errors.As(err, &failure) {
-		return failure.code
-	}
-	return 1
+	return exit.Code(err)
 }
 
 // run runs the command. It starts log for a command whose output is kept, and
@@ -172,13 +157,13 @@ func run(args []string, log *outputLog) error {
 		flags.BoolVar(&removeProtection, "remove", false, "store the key without a passphrase")
 	case "version":
 	default:
-		return commandError{2, fmt.Errorf("unknown command %q", command)}
+		return exit.Usage(fmt.Errorf("unknown command %q", command))
 	}
 	if err := flags.Parse(rest); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
 		}
-		return commandError{2, err}
+		return exit.Usage(err)
 	}
 	extra := flags.Args()
 	if command == "release" {
@@ -193,11 +178,11 @@ func run(args []string, log *outputLog) error {
 		deployTarget, extra = extra[0], nil
 	}
 	if len(extra) != 0 {
-		return commandError{2, fmt.Errorf("unexpected argument %q", extra[0])}
+		return exit.Usage(fmt.Errorf("unexpected argument %q", extra[0]))
 	}
 	if deployTarget != "" {
 		if deployment.host != "" && deployment.host != deployTarget {
-			return commandError{2, fmt.Errorf("host named twice: %q and --host %q", deployTarget, deployment.host)}
+			return exit.Usage(fmt.Errorf("host named twice: %q and --host %q", deployTarget, deployment.host))
 		}
 		deployment.host = deployTarget
 	}
@@ -234,7 +219,7 @@ func run(args []string, log *outputLog) error {
 
 	dir, config, err := findApp(dir)
 	if err != nil {
-		return commandError{2, err}
+		return exit.Usage(err)
 	}
 	deployment.asJSON, deployment.verbose = *asJSON, *verbose
 	if logsOutput(command) {
@@ -260,7 +245,7 @@ func run(args []string, log *outputLog) error {
 		return removeService(dir, config, deployment)
 	case "upgrade":
 		if component != "" {
-			return commandError{2, fmt.Errorf("ghost upgrade sends the kernel and GoHost together, and takes no %q: use ghost upgrade --local, with --kernel or --initramfs to send another file in place of either", component)}
+			return exit.Usage(fmt.Errorf("ghost upgrade sends the kernel and GoHost together, and takes no %q: use ghost upgrade --local, with --kernel or --initramfs to send another file in place of either", component))
 		}
 		return upgrade(dir, config, deployment, upgradeChoice)
 	case "restart":
@@ -287,11 +272,11 @@ func run(args []string, log *outputLog) error {
 func protectDeployKey(dir string, config appConfig) error {
 	secrets, err := secretsDir(dir, config)
 	if err != nil {
-		return commandError{3, err}
+		return exit.Failed(err)
 	}
 	changed, err := setPassphrase(secrets)
 	if err != nil {
-		return commandError{3, err}
+		return exit.Failed(err)
 	}
 	if changed {
 		fmt.Println("Changed the passphrase on the deploy key.")
@@ -306,11 +291,11 @@ func protectDeployKey(dir string, config appConfig) error {
 func unprotectDeployKey(dir string, config appConfig) error {
 	secrets, err := secretsDir(dir, config)
 	if err != nil {
-		return commandError{3, err}
+		return exit.Failed(err)
 	}
 	removed, err := removePassphrase(secrets)
 	if err != nil {
-		return commandError{3, err}
+		return exit.Failed(err)
 	}
 	if !removed {
 		fmt.Println("The deploy key has no passphrase.")

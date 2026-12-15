@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	hostapi "github.com/ghostlinuxdev/ghostlinux/gohost/src/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/identity"
@@ -265,7 +266,7 @@ func TestEnrol(t *testing.T) {
 	// and with no terminal it needs one.
 	// A host is enrolled one at a time, so it must be named.
 	err = enrol(dir, config, deployOptions{timeout: 10 * time.Second}, enrolOptions{fingerprint: node.Fingerprint()})
-	if exitCode(err) != 2 {
+	if exit.Code(err) != exit.CodeUsage {
 		t.Fatalf("enrol with no host named: %v", err)
 	}
 	err = enrol(dir, config, options, enrolOptions{fingerprint: "SHA256:someone else"})
@@ -334,7 +335,7 @@ func TestEnrol(t *testing.T) {
 
 	// --rekey is only for a host already enrolled, and takes no code.
 	err = enrol(dir, config, options, enrolOptions{rekey: true, fingerprint: node.Fingerprint()})
-	if exitCode(err) != 2 {
+	if exit.Code(err) != exit.CodeUsage {
 		t.Fatalf("rekey with a fingerprint: %v", err)
 	}
 	// Rekeyed, the node switches to a new key with a certificate for it,
@@ -469,7 +470,7 @@ func TestEnrol(t *testing.T) {
 	every := options
 	every.host = ""
 	err = removeService(serviceDir, service, every)
-	if exitCode(err) != 2 || agent.stopped {
+	if exit.Code(err) != exit.CodeUsage || agent.stopped {
 		t.Fatalf("remove with no host named: %v", err)
 	}
 	err = removeService(serviceDir, service, options)

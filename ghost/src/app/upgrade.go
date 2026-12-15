@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
@@ -95,36 +96,36 @@ type systemPair struct {
 // a manifest ghost signs for it.
 func upgrade(dir string, config appConfig, options deployOptions, choice upgradeOptions) error {
 	if choice.local && choice.release != "" {
-		return commandError{2, fmt.Errorf("ghost upgrade takes --local or --release, not both")}
+		return exit.Usage(fmt.Errorf("ghost upgrade takes --local or --release, not both"))
 	}
 	if !choice.local && (choice.kernel != "" || choice.initramfs != "") {
-		return commandError{2, fmt.Errorf("--kernel and --initramfs go with --local")}
+		return exit.Usage(fmt.Errorf("--kernel and --initramfs go with --local"))
 	}
 	var version release.Version
 	if choice.release != "" {
 		var err error
 		version, err = release.ParseVersion(strings.TrimPrefix(choice.release, "r"))
 		if err != nil {
-			return commandError{2, err}
+			return exit.Usage(err)
 		}
 	}
 	if config.background() {
-		return commandError{2, fmt.Errorf("run ghost upgrade from the folder of the node's app, not of a %s", config.what())}
+		return exit.Usage(fmt.Errorf("run ghost upgrade from the folder of the node's app, not of a %s", config.what()))
 	}
 	hosts, err := targetHosts(config, options.host)
 	if err != nil {
 		return err
 	}
 	if options.timeout <= 0 {
-		return commandError{2, fmt.Errorf("--timeout must be positive")}
+		return exit.Usage(fmt.Errorf("--timeout must be positive"))
 	}
 	secrets, err := secretsDir(dir, config)
 	if err != nil {
-		return commandError{3, err}
+		return exit.Failed(err)
 	}
 	err = checkReleaseKey(secrets)
 	if err != nil {
-		return commandError{3, err}
+		return exit.Failed(err)
 	}
 
 	// Every file is read and checked before any host is asked to take it,
@@ -150,10 +151,10 @@ func upgrade(dir string, config appConfig, options deployOptions, choice upgrade
 		}
 		pair, err = fetchRelease(secrets, version, projectReleases, fetched)
 		if err != nil {
-			return commandError{3, err}
+			return exit.Failed(err)
 		}
 		if manifest != "" && release.HashFile(pair.manifest) != manifest {
-			return commandError{3, fmt.Errorf("the manifest of release %s is not the one its channel names", version)}
+			return exit.Failed(fmt.Errorf("the manifest of release %s is not the one its channel names", version))
 		}
 	}
 	if !options.asJSON {
@@ -198,7 +199,7 @@ func localPair(dir, secrets string, choice upgradeOptions) (systemPair, error) {
 	}
 	deploy, err := loadDeployKey(secrets)
 	if err != nil {
-		return systemPair{}, commandError{3, err}
+		return systemPair{}, exit.Failed(err)
 	}
 	build := "local-" + release.HashFile([]byte(kernel.hash + initramfs.hash))[:12]
 	oldest := ghostVersion()
@@ -227,24 +228,24 @@ func channelRelease(dir string, config appConfig, hosts []string, secrets string
 		}
 		follows := status.Updates.Channel
 		if follows == "" || follows == settings.ChannelNone {
-			return release.Version{}, "", commandError{2, fmt.Errorf("%s follows no channel: name a release with --release, or send a local build with --local", host)}
+			return release.Version{}, "", exit.Usage(fmt.Errorf("%s follows no channel: name a release with --release, or send a local build with --local", host))
 		}
 		if channel != "" && follows != channel {
-			return release.Version{}, "", commandError{2, fmt.Errorf("the hosts follow the %s and %s channels: name a release with --release, or upgrade one with --host", channel, follows)}
+			return release.Version{}, "", exit.Usage(fmt.Errorf("the hosts follow the %s and %s channels: name a release with --release, or upgrade one with --host", channel, follows))
 		}
 		channel = follows
 	}
 	keyring, err := operatorKeyring(secrets)
 	if err != nil {
-		return release.Version{}, "", commandError{3, err}
+		return release.Version{}, "", exit.Failed(err)
 	}
 	name := channel + ".json"
 	found, err := projectReleases.download(channelsRelease, name, fetched)
 	if err != nil {
-		return release.Version{}, "", commandError{3, err}
+		return release.Version{}, "", exit.Failed(err)
 	}
 	if !found {
-		return release.Version{}, "", commandError{3, fmt.Errorf("no release is published for the %s channel", channel)}
+		return release.Version{}, "", exit.Failed(fmt.Errorf("no release is published for the %s channel", channel))
 	}
 	data, err := os.ReadFile(filepath.Join(fetched, name))
 	if err != nil {
@@ -252,10 +253,10 @@ func channelRelease(dir string, config appConfig, hosts []string, secrets string
 	}
 	named, err := release.OpenChannel(data, keyring)
 	if err != nil {
-		return release.Version{}, "", commandError{3, fmt.Errorf("the %s channel: %w", channel, err)}
+		return release.Version{}, "", exit.Failed(fmt.Errorf("the %s channel: %w", channel, err))
 	}
 	if named.Channel != channel {
-		return release.Version{}, "", commandError{3, fmt.Errorf("the published %s is for the %s channel", name, named.Channel)}
+		return release.Version{}, "", exit.Failed(fmt.Errorf("the published %s is for the %s channel", name, named.Channel))
 	}
 	if !options.asJSON {
 		fmt.Printf("The %s channel names release %s.\n", channel, named.Version)
@@ -306,12 +307,12 @@ func readUpgradeFile(dir, built, path, what string) (upgradeFile, error) {
 		var err error
 		path, err = builtFile(dir, built)
 		if err != nil {
-			return upgradeFile{}, commandError{2, err}
+			return upgradeFile{}, exit.Usage(err)
 		}
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return upgradeFile{}, commandError{2, fmt.Errorf("read the %s (run make image first, or name one with --%s): %w", what, flagFor(built), err)}
+		return upgradeFile{}, exit.Usage(fmt.Errorf("read the %s (run make image first, or name one with --%s): %w", what, flagFor(built), err))
 	}
 	return upgradeFile{path: path, data: data, hash: release.HashFile(data)}, nil
 }
@@ -400,11 +401,11 @@ func upgradeHost(dir string, config appConfig, host string, pair systemPair, opt
 	}
 	secrets, err := secretsDir(dir, config)
 	if err != nil {
-		return result, commandError{3, err}
+		return result, exit.Failed(err)
 	}
 	key, err := loadDeployKey(secrets)
 	if err != nil {
-		return result, commandError{3, err}
+		return result, exit.Failed(err)
 	}
 	statement, err := intent.SignSystem(key, intent.System{Component: intent.ComponentRelease, SHA256: release.HashFile(pair.manifest),
 		Size: int64(len(pair.manifest)), Nonce: before.Nonce})
@@ -451,10 +452,10 @@ func upgradeHost(dir string, config appConfig, host string, pair systemPair, opt
 	// answers from a new boot and reports either old file fell back.
 	after, err := waitForRestart(ctx, client, agreed, upgradePoll)
 	if err != nil {
-		return result, commandError{5, fmt.Errorf("the node took %s, but did not come back running it within %s: %w", pair.name, options.timeout, err)}
+		return result, exit.Timeout(fmt.Errorf("the node took %s, but did not come back running it within %s: %w", pair.name, options.timeout, err))
 	}
 	if after.Kernel != pair.kernel.hash || after.Initramfs != pair.initramfs.hash {
-		return result, commandError{5, fmt.Errorf("%s did not run, or the app did not start on it, so the node fell back to the files it had", pair.name)}
+		return result, exit.Timeout(fmt.Errorf("%s did not run, or the app did not start on it, so the node fell back to the files it had", pair.name))
 	}
 	result.GoHost, result.Initramfs, result.Kernel, result.KernelRelease, result.Restarted = after.GoHost, after.Initramfs, after.Kernel, after.KernelRelease, true
 	times := measureRestart(time.Since(agreed), after)

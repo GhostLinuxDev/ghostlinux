@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 )
 
@@ -67,11 +68,11 @@ func buildApp(dir string, config appConfig, noSign, verbose bool) (releaseManife
 	if !noSign {
 		secrets, err := secretsDir(dir, config)
 		if err != nil {
-			return manifest, commandError{3, err}
+			return manifest, exit.Failed(err)
 		}
 		key, err = loadDeployKey(secrets)
 		if err != nil {
-			return manifest, commandError{3, err}
+			return manifest, exit.Failed(err)
 		}
 	}
 
@@ -219,8 +220,8 @@ func gitRevision(dir string) (string, error) {
 	cmd := exec.Command("git", "--no-optional-locks", "rev-parse", "--verify", "--quiet", "HEAD")
 	cmd.Dir = dir
 	output, err := cmd.Output()
-	var exit *exec.ExitError
-	if errors.As(err, &exit) {
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
 		return "", nil
 	}
 	if err != nil {

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	hostapi "github.com/ghostlinuxdev/ghostlinux/gohost/src/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/claim"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
@@ -89,11 +90,11 @@ func TestClaimEnrol(t *testing.T) {
 
 	// Without a code, ghost says the node waits for one.
 	err = enrol(dir, config, options, enrolOptions{})
-	if exitCode(err) != 2 || !strings.Contains(err.Error(), "--code") || keyring.HasRoots() {
+	if exit.Code(err) != exit.CodeUsage || !strings.Contains(err.Error(), "--code") || keyring.HasRoots() {
 		t.Fatalf("enrol an unclaimed node without a code: %v", err)
 	}
 	err = enrol(dir, config, options, enrolOptions{code: "7KQ2M-X9D4P"})
-	if exitCode(err) != 2 {
+	if exit.Code(err) != exit.CodeUsage {
 		t.Fatalf("enrol with the secret alone: %v", err)
 	}
 	// A code whose check is not of the key ghost reached, as when something

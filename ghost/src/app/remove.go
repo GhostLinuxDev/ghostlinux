@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 )
 
@@ -16,18 +17,18 @@ import (
 // key, that names the service and asks for its removal.
 func removeService(dir string, config appConfig, options deployOptions) error {
 	if !config.background() {
-		return commandError{2, fmt.Errorf("ghost remove is for background services and helpers; %s is the node's app", config.Name)}
+		return exit.Usage(fmt.Errorf("ghost remove is for background services and helpers; %s is the node's app", config.Name))
 	}
 	// Removing deletes a service's releases, so it never acts on every host.
 	if options.host == "" {
-		return commandError{2, fmt.Errorf("ghost remove needs --host: it removes the service from one host at a time")}
+		return exit.Usage(fmt.Errorf("ghost remove needs --host: it removes the service from one host at a time"))
 	}
 	host, target, err := resolveDeployHost(config, options.host)
 	if err != nil {
 		return err
 	}
 	if options.timeout <= 0 {
-		return commandError{2, fmt.Errorf("--timeout must be positive")}
+		return exit.Usage(fmt.Errorf("--timeout must be positive"))
 	}
 	client, err := newDeployClient(dir, config, host, target.Address, options.verbose)
 	if err != nil {
@@ -47,11 +48,11 @@ func removeService(dir string, config appConfig, options deployOptions) error {
 	}
 	secrets, err := secretsDir(dir, config)
 	if err != nil {
-		return commandError{3, err}
+		return exit.Failed(err)
 	}
 	key, err := loadDeployKey(secrets)
 	if err != nil {
-		return commandError{3, err}
+		return exit.Failed(err)
 	}
 	signed, err := intent.Sign(key, intent.Intent{
 		App: config.Name, Kind: config.Kind, Remove: true, Config: intent.ConfigHash(nil), Nonce: status.Nonce,

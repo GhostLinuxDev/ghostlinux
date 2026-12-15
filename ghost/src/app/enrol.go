@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/claim"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/identity"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
@@ -54,35 +55,35 @@ type hostIdentity struct {
 // user checks it against the one on the host's console, as with SSH.
 func enrol(dir string, config appConfig, options deployOptions, enrolment enrolOptions) error {
 	if config.background() {
-		return commandError{2, fmt.Errorf("%s is a %s; run ghost enrol in the folder of the node's app", config.Name, config.what())}
+		return exit.Usage(fmt.Errorf("%s is a %s; run ghost enrol in the folder of the node's app", config.Name, config.what()))
 	}
 	// Each host has its own key to check and its own settings.
 	if options.host == "" {
-		return commandError{2, fmt.Errorf("ghost enrol needs --host: it enrols one host at a time")}
+		return exit.Usage(fmt.Errorf("ghost enrol needs --host: it enrols one host at a time"))
 	}
 	host, target, err := resolveDeployHost(config, options.host)
 	if err != nil {
 		return err
 	}
 	if options.timeout <= 0 {
-		return commandError{2, fmt.Errorf("--timeout must be positive")}
+		return exit.Usage(fmt.Errorf("--timeout must be positive"))
 	}
 	if enrolment.rekey && (enrolment.code != "" || enrolment.fingerprint != "") {
-		return commandError{2, errors.New("--rekey is for a host already enrolled, so it takes no --code or --fingerprint")}
+		return exit.Usage(errors.New("--rekey is for a host already enrolled, so it takes no --code or --fingerprint"))
 	}
 	if enrolment.code != "" {
 		_, _, err := claim.Split(enrolment.code)
 		if err != nil {
-			return commandError{2, fmt.Errorf("--code: %w", err)}
+			return exit.Usage(fmt.Errorf("--code: %w", err))
 		}
 	}
 	secrets, err := secretsDir(dir, config)
 	if err != nil {
-		return commandError{3, err}
+		return exit.Failed(err)
 	}
 	issuer, err := nodeIssuer(secrets)
 	if err != nil {
-		return commandError{3, err}
+		return exit.Failed(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), options.timeout)
 	defer cancel()
@@ -125,7 +126,7 @@ func enrol(dir string, config appConfig, options deployOptions, enrolment enrolO
 	}
 	node, err := nodeSettings(secrets, config, target, gohost)
 	if err != nil {
-		return commandError{2, err}
+		return exit.Usage(err)
 	}
 	previous := ""
 	if client.peer != nil {
@@ -271,7 +272,7 @@ func (client *deployClient) installCertificate(ctx context.Context, secrets stri
 	}
 	names, err := certificateNames(address, extraNames, node.Enrolled, client.peer)
 	if err != nil {
-		return "", nil, nil, "", commandError{2, err}
+		return "", nil, nil, "", exit.Usage(err)
 	}
 	chain, certificate, err := issuer.issue(request, names)
 	if err != nil {
@@ -279,7 +280,7 @@ func (client *deployClient) installCertificate(ctx context.Context, secrets stri
 	}
 	signing, err := loadDeployKey(secrets)
 	if err != nil {
-		return "", nil, nil, "", commandError{3, err}
+		return "", nil, nil, "", exit.Failed(err)
 	}
 	signed, err := intent.SignCertificate(signing, intent.Certificate{
 		App: config.Name, SHA256: intent.CertificateHash(chain), Nonce: nonce,
@@ -315,13 +316,13 @@ func presentedFingerprint(ctx context.Context, client *deployClient, address, ex
 	config.VerifyConnection = nil
 	raw, err := dialHost(ctx, "tcp", address)
 	if err != nil {
-		return "", commandError{4, fmt.Errorf("connect to %s: %w", address, err)}
+		return "", exit.Unreachable(fmt.Errorf("connect to %s: %w", address, err))
 	}
 	conn := tls.Client(raw, config)
 	defer conn.Close()
 	err = conn.HandshakeContext(ctx)
 	if err != nil {
-		return "", commandError{4, fmt.Errorf("connect to %s: %w", address, err)}
+		return "", exit.Unreachable(fmt.Errorf("connect to %s: %w", address, err))
 	}
 	presented := conn.ConnectionState().PeerCertificates
 	if len(presented) == 0 {

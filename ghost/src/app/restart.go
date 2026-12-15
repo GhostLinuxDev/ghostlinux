@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 )
 
@@ -90,14 +91,14 @@ var restartPoll = time.Second
 // that fails.
 func restart(dir string, config appConfig, options deployOptions) error {
 	if config.background() {
-		return commandError{2, fmt.Errorf("run ghost restart from the folder of the node's app, not of a %s", config.what())}
+		return exit.Usage(fmt.Errorf("run ghost restart from the folder of the node's app, not of a %s", config.what()))
 	}
 	names, err := targetHosts(config, options.host)
 	if err != nil {
 		return err
 	}
 	if options.timeout <= 0 {
-		return commandError{2, fmt.Errorf("--timeout must be positive")}
+		return exit.Usage(fmt.Errorf("--timeout must be positive"))
 	}
 	var results []restartResult
 	var restartErr error
@@ -141,11 +142,11 @@ func restartHost(dir string, config appConfig, host string, options deployOption
 	}
 	secrets, err := secretsDir(dir, config)
 	if err != nil {
-		return result, commandError{3, err}
+		return result, exit.Failed(err)
 	}
 	key, err := loadDeployKey(secrets)
 	if err != nil {
-		return result, commandError{3, err}
+		return result, exit.Failed(err)
 	}
 	statement, err := intent.SignRestart(key, intent.Restart{Nonce: before.Nonce})
 	if err != nil {
@@ -165,7 +166,7 @@ func restartHost(dir string, config appConfig, host string, options deployOption
 	agreed := time.Now()
 	after, err := waitForRestart(ctx, client, agreed, restartPoll)
 	if err != nil {
-		return result, commandError{5, fmt.Errorf("the node agreed to restart, but did not come back within %s: %w", options.timeout, err)}
+		return result, exit.Timeout(fmt.Errorf("the node agreed to restart, but did not come back within %s: %w", options.timeout, err))
 	}
 	result.Times = measureRestart(time.Since(agreed), after)
 	if after.Current != before.Current {

@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 )
@@ -198,7 +199,7 @@ func TestDeployOverMTLS(t *testing.T) {
 func TestAuthorizeNeedsKey(t *testing.T) {
 	config := appConfig{Name: "demo", Secrets: "missing", Health: health{Path: "/health", Timeout: "15s"}}
 	_, err := authorize(t.TempDir(), config, "production", "one-time value", "v1", nil)
-	if exitCode(err) != 3 {
+	if exit.Code(err) != exit.CodeFailed {
 		t.Fatalf("signing without a key: %v", err)
 	}
 }
@@ -220,11 +221,11 @@ func TestTargetHosts(t *testing.T) {
 		t.Fatalf("a manual host named = %q, %v", names, err)
 	}
 	_, err = targetHosts(config, "missing")
-	if exitCode(err) != 2 {
+	if exit.Code(err) != exit.CodeUsage {
 		t.Fatalf("a host not in the config: %v", err)
 	}
 	_, err = targetHosts(appConfig{Hosts: map[string]deployHost{"local": {Address: "c:1", Manual: true}}}, "")
-	if exitCode(err) != 2 {
+	if exit.Code(err) != exit.CodeUsage {
 		t.Fatalf("only manual hosts: %v", err)
 	}
 }

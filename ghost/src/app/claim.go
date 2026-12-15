@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/claim"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
@@ -36,7 +37,7 @@ func claimOrConfirm(ctx context.Context, client *deployClient, host, secrets, fi
 		return confirmFingerprint(fingerprint, enrolment.fingerprint)
 	}
 	if enrolment.code == "" {
-		return commandError{2, fmt.Errorf("%s holds no roots, and waits to be claimed: run ghost enrol --host %s --code with the claim code on its console", host, host)}
+		return exit.Usage(fmt.Errorf("%s holds no roots, and waits to be claimed: run ghost enrol --host %s --code with the claim code on its console", host, host))
 	}
 	result, err := claimNode(ctx, client, secrets, fingerprint, enrolment.code, offer)
 	if err != nil {
@@ -54,7 +55,7 @@ func claimOrConfirm(ctx context.Context, client *deployClient, host, secrets, fi
 // would search the MAC for the code offline.
 func claimNode(ctx context.Context, client *deployClient, secrets, fingerprint, code string, offer claim.Offer) (*claim.Result, error) {
 	if !exists(keyListPath(secrets)) {
-		return nil, commandError{3, errors.New("there is no key list to claim the node with: make a root with ghost root new")}
+		return nil, exit.Failed(errors.New("there is no key list to claim the node with: make a root with ghost root new"))
 	}
 	envelope, list, err := readKeyListFile(secrets)
 	if err != nil {
@@ -66,7 +67,7 @@ func claimNode(ctx context.Context, client *deployClient, secrets, fingerprint, 
 	}
 	secret, check, err := claim.Split(code)
 	if err != nil {
-		return nil, commandError{2, fmt.Errorf("--code: %w", err)}
+		return nil, exit.Usage(fmt.Errorf("--code: %w", err))
 	}
 	key, err := claim.Key(secret, offer.Salt)
 	if err != nil {

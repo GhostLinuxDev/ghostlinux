@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/terminal"
 )
@@ -25,7 +26,7 @@ func showStatus(dir string, config appConfig, options deployOptions) error {
 		return err
 	}
 	if options.timeout <= 0 {
-		return commandError{2, fmt.Errorf("--timeout must be positive")}
+		return exit.Usage(fmt.Errorf("--timeout must be positive"))
 	}
 	var results []hostStatus
 	var statusErr error

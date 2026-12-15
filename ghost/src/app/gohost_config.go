@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/config"
 )
 
@@ -34,7 +35,7 @@ func readGohostConfig(dir string) (map[string]string, error) {
 	values := config.Parse(string(data))
 	for name := range values {
 		if !slices.Contains(gohostConfigNames, name) {
-			return nil, commandError{2, fmt.Errorf("%s: unknown name %s; it may hold %v", gohostConfigName, name, gohostConfigNames)}
+			return nil, exit.Usage(fmt.Errorf("%s: unknown name %s; it may hold %v", gohostConfigName, name, gohostConfigNames))
 		}
 	}
 	return values, nil

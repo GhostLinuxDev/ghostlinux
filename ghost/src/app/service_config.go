@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 )
 
@@ -43,7 +44,7 @@ func refuseOldServiceConfig(dir string) error {
 	if !exists(old) {
 		return nil
 	}
-	return commandError{3, fmt.Errorf("%s is now %s; run: mv %s %s", oldServiceConfigName, serviceConfigName, old, filepath.Join(dir, serviceConfigName))}
+	return exit.Failed(fmt.Errorf("%s is now %s; run: mv %s %s", oldServiceConfigName, serviceConfigName, old, filepath.Join(dir, serviceConfigName)))
 }
 
 // readPrivateFile returns a file of secrets in the app's folder, or false when
@@ -58,22 +59,22 @@ func readPrivateFile(dir, name string) ([]byte, bool, error) {
 		return nil, false, err
 	}
 	if !info.Mode().IsRegular() || info.Mode().Perm()&^0600 != 0 {
-		return nil, false, commandError{3, fmt.Errorf("%s must be a regular file with mode 0600 or tighter; run: chmod 600 %s", path, path)}
+		return nil, false, exit.Failed(fmt.Errorf("%s must be a regular file with mode 0600 or tighter; run: chmod 600 %s", path, path))
 	}
 	err = privateDirectory(filepath.Dir(path))
 	if err != nil {
-		return nil, false, commandError{3, err}
+		return nil, false, exit.Failed(err)
 	}
 	err = confirmIgnoredPath(path)
 	if err != nil {
-		return nil, false, commandError{3, err}
+		return nil, false, exit.Failed(err)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, false, err
 	}
 	if len(data) > maxServiceConfig {
-		return nil, false, commandError{2, fmt.Errorf("%s exceeds 64 KiB", path)}
+		return nil, false, exit.Usage(fmt.Errorf("%s exceeds 64 KiB", path))
 	}
 	return data, true, nil
 }
@@ -103,11 +104,11 @@ func (client *deployClient) sendConfig(ctx context.Context, dir string) ([]byte,
 func authorize(dir string, config appConfig, host, nonce, release string, serviceConfig []byte) (intent.Signed, error) {
 	secrets, err := secretsDir(dir, config)
 	if err != nil {
-		return intent.Signed{}, commandError{3, err}
+		return intent.Signed{}, exit.Failed(err)
 	}
 	key, err := loadDeployKey(secrets)
 	if err != nil {
-		return intent.Signed{}, commandError{3, err}
+		return intent.Signed{}, exit.Failed(err)
 	}
 	return intent.Sign(key, intent.Intent{
 		App: config.Name, Kind: config.Kind, Release: release, Config: intent.ConfigHash(serviceConfig), Nonce: nonce,

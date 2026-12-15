@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/terminal"
 )
 
@@ -173,7 +174,7 @@ type releaseFiles struct {
 func resolveDeployHost(config appConfig, host string) (string, deployHost, error) {
 	target, ok := config.Hosts[host]
 	if !ok || host == "" || !filepath.IsLocal(host) || filepath.Base(host) != host || host == "." {
-		return "", deployHost{}, commandError{2, fmt.Errorf("name a host in %s with --host", configName)}
+		return "", deployHost{}, exit.Usage(fmt.Errorf("name a host in %s with --host", configName))
 	}
 	return host, target, nil
 }
@@ -193,7 +194,7 @@ func targetHosts(config appConfig, host string) ([]string, error) {
 		sort.Strings(names)
 	}
 	if len(names) == 0 {
-		return nil, commandError{2, fmt.Errorf("no hosts to act on in %s; add one, or name a manual one with --host", configName)}
+		return nil, exit.Usage(fmt.Errorf("no hosts to act on in %s; add one, or name a manual one with --host", configName))
 	}
 	for _, name := range names {
 		_, _, err := resolveDeployHost(config, name)
@@ -217,7 +218,7 @@ func deploy(dir string, config appConfig, options deployOptions) error {
 		return err
 	}
 	if options.timeout <= 0 {
-		return commandError{2, fmt.Errorf("--timeout must be positive")}
+		return exit.Usage(fmt.Errorf("--timeout must be positive"))
 	}
 	config, err = withHealth(config)
 	if err != nil {
@@ -462,7 +463,7 @@ func deployTo(dir string, config appConfig, host string, files releaseFiles, man
 		}
 		select {
 		case <-ctx.Done():
-			return status, commandError{5, fmt.Errorf("waiting for activation of %s: %w", shortRelease(release), ctx.Err())}
+			return status, exit.Timeout(fmt.Errorf("waiting for activation of %s: %w", shortRelease(release), ctx.Err()))
 		case <-wait.C:
 		}
 		wait.Reset(activationPoll)
@@ -485,7 +486,7 @@ func withHealth(config appConfig) (appConfig, error) {
 		config.Health.Timeout = cmp.Or(config.Health.Timeout, "10s")
 		timeout, err := time.ParseDuration(config.Health.Timeout)
 		if err != nil || timeout <= 0 || timeout > time.Minute {
-			return config, commandError{2, fmt.Errorf("a %s's health timeout in %s must be at most 60s", config.Kind, configName)}
+			return config, exit.Usage(fmt.Errorf("a %s's health timeout in %s must be at most 60s", config.Kind, configName))
 		}
 		return config, nil
 	}
@@ -497,7 +498,7 @@ func withHealth(config appConfig) (appConfig, error) {
 	}
 	timeout, err := time.ParseDuration(config.Health.Timeout)
 	if err != nil || timeout <= 0 || !strings.HasPrefix(config.Health.Path, "/") {
-		return config, commandError{2, fmt.Errorf("invalid health path or timeout in %s", configName)}
+		return config, exit.Usage(fmt.Errorf("invalid health path or timeout in %s", configName))
 	}
 	return config, nil
 }

@@ -9,6 +9,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/unlock"
 )
 
@@ -21,10 +22,10 @@ const unlockAttempts = 3
 // and checks that the host then answers.
 func unlockHost(dir string, config appConfig, options deployOptions, duration time.Duration) error {
 	if config.background() {
-		return commandError{2, fmt.Errorf("%s is a %s; run ghost unlock in the folder of the node's app", config.Name, config.what())}
+		return exit.Usage(fmt.Errorf("%s is a %s; run ghost unlock in the folder of the node's app", config.Name, config.what()))
 	}
 	if options.host == "" {
-		return commandError{2, errors.New("ghost unlock needs --host: it unlocks one host at a time")}
+		return exit.Usage(errors.New("ghost unlock needs --host: it unlocks one host at a time"))
 	}
 	host, target, err := resolveDeployHost(config, options.host)
 	if err != nil {
@@ -32,15 +33,15 @@ func unlockHost(dir string, config appConfig, options deployOptions, duration ti
 	}
 	secrets, err := secretsDir(dir, config)
 	if err != nil {
-		return commandError{3, err}
+		return exit.Failed(err)
 	}
 	key, err := loadDeployKey(secrets)
 	if err != nil {
-		return commandError{3, err}
+		return exit.Failed(err)
 	}
 	packet, err := unlock.Make(key, config.Name, duration, time.Now())
 	if err != nil {
-		return commandError{2, fmt.Errorf("--for: %w", err)}
+		return exit.Usage(fmt.Errorf("--for: %w", err))
 	}
 	until := time.Now().Add(duration)
 	conn, err := net.Dial("udp", target.Address)

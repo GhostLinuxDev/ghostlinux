@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 )
 
 // writeGhostConfig makes an app folder holding ghost.json with content.
@@ -66,7 +68,7 @@ func TestHelperIsBackground(t *testing.T) {
 		t.Fatalf("a helper's health: %+v, %v", config.Health, err)
 	}
 	err = enrol("", helper, deployOptions{}, enrolOptions{})
-	if exitCode(err) != 2 || !strings.Contains(err.Error(), "git is a helper") {
+	if exit.Code(err) != exit.CodeUsage || !strings.Contains(err.Error(), "git is a helper") {
 		t.Fatalf("enrol from a helper's folder: %v", err)
 	}
 }

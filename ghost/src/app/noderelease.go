@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/operator"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
@@ -455,7 +456,7 @@ type releaseOptions struct {
 // releaseCommand runs ghost release verify, publish or promote, in the
 // ghostlinux checkout, with the operator's deploy key and key list.
 func releaseCommand(subcommand string, args []string, options releaseOptions) error {
-	usage := commandError{2, errors.New("usage: ghost release verify <version>, ghost release publish <version> or ghost release promote <channel> <version>")}
+	usage := exit.Usage(errors.New("usage: ghost release verify <version>, ghost release publish <version> or ghost release promote <channel> <version>"))
 	want := 1
 	if subcommand == "promote" {
 		want = 2
@@ -465,14 +466,14 @@ func releaseCommand(subcommand string, args []string, options releaseOptions) er
 	}
 	version, err := release.ParseVersion(strings.TrimPrefix(args[want-1], "r"))
 	if err != nil {
-		return commandError{2, err}
+		return exit.Usage(err)
 	}
 	channel := options.channel
 	if subcommand == "promote" {
 		channel = args[0]
 	}
 	if channel != release.Testing && channel != release.Stable {
-		return commandError{2, fmt.Errorf("the channels are %s and %s, not %q", release.Testing, release.Stable, channel)}
+		return exit.Usage(fmt.Errorf("the channels are %s and %s, not %q", release.Testing, release.Stable, channel))
 	}
 	dir, err := os.Getwd()
 	if err != nil {
@@ -480,15 +481,15 @@ func releaseCommand(subcommand string, args []string, options releaseOptions) er
 	}
 	root, err := builtFile(dir, "")
 	if err != nil {
-		return commandError{2, err}
+		return exit.Usage(err)
 	}
 	root = filepath.Clean(root)
 	if moduleOf(root) != ghostModule {
-		return commandError{2, fmt.Errorf("run ghost release in the ghostlinux checkout, not in %s", root)}
+		return exit.Usage(fmt.Errorf("run ghost release in the ghostlinux checkout, not in %s", root))
 	}
 	secrets, err := operator.Dir()
 	if err != nil {
-		return commandError{3, err}
+		return exit.Failed(err)
 	}
 	host := githubReleases{dir: root}
 	switch subcommand {
@@ -502,7 +503,7 @@ func releaseCommand(subcommand string, args []string, options releaseOptions) er
 		return usage
 	}
 	if err != nil {
-		return commandError{3, err}
+		return exit.Failed(err)
 	}
 	return nil
 }
