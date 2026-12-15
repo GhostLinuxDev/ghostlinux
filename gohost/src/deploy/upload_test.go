@@ -83,7 +83,7 @@ func TestUploadDeadline(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			uploadTimeout = test.limit
 			mux := http.NewServeMux()
-			mux.HandleFunc("PUT /v1/releases/{sha256}", (&Server{App: "demo"}).upload)
+			mux.HandleFunc("PUT /v1/releases/{sha256}", (&Server{Root: t.TempDir(), App: "demo"}).upload)
 			server := &http.Server{Handler: mux, ReadTimeout: 50 * time.Millisecond, WriteTimeout: 50 * time.Millisecond}
 			listener := pipeListener{conns: make(chan net.Conn, 1)}
 			client, conn := net.Pipe()

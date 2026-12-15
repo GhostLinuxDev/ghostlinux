@@ -211,10 +211,7 @@ func TestPublishReplacesDamagedRelease(t *testing.T) {
 	}
 	s := &Server{Root: root, App: "demo", Keys: []ed25519.PublicKey{public}}
 	files := map[string][]byte{"app": []byte("app"), "manifest": []byte("{}"), "signature": ed25519.Sign(private, []byte("{}"))}
-	err = s.publishRelease(brokenRelease, files)
-	if err != nil {
-		t.Fatal(err)
-	}
+	publish(t, s, brokenRelease, files)
 	err = s.checkRelease(brokenRelease)
 	if err != nil {
 		t.Fatal(err)

@@ -9,6 +9,8 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -207,6 +209,17 @@ func TestMaxReleaseMBComesFromTheManifest(t *testing.T) {
 		handler.ServeHTTP(w, test.request)
 		if w.Code != test.want {
 			t.Fatalf("%s: %d %s, want %d", test.name, w.Code, w.Body, test.want)
+		}
+		// The executable is written to a staging folder as it arrives, which
+		// is gone once the upload is refused or published.
+		entries, err := os.ReadDir(filepath.Join(node.Root, "releases"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range entries {
+			if strings.HasPrefix(entry.Name(), stagingPrefix) {
+				t.Fatalf("%s: left the staging folder %s", test.name, entry.Name())
+			}
 		}
 	}
 	_, err := Trust{App: "demo", Keys: node.Keys}.Release(node.Root, id)

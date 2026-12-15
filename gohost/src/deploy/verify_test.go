@@ -24,13 +24,27 @@ func storedRelease(t *testing.T, root, app string, key ed25519.PrivateKey, binar
 		t.Fatal(err)
 	}
 	s := &Server{Root: root, App: "demo"}
-	err = s.publishRelease(id, map[string][]byte{
-		"app": binary, "manifest": manifest, "signature": ed25519.Sign(key, manifest),
-	})
+	publish(t, s, id, map[string][]byte{"app": binary, "manifest": manifest, "signature": ed25519.Sign(key, manifest)})
+	return id
+}
+
+// publish stages a release's files as an upload does, the executable first,
+// and publishes them as the release id.
+func publish(t *testing.T, s *Server, id string, files map[string][]byte) {
+	t.Helper()
+	dir, err := s.stageRelease()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return id
+	defer os.RemoveAll(dir)
+	err = os.WriteFile(filepath.Join(dir, "app"), files["app"], 0755)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.publishRelease(id, dir, files)
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestVerifyRelease(t *testing.T) {

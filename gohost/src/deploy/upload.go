@@ -62,8 +62,19 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer uploading.Unlock()
+	// The executable is written to a staging folder as it arrives, and never
+	// held in memory. The folder becomes the release once it is checked, and
+	// is removed otherwise.
+	dir, err := s.stageRelease()
+	if err != nil {
+		log.Printf("GoHost deploy: stage %s release %s: %v", app, id, err)
+		fail(w, 500, "storage", "could not stage release")
+		return
+	}
+	defer os.RemoveAll(dir)
+	executable := &diskField{path: filepath.Join(dir, "app"), mode: 0755}
 	sizes := map[string]int64{"app": maxUpload, "manifest": 64 << 10, "signature": ed25519.SignatureSize}
-	limits := &fieldLimits{sizes: sizes, timeout: uploadWaitFor(maxUpload)}
+	limits := &fieldLimits{sizes: sizes, timeout: uploadWaitFor(maxUpload), disk: map[string]*diskField{"app": executable}}
 	// A signed manifest sent before the executable may set its limit, and
 	// the time to send it. One sent after it, as an older ghost sends it,
 	// leaves the executable to the store's own limit.
@@ -101,10 +112,10 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var manifest apprelease.Manifest
-	sum := sha256.Sum256(files["app"])
-	if err := json.Unmarshal(files["manifest"], &manifest); err != nil ||
+	err = json.Unmarshal(files["manifest"], &manifest)
+	if err != nil ||
 		manifest.Schema != 1 || manifest.App != app || manifest.Kind != s.Kind ||
-		manifest.Size <= 0 || manifest.Size != int64(len(files["app"])) || hex.EncodeToString(sum[:]) != manifest.SHA256 ||
+		manifest.Size <= 0 || manifest.Size != executable.size || executable.sha256 != manifest.SHA256 ||
 		!namesRelease(id, manifest) {
 		fail(w, 400, "manifest", "manifest does not match the binary, app, kind, or release ID")
 		return
@@ -152,7 +163,9 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := s.publishRelease(id, files); err != nil {
+	err = s.publishRelease(id, dir, files)
+	if err != nil {
+		log.Printf("GoHost deploy: publish %s release %s: %v", app, id, err)
 		fail(w, 500, "storage", "could not stage release")
 		return
 	}
@@ -162,17 +175,67 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 // fieldLimits are the limits on the fields of a multipart upload: the size of
 // each, by name, and the time to send them all. before, if set, is called
 // before each field is read, with the fields read so far, and may change the
-// limits; an error from it refuses the upload's manifest.
+// limits; an error from it refuses the upload's manifest. A field in disk
+// is written to its file in place of memory.
 type fieldLimits struct {
 	sizes   map[string]int64
 	timeout time.Duration
 	before  func(name string, files map[string][]byte) error
+	disk    map[string]*diskField
+}
+
+// diskField is a field of an upload written to the file at path, with mode.
+// readFields sets its size and SHA-256, as hex, once it has arrived.
+type diskField struct {
+	path   string
+	mode   os.FileMode
+	size   int64
+	sha256 string
+}
+
+// writeFailure is a failure to write a field to disk, where other failures
+// in reading a field are the client's.
+type writeFailure struct{ error }
+
+// failingWriter marks the failures of w as writeFailures.
+type failingWriter struct{ w io.Writer }
+
+func (f failingWriter) Write(p []byte) (int, error) {
+	n, err := f.w.Write(p)
+	if err != nil {
+		return n, writeFailure{err}
+	}
+	return n, nil
+}
+
+// readToDisk writes part to field's file, up to limit and one byte more to
+// show that it is too large, and returns how much it read.
+func readToDisk(part io.Reader, field *diskField, limit int64) (int64, error) {
+	f, err := os.OpenFile(field.path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, field.mode)
+	if err != nil {
+		return 0, writeFailure{err}
+	}
+	defer f.Close()
+	hash := sha256.New()
+	read, err := io.Copy(io.MultiWriter(failingWriter{f}, hash), io.LimitReader(part, limit+1))
+	if err != nil {
+		return read, err
+	}
+	err = f.Sync()
+	if err == nil {
+		err = f.Close()
+	}
+	if err != nil {
+		return read, writeFailure{err}
+	}
+	field.size, field.sha256 = read, hex.EncodeToString(hash.Sum(nil))
+	return read, nil
 }
 
 // readFields reads the fields of a multipart upload, each up to its size in
 // limits. It answers the request and returns false if the upload cannot be
 // read, or has a field that is unknown, repeated or too large. A caller
-// checks that every field arrived.
+// checks that every field arrived: one written to disk is nil in the map.
 func readFields(w http.ResponseWriter, r *http.Request, limits *fieldLimits) (map[string][]byte, bool) {
 	parts, err := r.MultipartReader()
 	if err != nil {
@@ -180,6 +243,7 @@ func readFields(w http.ResponseWriter, r *http.Request, limits *fieldLimits) (ma
 		return nil, false
 	}
 	files := map[string][]byte{}
+	seen := map[string]bool{}
 	for {
 		part, err := parts.NextPart()
 		if errors.Is(err, io.EOF) {
@@ -191,10 +255,11 @@ func readFields(w http.ResponseWriter, r *http.Request, limits *fieldLimits) (ma
 		}
 		name := part.FormName()
 		_, known := limits.sizes[name]
-		if !known || files[name] != nil {
+		if !known || seen[name] {
 			fail(w, 400, "multipart", "unexpected or duplicate release field")
 			return nil, false
 		}
+		seen[name] = true
 		if limits.before != nil {
 			err = limits.before(name, files)
 			if err != nil {
@@ -203,6 +268,27 @@ func readFields(w http.ResponseWriter, r *http.Request, limits *fieldLimits) (ma
 			}
 		}
 		limit := limits.sizes[name]
+		field := limits.disk[name]
+		if field != nil {
+			read, err := readToDisk(part, field, limit)
+			var failure writeFailure
+			if errors.As(err, &failure) {
+				log.Printf("GoHost deploy: write upload field %s: %v", name, err)
+				fail(w, 500, "storage", "could not stage release")
+				return nil, false
+			}
+			if err != nil {
+				invalidUpload(w, err, limits.timeout)
+				return nil, false
+			}
+			if read > limit {
+				fail(w, 413, "too_large", "release field exceeds the size limit")
+				return nil, false
+			}
+			// It arrived, and its contents are on the disk.
+			files[name] = nil
+			continue
+		}
 		data, err := io.ReadAll(io.LimitReader(part, limit+1))
 		if err != nil {
 			invalidUpload(w, err, limits.timeout)
@@ -294,27 +380,33 @@ func invalidUpload(w http.ResponseWriter, err error, timeout time.Duration) {
 	fail(w, 400, "multipart", "could not read release fields")
 }
 
-func (s *Server) publishRelease(id string, files map[string][]byte) error {
+// stageRelease makes a staging folder for an upload in the store's
+// releases, which removeAbandonedUploads removes if a restart interrupts it.
+func (s *Server) stageRelease() (string, error) {
 	releases := filepath.Join(s.Root, "releases")
 	// A service's store is made with its first release.
 	err := os.MkdirAll(releases, 0755)
 	if err != nil {
-		return err
+		return "", err
 	}
 	dir, err := os.MkdirTemp(releases, stagingPrefix+"*")
 	if err != nil {
-		return err
+		return "", err
 	}
-	defer os.RemoveAll(dir)
-	if err := os.Chmod(dir, 0755); err != nil {
-		return err
+	err = os.Chmod(dir, 0755)
+	if err != nil {
+		os.RemoveAll(dir)
+		return "", err
 	}
-	for field, name := range map[string]string{"app": "app", "manifest": "manifest.json", "signature": "manifest.sig"} {
-		mode := os.FileMode(0644)
-		if field == "app" {
-			mode = 0755
-		}
-		f, err := os.OpenFile(filepath.Join(dir, name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	return dir, nil
+}
+
+// publishRelease writes the manifest and signature beside the executable in
+// the staging folder dir, and makes the folder the release id.
+func (s *Server) publishRelease(id, dir string, files map[string][]byte) error {
+	releases := filepath.Join(s.Root, "releases")
+	for field, name := range map[string]string{"manifest": "manifest.json", "signature": "manifest.sig"} {
+		f, err := os.OpenFile(filepath.Join(dir, name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
 		if err != nil {
 			return err
 		}
@@ -330,7 +422,8 @@ func (s *Server) publishRelease(id string, files map[string][]byte) error {
 			return closeErr
 		}
 	}
-	if err := syncDir(dir); err != nil {
+	err := syncDir(dir)
+	if err != nil {
 		return err
 	}
 	final := filepath.Join(releases, id)
