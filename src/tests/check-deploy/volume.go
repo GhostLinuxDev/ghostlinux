@@ -11,6 +11,10 @@ import (
 // the serial number of its disk, as a host makes a volume's name.
 const volumeName = "volume-check"
 
+// volumeGrowth is how much larger the volume's disk is than its filesystem,
+// as after a volume is resized at its host.
+const volumeGrowth = 16 << 20
+
 // checkVolumeMissing deploys the running release again with its host
 // naming a volume the node does not have, which must not start, then with
 // the one it has, which restarts the same release with it. The app's
@@ -66,7 +70,13 @@ func (c *checker) checkVolumeMissing(running string) error {
 		return fmt.Errorf("after naming the volume: current %q, activation %+v, volume %+v; want %q active on %s, with its size",
 			state.Current, state.Activation, state.Volume, running, volumeName)
 	}
-	c.step("ok  naming only a volume restarted the running release with it, and status reports it")
+	// The filesystem was made for a disk volumeGrowth smaller, so it is
+	// larger than that disk only if GoHost grew it.
+	if state.Volume.Size <= c.volumeSourceBytes {
+		return fmt.Errorf("the volume's filesystem is %d bytes, on a disk of %d: it was not grown from the %d it was made with",
+			state.Volume.Size, c.volumeSourceBytes+volumeGrowth, c.volumeSourceBytes)
+	}
+	c.step("ok  naming only a volume restarted the running release with it, grew its filesystem to fill its disk, %d MiB, and status reports it", state.Volume.Size>>20)
 	return nil
 }
 

@@ -70,6 +70,7 @@ func useVolume(name string, uid int) (string, error) {
 		}
 		mountedVolumes.names[name] = true
 		log.Printf("GoHost storage: mounted volume %s, %s", name, filepath.Base(device))
+		growVolume(name, device, target)
 	}
 	info, err := os.Stat(target)
 	if err != nil {
@@ -91,6 +92,23 @@ func useVolume(name string, uid int) (string, error) {
 		return "", fmt.Errorf("volume %s belongs to user %d, and this release runs as user %d: a volume belongs to one app or one service", name, stat.Uid, uid)
 	}
 	return target, nil
+}
+
+// growVolume grows a volume's filesystem to fill its disk once it is
+// mounted, as a host lets a volume be made larger but leaves its filesystem
+// as it was. A volume made larger while it is attached may not be seen
+// until the node restarts, as the kernel reads a disk's size when it finds
+// it. A failure leaves the filesystem as it was, and the release still
+// starts with its data.
+func growVolume(name, device, target string) {
+	from, to, err := growExt4(device, target)
+	if err != nil {
+		log.Printf("GoHost storage: could not grow volume %s's filesystem: %v", name, err)
+		return
+	}
+	if to > from {
+		log.Printf("GoHost storage: grew volume %s's filesystem from %s to %s", name, mib(from), mib(to))
+	}
 }
 
 // volumeDevice returns the SCSI disk called name, by its serial number or

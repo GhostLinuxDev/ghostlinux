@@ -13,7 +13,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/bootdisk"
 )
 
-// The ioctls that grow the boot disk.
+// The ioctls that grow the boot disk and volumes.
 const (
 	// blkGetSize64 gives a block device's size in bytes.
 	blkGetSize64 = 0x80081272
@@ -82,46 +82,53 @@ func tryGrowPartition(partition string) error {
 // growFilesystem grows the mounted boot disk's ext4 filesystem to fill its
 // partition. It does nothing once the filesystem fills it.
 func growFilesystem(partition string) {
-	err := tryGrowFilesystem(partition)
+	from, to, err := growExt4(partition, releaseMount)
 	if err != nil {
 		log.Printf("GoHost storage: could not grow the boot disk's filesystem: %v", err)
+		return
+	}
+	if to > from {
+		log.Printf("GoHost storage: grew the boot disk's filesystem from %s to %s", mib(from), mib(to))
 	}
 }
 
-func tryGrowFilesystem(partition string) error {
-	partitionBytes, err := deviceSize(partition)
+// growExt4 grows the ext4 filesystem on device, mounted at mount, to fill
+// device, and returns its size in bytes before and after. It changes nothing
+// once the filesystem fills the device. The kernel grows a mounted
+// filesystem in place, so nothing on it is moved or stopped.
+func growExt4(device, mount string) (from, to uint64, err error) {
+	deviceBytes, err := deviceSize(device)
 	if err != nil {
-		return err
+		return 0, 0, err
 	}
-	f, err := os.Open(partition)
+	f, err := os.Open(device)
 	if err != nil {
-		return err
+		return 0, 0, err
 	}
 	superblock := make([]byte, 1024)
 	_, err = f.ReadAt(superblock, 1024)
 	f.Close()
 	if err != nil {
-		return fmt.Errorf("read the ext4 superblock: %w", err)
+		return 0, 0, fmt.Errorf("read the ext4 superblock: %w", err)
 	}
 	blocks, blockSize, err := bootdisk.Blocks(superblock)
 	if err != nil {
-		return err
+		return 0, 0, err
 	}
-	want := partitionBytes / blockSize
+	want := deviceBytes / blockSize
 	if want <= blocks {
-		return nil
+		return blocks * blockSize, blocks * blockSize, nil
 	}
-	mount, err := os.Open(releaseMount)
+	dir, err := os.Open(mount)
 	if err != nil {
-		return err
+		return 0, 0, err
 	}
-	defer mount.Close()
-	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, mount.Fd(), ext4ResizeFS, uintptr(unsafe.Pointer(&want)))
+	defer dir.Close()
+	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, dir.Fd(), ext4ResizeFS, uintptr(unsafe.Pointer(&want)))
 	if errno != 0 {
-		return fmt.Errorf("resize from %d to %d blocks: %w", blocks, want, errno)
+		return 0, 0, fmt.Errorf("resize from %d to %d blocks: %w", blocks, want, errno)
 	}
-	log.Printf("GoHost storage: grew the boot disk's filesystem from %s to %s", mib(blocks*blockSize), mib(want*blockSize))
-	return nil
+	return blocks * blockSize, want * blockSize, nil
 }
 
 // deviceSize returns the size of the block device at path, in bytes.

@@ -80,6 +80,7 @@ GoHost mounts the volume and your app finds it at `/data`, writable and owned by
 - The volume travels in the signed deploy intent, not the release. A deploy that changes only the volume restarts the running release with it. A rollback keeps the current volume.
 - If the named volume is not attached, the release does not start, as running with no data would be worse. A deploy fails and the old release keeps running; a node that boots without its volume runs no app until it is attached.
 - GoHost never formats a disk, and refuses one whose filesystem has recorded errors.
+- To make a volume larger, resize it at your host. GoHost grows its filesystem to fill the disk when it mounts it, with the app running. A volume resized while attached may not show its new size until the node restarts: run `ghost restart`.
 - Files on a volume can't be executed.
 - A name has only letters, digits, dots, hyphens and underscores.
 - `ghost status` shows the volume, and `ghost status --json` reports its name, size and free space.

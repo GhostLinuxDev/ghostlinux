@@ -233,7 +233,10 @@ type checker struct {
 	// attaches as a SCSI disk. volume is the volume the app's ghost.json
 	// names, once set, and volumeData what the app first reported of it.
 	volumeSource, volumeImage string
-	volume, volumeData        string
+	// volumeSourceBytes is the size of the volume's filesystem, which its
+	// disk is volumeGrowth larger than.
+	volumeSourceBytes  int64
+	volume, volumeData string
 	// groups are the groups of checks to run beside the essential ones.
 	groups map[string]bool
 	// unclaimed is an image that carries no key list, which the claim group
@@ -342,6 +345,17 @@ func (c *checker) prepare(image string) error {
 		err := copyFile(c.volumeImage, c.volumeSource)
 		if err != nil {
 			return fmt.Errorf("copy the volume (run make image first): %w", err)
+		}
+		// The disk is made larger than its filesystem, as a volume resized
+		// at its host is, for GoHost to grow the filesystem when it mounts it.
+		info, err := os.Stat(c.volumeImage)
+		if err != nil {
+			return err
+		}
+		c.volumeSourceBytes = info.Size()
+		err = os.Truncate(c.volumeImage, c.volumeSourceBytes+volumeGrowth)
+		if err != nil {
+			return fmt.Errorf("grow the volume's disk: %w", err)
 		}
 	}
 	// The node starts as one made before GoHost carried GRUB's files.
