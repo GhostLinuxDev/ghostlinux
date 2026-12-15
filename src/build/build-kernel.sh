@@ -136,7 +136,9 @@ else
 
 	cd /gohost/output
 	if [ ! -f "$archive" ]; then
-		curl -fsSL --retry 3 "$base_url/$archive" -o "$archive.part"
+		# Retry any error, as a dropped HTTP/2 stream from the CDN is not one
+		# that curl retries by default. The checksum below catches a bad copy.
+		curl -fsSL --retry 3 --retry-all-errors "$base_url/$archive" -o "$archive.part"
 		printf '%s  %s\n' "$checksum" "$archive.part" | sha256sum -c -
 		mv "$archive.part" "$archive"
 	else
