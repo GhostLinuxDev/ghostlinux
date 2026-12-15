@@ -60,7 +60,7 @@ $(HELPER_FILE):
 
 $(ARCHIVE):
 	mkdir -p build
-	curl -fsSL --retry 3 -o "$@.part" "https://mirrors.edge.kernel.org/pub/software/scm/git/git-$(VERSION).tar.xz"
+	curl -fsSL --retry 3 -o "$@.part" "https://cdn.kernel.org/pub/software/scm/git/git-$(VERSION).tar.xz"
 	printf '%s  %s\n' "$(SHA256)" "$@.part" | shasum -a 256 -c -
 	mv "$@.part" "$@"
 
