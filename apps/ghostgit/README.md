@@ -1,9 +1,10 @@
 # Ghost Git
 
-A full git binary behind a simple wrapper app. ghostgit serves bare repositories over git's smart HTTP protocol, so that `git clone`, `fetch` and `push` work over HTTPS with a token as the password. For each fetch or push it runs the git helper, which GoHost puts at `/helpers/git`, and it keeps the repositories on the node's volume. It offers three routes:
+A full git binary behind a simple wrapper app. ghostgit serves bare repositories over git's smart HTTP protocol, so that `git clone`, `fetch` and `push` work over HTTPS with a token as the password. For each fetch or push it runs the git helper, which GoHost puts at `/helpers/git`, and it keeps the repositories on the node's volume. It offers four routes:
 
 - `GET /health` answers 200 with `ok:` and the helper's git version, or 503 if git or the volume can't be used. It needs no token.
 - `POST /admin/repos` creates a repository. It needs a token with the admin right. `make repo` below sends it.
+- `DELETE /admin/repos/<name>` deletes a repository with no branches or tags, and refuses any other. It needs a token with the admin right. `make delete-repo` below sends it.
 - Everything else is git's smart HTTP protocol: `/<name>.git/info/refs`, `/<name>.git/git-upload-pack` for a clone or fetch, and `/<name>.git/git-receive-pack` for a push.
 
 Every route is served over HTTPS only. The node's proxy holds the TLS certificate, from Let's Encrypt, and passes requests to ghostgit on the node itself, so tokens and repositories never cross the network unencrypted. Port 80 is closed unless the host sets `redirect_port_80`, and even then it only redirects a GET to HTTPS and refuses a push, before git has sent a token. Use `https://` URLs, as git sends the token with every request.
@@ -80,6 +81,7 @@ It signs in as `$USER`, and curl asks for the password, which is a token with th
 - `PUBLIC=true` lets anyone clone and fetch it without a token. Pushing always needs a token with push rights.
 - `BRANCH=trunk` starts it on another branch than `main`.
 - `DENY_FORCE_PUSH=true` refuses pushes that rewrite history.
+- `FORMAT=sha256` names its objects with SHA-256 in place of git's default, SHA-1. See below.
 
 A repository is private unless it's made public, and to a token that can't read it, it doesn't exist: the server answers "not found". Then clone it:
 
@@ -87,9 +89,35 @@ A repository is private unless it's made public, and to a token that can't read 
 git clone https://git.example.com/project.git
 ```
 
+### SHA-1 and SHA-256
+
+git names each object by its hash, SHA-1 unless a repository was made with `git init --object-format=sha256`. The two can't exchange objects, so a repository on the server takes pushes only from repositories of its own format, and git can't change a repository's format once it's made. Pushing a SHA-256 repository into a SHA-1 one fails with "the receiving end does not support this repository's hash algorithm".
+
+To see an existing repository's format, run this in a checkout of it:
+
+```
+git rev-parse --show-object-format
+```
+
+If it says `sha256`, make the repository on the server to match:
+
+```
+make repo project FORMAT=sha256
+```
+
+### Delete an empty repository
+
+A repository made with the wrong format, or by mistake, can be deleted while it has no branches or tags:
+
+```
+make delete-repo project
+```
+
+The server refuses to delete a repository with any branch or tag, so no history can be lost this way. The name is free again afterwards.
+
 ## Move an existing repository
 
-To move a repository from another host, such as GitHub, make an empty one with `make repo project`, then copy every branch and tag into it from a bare copy of the old one. A bare copy has the old host's branches as its own, not only the one a checkout has:
+To move a repository from another host, such as GitHub, make an empty one with `make repo project`, with `FORMAT=sha256` if the old one uses SHA-256, then copy every branch and tag into it from a bare copy of the old one. A bare copy has the old host's branches as its own, not only the one a checkout has:
 
 ```
 git clone --bare https://github.com/owner/project.git project-move.git
@@ -138,7 +166,7 @@ Things that don't move with git:
 ## Limitations
 
 - No Git LFS. Large files stored with LFS can't be pushed or fetched: only their pointer files are kept.
-- There's no route to delete or rename a repository, or to change whether it's public or takes force pushes, after it's made. The node has no shell, so these wait for routes of their own.
+- A repository with history can't be deleted or renamed, and whether it's public, takes force pushes or uses SHA-256 can't be changed after it's made. Only an empty repository can be deleted. The node has no shell, so these wait for routes of their own.
 - Only git's smart HTTP protocol is served, over HTTPS: no SSH, no plain HTTP, no dumb HTTP, and no web pages for browsing.
 - Tokens are changed only by editing `secrets/app.env` and deploying.
 - At most four git processes run at once, as a fetch of a large repository uses a lot of memory. Further requests wait for one to finish.

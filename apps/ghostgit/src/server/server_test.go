@@ -152,7 +152,7 @@ func TestCreateRepo(t *testing.T) {
 	if w := postRepo(t, secrets["pusher"], body); w.Code != http.StatusForbidden {
 		t.Fatalf("without the admin right: %d", w.Code)
 	}
-	for _, bad := range []string{`{"name":"Demo"}`, `{"name":"demo","branch":"a..b"}`, `{"name":"demo","extra":1}`, `not json`} {
+	for _, bad := range []string{`{"name":"Demo"}`, `{"name":"demo","branch":"a..b"}`, `{"name":"demo","object_format":"md5"}`, `{"name":"demo","extra":1}`, `not json`} {
 		if w := postRepo(t, secrets["admin"], bad); w.Code != http.StatusBadRequest {
 			t.Errorf("%s: %d", bad, w.Code)
 		}
@@ -324,32 +324,8 @@ func TestCloneAndPush(t *testing.T) {
 	postRepo(t, secrets["admin"], `{"name":"open","public":true}`)
 	server := httptest.NewServer(routes())
 	defer server.Close()
-	remote := func(repo, secret string) string {
-		u, _ := url.Parse(server.URL + "/" + repo + ".git")
-		if secret != "" {
-			u.User = url.UserPassword("git", secret)
-		}
-		return u.String()
-	}
-	home := t.TempDir()
-	run := func(dir string, args ...string) (string, error) {
-		cmd := exec.Command(gitPath, args...)
-		cmd.Dir = dir
-		cmd.Env = []string{
-			"HOME=" + home, "PATH=/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0",
-			"GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com",
-			"GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com",
-		}
-		output, err := cmd.CombinedOutput()
-		return string(output), err
-	}
-	must := func(dir string, args ...string) {
-		t.Helper()
-		output, err := run(dir, args...)
-		if err != nil {
-			t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, output)
-		}
-	}
+	remote := func(repo, secret string) string { return remoteURL(server, repo, secret) }
+	run, must := localGit(t)
 
 	work := t.TempDir()
 	must(work, "init", "--quiet", "--initial-branch=main")
@@ -392,6 +368,128 @@ func TestCloneAndPush(t *testing.T) {
 	}
 	must(work, "push", "--quiet", remote("open", secrets["admin"]), "main")
 	must(t.TempDir(), "clone", "--quiet", remote("open", ""), "public")
+}
+
+// remoteURL is the address of repo on server, signed in with secret when it
+// isn't empty.
+func remoteURL(server *httptest.Server, repo, secret string) string {
+	u, _ := url.Parse(server.URL + "/" + repo + ".git")
+	if secret != "" {
+		u.User = url.UserPassword("git", secret)
+	}
+	return u.String()
+}
+
+// localGit returns functions that run this machine's git as a client would,
+// with a home of its own: run returns git's output and error, and must stops
+// the test if git fails.
+func localGit(t *testing.T) (func(dir string, args ...string) (string, error), func(dir string, args ...string)) {
+	home := t.TempDir()
+	run := func(dir string, args ...string) (string, error) {
+		cmd := exec.Command(gitPath, args...)
+		cmd.Dir = dir
+		cmd.Env = []string{
+			"HOME=" + home, "PATH=/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0",
+			"GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com",
+		}
+		output, err := cmd.CombinedOutput()
+		return string(output), err
+	}
+	must := func(dir string, args ...string) {
+		t.Helper()
+		output, err := run(dir, args...)
+		if err != nil {
+			t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, output)
+		}
+	}
+	return run, must
+}
+
+// A repository made with sha256 takes a push from a SHA-256 repository, and
+// one made with the default sha1 refuses it, as git can't mix the two.
+func TestSHA256Repo(t *testing.T) {
+	secrets := setupGit(t)
+	if w := postRepo(t, secrets["admin"], `{"name":"demo","object_format":"sha256"}`); w.Code != http.StatusCreated || !strings.Contains(w.Body.String(), `"object_format":"sha256"`) {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	if w := postRepo(t, secrets["admin"], `{"name":"older"}`); w.Code != http.StatusCreated || !strings.Contains(w.Body.String(), `"object_format":"sha1"`) {
+		t.Fatalf("create with the default: %d %s", w.Code, w.Body)
+	}
+	server := httptest.NewServer(routes())
+	defer server.Close()
+	run, must := localGit(t)
+
+	work := t.TempDir()
+	must(work, "init", "--quiet", "--initial-branch=main", "--object-format=sha256")
+	os.WriteFile(filepath.Join(work, "README"), []byte("hello\n"), 0o644)
+	must(work, "add", ".")
+	must(work, "commit", "--quiet", "-m", "first")
+	must(work, "push", "--quiet", remoteURL(server, "demo", secrets["admin"]), "main")
+	output, err := run(work, "push", "--quiet", remoteURL(server, "older", secrets["admin"]), "main")
+	if err == nil || !strings.Contains(output, "hash algorithm") {
+		t.Fatalf("a SHA-1 repository took a push from a SHA-256 one: %v\n%s", err, output)
+	}
+	clone := filepath.Join(t.TempDir(), "clone")
+	must(t.TempDir(), "clone", "--quiet", remoteURL(server, "demo", secrets["admin"]), clone)
+	format, _ := run(clone, "rev-parse", "--show-object-format")
+	if strings.TrimSpace(format) != "sha256" {
+		t.Fatalf("the clone's object format is %q", format)
+	}
+}
+
+func deleteRepo(secret, name string) *httptest.ResponseRecorder {
+	return serve(http.MethodDelete, "/admin/repos/"+name, secret, nil, nil)
+}
+
+// Only an admin token deletes a repository, and only an empty one.
+func TestDeleteRepo(t *testing.T) {
+	secrets := setupGit(t)
+	postRepo(t, secrets["admin"], `{"name":"team/empty"}`)
+	postRepo(t, secrets["admin"], `{"name":"demo"}`)
+	_, must := localGit(t)
+	// demo has a tag, on an object of its own.
+	blob := filepath.Join(t.TempDir(), "blob")
+	os.WriteFile(blob, []byte("kept\n"), 0o644)
+	cmd := exec.Command(gitPath, "--git-dir="+repoDir("demo"), "hash-object", "-w", blob)
+	id, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	must(dataDir, "--git-dir="+repoDir("demo"), "update-ref", "refs/tags/kept", strings.TrimSpace(string(id)))
+
+	if w := deleteRepo("", "team/empty"); w.Code != http.StatusUnauthorized {
+		t.Fatalf("without a token: %d", w.Code)
+	}
+	if w := deleteRepo(secrets["pusher"], "team/empty"); w.Code != http.StatusForbidden {
+		t.Fatalf("without the admin right: %d", w.Code)
+	}
+	for _, name := range []string{"missing", "Bad", "team/.new-0011", "a/b/c"} {
+		if w := deleteRepo(secrets["admin"], name); w.Code != http.StatusNotFound {
+			t.Errorf("%s: %d", name, w.Code)
+		}
+	}
+	if w := deleteRepo(secrets["admin"], "demo"); w.Code != http.StatusConflict {
+		t.Fatalf("a repository with a tag: %d %s", w.Code, w.Body)
+	}
+	if _, err := os.Stat(filepath.Join(repoDir("demo"), "refs", "tags", "kept")); err != nil {
+		t.Fatalf("the refused delete didn't put demo back: %v", err)
+	}
+	if w := deleteRepo(secrets["admin"], "team/empty"); w.Code != http.StatusNoContent {
+		t.Fatalf("delete: %d %s", w.Code, w.Body)
+	}
+	if _, err := os.Stat(repoDir("team/empty")); !os.IsNotExist(err) {
+		t.Fatalf("team/empty is still there: %v", err)
+	}
+	leftover, _ := filepath.Glob(filepath.Join(reposDir(), "*", ".delete-*"))
+	top, _ := filepath.Glob(filepath.Join(reposDir(), ".delete-*"))
+	if len(leftover)+len(top) != 0 {
+		t.Errorf("left %v %v", leftover, top)
+	}
+	// The name is free again, for a repository of the other format.
+	if w := postRepo(t, secrets["admin"], `{"name":"team/empty","object_format":"sha256"}`); w.Code != http.StatusCreated {
+		t.Fatalf("create again: %d %s", w.Code, w.Body)
+	}
 }
 
 // TestMain keeps the app's log lines out of the test's output.

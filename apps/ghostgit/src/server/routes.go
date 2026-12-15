@@ -5,12 +5,14 @@ import (
 	"net/http"
 )
 
-// routes serves the health check, the admin route that creates a
-// repository, and git's smart HTTP protocol for every repository.
+// routes serves the health check, the admin routes that create a
+// repository and delete an empty one, and git's smart HTTP protocol for
+// every repository.
 func routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", HandleHealth)
 	mux.HandleFunc("POST /admin/repos", HandleCreateRepo)
+	mux.HandleFunc("DELETE /admin/repos/{name...}", HandleDeleteRepo)
 	mux.HandleFunc("/", HandleGit)
 	return logRequests(mux)
 }
