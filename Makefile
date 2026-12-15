@@ -282,7 +282,8 @@ stop-image:
 # of checks for one kind of change: check-upgrade the kernel and GoHost upgrade
 # and the release feed, check-recovery rejected releases, rollback, recovery,
 # interrupted uploads and races, and check-claim claiming an unclaimed image.
-# check-deploy-extended runs every group, and then check-nodes.
+# check-deploy-extended runs every group, and then check-nodes and
+# check-rotate, one after another.
 CHECK_DEPLOY = cd "$(GOHOST)" && go run ./src/tests/check-deploy -keys "$(abspath $(NODE_LIST))" -unclaimed "images/gohost-linux-$(LINUX_VERSION).img" -volume "$(CHECK_VOLUME)"
 CHECK_IMAGE = "images/gohost-linux-$(LINUX_VERSION)-keys.img"
 # CHECK_VOLUME is the empty ext4 disk make image writes for the volume checks.
@@ -317,6 +318,7 @@ check-git:
 check-deploy-extended:
 	$(CHECK_DEPLOY) -check all $(CHECK_IMAGE)
 	$(MAKE) --no-print-directory check-nodes
+	$(MAKE) --no-print-directory check-rotate
 
 # check-nodes boots two copies of the private image as nodes of one app.
 check-nodes:
@@ -344,8 +346,6 @@ check-all:
 	@$(CHECK_ALL) check
 	@echo "== check-dhcp: boot with DHCP"
 	@$(CHECK_ALL) check-dhcp
-	@echo "== check-deploy-extended, with check-nodes"
+	@echo "== check-deploy-extended, with check-nodes and check-rotate"
 	@$(CHECK_ALL) check-deploy-extended
-	@echo "== check-rotate"
-	@$(CHECK_ALL) check-rotate
 	@echo "All checks passed."
