@@ -48,7 +48,7 @@ LINUX_SHA256 ?= 0b4e36affa68dcfe85fee4575e1760060fbf5d47b1794d63f9509c1a5dcc34ae
 export LINUX_VERSION LINUX_SHA256
 export UPGRADE_MAKE = $(MAKE)
 
-.PHONY: build build-go build-app ghost image image-build release-hashes check-reproducible builders start-image stop-image check check-dhcp check-deploy check-upgrade check-recovery check-claim check-git check-deploy-extended check-nodes check-rotate check-all upgrade-kernel
+.PHONY: build build-go build-app ghost image image-build release-hashes check-reproducible builders start-image stop-image check check-dhcp check-deploy check-upgrade check-recovery check-claim check-git check-deploy-extended check-nodes check-rotate check-all upgrade-kernel upgrade-git
 
 # The canary app goes into the initramfs that make check and make check-dhcp boot with
 # no disk. An image carries no app.
@@ -202,6 +202,14 @@ check-reproducible:
 # make upgrade-kernel DRY_RUN=1 only shows the pinned and latest versions.
 upgrade-kernel:
 	cd "$(GOHOST)" && go run ./src/build/upgrade-kernel/main.go $(if $(DRY_RUN),-dry-run)
+
+# make upgrade-git publishes the latest git as a new git helper, built by the
+# git-helper workflow, and pins it: see apps/ghostgit/git/upgrade.sh. Run it on
+# main, pushed. GIT_VERSION=<version> picks another git, VERIFY=1 also builds
+# it here and compares, REBUILD=1 publishes a new helper of the pinned git and
+# DRY_RUN=1 only shows the pinned and latest versions.
+upgrade-git:
+	$(MAKE) --no-print-directory -C "$(GOHOST)/apps/ghostgit/git" upgrade
 
 CHECK_HTTP_PORT ?= 18081
 QEMU_NETWORK = user,restrict=on,ipv6=off

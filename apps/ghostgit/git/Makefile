@@ -11,11 +11,12 @@
 # pin on the Mac or builds a new version of git. Until a helper is pinned,
 # ghost-build runs it too.
 #
-# A new helper, for a new git or zlib, new flags or a new build image: change
-# the pins below, run the git-helper workflow, download its artifact, then
-# make publish-helper RELEASE=git_<version>-<n> FILE=<path to git-linux-amd64>
-# and commit the pins it prints. The workflow builds again on that commit and
-# fails if its build does not match.
+# A new helper: make upgrade-git in the repository's root pins the latest git,
+# has the git-helper workflow build it, publishes the build and pins it, as
+# upgrade.sh explains. By hand: change the pins below, run the workflow,
+# download its artifact, then make publish-helper RELEASE=git_<version>-<n>
+# FILE=<path to git-linux-amd64> and commit the pins it prints. The workflow
+# builds again on that commit and fails if its build does not match.
 
 VERSION ?= 2.56.1
 SHA256 ?= f0b0bf89264b9bd2e1c640363e7529643989da76281600473c50745cd34a607f
@@ -36,7 +37,7 @@ HELPER_FILE = build/$(HELPER_ASSET)-$(HELPER_RELEASE)
 TOP = $(abspath $(CURDIR)/../../..)
 PLATFORM = --platform linux/amd64
 
-.PHONY: ghost-build from-source publish-helper clean
+.PHONY: ghost-build from-source publish-helper upgrade clean
 
 ifeq ($(HELPER_SHA256),)
 ghost-build: from-source
@@ -128,6 +129,11 @@ publish-helper:
 	fi; \
 	gh release edit "$(RELEASE)" --repo "$(HELPER_REPO)" --draft=false --latest=false; \
 	printf '\nPublished %s. Commit these pins in apps/ghostgit/git/Makefile:\n\nHELPER_RELEASE ?= %s\nHELPER_SHA256 ?= %s\n' "$(RELEASE)" "$(RELEASE)" "$$sum"
+
+# upgrade is make upgrade-git in the repository's root.
+upgrade:
+	@HELPER_REPO="$(HELPER_REPO)" PINNED_VERSION="$(VERSION)" PINNED_SHA256="$(SHA256)" PINNED_RELEASE="$(HELPER_RELEASE)" \
+		GIT_VERSION="$(GIT_VERSION)" REBUILD="$(REBUILD)" VERIFY="$(VERIFY)" DRY_RUN="$(DRY_RUN)" sh upgrade.sh
 
 clean:
 	rm -rf build bin
