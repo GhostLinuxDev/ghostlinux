@@ -71,6 +71,9 @@ const (
 	// QEMU puts on a network of its own.
 	privateNetwork = "10.99.0.0/24"
 	privateAddress = "10.99.0.15"
+	// qemuHost is the address the node sees ghost connect from through
+	// QEMU's port forwards.
+	qemuHost = "10.0.2.2"
 	// Every wait and timeout here is as short as a passing run allows. Raise
 	// one only if it causes a failure. A boot takes about 3s.
 	bootTimeout  = 15 * time.Second
@@ -207,6 +210,8 @@ type checker struct {
 	healthTimeout string
 	// nodeName is the name in the node's settings, when set.
 	nodeName string
+	// deployFrom is the node's deploy_from, when set.
+	deployFrom []string
 	// feed serves releases to the node in the extended checks, on feedPort,
 	// with a certificate from the CA in the file feedCA. With updates set,
 	// the node follows the feed.
@@ -519,13 +524,19 @@ func (c *checker) scenario() (err error) {
 	}
 	c.step("ok  the proxy runs as its own user, unable to gain privileges, in a root that holds only /proxy")
 
-	// A running node keeps the settings it started with.
+	// A running node keeps the settings it started with. It refuses a
+	// deploy_from that leaves out the address ghost connects from.
 	c.nodeName = "check-node"
+	err = c.refuseLockout()
+	if err != nil {
+		return err
+	}
+	c.deployFrom = []string{qemuHost, "192.0.2.0/24"}
 	err = errors.Join(c.configure("", healthPath), c.sendSettings("stored"))
 	if err != nil {
 		return fmt.Errorf("changed settings: %w", err)
 	}
-	c.step("ok  changed settings were stored for the next restart")
+	c.step("ok  changed settings were stored for the next restart, and a deploy_from without ghost's address refused")
 
 	away, err := c.restartNode(current, previous)
 	if err != nil {
@@ -540,6 +551,10 @@ func (c *checker) scenario() (err error) {
 		return fmt.Errorf("after restart: %w", err)
 	}
 	c.step("ok  selection and settings survived the restart")
+	if err := c.unlock(vm.console); err != nil {
+		return err
+	}
+	c.step("ok  the node took deploy_from at the restart, and a knock from ghost unlock")
 	if err := c.expectOnPrivate(current); err != nil {
 		return fmt.Errorf("after restart: %w", err)
 	}
@@ -587,6 +602,39 @@ func (c *checker) scenario() (err error) {
 	return nil
 }
 
+// refuseLockout checks that the node refuses settings whose deploy_from
+// leaves out ghost's address, which ghost enrol sends only with --force.
+func (c *checker) refuseLockout() error {
+	c.deployFrom = []string{"192.0.2.0/24"}
+	err := c.configure("", healthPath)
+	if err != nil {
+		return err
+	}
+	_, err = c.run("enrol", "--host", hostName, "--json")
+	if err == nil || !strings.Contains(err.Error(), "deploy_from") {
+		return fmt.Errorf("settings whose deploy_from leaves out ghost's address: %v, want them refused", err)
+	}
+	return nil
+}
+
+// unlock sends the node a knock with ghost unlock, and checks the node took
+// it. ghost's address is in deploy_from, so the node answers either way:
+// the console says whether the knock let it in.
+func (c *checker) unlock(console string) error {
+	_, err := c.run("unlock", "--host", hostName, "--for", "1m", "--json")
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(console)
+	if err != nil {
+		return err
+	}
+	if !bytes.Contains(data, []byte("unlocked the deploy API for "+qemuHost)) {
+		return fmt.Errorf("the node did not take the knock from ghost unlock; see %s", filepath.Base(console))
+	}
+	return nil
+}
+
 // sendSettings enrols the node again, which renews its certificate and sends
 // the settings in ghost.json, and checks what the node did with them.
 func (c *checker) sendSettings(want string) error {
@@ -625,6 +673,9 @@ func (c *checker) configure(ldflags, health string) error {
 	}
 	if c.nodeName != "" {
 		node["name"] = c.nodeName
+	}
+	if len(c.deployFrom) != 0 {
+		node["deploy_from"] = c.deployFrom
 	}
 	if c.volume != "" {
 		node["volume"] = c.volume
@@ -950,7 +1001,7 @@ func (c *checker) boot(number int, serving bool) (*machine, error) {
 		"-drive", "file=" + c.image + ",format=raw,if=none,id=boot",
 		"-device", "virtio-blk-pci,drive=boot,bootindex=0",
 		"-device", "virtio-rng-pci",
-		"-nic", fmt.Sprintf("user,restrict=on,ipv6=off,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:%d-:443,hostfwd=tcp:127.0.0.1:%d-:44678%s", c.httpsPort, c.deployPort, c.feedForward()),
+		"-nic", fmt.Sprintf("user,restrict=on,ipv6=off,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:%d-:443,hostfwd=tcp:127.0.0.1:%d-:44678,hostfwd=udp:127.0.0.1:%d-:44678%s", c.httpsPort, c.deployPort, c.deployPort, c.feedForward()),
 		// A second card, which is eth1 as it comes second. Nothing answers
 		// DHCP for the node here: GoHost sets the address from its settings.
 		"-nic", fmt.Sprintf("user,restrict=on,ipv6=off,model=virtio-net-pci,net=%s,hostfwd=tcp:127.0.0.1:%d-%s:443", privateNetwork, c.privatePort, privateAddress),
