@@ -28,8 +28,8 @@ ZLIB_ARCHIVE = build/zlib-$(ZLIB_VERSION).tar.xz
 # the file git-linux-amd64. The number after git's version counts helpers
 # built from that version, so a new zlib, new flags or a new build image give
 # a new helper without a new git. Empty until the first is published.
-HELPER_RELEASE ?=
-HELPER_SHA256 ?=
+HELPER_RELEASE ?= git_2.56.1-1
+HELPER_SHA256 ?= 0b4a163b301fde661c8e1275f6af159dd7db1031944d9a4a0421ceb90d761667
 HELPER_REPO = GhostLinuxDev/ghostlinux
 HELPER_ASSET = git-linux-amd64
 HELPER_FILE = build/$(HELPER_ASSET)-$(HELPER_RELEASE)
