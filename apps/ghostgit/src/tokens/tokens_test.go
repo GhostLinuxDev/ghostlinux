@@ -7,12 +7,12 @@ import (
 )
 
 func TestNewAndFind(t *testing.T) {
-	secret, line, err := New("kenny", "push=*:admin")
+	secret, line, err := New("alice", "push=*:admin")
 	if err != nil {
 		t.Fatal(err)
 	}
 	name, value, _ := strings.Cut(line, "=")
-	if name != "GIT_TOKEN_kenny" || strings.Contains(line, secret) {
+	if name != "GIT_TOKEN_alice" || strings.Contains(line, secret) {
 		t.Fatalf("line %q", line)
 	}
 	tokens, err := Parse(map[string]string{name: value, "OTHER": "x"})
@@ -20,7 +20,7 @@ func TestNewAndFind(t *testing.T) {
 		t.Fatal(err)
 	}
 	token, ok := Find(tokens, secret, time.Now())
-	if !ok || token.Name != "kenny" || !token.Admin || !token.CanPush("any/repo") {
+	if !ok || token.Name != "alice" || !token.Admin || !token.CanPush("any/repo") {
 		t.Fatalf("found %v %+v", ok, token)
 	}
 	_, ok = Find(tokens, secret+"x", time.Now())

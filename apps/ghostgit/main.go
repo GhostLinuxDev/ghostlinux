@@ -2,7 +2,7 @@
 // running the git helper that GoHost puts at /helpers/git.
 //
 // On a laptop, ghostgit token <name> <rights> makes a token, such as
-// ghostgit token kenny 'push=*:admin', and prints it with the line for
+// ghostgit token <name> 'push=*:admin', and prints it with the line for
 // secrets/app.env that holds its hash.
 package main
 
