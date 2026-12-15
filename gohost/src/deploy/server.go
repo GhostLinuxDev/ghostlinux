@@ -246,15 +246,6 @@ func (s *Server) prepare() {
 	}
 }
 
-// maxRelease is the largest executable the store accepts from a release that
-// sets no max_release_mb. A helper's may be as large as a service's.
-func (s *Server) maxRelease() int64 {
-	if s.Kind != "" {
-		return maxServiceUpload
-	}
-	return maxUpload
-}
-
 // ErrNoRelease means the store has no selection, as on a new node before its
 // first deploy.
 var ErrNoRelease = errors.New("no release has been deployed")

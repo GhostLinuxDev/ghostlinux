@@ -69,7 +69,7 @@ type appConfig struct {
 	MaxRequestBytes int64  `json:"max_request_bytes,omitempty"`
 	RequestTimeout  string `json:"request_timeout,omitempty"`
 	// MaxReleaseMB asks a node to take a larger executable than its own
-	// limit, in MiB: 16 for an app and 32 for a service or a helper.
+	// limit of 64, in MiB.
 	MaxReleaseMB int64                 `json:"max_release_mb,omitempty"`
 	Health       health                `json:"health"`
 	Hosts        map[string]deployHost `json:"hosts,omitempty"`
@@ -349,11 +349,10 @@ func checkVolume(config appConfig) error {
 }
 
 // The limits on the size of a release's executable: a node's own, in bytes,
-// for an app and for a service or a helper, and the most max_release_mb may
-// ask for, in MiB, which a node enforces.
+// for an app, a service or a helper, and the most max_release_mb may ask
+// for, in MiB, which a node enforces.
 const (
-	defaultReleaseBytes = 16 << 20
-	serviceReleaseBytes = 32 << 20
+	defaultReleaseBytes = 64 << 20
 	maxReleaseMB        = 500
 )
 
@@ -371,9 +370,6 @@ func checkReleaseLimit(config appConfig) error {
 func releaseLimit(config appConfig) int64 {
 	if config.MaxReleaseMB != 0 {
 		return config.MaxReleaseMB << 20
-	}
-	if config.Kind != "" {
-		return serviceReleaseBytes
 	}
 	return defaultReleaseBytes
 }

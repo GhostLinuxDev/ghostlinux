@@ -20,39 +20,30 @@ import (
 )
 
 const (
-	// maxUpload bounds the app's executable, unless its manifest sets
-	// max_release_mb.
-	maxUpload = 16 << 20
-	// maxServiceUpload bounds a background service's executable, which is
-	// often a third party's and larger than the app.
-	maxServiceUpload = 32 << 20
+	// maxUpload bounds the executable of an app, a background service or a
+	// helper, unless its manifest sets max_release_mb. Few need more.
+	maxUpload = 64 << 20
+	// uploadUnit is the size a client has uploadTimeout to send.
+	uploadUnit = 16 << 20
 	// maxUploadFields is room in a request for the manifest, the signature
 	// and the multipart framing.
 	maxUploadFields = 128 << 10
 	stagingPrefix   = ".upload-"
 )
 
-// uploadTimeout is how long a client has to send an app release. A full
-// upload fits at about 1.1 Mbit/s. It replaces the server's shorter timeouts.
-// A background service or a helper has twice as long for twice the size.
+// uploadTimeout is how long a client has to send each uploadUnit of a
+// release, which fits at about 1.1 Mbit/s, and a system upgrade. It replaces
+// the server's shorter timeouts.
 var uploadTimeout = 2 * time.Minute
 
-// uploadWait is how long a client has to send a release to this store.
-func (s *Server) uploadWait() time.Duration {
-	if s.Kind != "" {
-		return 2 * uploadTimeout
-	}
-	return uploadTimeout
-}
-
 // uploadWaitFor is how long a client has to send a release whose executable
-// may be as large as size: uploadWait, longer in proportion for a larger one.
-func (s *Server) uploadWaitFor(size int64) time.Duration {
-	wait := s.uploadWait()
-	if size <= s.maxRelease() {
-		return wait
+// may be as large as size: uploadTimeout for each uploadUnit, and at least
+// uploadTimeout.
+func uploadWaitFor(size int64) time.Duration {
+	if size <= uploadUnit {
+		return uploadTimeout
 	}
-	return time.Duration(float64(wait) * float64(size) / float64(s.maxRelease()))
+	return time.Duration(float64(uploadTimeout) * float64(size) / uploadUnit)
 }
 
 func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
@@ -71,8 +62,8 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer uploading.Unlock()
-	sizes := map[string]int64{"app": s.maxRelease(), "manifest": 64 << 10, "signature": ed25519.SignatureSize}
-	limits := &fieldLimits{sizes: sizes, timeout: s.uploadWait()}
+	sizes := map[string]int64{"app": maxUpload, "manifest": 64 << 10, "signature": ed25519.SignatureSize}
+	limits := &fieldLimits{sizes: sizes, timeout: uploadWaitFor(maxUpload)}
 	// A signed manifest sent before the executable may set its limit, and
 	// the time to send it. One sent after it, as an older ghost sends it,
 	// leaves the executable to the store's own limit.
@@ -90,12 +81,12 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return nil
 		}
-		size, err := ReleaseLimit(s.Kind, signed.MaxReleaseMB)
+		size, err := ReleaseLimit(signed.MaxReleaseMB)
 		if err != nil {
 			return err
 		}
 		sizes["app"] = size
-		limits.timeout = s.uploadWaitFor(size)
+		limits.timeout = uploadWaitFor(size)
 		extendUploadDeadlines(w, limits.timeout)
 		return nil
 	}
@@ -118,7 +109,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "manifest", "manifest does not match the binary, app, kind, or release ID")
 		return
 	}
-	limit, err := ReleaseLimit(s.Kind, manifest.MaxReleaseMB)
+	limit, err := ReleaseLimit(manifest.MaxReleaseMB)
 	if err != nil {
 		fail(w, 400, "manifest", err.Error())
 		return

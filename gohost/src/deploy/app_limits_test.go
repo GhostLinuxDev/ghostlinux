@@ -126,22 +126,19 @@ func TestNamesRelease(t *testing.T) {
 
 func TestReleaseLimit(t *testing.T) {
 	for _, test := range []struct {
-		name, kind string
-		mb         int64
-		want       int64
-		wantErr    bool
+		name    string
+		mb      int64
+		want    int64
+		wantErr bool
 	}{
-		{name: "an app's own", want: maxUpload},
-		{name: "a service's own", kind: KindService, want: maxServiceUpload},
-		{name: "a helper's own", kind: KindHelper, want: maxServiceUpload},
-		{name: "a larger one", mb: 32, want: 32 << 20},
+		{name: "the node's own", want: 64 << 20},
+		{name: "a larger one", mb: 128, want: 128 << 20},
 		{name: "a smaller one", mb: 1, want: 1 << 20},
-		{name: "a service's larger one", kind: KindService, mb: 64, want: 64 << 20},
 		{name: "the ceiling", mb: 500, want: 500 << 20},
 		{name: "past the ceiling", mb: 501, wantErr: true},
 		{name: "negative", mb: -1, wantErr: true},
 	} {
-		got, err := ReleaseLimit(test.kind, test.mb)
+		got, err := ReleaseLimit(test.mb)
 		if test.wantErr {
 			if err == nil || !strings.Contains(err.Error(), "max_release_mb") {
 				t.Errorf("%s: got %d, %v; want an error about max_release_mb", test.name, got, err)
@@ -201,10 +198,10 @@ func TestMaxReleaseMBComesFromTheManifest(t *testing.T) {
 		want    int
 	}{
 		{"no setting", manifestFirstUpload(t, path, binary, manifest(0)), http.StatusRequestEntityTooLarge},
-		{"the setting after the executable", uploadRequest(t, path, binary, manifest(32)), http.StatusRequestEntityTooLarge},
+		{"the setting after the executable", uploadRequest(t, path, binary, manifest(128)), http.StatusRequestEntityTooLarge},
 		{"a setting smaller than the executable", manifestFirstUpload(t, path, binary, manifest(1)), http.StatusRequestEntityTooLarge},
 		{"a setting past the ceiling", manifestFirstUpload(t, path, binary, manifest(MaxReleaseMB+1)), http.StatusBadRequest},
-		{"a larger setting", manifestFirstUpload(t, path, binary, manifest(32)), http.StatusCreated},
+		{"a larger setting", manifestFirstUpload(t, path, binary, manifest(128)), http.StatusCreated},
 	} {
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, test.request)
@@ -228,15 +225,17 @@ func TestMaxReleaseMBComesFromTheManifest(t *testing.T) {
 
 // A larger executable has longer to arrive, in proportion.
 func TestUploadWaitFor(t *testing.T) {
-	app := &Server{}
-	if got := app.uploadWaitFor(maxUpload); got != uploadTimeout {
-		t.Errorf("the app's own limit: %s, want %s", got, uploadTimeout)
-	}
-	if got := app.uploadWaitFor(4 * maxUpload); got != 4*uploadTimeout {
-		t.Errorf("four times the limit: %s, want %s", got, 4*uploadTimeout)
-	}
-	service := &Server{Kind: KindService}
-	if got := service.uploadWaitFor(1 << 20); got != 2*uploadTimeout {
-		t.Errorf("a small service: %s, want %s", got, 2*uploadTimeout)
+	for _, test := range []struct {
+		size int64
+		want time.Duration
+	}{
+		{1 << 20, uploadTimeout},
+		{uploadUnit, uploadTimeout},
+		{maxUpload, 4 * uploadTimeout},
+		{128 << 20, 8 * uploadTimeout},
+	} {
+		if got := uploadWaitFor(test.size); got != test.want {
+			t.Errorf("%d bytes: %s, want %s", test.size, got, test.want)
+		}
 	}
 }

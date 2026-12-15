@@ -16,10 +16,9 @@ func TestReleaseLimit(t *testing.T) {
 		config appConfig
 		want   int64
 	}{
-		{"an app's own", appConfig{}, defaultReleaseBytes},
-		{"a service's own", appConfig{Kind: kindService}, serviceReleaseBytes},
-		{"a helper's own", appConfig{Kind: kindHelper}, serviceReleaseBytes},
-		{"a larger one", appConfig{MaxReleaseMB: 32}, 32 << 20},
+		{"an app's own", appConfig{}, 64 << 20},
+		{"a service's own", appConfig{Kind: kindService}, 64 << 20},
+		{"a larger one", appConfig{MaxReleaseMB: 128}, 128 << 20},
 	} {
 		if got := releaseLimit(test.config); got != test.want {
 			t.Errorf("%s: %d, want %d", test.name, got, test.want)

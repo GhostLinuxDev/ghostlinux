@@ -91,7 +91,7 @@ func (t Trust) Release(root, id string) (Release, error) {
 	if err != nil {
 		return Release{}, err
 	}
-	limit, err := ReleaseLimit(t.Kind, signed.MaxReleaseMB)
+	limit, err := ReleaseLimit(signed.MaxReleaseMB)
 	if err != nil {
 		return Release{}, err
 	}
@@ -164,17 +164,14 @@ func AppLimits(kind string, maxBytes int64, timeout string) (contact.Limits, err
 const MaxReleaseMB = 500
 
 // ReleaseLimit checks the limit on its executable's size, in MiB, that a
-// manifest of kind asks for, and returns the limit that applies, in bytes:
-// the one it asks for, or the node's own for kind when it asks for none.
-func ReleaseLimit(kind string, mb int64) (int64, error) {
+// manifest asks for, and returns the limit that applies, in bytes: the one
+// it asks for, or the node's own when it asks for none.
+func ReleaseLimit(mb int64) (int64, error) {
 	if mb < 0 || mb > MaxReleaseMB {
 		return 0, fmt.Errorf("max_release_mb must be a number of MiB up to %d", MaxReleaseMB)
 	}
 	if mb != 0 {
 		return mb << 20, nil
-	}
-	if kind != "" {
-		return maxServiceUpload, nil
 	}
 	return maxUpload, nil
 }
