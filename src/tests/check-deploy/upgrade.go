@@ -16,8 +16,9 @@ import (
 )
 
 const (
-	// nodeInitramfs is the boot file in the image under test, which make
-	// image builds beside it.
+	// nodeInitramfs is the release's boot file, with no key list, which make
+	// image builds. The node under test, booted from the private image, keeps
+	// its key lists on its boot disk, so it trusts the same keys after it.
 	nodeInitramfs = "output/initramfs-node.cpio.gz"
 	// nodeKernel is the kernel in the image under test.
 	nodeKernel = "output/bzImage"

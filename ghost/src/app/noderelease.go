@@ -55,7 +55,25 @@ type releaseHost interface {
 // node runs, and so goes in the manifest. ghost's own binaries are released
 // with its v tags.
 func isNodeFile(name string) bool {
-	return name == releaseKernel || name == releaseInitramfs || (strings.HasPrefix(name, "gohost-linux-") && strings.HasSuffix(name, ".img"))
+	return name == releaseKernel || name == releaseInitramfs || (strings.HasPrefix(name, "gohost-linux-") && strings.HasSuffix(name, ".img") && !isPrivateFile(name))
+}
+
+// isPrivateFile reports whether name is one of the files that carry the
+// operator's key list, the private image and its boot file, which make image
+// builds only with a key list and which a release never holds.
+func isPrivateFile(name string) bool {
+	return name == "initramfs-keys.cpio.gz" || (strings.HasPrefix(name, "gohost-linux-") && strings.HasSuffix(name, "-keys.img"))
+}
+
+// checkNoPrivateFiles refuses a release that holds a file carrying the
+// operator's key list.
+func checkNoPrivateFiles(files []release.File) error {
+	for _, file := range files {
+		if isPrivateFile(file.Name) {
+			return fmt.Errorf("the release holds %s, which carries the key list: a release holds only the image with no keys", file.Name)
+		}
+	}
+	return nil
 }
 
 // verifyRelease builds the release's files in the checkout at root with
@@ -118,6 +136,10 @@ func verifyRelease(root, secrets string, version release.Version, oldestGhost st
 		return fmt.Errorf("the local build: %w", err)
 	}
 	err = sameHashes(local, built)
+	if err != nil {
+		return err
+	}
+	err = checkNoPrivateFiles(local)
 	if err != nil {
 		return err
 	}

@@ -3,8 +3,8 @@
 # commit: that is what shows the build is reproducible. Nothing is signed or
 # published here; the files are kept as a workflow artifact for comparison.
 #
-# The image's initramfs carries the signed key list in keys/operator.json,
-# from the checkout, as the Mac builds with by default.
+# make release-hashes builds the image with no key list, as on the Mac, so
+# the release image carries no keys and the private -keys image is not built.
 name: release-hashes
 
 on:

@@ -442,3 +442,26 @@ func TestFetchRelease(t *testing.T) {
 		t.Fatalf("fetched an unpublished release: %v", err)
 	}
 }
+
+// TestNoPrivateFiles checks that a release refuses the private image and its
+// boot file, which carry the key list, and keeps the image with no keys.
+func TestNoPrivateFiles(t *testing.T) {
+	for _, name := range []string{"gohost-linux-7.3.8-keys.img", "initramfs-keys.cpio.gz"} {
+		if isNodeFile(name) {
+			t.Errorf("isNodeFile(%q) = true, want false", name)
+		}
+		err := checkNoPrivateFiles([]release.File{{Name: "bzImage"}, {Name: name}})
+		if err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("checkNoPrivateFiles with %s: %v, want an error naming it", name, err)
+		}
+	}
+	for _, name := range []string{"bzImage", "initramfs-node.cpio.gz", "gohost-linux-7.3.8.img"} {
+		if !isNodeFile(name) {
+			t.Errorf("isNodeFile(%q) = false, want true", name)
+		}
+	}
+	err := checkNoPrivateFiles([]release.File{{Name: "bzImage"}, {Name: "initramfs-node.cpio.gz"}, {Name: "gohost-linux-7.3.8.img"}})
+	if err != nil {
+		t.Errorf("checkNoPrivateFiles with the release files: %v", err)
+	}
+}

@@ -74,10 +74,11 @@ ghost:
 
 # ghost keeps the operator's credentials here, outside the checkout.
 GHOST_CONFIG ?= $(or $(XDG_CONFIG_HOME),$(HOME)/.config)/ghost
-# The signed key list a node image carries, so that a new node trusts its
-# roots: by default the project's, keys/operator.json in the checkout, which
-# CI builds with too. An operator building their own image names their own,
-# such as $(GHOST_CONFIG)/keys/operator.json, which ghost root new writes.
+# The signed key list the private image carries, so that a new node booted
+# from it trusts its roots: by default the project's, keys/operator.json in
+# the checkout. An operator building their own image names their own, such as
+# $(GHOST_CONFIG)/keys/operator.json, which ghost root new writes. The release
+# image carries no key list, and make release-hashes builds with none.
 NODE_LIST ?= $(GOHOST)/keys/operator.json
 
 # The build containers see only what they read, read-only, and output/ and
@@ -112,9 +113,8 @@ build: build-app
 	$(BUILDER)
 	docker run --rm --platform linux/amd64 -e LINUX_VERSION $(BUILD_MOUNTS) gohost-builder sh /gohost/src/build/build-kernel.sh grub
 	docker run --rm --platform linux/amd64 -e LINUX_VERSION -e LINUX_SHA256 $(BUILD_MOUNTS) gohost-builder sh /gohost/src/build/build-kernel.sh
-	chmod 600 "$(GOHOST)/output/initramfs.cpio.gz"
-	@if [ -f "$(GOHOST)/output/initramfs-node.cpio.gz" ]; then chmod 600 "$(GOHOST)/output/initramfs-node.cpio.gz"; fi
-	chmod 600 "$(GOHOST)/output/initramfs-unclaimed.cpio.gz"
+	chmod 600 "$(GOHOST)/output/initramfs.cpio.gz" "$(GOHOST)/output/initramfs-node.cpio.gz"
+	@if [ -f "$(GOHOST)/output/initramfs-keys.cpio.gz" ]; then chmod 600 "$(GOHOST)/output/initramfs-keys.cpio.gz"; fi
 
 IMAGE_LOG = $(GOHOST)/output/log/gohost-image.log
 
@@ -122,7 +122,7 @@ image:
 	@mkdir -p "$(GOHOST)/output/log"
 	@printf 'Building image (log: %s)\n' "$(IMAGE_LOG)"
 	@if $(MAKE) --no-print-directory -f "$(GOHOST_TOP)" image-build > "$(IMAGE_LOG)" 2>&1; then \
-		grep '^Built images/' "$(IMAGE_LOG)"; \
+		grep -E '^(Built images/|No private image)' "$(IMAGE_LOG)"; \
 	else \
 		tail -n 20 "$(IMAGE_LOG)"; \
 		printf 'Image build failed. See %s\n' "$(IMAGE_LOG)"; \
@@ -132,19 +132,23 @@ image:
 image-build: build
 	$(BUILDER)
 	docker run --rm --platform linux/amd64 -e LINUX_VERSION -e SOURCE_DATE_EPOCH $(BUILD_MOUNTS) gohost-builder sh /gohost/src/build/build-kernel.sh image
-	chmod 600 "$(IMAGE_BUILT)" "$(IMAGE_UNCLAIMED)"
+	chmod 600 "$(IMAGE_BUILT)"
+	@if [ -f "$(IMAGE_KEYS)" ]; then chmod 600 "$(IMAGE_KEYS)"; fi
 	# An empty ext4 disk, formatted on the whole disk with no label as
 	# DigitalOcean formats a volume, which check-deploy attaches a copy of.
 	docker run --rm --platform linux/amd64 $(BUILD_MOUNTS) gohost-builder sh -c 'rm -f /gohost/output/check-volume.img && truncate -s 16M /gohost/output/check-volume.img && mkfs.ext4 -q -F /gohost/output/check-volume.img'
 
 # release-hashes builds the image and ghost for each platform it is released
-# for, and prints the SHA-256 of each file a release would hold. The same
-# commit and NODE_LIST give the same hashes on the Mac and in CI.
+# for, and prints the SHA-256 of each file a release would hold. The image is
+# built with no key list, so the release holds no keys and the private image
+# is not built: run make image again afterwards for the checks that use it.
+# The same commit gives the same hashes on the Mac and in CI.
 RELEASE_DIR = $(GOHOST)/output/release
 RELEASE_HASHES = $(GOHOST)/output/log/release-hashes.log
 RELEASE_GHOST = darwin/arm64 linux/amd64
 
-release-hashes: image
+release-hashes:
+	@$(MAKE) --no-print-directory -f "$(GOHOST_TOP)" image NODE_LIST=
 	@mkdir -p "$(RELEASE_DIR)" "$(GOHOST)/output/tmp"
 	@for target in $(RELEASE_GHOST); do \
 		os=$${target%/*}; arch=$${target#*/}; \
@@ -167,7 +171,7 @@ check-reproducible:
 		$(MAKE) --no-print-directory -f "$(GOHOST_TOP)" release-hashes && \
 		cp "$(RELEASE_HASHES)" "$(GOHOST)/output/log/release-hashes-first.log" && \
 		rm -f "$(GOHOST)/output/bzImage" "$(GOHOST)/output/gen_init_cpio" "$(GOHOST)/output/kernel.hash" \
-			"$(GOHOST)/output/initramfs.cpio.gz" "$(GOHOST)/output/initramfs-node.cpio.gz" \
+			"$(GOHOST)/output/initramfs.cpio.gz" "$(GOHOST)/output/initramfs-node.cpio.gz" "$(GOHOST)/output/initramfs-keys.cpio.gz" \
 			"$(IMAGE_BUILT)" "$(GOHOST)/output/grub/i386-pc/"*.mod \
 			"$(RELEASE_DIR)/"* "$(GOHOST)/gohost/bin/app" "$(GOHOST)/gohost/bin/proxy" "$(GOHOST)/apps/canary/bin/app" && \
 		GOCACHE="$(GOHOST)/output/tmp/go-cache-check" \
@@ -200,6 +204,8 @@ CHECK_BOOT = cd "$(GOHOST)" && go run ./src/tests/check-boot/main.go
 # Boot the disk image from make image with HTTPS and the deploy listener
 # forwarded to the Mac. The serial console goes to output/log/qemu-image.log.
 # start-image runs QEMU in the background; stop-image shuts it down cleanly.
+# They boot the private image, which carries the key list, so the node trusts
+# the operator's roots at boot and needs no claim code.
 # Both run a copy, output/node-<name>.img, so the image to upload never holds a
 # node's key, settings or releases. The copy is made again, as a new node,
 # whenever make image has built a newer image.
@@ -210,17 +216,22 @@ IMAGE_HTTPS_PORT ?= 8443
 IMAGE_HTTP_PORT ?= 8480
 IMAGE_DEPLOY_PORT ?= 44678
 IMAGE_NAME ?= image
+# The release image, which carries no key list: its nodes wait to be claimed
+# with the code on their console.
 IMAGE_BUILT = $(GOHOST)/images/gohost-linux-$(LINUX_VERSION).img
-# make image also builds an image that carries no key list, whose nodes wait
-# to be claimed with the code on their console. It is no release file.
-IMAGE_UNCLAIMED = $(GOHOST)/images/gohost-linux-$(LINUX_VERSION)-unclaimed.img
+# The private image, which make image builds beside it when NODE_LIST names a
+# file. It carries the key list, and is never a release file.
+IMAGE_KEYS = $(GOHOST)/images/gohost-linux-$(LINUX_VERSION)-keys.img
 IMAGE_FILE ?= $(GOHOST)/output/node-$(IMAGE_NAME).img
 # A new node's disk is the image extended to a sparse 128 MiB, which GoHost
 # grows into at its first boot, as on a droplet.
-COPY_IMAGE = if [ ! -f "$(IMAGE_FILE)" ] || [ "$(IMAGE_BUILT)" -nt "$(IMAGE_FILE)" ]; then \
-		cp "$(IMAGE_BUILT)" "$(IMAGE_FILE)" && chmod 600 "$(IMAGE_FILE)" && \
+COPY_IMAGE = if [ ! -f "$(IMAGE_KEYS)" ]; then \
+		printf 'There is no %s. Run make image, with a key list.\n' "$(IMAGE_KEYS)"; exit 1; \
+	fi; \
+	if [ ! -f "$(IMAGE_FILE)" ] || [ "$(IMAGE_KEYS)" -nt "$(IMAGE_FILE)" ]; then \
+		cp "$(IMAGE_KEYS)" "$(IMAGE_FILE)" && chmod 600 "$(IMAGE_FILE)" && \
 		dd if=/dev/null of="$(IMAGE_FILE)" bs=1048576 seek=128 count=0 status=none && \
-		printf 'Copied %s to %s: this is a new node.\n' "$(IMAGE_BUILT)" "$(IMAGE_FILE)"; \
+		printf 'Copied %s to %s: this is a new node.\n' "$(IMAGE_KEYS)" "$(IMAGE_FILE)"; \
 	fi
 QEMU_IMAGE_LOG = $(GOHOST)/output/log/qemu-$(IMAGE_NAME).log
 QEMU_IMAGE_PID = $(GOHOST)/output/qemu-$(IMAGE_NAME).pid
@@ -264,14 +275,16 @@ stop-image:
 	else echo "GoHost image shut down."; fi; \
 	rm -f "$(QEMU_IMAGE_PID)" "$(QEMU_IMAGE_MONITOR)"
 
-# Exercise releases on a copy of the disk image from make image.
+# Exercise releases on a copy of the private image from make image, which
+# carries the key list. check-claim and check-rotate claim copies of the
+# release image, which carries none.
 # check-deploy shows each feature working once. Each of the others adds a group
 # of checks for one kind of change: check-upgrade the kernel and GoHost upgrade
 # and the release feed, check-recovery rejected releases, rollback, recovery,
 # interrupted uploads and races, and check-claim claiming an unclaimed image.
 # check-deploy-extended runs every group, and then check-nodes.
-CHECK_DEPLOY = cd "$(GOHOST)" && go run ./src/tests/check-deploy -keys "$(abspath $(NODE_LIST))" -unclaimed "images/gohost-linux-$(LINUX_VERSION)-unclaimed.img" -volume "$(CHECK_VOLUME)"
-CHECK_IMAGE = "images/gohost-linux-$(LINUX_VERSION).img"
+CHECK_DEPLOY = cd "$(GOHOST)" && go run ./src/tests/check-deploy -keys "$(abspath $(NODE_LIST))" -unclaimed "images/gohost-linux-$(LINUX_VERSION).img" -volume "$(CHECK_VOLUME)"
+CHECK_IMAGE = "images/gohost-linux-$(LINUX_VERSION)-keys.img"
 # CHECK_VOLUME is the empty ext4 disk make image writes for the volume checks.
 CHECK_VOLUME = output/check-volume.img
 
@@ -305,15 +318,15 @@ check-deploy-extended:
 	$(CHECK_DEPLOY) -check all $(CHECK_IMAGE)
 	$(MAKE) --no-print-directory check-nodes
 
-# check-nodes boots two copies of the image as nodes of one app.
+# check-nodes boots two copies of the private image as nodes of one app.
 check-nodes:
-	cd "$(GOHOST)" && go run ./src/tests/check-nodes -keys "$(abspath $(NODE_LIST))" "images/gohost-linux-$(LINUX_VERSION).img"
+	cd "$(GOHOST)" && go run ./src/tests/check-nodes -keys "$(abspath $(NODE_LIST))" $(CHECK_IMAGE)
 
-# check-rotate boots two copies of the image with no key list, claims them with
+# check-rotate boots two copies of the release image, with no key list, claims them with
 # roots and deploy keys of its own, and rotates every one of them. It reads
 # none of the operator's credentials.
 check-rotate:
-	cd "$(GOHOST)" && go run ./src/tests/check-rotate "images/gohost-linux-$(LINUX_VERSION)-unclaimed.img"
+	cd "$(GOHOST)" && go run ./src/tests/check-rotate "images/gohost-linux-$(LINUX_VERSION).img"
 
 check:
 	$(CHECK_BOOT) $(CHECK_HTTP_PORT) $(QEMU_BOOT) $(QEMU_STATIC),hostfwd=tcp:127.0.0.1:$(CHECK_HTTP_PORT)-10.0.2.15:8080
