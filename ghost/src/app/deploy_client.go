@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/identity"
@@ -39,13 +40,13 @@ type deployClient struct {
 	window string
 }
 
-func newDeployClient(dir string, app appConfig, host, address string, verbose bool) (*deployClient, error) {
+func newDeployClient(dir string, app config.App, host, address string, verbose bool) (*deployClient, error) {
 	name, port, err := net.SplitHostPort(address)
 	parsed, urlErr := url.Parse("https://" + address)
 	if err != nil || urlErr != nil || name == "" || port == "" || parsed.Host != address || parsed.User != nil {
 		return nil, exit.Usage(fmt.Errorf("host %q requires an address in host:port form", host))
 	}
-	secrets, err := secretsDir(dir, app)
+	secrets, err := config.SecretsDir(dir, app)
 	if err != nil {
 		return nil, exit.Failed(err)
 	}
@@ -65,7 +66,7 @@ func newDeployClient(dir string, app appConfig, host, address string, verbose bo
 		verbose: verbose,
 		window:  app.Hosts[host].UpdateWindow,
 	}
-	if app.background() {
+	if app.Background() {
 		client.service, client.kind = app.Name, app.Kind
 	}
 	// ghost checks the host's certificate itself, since a deploy key that
@@ -113,11 +114,11 @@ func (client *deployClient) warnBeforeExpiry(host string) {
 // deployTLSConfig returns the TLS config for the deploy API of host, and
 // what checks the certificate host presents.
 func deployTLSConfig(secrets, host string) (*tls.Config, *hostVerifier, error) {
-	err := privateDirectory(secrets)
+	err := config.CheckPrivateDir(secrets)
 	if err != nil {
 		return nil, nil, err
 	}
-	err = privateDirectory(filepath.Join(secrets, "deploy"))
+	err = config.CheckPrivateDir(filepath.Join(secrets, "deploy"))
 	if err != nil {
 		return nil, nil, err
 	}

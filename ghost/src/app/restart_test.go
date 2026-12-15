@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	hostapi "github.com/ghostlinuxdev/ghostlinux/gohost/src/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/identity"
@@ -82,21 +83,21 @@ func TestRestart(t *testing.T) {
 	dialHost, restartPoll = pipes.dial, time.Millisecond
 	t.Cleanup(func() { dialHost, restartPoll = originalDial, originalPoll })
 
-	config := appConfig{Name: "demo", Secrets: "credentials",
-		Hosts: map[string]deployHost{"test": {Address: "127.0.0.1:44678"}}}
+	app := config.App{Name: "demo", Secrets: "credentials",
+		Hosts: map[string]config.Host{"test": {Address: "127.0.0.1:44678"}}}
 	options := deployOptions{host: "test", timeout: 10 * time.Second, asJSON: true}
 	answers(t)
-	err = enrol(dir, config, options, enrolOptions{fingerprint: node.Fingerprint()})
+	err = enrol(dir, app, options, enrolOptions{fingerprint: node.Fingerprint()})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	service := appConfig{Name: "agent", Kind: kindService, Secrets: "credentials", Hosts: config.Hosts}
+	service := config.App{Name: "agent", Kind: config.KindService, Secrets: "credentials", Hosts: app.Hosts}
 	err = restart(dir, service, options)
 	if err == nil || restarts.Load() != 0 {
 		t.Fatalf("restarted from a service's folder: %v", err)
 	}
-	result, err := restartHost(dir, config, "test", options)
+	result, err := restartHost(dir, app, "test", options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +108,7 @@ func TestRestart(t *testing.T) {
 		t.Fatalf("times: %+v", result.Times)
 	}
 	// A second restart takes a new one-time value, and works too.
-	err = restart(dir, config, options)
+	err = restart(dir, app, options)
 	if err != nil || restarts.Load() != 2 {
 		t.Fatalf("a second restart: %v, %d restarts", err, restarts.Load())
 	}
@@ -115,7 +116,7 @@ func TestRestart(t *testing.T) {
 	// A GoHost too old for this ghost is told to upgrade first.
 	oldGoHost.Store(true)
 	boot(time.Now(), &hostapi.BootTimes{})
-	err = restart(dir, config, options)
+	err = restart(dir, app, options)
 	if !errors.Is(err, errOldImage) || restarts.Load() != 2 {
 		t.Fatalf("restarted an old GoHost: %v", err)
 	}

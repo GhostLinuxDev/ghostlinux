@@ -11,6 +11,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
@@ -78,8 +79,8 @@ func enrollingRoots(secrets string, list *keys.List) ([]keys.PublicKey, error) {
 // updateKeyList sends a node that holds the operator's key list the version
 // this machine has, if it is newer. A deploy matters more than the list, so
 // a failure is only reported.
-func (client *deployClient) updateKeyList(ctx context.Context, dir string, config appConfig, host string, status deployStatus, quiet bool) {
-	secrets, err := secretsDir(dir, config)
+func (client *deployClient) updateKeyList(ctx context.Context, dir string, app config.App, host string, status deployStatus, quiet bool) {
+	secrets, err := config.SecretsDir(dir, app)
 	if err != nil || !exists(keyListPath(secrets)) {
 		return
 	}

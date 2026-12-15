@@ -5,9 +5,9 @@ import (
 	"crypto/rand"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
@@ -17,44 +17,11 @@ func deployKeyPath(secrets string) string {
 	return filepath.Join(secrets, "deploy", "key")
 }
 
-// confirmIgnoredPath refuses to use a private key that Git would commit.
-// It checks the repository containing the key, if there is one.
-func confirmIgnoredPath(path string) error {
-	path, err := filepath.Abs(path)
-	if err != nil {
-		return err
-	}
-	for parent := filepath.Dir(path); ; parent = filepath.Dir(parent) {
-		if exists(filepath.Join(parent, ".git")) {
-			cmd := exec.Command("git", "check-ignore", "-q", "--", path)
-			cmd.Dir = parent
-			if err := cmd.Run(); err != nil {
-				return fmt.Errorf("Git must ignore %s before ghost can use a private key: %w", path, err)
-			}
-			return nil
-		}
-		if filepath.Dir(parent) == parent {
-			return nil
-		}
-	}
-}
-
-func privateDirectory(path string) error {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
-	if !info.IsDir() || info.Mode().Perm() != 0700 {
-		return fmt.Errorf("%s must be a directory with mode 0700; run chmod 700 on it", path)
-	}
-	return nil
-}
-
 // generateDeployKey creates a deploy key and returns its public key. The key
 // has no passphrase until ghost passphrase sets one.
 func generateDeployKey(secrets string) (string, error) {
 	path := deployKeyPath(secrets)
-	err := confirmIgnoredPath(path)
+	err := config.CheckIgnored(path)
 	if err != nil {
 		return "", err
 	}
@@ -63,7 +30,7 @@ func generateDeployKey(secrets string) (string, error) {
 		if err != nil && !os.IsExist(err) {
 			return "", err
 		}
-		err = privateDirectory(directory)
+		err = config.CheckPrivateDir(directory)
 		if err != nil {
 			return "", err
 		}
@@ -117,12 +84,12 @@ func loadDeployKey(secrets string) (ed25519.PrivateKey, error) {
 // seed or a sealed one, after checking that it is private.
 func readDeployKeyFile(secrets string) ([]byte, error) {
 	path := deployKeyPath(secrets)
-	err := confirmIgnoredPath(path)
+	err := config.CheckIgnored(path)
 	if err != nil {
 		return nil, err
 	}
 	for _, directory := range []string{secrets, filepath.Dir(path)} {
-		err = privateDirectory(directory)
+		err = config.CheckPrivateDir(directory)
 		if err != nil {
 			return nil, err
 		}

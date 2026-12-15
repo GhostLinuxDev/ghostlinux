@@ -15,6 +15,7 @@ import (
 	"net"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
@@ -64,11 +65,11 @@ func nodeIssuer(secrets string) (deployIssuer, error) {
 // reissueDue reports whether the host's certificate should be replaced at
 // this deploy although it is not past half its life: when another key signed
 // it. That moves nodes off a deploy key that is being rolled.
-func (client *deployClient) reissueDue(dir string, config appConfig) bool {
+func (client *deployClient) reissueDue(dir string, app config.App) bool {
 	if client.peer == nil {
 		return false
 	}
-	secrets, err := secretsDir(dir, config)
+	secrets, err := config.SecretsDir(dir, app)
 	if err != nil || !exists(keyListPath(secrets)) {
 		return false
 	}

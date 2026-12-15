@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/terminal"
 )
@@ -171,10 +172,10 @@ type releaseFiles struct {
 }
 
 // resolveDeployHost returns the host named, which must be one in ghost.json.
-func resolveDeployHost(config appConfig, host string) (string, deployHost, error) {
-	target, ok := config.Hosts[host]
+func resolveDeployHost(app config.App, host string) (string, config.Host, error) {
+	target, ok := app.Hosts[host]
 	if !ok || host == "" || !filepath.IsLocal(host) || filepath.Base(host) != host || host == "." {
-		return "", deployHost{}, exit.Usage(fmt.Errorf("name a host in %s with --host", configName))
+		return "", config.Host{}, exit.Usage(fmt.Errorf("name a host in %s with --host", config.FileName))
 	}
 	return host, target, nil
 }
@@ -182,11 +183,11 @@ func resolveDeployHost(config appConfig, host string) (string, deployHost, error
 // targetHosts returns the hosts a command acts on, in name order: the one
 // named, or with none named every host in ghost.json that is not marked
 // manual. A command works through them in turn and stops at the first to fail.
-func targetHosts(config appConfig, host string) ([]string, error) {
+func targetHosts(app config.App, host string) ([]string, error) {
 	names := []string{host}
 	if host == "" {
 		names = nil
-		for name, target := range config.Hosts {
+		for name, target := range app.Hosts {
 			if !target.Manual {
 				names = append(names, name)
 			}
@@ -194,10 +195,10 @@ func targetHosts(config appConfig, host string) ([]string, error) {
 		sort.Strings(names)
 	}
 	if len(names) == 0 {
-		return nil, exit.Usage(fmt.Errorf("no hosts to act on in %s; add one, or name a manual one with --host", configName))
+		return nil, exit.Usage(fmt.Errorf("no hosts to act on in %s; add one, or name a manual one with --host", config.FileName))
 	}
 	for _, name := range names {
-		_, _, err := resolveDeployHost(config, name)
+		_, _, err := resolveDeployHost(app, name)
 		if err != nil {
 			return nil, err
 		}
@@ -212,15 +213,15 @@ type hostStatus struct {
 	deployStatus
 }
 
-func deploy(dir string, config appConfig, options deployOptions) error {
-	names, err := targetHosts(config, options.host)
+func deploy(dir string, app config.App, options deployOptions) error {
+	names, err := targetHosts(app, options.host)
 	if err != nil {
 		return err
 	}
 	if options.timeout <= 0 {
 		return exit.Usage(fmt.Errorf("--timeout must be positive"))
 	}
-	config, err = withHealth(config)
+	app, err = withHealth(app)
 	if err != nil {
 		return err
 	}
@@ -237,11 +238,11 @@ func deploy(dir string, config appConfig, options deployOptions) error {
 		return fmt.Errorf("lock deploy: %w", err)
 	}
 	if !options.noBuild {
-		if _, err := buildApp(dir, config, false, options.verbose); err != nil {
+		if _, err := buildApp(dir, app, false, options.verbose); err != nil {
 			return err
 		}
 	}
-	files, manifest, err := readRelease(bin, config)
+	files, manifest, err := readRelease(bin, app)
 	if err != nil {
 		return err
 	}
@@ -253,13 +254,13 @@ func deploy(dir string, config appConfig, options deployOptions) error {
 	var deployErr error
 	// A release is tagged once, when every host named is running it. A deploy
 	// only to nodes on this machine is a test, and is not tagged.
-	live := !options.dryRun && !config.background() && manifest.VCSRevision != "" && !onThisMachine(config, names)
+	live := !options.dryRun && !app.Background() && manifest.VCSRevision != "" && !onThisMachine(app, names)
 	for i, name := range names {
-		status, err := deployTo(dir, config, name, files, manifest, options)
+		status, err := deployTo(dir, app, name, files, manifest, options)
 		if status.Current != manifest.idOn(status) || status.Activation.State == "pending_restart" {
 			live = false
 		}
-		if status.App == config.Name {
+		if status.App == app.Name {
 			results = append(results, hostStatus{name, status})
 			if !options.asJSON {
 				if status.Activation.State == "pending_restart" {
@@ -310,9 +311,9 @@ func deploy(dir string, config appConfig, options deployOptions) error {
 	return deployErr
 }
 
-func deployTo(dir string, config appConfig, host string, files releaseFiles, manifest releaseManifest, options deployOptions) (deployStatus, error) {
+func deployTo(dir string, app config.App, host string, files releaseFiles, manifest releaseManifest, options deployOptions) (deployStatus, error) {
 	var status deployStatus
-	client, err := newDeployClient(dir, config, host, config.Hosts[host].Address, options.verbose)
+	client, err := newDeployClient(dir, app, host, app.Hosts[host].Address, options.verbose)
 	if err != nil {
 		return status, err
 	}
@@ -323,30 +324,30 @@ func deployTo(dir string, config appConfig, host string, files releaseFiles, man
 	if err != nil {
 		return status, err
 	}
-	err = servesApp(host, status.App, config.Name)
+	err = servesApp(host, status.App, app.Name)
 	if err != nil {
 		return status, err
 	}
 	// A renewal sends the node's settings, which only the app's folder has.
-	if options.dryRun || config.background() {
+	if options.dryRun || app.Background() {
 		client.warnBeforeExpiry(host)
 	} else {
-		status, err = client.renew(ctx, dir, config, host, status, options.asJSON)
+		status, err = client.renew(ctx, dir, app, host, status, options.asJSON)
 		if err != nil {
 			return status, err
 		}
 	}
 	if !options.dryRun {
-		client.updateKeyList(ctx, dir, config, host, status, options.asJSON)
+		client.updateKeyList(ctx, dir, app, host, status, options.asJSON)
 	}
 	if !options.asJSON {
 		fmt.Printf("%s current release: %s\n", host, shortRelease(status.Current))
 		if status.StartupError != "" {
 			what := "app"
-			if config.background() {
-				what = config.Kind + " " + config.Name
+			if app.Background() {
+				what = app.Kind + " " + app.Name
 			}
-			if config.Kind == kindHelper {
+			if app.Kind == config.KindHelper {
 				fmt.Printf("%s has no usable %s: %s\n", host, what, terminal.Clean(status.StartupError))
 			} else {
 				fmt.Printf("%s has no running %s: %s\n", host, what, terminal.Clean(status.StartupError))
@@ -362,7 +363,7 @@ func deployTo(dir string, config appConfig, host string, files releaseFiles, man
 	}
 	configPending := false
 	var serviceConfig []byte
-	if !options.dryRun && !config.background() {
+	if !options.dryRun && !app.Background() {
 		serviceConfig, configPending, err = client.sendConfig(ctx, dir)
 		if err != nil {
 			return status, err
@@ -372,11 +373,11 @@ func deployTo(dir string, config appConfig, host string, files releaseFiles, man
 	// one takes the SHA-256 of its executable.
 	release := manifest.idOn(status)
 	running := status.Current == release
-	volume := config.Hosts[host].Volume
+	volume := app.Hosts[host].Volume
 	volumeChanged := status.volumeName() != volume
 	if running && !configPending && !volumeChanged {
 		if !options.asJSON {
-			if config.Kind == kindHelper {
+			if app.Kind == config.KindHelper {
 				fmt.Printf("%s: release %s is already selected. Nothing to deploy.\n", host, shortRelease(release))
 			} else {
 				fmt.Printf("%s: release %s is already running. Nothing to deploy.\n", host, shortRelease(release))
@@ -419,7 +420,7 @@ func deployTo(dir string, config appConfig, host string, files releaseFiles, man
 			fmt.Printf("%s: uploaded release %s\n", host, shortRelease(release))
 		}
 	}
-	request, err := authorize(dir, config, host, nonce, release, serviceConfig)
+	request, err := authorize(dir, app, host, nonce, release, serviceConfig)
 	if err != nil {
 		return status, err
 	}
@@ -431,12 +432,12 @@ func deployTo(dir string, config appConfig, host string, files releaseFiles, man
 		return status, err
 	}
 	if !options.asJSON {
-		if config.Kind == kindHelper {
-			fmt.Printf("%s: selecting helper %s, which restarts an app that lists it\n", host, config.Name)
-		} else if config.Kind == kindService {
-			fmt.Printf("%s: waiting for service %s to stay up for %s\n", host, config.Name, config.Health.Timeout)
+		if app.Kind == config.KindHelper {
+			fmt.Printf("%s: selecting helper %s, which restarts an app that lists it\n", host, app.Name)
+		} else if app.Kind == config.KindService {
+			fmt.Printf("%s: waiting for service %s to stay up for %s\n", host, app.Name, app.Health.Timeout)
 		} else {
-			fmt.Printf("%s: waiting for %s to pass its health check at %s, for up to %s\n", host, config.Name, config.Health.Path, config.Health.Timeout)
+			fmt.Printf("%s: waiting for %s to pass its health check at %s, for up to %s\n", host, app.Name, app.Health.Path, app.Health.Timeout)
 		}
 	}
 	wait := time.NewTimer(2 * activationPoll)
@@ -481,29 +482,29 @@ var activationPoll = time.Second
 // service has no path, and its timeout is how long it must stay up after it
 // starts, 10s unless ghost.json says otherwise, up to a minute. A helper's
 // intent has the same form, though it never runs.
-func withHealth(config appConfig) (appConfig, error) {
-	if config.background() {
-		config.Health.Timeout = cmp.Or(config.Health.Timeout, "10s")
-		timeout, err := time.ParseDuration(config.Health.Timeout)
+func withHealth(app config.App) (config.App, error) {
+	if app.Background() {
+		app.Health.Timeout = cmp.Or(app.Health.Timeout, "10s")
+		timeout, err := time.ParseDuration(app.Health.Timeout)
 		if err != nil || timeout <= 0 || timeout > time.Minute {
-			return config, exit.Usage(fmt.Errorf("a %s's health timeout in %s must be at most 60s", config.Kind, configName))
+			return app, exit.Usage(fmt.Errorf("a %s's health timeout in %s must be at most 60s", app.Kind, config.FileName))
 		}
-		return config, nil
+		return app, nil
 	}
-	if config.Health.Path == "" {
-		config.Health.Path = "/health"
+	if app.Health.Path == "" {
+		app.Health.Path = "/health"
 	}
-	if config.Health.Timeout == "" {
-		config.Health.Timeout = "15s"
+	if app.Health.Timeout == "" {
+		app.Health.Timeout = "15s"
 	}
-	timeout, err := time.ParseDuration(config.Health.Timeout)
-	if err != nil || timeout <= 0 || !strings.HasPrefix(config.Health.Path, "/") {
-		return config, exit.Usage(fmt.Errorf("invalid health path or timeout in %s", configName))
+	timeout, err := time.ParseDuration(app.Health.Timeout)
+	if err != nil || timeout <= 0 || !strings.HasPrefix(app.Health.Path, "/") {
+		return app, exit.Usage(fmt.Errorf("invalid health path or timeout in %s", config.FileName))
 	}
-	return config, nil
+	return app, nil
 }
 
-func readRelease(bin string, config appConfig) (releaseFiles, releaseManifest, error) {
+func readRelease(bin string, app config.App) (releaseFiles, releaseManifest, error) {
 	files := releaseFiles{binary: filepath.Join(bin, "app")}
 	var manifest releaseManifest
 	for _, file := range []struct {
@@ -523,9 +524,9 @@ func readRelease(bin string, config appConfig) (releaseFiles, releaseManifest, e
 	if err != nil {
 		return files, manifest, fmt.Errorf("read signed artifact app: %w", err)
 	}
-	if manifest.Schema != 1 || manifest.App != config.Name || manifest.Kind != config.Kind || !slices.Equal(manifest.Helpers, config.Helpers) ||
-		manifest.MaxRequestBytes != config.MaxRequestBytes || manifest.RequestTimeout != config.RequestTimeout ||
-		manifest.MaxReleaseMB != config.MaxReleaseMB || manifest.Size != size ||
+	if manifest.Schema != 1 || manifest.App != app.Name || manifest.Kind != app.Kind || !slices.Equal(manifest.Helpers, app.Helpers) ||
+		manifest.MaxRequestBytes != app.MaxRequestBytes || manifest.RequestTimeout != app.RequestTimeout ||
+		manifest.MaxReleaseMB != app.MaxReleaseMB || manifest.Size != size ||
 		manifest.SHA256 != sum || len(files.signature) != ed25519.SignatureSize {
 		return files, manifest, fmt.Errorf("signed artifacts do not match the app and manifest; run ghost build")
 	}
@@ -540,9 +541,9 @@ func checkReleaseLimitOn(host string, manifest releaseManifest, status deploySta
 		return nil
 	}
 	if status.MaxReleaseMB == 0 {
-		return fmt.Errorf("%s runs a GoHost that does not take max_release_mb from %s; upgrade it first", host, configName)
+		return fmt.Errorf("%s runs a GoHost that does not take max_release_mb from %s; upgrade it first", host, config.FileName)
 	}
-	return fmt.Errorf("%s takes max_release_mb up to %d, less than %s asks for", host, status.MaxReleaseMB, configName)
+	return fmt.Errorf("%s takes max_release_mb up to %d, less than %s asks for", host, status.MaxReleaseMB, config.FileName)
 }
 
 // hashFile returns the size of the file at path and its SHA-256, as hex.

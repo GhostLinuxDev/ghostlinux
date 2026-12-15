@@ -9,6 +9,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/unlock"
 )
@@ -20,18 +21,18 @@ const unlockAttempts = 3
 // unlockHost sends a host a knock, signed with the deploy key, that lets this
 // machine's address reach its deploy API for duration past its deploy_from,
 // and checks that the host then answers.
-func unlockHost(dir string, config appConfig, options deployOptions, duration time.Duration) error {
-	if config.background() {
-		return exit.Usage(fmt.Errorf("%s is a %s; run ghost unlock in the folder of the node's app", config.Name, config.what()))
+func unlockHost(dir string, app config.App, options deployOptions, duration time.Duration) error {
+	if app.Background() {
+		return exit.Usage(fmt.Errorf("%s is a %s; run ghost unlock in the folder of the node's app", app.Name, app.What()))
 	}
 	if options.host == "" {
 		return exit.Usage(errors.New("ghost unlock needs --host: it unlocks one host at a time"))
 	}
-	host, target, err := resolveDeployHost(config, options.host)
+	host, target, err := resolveDeployHost(app, options.host)
 	if err != nil {
 		return err
 	}
-	secrets, err := secretsDir(dir, config)
+	secrets, err := config.SecretsDir(dir, app)
 	if err != nil {
 		return exit.Failed(err)
 	}
@@ -39,7 +40,7 @@ func unlockHost(dir string, config appConfig, options deployOptions, duration ti
 	if err != nil {
 		return exit.Failed(err)
 	}
-	packet, err := unlock.Make(key, config.Name, duration, time.Now())
+	packet, err := unlock.Make(key, app.Name, duration, time.Now())
 	if err != nil {
 		return exit.Usage(fmt.Errorf("--for: %w", err))
 	}
@@ -49,7 +50,7 @@ func unlockHost(dir string, config appConfig, options deployOptions, duration ti
 		return err
 	}
 	defer conn.Close()
-	client, err := newDeployClient(dir, config, host, target.Address, options.verbose)
+	client, err := newDeployClient(dir, app, host, target.Address, options.verbose)
 	if err != nil {
 		return err
 	}
@@ -68,7 +69,7 @@ func unlockHost(dir string, config appConfig, options deployOptions, duration ti
 			break
 		}
 		if attempt == unlockAttempts {
-			return fmt.Errorf("sent %s an unlock, but still cannot reach it: check that the deploy key may deploy %s, and this machine's clock: %w", host, config.Name, err)
+			return fmt.Errorf("sent %s an unlock, but still cannot reach it: check that the deploy key may deploy %s, and this machine's clock: %w", host, app.Name, err)
 		}
 		client.http.CloseIdleConnections()
 	}
@@ -76,6 +77,6 @@ func unlockHost(dir string, config appConfig, options deployOptions, duration ti
 		return json.NewEncoder(os.Stdout).Encode(map[string]any{"host": host, "until": until})
 	}
 	fmt.Printf("%s accepts connections from this machine's address until %s.\n", host, until.Format("15:04"))
-	fmt.Printf("To keep it, add the address to deploy_from in %s and run:\n  ghost enrol --host %s\n", configName, host)
+	fmt.Printf("To keep it, add the address to deploy_from in %s and run:\n  ghost enrol --host %s\n", config.FileName, host)
 	return nil
 }

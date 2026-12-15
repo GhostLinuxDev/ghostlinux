@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/operator"
@@ -345,7 +346,7 @@ const maxRootFileSize = 1024
 // passphrase protects it, and a root must have one. If its public key is
 // beside it, ghost checks the root may sign before asking for the passphrase.
 func openRootFile(current *keys.List, path string) (labelledRoot, error) {
-	err := confirmIgnoredPath(path)
+	err := config.CheckIgnored(path)
 	if err != nil {
 		return labelledRoot{}, err
 	}
@@ -404,7 +405,7 @@ func createRoot(secrets, label string, sealed sealedKey) (*keys.HybridKey, error
 		return nil, fmt.Errorf("invalid root label %q: use up to 32 lowercase letters, digits and dashes", label)
 	}
 	path := rootKeyPath(secrets, label)
-	err := confirmIgnoredPath(path)
+	err := config.CheckIgnored(path)
 	if err != nil {
 		return nil, err
 	}
@@ -420,7 +421,7 @@ func createRoot(secrets, label string, sealed sealedKey) (*keys.HybridKey, error
 		if err != nil {
 			return nil, err
 		}
-		err = privateDirectory(directory)
+		err = config.CheckPrivateDir(directory)
 		if err != nil {
 			return nil, err
 		}
@@ -523,12 +524,12 @@ func readPublicKeyFile(path string) (keys.PublicKey, error) {
 // checking that Git ignores it, that it and the folders holding it are
 // private.
 func readPrivateKeyFile(path string, directories ...string) ([]byte, error) {
-	err := confirmIgnoredPath(path)
+	err := config.CheckIgnored(path)
 	if err != nil {
 		return nil, err
 	}
 	for _, directory := range append(directories, filepath.Dir(path)) {
-		err = privateDirectory(directory)
+		err = config.CheckPrivateDir(directory)
 		if err != nil {
 			return nil, err
 		}
@@ -617,9 +618,9 @@ func keySecrets() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	dir, config, err := findApp(dir)
+	dir, app, err := config.Find(dir)
 	if err == nil {
-		return secretsDir(dir, config)
+		return config.SecretsDir(dir, app)
 	}
 	return operator.Dir()
 }

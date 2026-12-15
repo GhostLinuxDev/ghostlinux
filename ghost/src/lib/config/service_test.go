@@ -1,4 +1,4 @@
-package app
+package config
 
 import (
 	"os"
@@ -8,9 +8,9 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 )
 
-func TestReadServiceConfig(t *testing.T) {
+func TestReadService(t *testing.T) {
 	dir := t.TempDir()
-	_, found, err := readServiceConfig(dir)
+	_, found, err := ReadService(dir)
 	if err != nil || found {
 		t.Fatalf("no config file: found %v, error %v", found, err)
 	}
@@ -18,12 +18,12 @@ func TestReadServiceConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(dir, serviceConfigName)
+	path := filepath.Join(dir, ServiceFileName)
 	err = os.WriteFile(path, []byte("API_KEY=secret\n"), 0644)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = readServiceConfig(dir)
+	_, _, err = ReadService(dir)
 	if exit.Code(err) != exit.CodeFailed {
 		t.Fatalf("a config other users can read: %v", err)
 	}
@@ -31,7 +31,7 @@ func TestReadServiceConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, found, err := readServiceConfig(dir)
+	data, found, err := ReadService(dir)
 	if err != nil || !found || string(data) != "API_KEY=secret\n" {
 		t.Fatalf("private config: %q, found %v, error %v", data, found, err)
 	}
@@ -40,7 +40,7 @@ func TestReadServiceConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = readServiceConfig(dir)
+	_, _, err = ReadService(dir)
 	if exit.Code(err) != exit.CodeFailed {
 		t.Fatalf("a config in a folder other users can read: %v", err)
 	}
@@ -52,7 +52,7 @@ func TestReadServiceConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = readServiceConfig(dir)
+	_, _, err = ReadService(dir)
 	if exit.Code(err) != exit.CodeUsage {
 		t.Fatalf("an oversized config: %v", err)
 	}
@@ -60,25 +60,25 @@ func TestReadServiceConfig(t *testing.T) {
 
 // A config under its old name stops a deploy, with or without one under the
 // new name, rather than the app being sent an empty config.
-func TestReadServiceConfigRefusesTheOldName(t *testing.T) {
+func TestReadServiceRefusesTheOldName(t *testing.T) {
 	dir := t.TempDir()
 	err := os.Mkdir(filepath.Join(dir, "secrets"), 0700)
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = os.WriteFile(filepath.Join(dir, oldServiceConfigName), []byte("API_KEY=secret\n"), 0600)
+	err = os.WriteFile(filepath.Join(dir, OldServiceFileName), []byte("API_KEY=secret\n"), 0600)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = readServiceConfig(dir)
+	_, _, err = ReadService(dir)
 	if exit.Code(err) != exit.CodeFailed {
 		t.Fatalf("a config under its old name: %v", err)
 	}
-	err = os.WriteFile(filepath.Join(dir, serviceConfigName), []byte("API_KEY=secret\n"), 0600)
+	err = os.WriteFile(filepath.Join(dir, ServiceFileName), []byte("API_KEY=secret\n"), 0600)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = readServiceConfig(dir)
+	_, _, err = ReadService(dir)
 	if exit.Code(err) != exit.CodeFailed {
 		t.Fatalf("a config under both names: %v", err)
 	}

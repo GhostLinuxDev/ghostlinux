@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 )
@@ -62,11 +63,11 @@ func (m releaseManifest) idOn(status deployStatus) string {
 	return m.SHA256
 }
 
-func buildApp(dir string, config appConfig, noSign, verbose bool) (releaseManifest, error) {
+func buildApp(dir string, app config.App, noSign, verbose bool) (releaseManifest, error) {
 	var manifest releaseManifest
 	var key ed25519.PrivateKey
 	if !noSign {
-		secrets, err := secretsDir(dir, config)
+		secrets, err := config.SecretsDir(dir, app)
 		if err != nil {
 			return manifest, exit.Failed(err)
 		}
@@ -95,7 +96,7 @@ func buildApp(dir string, config appConfig, noSign, verbose bool) (releaseManife
 	defer os.RemoveAll(work)
 
 	binary := filepath.Join(work, "app")
-	manifest, err = makeRelease(dir, config, binary, verbose)
+	manifest, err = makeRelease(dir, app, binary, verbose)
 	if err != nil {
 		return manifest, err
 	}
@@ -134,7 +135,7 @@ func buildApp(dir string, config appConfig, noSign, verbose bool) (releaseManife
 // app's executable to bin/app in whatever language it is written, then moves
 // that to binary and describes it. ghost removes bin/app first, so that a
 // build that writes nothing cannot pass off an old executable as new.
-func makeRelease(dir string, config appConfig, binary string, verbose bool) (releaseManifest, error) {
+func makeRelease(dir string, app config.App, binary string, verbose bool) (releaseManifest, error) {
 	built := filepath.Join(dir, binaryName)
 	err := os.Remove(built)
 	if err != nil && !os.IsNotExist(err) {
@@ -162,18 +163,18 @@ func makeRelease(dir string, config appConfig, binary string, verbose bool) (rel
 	if err != nil {
 		return releaseManifest{}, err
 	}
-	manifest, err := describeRelease(binary, config.Name)
+	manifest, err := describeRelease(binary, app.Name)
 	if err != nil {
 		return manifest, err
 	}
-	limit := releaseLimit(config)
+	limit := config.ReleaseLimit(app)
 	if manifest.Size > limit {
-		return manifest, fmt.Errorf("%s is %.1f MiB, more than the %d MiB a node takes; set max_release_mb in %s to raise the limit, up to %d", binaryName, float64(manifest.Size)/(1<<20), limit>>20, configName, maxReleaseMB)
+		return manifest, fmt.Errorf("%s is %.1f MiB, more than the %d MiB a node takes; set max_release_mb in %s to raise the limit, up to %d", binaryName, float64(manifest.Size)/(1<<20), limit>>20, config.FileName, config.MaxReleaseMB)
 	}
-	manifest.Kind = config.Kind
-	manifest.Helpers = config.Helpers
-	manifest.MaxRequestBytes, manifest.RequestTimeout = config.MaxRequestBytes, config.RequestTimeout
-	manifest.MaxReleaseMB = config.MaxReleaseMB
+	manifest.Kind = app.Kind
+	manifest.Helpers = app.Helpers
+	manifest.MaxRequestBytes, manifest.RequestTimeout = app.MaxRequestBytes, app.RequestTimeout
+	manifest.MaxReleaseMB = app.MaxReleaseMB
 	manifest.VCSRevision, err = gitRevision(dir)
 	if err != nil {
 		return manifest, err

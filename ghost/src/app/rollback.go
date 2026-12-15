@@ -10,13 +10,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 )
 
 // rollback selects the previous release, or the one target names, on each
 // host in turn, and stops at the first host to fail.
-func rollback(dir string, config appConfig, options deployOptions, target string) error {
-	names, err := targetHosts(config, options.host)
+func rollback(dir string, app config.App, options deployOptions, target string) error {
+	names, err := targetHosts(app, options.host)
 	if err != nil {
 		return err
 	}
@@ -29,7 +30,7 @@ func rollback(dir string, config appConfig, options deployOptions, target string
 		if !options.asJSON && len(names) > 1 {
 			fmt.Printf("%s:\n", name)
 		}
-		status, err := rollbackHost(dir, config, name, options, target)
+		status, err := rollbackHost(dir, app, name, options, target)
 		if err != nil {
 			rollbackErr = err
 			if len(names) > 1 {
@@ -60,9 +61,9 @@ func rollback(dir string, config appConfig, options deployOptions, target string
 
 // rollbackHost rolls one host back and waits for the release to be active.
 // It returns the host's status afterwards.
-func rollbackHost(dir string, config appConfig, host string, options deployOptions, target string) (deployStatus, error) {
+func rollbackHost(dir string, app config.App, host string, options deployOptions, target string) (deployStatus, error) {
 	var none deployStatus
-	client, err := newDeployClient(dir, config, host, config.Hosts[host].Address, options.verbose)
+	client, err := newDeployClient(dir, app, host, app.Hosts[host].Address, options.verbose)
 	if err != nil {
 		return none, err
 	}
@@ -74,7 +75,7 @@ func rollbackHost(dir string, config appConfig, host string, options deployOptio
 	if err != nil {
 		return none, err
 	}
-	err = servesApp(host, before.App, config.Name)
+	err = servesApp(host, before.App, app.Name)
 	if err != nil {
 		return none, err
 	}
@@ -100,20 +101,20 @@ func rollbackHost(dir string, config appConfig, host string, options deployOptio
 	if before.Current == target && before.Selected == target {
 		return before, nil
 	}
-	config, err = withHealth(config)
+	app, err = withHealth(app)
 	if err != nil {
 		return none, err
 	}
 	// The release starts with the config in this folder, as a deploy's does.
 	// A background service has none.
 	var serviceConfig []byte
-	if !config.background() {
+	if !app.Background() {
 		serviceConfig, _, err = client.sendConfig(ctx, dir)
 		if err != nil {
 			return none, err
 		}
 	}
-	request, err := authorize(dir, config, host, nonce, target, serviceConfig)
+	request, err := authorize(dir, app, host, nonce, target, serviceConfig)
 	if err != nil {
 		return none, err
 	}
@@ -132,7 +133,7 @@ func rollbackHost(dir string, config appConfig, host string, options deployOptio
 		if err != nil {
 			return none, err
 		}
-		err = servesApp(host, after.App, config.Name)
+		err = servesApp(host, after.App, app.Name)
 		if err != nil {
 			return none, err
 		}

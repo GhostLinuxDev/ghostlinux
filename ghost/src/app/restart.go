@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 )
@@ -89,11 +90,11 @@ var restartPoll = time.Second
 // restart restarts each host in turn, waits for it to come back running the
 // release it ran, and says how long it took. It stops at the first host
 // that fails.
-func restart(dir string, config appConfig, options deployOptions) error {
-	if config.background() {
-		return exit.Usage(fmt.Errorf("run ghost restart from the folder of the node's app, not of a %s", config.what()))
+func restart(dir string, app config.App, options deployOptions) error {
+	if app.Background() {
+		return exit.Usage(fmt.Errorf("run ghost restart from the folder of the node's app, not of a %s", app.What()))
 	}
-	names, err := targetHosts(config, options.host)
+	names, err := targetHosts(app, options.host)
 	if err != nil {
 		return err
 	}
@@ -103,7 +104,7 @@ func restart(dir string, config appConfig, options deployOptions) error {
 	var results []restartResult
 	var restartErr error
 	for _, host := range names {
-		result, err := restartHost(dir, config, host, options)
+		result, err := restartHost(dir, app, host, options)
 		if err != nil {
 			restartErr = fmt.Errorf("%s: %w", host, err)
 			break
@@ -123,9 +124,9 @@ func restart(dir string, config appConfig, options deployOptions) error {
 }
 
 // restartHost restarts one host and waits for it to come back.
-func restartHost(dir string, config appConfig, host string, options deployOptions) (restartResult, error) {
+func restartHost(dir string, app config.App, host string, options deployOptions) (restartResult, error) {
 	result := restartResult{Host: host}
-	client, err := newDeployClient(dir, config, host, config.Hosts[host].Address, options.verbose)
+	client, err := newDeployClient(dir, app, host, app.Hosts[host].Address, options.verbose)
 	if err != nil {
 		return result, err
 	}
@@ -136,11 +137,11 @@ func restartHost(dir string, config appConfig, host string, options deployOption
 	if err != nil {
 		return result, err
 	}
-	err = servesApp(host, before.App, config.Name)
+	err = servesApp(host, before.App, app.Name)
 	if err != nil {
 		return result, err
 	}
-	secrets, err := secretsDir(dir, config)
+	secrets, err := config.SecretsDir(dir, app)
 	if err != nil {
 		return result, exit.Failed(err)
 	}

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"time"
+
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 )
 
 // renewalDue reports whether a host's certificate is past half its life,
@@ -27,12 +29,12 @@ func daysLeft(certificate *x509.Certificate, now time.Time) int {
 // serves is past half its life. A deploy matters more than a renewal, so a
 // renewal that fails is reported and the deploy carries on. A renewal uses up
 // the host's one-time value, so renew returns the host's status afterwards.
-func (client *deployClient) renew(ctx context.Context, dir string, config appConfig, host string, status deployStatus, quiet bool) (deployStatus, error) {
-	if !(renewalDue(client.peer, time.Now()) || client.reissueDue(dir, config)) {
+func (client *deployClient) renew(ctx context.Context, dir string, app config.App, host string, status deployStatus, quiet bool) (deployStatus, error) {
+	if !(renewalDue(client.peer, time.Now()) || client.reissueDue(dir, app)) {
 		return status, nil
 	}
 	expires := client.peer.NotAfter
-	certificate, err := client.renewCertificate(ctx, dir, config, host, status.Nonce)
+	certificate, err := client.renewCertificate(ctx, dir, app, host, status.Nonce)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "ghost: could not renew the certificate of %s, which expires on %s: %v\nRenew it with: ghost enrol --host %s\n",
 			host, expires.Format("2 January 2006"), err, host)
@@ -60,8 +62,8 @@ func (client *deployClient) renew(ctx context.Context, dir string, config appCon
 
 // renewCertificate signs a certificate with the names the host already has,
 // and gives it to the host.
-func (client *deployClient) renewCertificate(ctx context.Context, dir string, config appConfig, host, nonce string) (*x509.Certificate, error) {
-	secrets, err := secretsDir(dir, config)
+func (client *deployClient) renewCertificate(ctx context.Context, dir string, app config.App, host, nonce string) (*x509.Certificate, error) {
+	secrets, err := config.SecretsDir(dir, app)
 	if err != nil {
 		return nil, err
 	}
@@ -70,6 +72,6 @@ func (client *deployClient) renewCertificate(ctx context.Context, dir string, co
 		return nil, err
 	}
 	// A renewal leaves the node's settings as they are.
-	_, _, certificate, _, err := client.installCertificate(ctx, secrets, config, issuer, config.Hosts[host].Address, "", nonce, "", false, false, nil)
+	_, _, certificate, _, err := client.installCertificate(ctx, secrets, app, issuer, app.Hosts[host].Address, "", nonce, "", false, false, nil)
 	return certificate, err
 }

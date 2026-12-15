@@ -1,4 +1,4 @@
-package app
+package config
 
 import (
 	"strings"
@@ -33,7 +33,7 @@ func TestRequestLimitsConfig(t *testing.T) {
 		{"two settings objects", `{"schema":1,"name":"ghostgit"} {}`, "unexpected data"},
 	} {
 		dir := writeGhostConfig(t, test.config)
-		_, _, err := findApp(dir)
+		_, _, err := Find(dir)
 		if test.wantErr == "" {
 			if err != nil {
 				t.Errorf("%s: %v", test.name, err)

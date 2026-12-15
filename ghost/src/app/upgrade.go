@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
@@ -94,7 +95,7 @@ type systemPair struct {
 // channel names; with choice.release a given release, from GitHub and checked
 // against its signed manifest; with choice.local what make image built, under
 // a manifest ghost signs for it.
-func upgrade(dir string, config appConfig, options deployOptions, choice upgradeOptions) error {
+func upgrade(dir string, app config.App, options deployOptions, choice upgradeOptions) error {
 	if choice.local && choice.release != "" {
 		return exit.Usage(fmt.Errorf("ghost upgrade takes --local or --release, not both"))
 	}
@@ -109,17 +110,17 @@ func upgrade(dir string, config appConfig, options deployOptions, choice upgrade
 			return exit.Usage(err)
 		}
 	}
-	if config.background() {
-		return exit.Usage(fmt.Errorf("run ghost upgrade from the folder of the node's app, not of a %s", config.what()))
+	if app.Background() {
+		return exit.Usage(fmt.Errorf("run ghost upgrade from the folder of the node's app, not of a %s", app.What()))
 	}
-	hosts, err := targetHosts(config, options.host)
+	hosts, err := targetHosts(app, options.host)
 	if err != nil {
 		return err
 	}
 	if options.timeout <= 0 {
 		return exit.Usage(fmt.Errorf("--timeout must be positive"))
 	}
-	secrets, err := secretsDir(dir, config)
+	secrets, err := config.SecretsDir(dir, app)
 	if err != nil {
 		return exit.Failed(err)
 	}
@@ -144,7 +145,7 @@ func upgrade(dir string, config appConfig, options deployOptions, choice upgrade
 		defer os.RemoveAll(fetched)
 		manifest := ""
 		if version.IsZero() {
-			version, manifest, err = channelRelease(dir, config, hosts, secrets, options, fetched)
+			version, manifest, err = channelRelease(dir, app, hosts, secrets, options, fetched)
 			if err != nil {
 				return err
 			}
@@ -166,7 +167,7 @@ func upgrade(dir string, config appConfig, options deployOptions, choice upgrade
 	var results []upgradeResult
 	var upgradeErr error
 	for _, host := range hosts {
-		result, err := upgradeHost(dir, config, host, pair, options)
+		result, err := upgradeHost(dir, app, host, pair, options)
 		if err != nil {
 			upgradeErr = fmt.Errorf("%s: %w", host, err)
 			break
@@ -219,10 +220,10 @@ func localPair(dir, secrets string, choice upgradeOptions) (systemPair, error) {
 // channelRelease returns the release the channel of every host names, and
 // the SHA-256 of its manifest, from the channel's file, signed. The hosts
 // must follow one channel.
-func channelRelease(dir string, config appConfig, hosts []string, secrets string, options deployOptions, fetched string) (release.Version, string, error) {
+func channelRelease(dir string, app config.App, hosts []string, secrets string, options deployOptions, fetched string) (release.Version, string, error) {
 	channel := ""
 	for _, host := range hosts {
-		status, err := readHostStatus(dir, config, host, options)
+		status, err := readHostStatus(dir, app, host, options)
 		if err != nil {
 			return release.Version{}, "", fmt.Errorf("%s: %w", host, err)
 		}
@@ -265,8 +266,8 @@ func channelRelease(dir string, config appConfig, hosts []string, secrets string
 }
 
 // readHostStatus reads one host's status.
-func readHostStatus(dir string, config appConfig, host string, options deployOptions) (deployStatus, error) {
-	client, err := newDeployClient(dir, config, host, config.Hosts[host].Address, options.verbose)
+func readHostStatus(dir string, app config.App, host string, options deployOptions) (deployStatus, error) {
+	client, err := newDeployClient(dir, app, host, app.Hosts[host].Address, options.verbose)
 	if err != nil {
 		return deployStatus{}, err
 	}
@@ -378,9 +379,9 @@ func short(hash string) string {
 
 // upgradeHost sends pair's manifest, kernel and initramfs to one host, which
 // boots them once together, and waits for it to come back running both.
-func upgradeHost(dir string, config appConfig, host string, pair systemPair, options deployOptions) (upgradeResult, error) {
+func upgradeHost(dir string, app config.App, host string, pair systemPair, options deployOptions) (upgradeResult, error) {
 	result := upgradeResult{Host: host, Release: pair.name}
-	client, err := newDeployClient(dir, config, host, config.Hosts[host].Address, options.verbose)
+	client, err := newDeployClient(dir, app, host, app.Hosts[host].Address, options.verbose)
 	if err != nil {
 		return result, err
 	}
@@ -391,7 +392,7 @@ func upgradeHost(dir string, config appConfig, host string, pair systemPair, opt
 	if err != nil {
 		return result, err
 	}
-	err = servesApp(host, before.App, config.Name)
+	err = servesApp(host, before.App, app.Name)
 	if err != nil {
 		return result, err
 	}
@@ -399,7 +400,7 @@ func upgradeHost(dir string, config appConfig, host string, pair systemPair, opt
 	if before.Kernel == pair.kernel.hash && before.Initramfs == pair.initramfs.hash {
 		return result, nil
 	}
-	secrets, err := secretsDir(dir, config)
+	secrets, err := config.SecretsDir(dir, app)
 	if err != nil {
 		return result, exit.Failed(err)
 	}

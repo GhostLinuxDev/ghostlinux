@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	hostapi "github.com/ghostlinuxdev/ghostlinux/gohost/src/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/claim"
@@ -84,16 +85,16 @@ func TestClaimEnrol(t *testing.T) {
 		return "", nil
 	}
 
-	config := appConfig{Name: "demo", Secrets: "credentials",
-		Hosts: map[string]deployHost{"test": {Address: "127.0.0.1:44678", Name: "node-a"}}}
+	app := config.App{Name: "demo", Secrets: "credentials",
+		Hosts: map[string]config.Host{"test": {Address: "127.0.0.1:44678", Name: "node-a"}}}
 	options := deployOptions{host: "test", timeout: 10 * time.Second, asJSON: true}
 
 	// Without a code, ghost says the node waits for one.
-	err = enrol(dir, config, options, enrolOptions{})
+	err = enrol(dir, app, options, enrolOptions{})
 	if exit.Code(err) != exit.CodeUsage || !strings.Contains(err.Error(), "--code") || keyring.HasRoots() {
 		t.Fatalf("enrol an unclaimed node without a code: %v", err)
 	}
-	err = enrol(dir, config, options, enrolOptions{code: "7KQ2M-X9D4P"})
+	err = enrol(dir, app, options, enrolOptions{code: "7KQ2M-X9D4P"})
 	if exit.Code(err) != exit.CodeUsage {
 		t.Fatalf("enrol with the secret alone: %v", err)
 	}
@@ -105,12 +106,12 @@ func TestClaimEnrol(t *testing.T) {
 	if last == "0" {
 		other = "1"
 	}
-	err = enrol(dir, config, options, enrolOptions{code: code[:len(code)-1] + other})
+	err = enrol(dir, app, options, enrolOptions{code: code[:len(code)-1] + other})
 	if err == nil || !strings.Contains(err.Error(), "Nothing was sent") || keyring.HasRoots() {
 		t.Fatalf("enrol with a check of another key: %v", err)
 	}
 
-	err = enrol(dir, config, options, enrolOptions{code: strings.ToLower(code)})
+	err = enrol(dir, app, options, enrolOptions{code: strings.ToLower(code)})
 	if err != nil || !keyring.HasRoots() || !node.Enrolled() || len(configured) != 1 || configured[0].App != "demo" {
 		t.Fatalf("claim and enrol with the code: %v, configured %+v", err, configured)
 	}
@@ -119,7 +120,7 @@ func TestClaimEnrol(t *testing.T) {
 	}
 	// Claimed, the node takes the operator's key alone, and ghost verifies it
 	// as any enrolled node.
-	err = showStatus(dir, config, options)
+	err = showStatus(dir, app, options)
 	if err != nil {
 		t.Fatalf("status after claiming: %v", err)
 	}

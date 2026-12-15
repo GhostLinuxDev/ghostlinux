@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
@@ -158,36 +159,36 @@ func TestDeployOverMTLS(t *testing.T) {
 	server.StartTLS()
 	defer server.Close()
 
-	config := appConfig{
+	app := config.App{
 		Name: "demo", Secrets: "credentials",
-		Hosts: map[string]deployHost{
+		Hosts: map[string]config.Host{
 			"test":  {Address: strings.TrimPrefix(server.URL, "https://")},
 			"other": {Address: strings.TrimPrefix(server.URL, "https://")},
 			"local": {Address: "invalid test address", Manual: true},
 		},
 	}
-	if err := deploy(dir, config, deployOptions{noBuild: true, dryRun: true, timeout: 5 * time.Second}); err != nil {
+	if err := deploy(dir, app, deployOptions{noBuild: true, dryRun: true, timeout: 5 * time.Second}); err != nil {
 		t.Fatal(err)
 	}
 	if uploaded.Load() || activated.Load() || configSent.Load() || statusRequests.Load() != 2 {
 		t.Fatal("dry run must check each host not marked manual, without mutating any")
 	}
-	if err := deploy(dir, config, deployOptions{host: "other", noBuild: true, dryRun: true, timeout: 5 * time.Second}); err != nil {
+	if err := deploy(dir, app, deployOptions{host: "other", noBuild: true, dryRun: true, timeout: 5 * time.Second}); err != nil {
 		t.Fatal(err)
 	}
 	if statusRequests.Load() != 3 {
 		t.Fatal("dry run must check only the host named")
 	}
-	if err := deploy(dir, config, deployOptions{host: "missing", noBuild: true, dryRun: true, timeout: 5 * time.Second}); err == nil {
+	if err := deploy(dir, app, deployOptions{host: "missing", noBuild: true, dryRun: true, timeout: 5 * time.Second}); err == nil {
 		t.Fatal("deploy to a host not in the config must fail")
 	}
-	if err := deploy(dir, config, deployOptions{noBuild: true, timeout: 5 * time.Second}); err != nil {
+	if err := deploy(dir, app, deployOptions{noBuild: true, timeout: 5 * time.Second}); err != nil {
 		t.Fatal(err)
 	}
 	if !uploaded.Load() || !activated.Load() {
 		t.Fatal("release was not uploaded and activated")
 	}
-	if err := rollback(dir, config, deployOptions{timeout: 5 * time.Second}, ""); err != nil {
+	if err := rollback(dir, app, deployOptions{timeout: 5 * time.Second}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if !rolledBack.Load() {
@@ -197,8 +198,8 @@ func TestDeployOverMTLS(t *testing.T) {
 
 // Signing needs the deploy key.
 func TestAuthorizeNeedsKey(t *testing.T) {
-	config := appConfig{Name: "demo", Secrets: "missing", Health: health{Path: "/health", Timeout: "15s"}}
-	_, err := authorize(t.TempDir(), config, "production", "one-time value", "v1", nil)
+	app := config.App{Name: "demo", Secrets: "missing", Health: config.Health{Path: "/health", Timeout: "15s"}}
+	_, err := authorize(t.TempDir(), app, "production", "one-time value", "v1", nil)
 	if exit.Code(err) != exit.CodeFailed {
 		t.Fatalf("signing without a key: %v", err)
 	}
@@ -207,24 +208,24 @@ func TestAuthorizeNeedsKey(t *testing.T) {
 // With no host named a command acts on every host that is not marked manual,
 // in name order, and --host names one, which may be manual.
 func TestTargetHosts(t *testing.T) {
-	config := appConfig{Hosts: map[string]deployHost{
+	app := config.App{Hosts: map[string]config.Host{
 		"production": {Address: "a:1"},
 		"api2":       {Address: "b:1"},
 		"local":      {Address: "c:1", Manual: true},
 	}}
-	names, err := targetHosts(config, "")
+	names, err := targetHosts(app, "")
 	if err != nil || strings.Join(names, " ") != "api2 production" {
 		t.Fatalf("every host = %q, %v", names, err)
 	}
-	names, err = targetHosts(config, "local")
+	names, err = targetHosts(app, "local")
 	if err != nil || strings.Join(names, " ") != "local" {
 		t.Fatalf("a manual host named = %q, %v", names, err)
 	}
-	_, err = targetHosts(config, "missing")
+	_, err = targetHosts(app, "missing")
 	if exit.Code(err) != exit.CodeUsage {
 		t.Fatalf("a host not in the config: %v", err)
 	}
-	_, err = targetHosts(appConfig{Hosts: map[string]deployHost{"local": {Address: "c:1", Manual: true}}}, "")
+	_, err = targetHosts(config.App{Hosts: map[string]config.Host{"local": {Address: "c:1", Manual: true}}}, "")
 	if exit.Code(err) != exit.CodeUsage {
 		t.Fatalf("only manual hosts: %v", err)
 	}

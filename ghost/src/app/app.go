@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
 )
@@ -199,13 +200,13 @@ func run(args []string, log *outputLog) error {
 			return err
 		}
 		if *asJSON {
-			created := map[string]string{"config": configName, "public_key": publicKey}
+			created := map[string]string{"config": config.FileName, "public_key": publicKey}
 			if makefile {
 				created["makefile"] = makefileName
 			}
 			return json.NewEncoder(os.Stdout).Encode(created)
 		}
-		fmt.Println("Created", configName)
+		fmt.Println("Created", config.FileName)
 		if makefile {
 			fmt.Printf("Created %s, whose %s target builds a Go app to %s\n", makefileName, buildTarget, binaryName)
 		} else {
@@ -217,7 +218,7 @@ func run(args []string, log *outputLog) error {
 		return nil
 	}
 
-	dir, config, err := findApp(dir)
+	dir, app, err := config.Find(dir)
 	if err != nil {
 		return exit.Usage(err)
 	}
@@ -226,34 +227,34 @@ func run(args []string, log *outputLog) error {
 		log.start(dir, args)
 	}
 	if command == "passphrase" && removeProtection {
-		return unprotectDeployKey(dir, config)
+		return unprotectDeployKey(dir, app)
 	}
 	if command == "passphrase" {
-		return protectDeployKey(dir, config)
+		return protectDeployKey(dir, app)
 	}
 	if command == "enrol" {
-		return enrol(dir, config, deployment, enrolment)
+		return enrol(dir, app, deployment, enrolment)
 	}
 	switch command {
 	case "deploy":
-		return deploy(dir, config, deployment)
+		return deploy(dir, app, deployment)
 	case "rollback":
-		return rollback(dir, config, deployment, rollbackTarget)
+		return rollback(dir, app, deployment, rollbackTarget)
 	case "status":
-		return showStatus(dir, config, deployment)
+		return showStatus(dir, app, deployment)
 	case "remove":
-		return removeService(dir, config, deployment)
+		return removeService(dir, app, deployment)
 	case "upgrade":
 		if component != "" {
 			return exit.Usage(fmt.Errorf("ghost upgrade sends the kernel and GoHost together, and takes no %q: use ghost upgrade --local, with --kernel or --initramfs to send another file in place of either", component))
 		}
-		return upgrade(dir, config, deployment, upgradeChoice)
+		return upgrade(dir, app, deployment, upgradeChoice)
 	case "restart":
-		return restart(dir, config, deployment)
+		return restart(dir, app, deployment)
 	case "unlock":
-		return unlockHost(dir, config, deployment, unlockFor)
+		return unlockHost(dir, app, deployment, unlockFor)
 	}
-	manifest, err := buildApp(dir, config, noSign, *verbose)
+	manifest, err := buildApp(dir, app, noSign, *verbose)
 	if err != nil {
 		return err
 	}
@@ -269,8 +270,8 @@ func run(args []string, log *outputLog) error {
 }
 
 // protectDeployKey sets or changes the passphrase on the deploy key.
-func protectDeployKey(dir string, config appConfig) error {
-	secrets, err := secretsDir(dir, config)
+func protectDeployKey(dir string, app config.App) error {
+	secrets, err := config.SecretsDir(dir, app)
 	if err != nil {
 		return exit.Failed(err)
 	}
@@ -288,8 +289,8 @@ func protectDeployKey(dir string, config appConfig) error {
 }
 
 // unprotectDeployKey removes the passphrase from the deploy key.
-func unprotectDeployKey(dir string, config appConfig) error {
-	secrets, err := secretsDir(dir, config)
+func unprotectDeployKey(dir string, app config.App) error {
+	secrets, err := config.SecretsDir(dir, app)
 	if err != nil {
 		return exit.Failed(err)
 	}

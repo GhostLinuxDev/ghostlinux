@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	hostapi "github.com/ghostlinuxdev/ghostlinux/gohost/src/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/update"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
@@ -140,8 +141,8 @@ func TestUpgrade(t *testing.T) {
 	t.Cleanup(func() { dialHost, upgradePoll, projectReleases = originalDial, originalPoll, originalReleases })
 	answers(t)
 
-	config := appConfig{Name: "demo", Secrets: "credentials",
-		Hosts: map[string]deployHost{"test": {Address: "127.0.0.1:44678"}}}
+	app := config.App{Name: "demo", Secrets: "credentials",
+		Hosts: map[string]config.Host{"test": {Address: "127.0.0.1:44678"}}}
 	options := deployOptions{host: "test", timeout: 10 * time.Second, asJSON: true}
 	local := upgradeOptions{local: true}
 	// What make image built, in output/ at the module root.
@@ -168,28 +169,28 @@ func TestUpgrade(t *testing.T) {
 	}
 
 	// A node with no settings is enrolled first.
-	err = upgrade(dir, config, options, local)
+	err = upgrade(dir, app, options, local)
 	if err == nil {
 		t.Fatal("upgraded a node that is not enrolled")
 	}
 	expect("not enrolled", bzImage("first"), []byte("\x1f\x8bfirst"), 0)
-	err = enrol(dir, config, options, enrolOptions{fingerprint: node.Fingerprint()})
+	err = enrol(dir, app, options, enrolOptions{fingerprint: node.Fingerprint()})
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	for name, test := range map[string]struct {
-		config appConfig
+		config config.App
 		choice upgradeOptions
 	}{
-		"local and a release":      {config, upgradeOptions{local: true, release: "2026.12.4"}},
-		"a kernel without --local": {config, upgradeOptions{kernel: filepath.Join(dir, "output", "bzImage")}},
-		"a bad release":            {config, upgradeOptions{release: "r12"}},
-		"a missing file":           {config, upgradeOptions{local: true, kernel: filepath.Join(dir, "missing")}},
-		"no channel":               {config, upgradeOptions{}},
-		"a release not published":  {config, upgradeOptions{release: "2026.12.9"}},
-		"a service's folder": {appConfig{Name: "agent", Kind: kindService, Secrets: "credentials",
-			Hosts: config.Hosts}, local},
+		"local and a release":      {app, upgradeOptions{local: true, release: "2026.12.4"}},
+		"a kernel without --local": {app, upgradeOptions{kernel: filepath.Join(dir, "output", "bzImage")}},
+		"a bad release":            {app, upgradeOptions{release: "r12"}},
+		"a missing file":           {app, upgradeOptions{local: true, kernel: filepath.Join(dir, "missing")}},
+		"no channel":               {app, upgradeOptions{}},
+		"a release not published":  {app, upgradeOptions{release: "2026.12.9"}},
+		"a service's folder": {config.App{Name: "agent", Kind: config.KindService, Secrets: "credentials",
+			Hosts: app.Hosts}, local},
 	} {
 		err = upgrade(dir, test.config, options, test.choice)
 		if err == nil {
@@ -199,7 +200,7 @@ func TestUpgrade(t *testing.T) {
 	// What is not a kernel is refused by the node.
 	wrong := filepath.Join(dir, "app")
 	write(wrong, []byte("an app"))
-	err = upgrade(dir, config, options, upgradeOptions{local: true, kernel: wrong})
+	err = upgrade(dir, app, options, upgradeOptions{local: true, kernel: wrong})
 	if err == nil || !strings.Contains(err.Error(), "bzImage") {
 		t.Errorf("sent an app as a kernel: %v", err)
 	}
@@ -207,17 +208,17 @@ func TestUpgrade(t *testing.T) {
 
 	// A local build sends both files with one restart, and the node reports
 	// the build.
-	err = upgrade(dir, config, options, local)
+	err = upgrade(dir, app, options, local)
 	if err != nil {
 		t.Fatal(err)
 	}
 	expect("a local build", bzImage("second"), []byte("\x1f\x8bsecond"), 1)
-	status, err := readHostStatus(dir, config, "test", options)
+	status, err := readHostStatus(dir, app, "test", options)
 	if err != nil || status.Updates == nil || !strings.HasPrefix(status.Updates.Build, "local-") || status.Updates.Running != "" {
 		t.Fatalf("status after a local build: %+v, %v", status.Updates, err)
 	}
 	// The same pair again changes nothing.
-	err = upgrade(dir, config, options, local)
+	err = upgrade(dir, app, options, local)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +227,7 @@ func TestUpgrade(t *testing.T) {
 	// --initramfs sends another boot file with the kernel make image built.
 	next := filepath.Join(dir, "initramfs-other.cpio.gz")
 	write(next, []byte("\x1f\x8bthird"))
-	err = upgrade(dir, config, options, upgradeOptions{local: true, initramfs: next})
+	err = upgrade(dir, app, options, upgradeOptions{local: true, initramfs: next})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +236,7 @@ func TestUpgrade(t *testing.T) {
 	// A pair that does not boot leaves the node on both files it had.
 	badTry.Store(true)
 	write(filepath.Join(dir, "output", "bzImage"), bzImage("bad"))
-	err = upgrade(dir, config, options, local)
+	err = upgrade(dir, app, options, local)
 	if err == nil || !strings.Contains(err.Error(), "fell back") {
 		t.Fatalf("a pair that did not boot: %v", err)
 	}
@@ -256,17 +257,17 @@ func TestUpgrade(t *testing.T) {
 		github.releases[version.Tag()] = map[string][]byte{manifestFile: manifest, releaseKernel: kernel, releaseInitramfs: initramfs}
 	}
 	publish("2026.12.4")
-	err = upgrade(dir, config, options, upgradeOptions{release: "2026.12.4"})
+	err = upgrade(dir, app, options, upgradeOptions{release: "2026.12.4"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	expect("a release", bzImage("release 2026.12.4"), []byte("\x1f\x8brelease 2026.12.4"), 4)
-	status, err = readHostStatus(dir, config, "test", options)
+	status, err = readHostStatus(dir, app, "test", options)
 	if err != nil || status.Updates.Running != "2026.12.4" || status.Updates.Build != "" {
 		t.Fatalf("status after a release: %+v, %v", status.Updates, err)
 	}
 	// The node runs it, so sending it again changes nothing.
-	err = upgrade(dir, config, options, upgradeOptions{release: "2026.12.4"})
+	err = upgrade(dir, app, options, upgradeOptions{release: "2026.12.4"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,12 +287,12 @@ func TestUpgrade(t *testing.T) {
 		}
 		github.releases[channelsRelease] = map[string][]byte{release.Testing + ".json": data}
 	}
-	err = upgrade(dir, config, options, upgradeOptions{})
+	err = upgrade(dir, app, options, upgradeOptions{})
 	if err == nil || !strings.Contains(err.Error(), "no release is published") {
 		t.Fatalf("a channel with no file: %v", err)
 	}
 	point(1, "2026.12.5")
-	err = upgrade(dir, config, options, upgradeOptions{})
+	err = upgrade(dir, app, options, upgradeOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +301,7 @@ func TestUpgrade(t *testing.T) {
 	publish("2026.12.6")
 	point(2, "2026.12.6")
 	github.releases["r2026.12.6"][manifestFile] = github.releases["r2026.12.4"][manifestFile]
-	err = upgrade(dir, config, options, upgradeOptions{})
+	err = upgrade(dir, app, options, upgradeOptions{})
 	if err == nil {
 		t.Fatal("sent a release whose manifest is not the one its channel names")
 	}
@@ -310,7 +311,7 @@ func TestUpgrade(t *testing.T) {
 	broken.Store(true)
 	// Long enough for the node's pause before it restarts.
 	options.timeout = time.Second
-	err = upgrade(dir, config, options, local)
+	err = upgrade(dir, app, options, local)
 	if err == nil || !strings.Contains(err.Error(), "did not come back") || restarts.Load() != 6 {
 		t.Fatalf("a node that did not come back: %v, %d restarts", err, restarts.Load())
 	}
@@ -321,7 +322,7 @@ func TestUpgrade(t *testing.T) {
 	options.timeout = 10 * time.Second
 	old.Store(true)
 	boot()
-	err = upgrade(dir, config, options, upgradeOptions{release: "2026.12.4"})
+	err = upgrade(dir, app, options, upgradeOptions{release: "2026.12.4"})
 	if !errors.Is(err, errOldImage) {
 		t.Fatalf("an old GoHost: %v", err)
 	}
@@ -403,8 +404,8 @@ func TestUpgradeNeedsReleaseKey(t *testing.T) {
 		return nil, errors.New("no network in this test")
 	}
 	t.Cleanup(func() { dialHost = originalDial })
-	config := appConfig{Name: "demo", Secrets: "credentials",
-		Hosts: map[string]deployHost{"test": {Address: "127.0.0.1:44678"}}}
+	app := config.App{Name: "demo", Secrets: "credentials",
+		Hosts: map[string]config.Host{"test": {Address: "127.0.0.1:44678"}}}
 	options := deployOptions{timeout: time.Second, asJSON: true}
 
 	// Without a key list the node trusts its image's key, so ghost goes on
@@ -445,7 +446,7 @@ func TestUpgradeNeedsReleaseKey(t *testing.T) {
 		"expired":          {Key: deploy, Scopes: keys.DeployScopes, Expires: time.Now().Add(-time.Hour)},
 	} {
 		writeList(2, entry)
-		err = upgrade(dir, config, options, upgradeOptions{local: true, kernel: kernel, initramfs: initramfs})
+		err = upgrade(dir, app, options, upgradeOptions{local: true, kernel: kernel, initramfs: initramfs})
 		if err == nil || !strings.Contains(err.Error(), "sign releases") {
 			t.Errorf("%s: %v", name, err)
 		}

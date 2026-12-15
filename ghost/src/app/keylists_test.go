@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	hostapi "github.com/ghostlinuxdev/ghostlinux/gohost/src/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/identity"
@@ -73,13 +74,13 @@ func TestGiveKeyList(t *testing.T) {
 	dialHost = pipes.dial
 	t.Cleanup(func() { dialHost = originalDial })
 
-	config := appConfig{Name: "demo", Secrets: "credentials",
-		Hosts: map[string]deployHost{"test": {Address: "127.0.0.1:44678", Name: "node-a"}}}
+	app := config.App{Name: "demo", Secrets: "credentials",
+		Hosts: map[string]config.Host{"test": {Address: "127.0.0.1:44678", Name: "node-a"}}}
 	options := deployOptions{host: "test", timeout: 10 * time.Second, asJSON: true}
 
 	// With no key list, ghost cannot sign the node's certificate.
 	answers(t)
-	err = enrol(dir, config, options, enrolOptions{fingerprint: node.Fingerprint()})
+	err = enrol(dir, app, options, enrolOptions{fingerprint: node.Fingerprint()})
 	if err == nil || node.Enrolled() {
 		t.Fatalf("enrolled with no key list: %v", err)
 	}
@@ -91,7 +92,7 @@ func TestGiveKeyList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = enrol(dir, config, options, enrolOptions{fingerprint: node.Fingerprint()})
+	err = enrol(dir, app, options, enrolOptions{fingerprint: node.Fingerprint()})
 	if err != nil {
 		t.Fatalf("enrol with the key list: %v", err)
 	}
@@ -103,7 +104,7 @@ func TestGiveKeyList(t *testing.T) {
 		t.Fatalf("the node did not store its key list: %v", err)
 	}
 
-	err = showStatus(dir, config, options)
+	err = showStatus(dir, app, options)
 	if err != nil {
 		t.Fatalf("status: %v", err)
 	}
@@ -115,7 +116,7 @@ func TestGiveKeyList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client, err := newDeployClient(dir, config, "test", "127.0.0.1:44678", false)
+	client, err := newDeployClient(dir, app, "test", "127.0.0.1:44678", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +128,7 @@ func TestGiveKeyList(t *testing.T) {
 	if err != nil || status.KeyLists["operator"] != 1 {
 		t.Fatalf("status: %v, %v", status.KeyLists, err)
 	}
-	client.updateKeyList(ctx, dir, config, "test", status, true)
+	client.updateKeyList(ctx, dir, app, "test", status, true)
 	if keyring.Versions()["operator"] != 2 || keyring.Allows(ci, keys.ScopeDeploy, "demo") != nil {
 		t.Fatalf("the node did not take version 2: %v", keyring.Versions())
 	}

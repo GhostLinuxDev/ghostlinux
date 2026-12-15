@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 )
 
 // releaseBranch is the branch whose commits are tagged as releases.
@@ -94,9 +96,9 @@ func moduleOf(dir string) string {
 
 // onThisMachine reports whether every named host is on this machine, as a
 // node in QEMU is. A deploy to those alone is a test, and is not tagged.
-func onThisMachine(config appConfig, names []string) bool {
+func onThisMachine(app config.App, names []string) bool {
 	for _, name := range names {
-		address := config.Hosts[name].Address
+		address := app.Hosts[name].Address
 		host, _, err := net.SplitHostPort(address)
 		if err != nil {
 			host = address

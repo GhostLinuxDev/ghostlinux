@@ -1,4 +1,6 @@
-package app
+// Package config reads an app folder's ghost.json and the files of settings
+// and secrets beside it, app.env and gohost.env, and checks them.
+package config
 
 import (
 	"bytes"
@@ -11,18 +13,17 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/operator"
 )
 
-// kindService marks a background service in ghost.json, in its release
+// KindService marks a background service in ghost.json, in its release
 // manifest and in its deploy intents.
-const kindService = "service"
+const KindService = "service"
 
-// kindHelper marks a helper in the same places: a release a node stores
+// KindHelper marks a helper in the same places: a release a node stores
 // among its services and never starts, which an app that lists it in
 // "helpers" may run at /helpers/<name>.
-const kindHelper = "helper"
+const KindHelper = "helper"
 
 // maxHelpers is how many helpers an app may list, which a node enforces.
 const maxHelpers = 8
@@ -30,30 +31,13 @@ const maxHelpers = 8
 // helperName is the form of a helper's name, which is a service's.
 var helperName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
-// configName is ghost's config file, relative to the app folder. Its
+// FileName is ghost's config file, relative to the app folder. Its
 // presence marks a folder as a GoHost app.
-const configName = "secrets/ghost.json"
+const FileName = "secrets/ghost.json"
 
-// buildTarget is the make target that builds the app's executable to
-// binaryName, in whatever language the app is written.
-const buildTarget = "ghost-build"
-
-// binaryName is the app's executable, relative to the app folder.
-const binaryName = "bin/app"
-
-// makefileName is the Makefile ghost init writes for a Go app when the
-// folder has none.
-const makefileName = "Makefile"
-
-const goMakefile = `# ghost build and ghost deploy run make ghost-build, which must write a static
-# Linux executable for x86-64 to bin/app.
-.PHONY: ghost-build
-ghost-build:
-	mkdir -p bin
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -mod=readonly -ldflags='-s -w' -o bin/app .
-`
-
-type appConfig struct {
+// App is an app folder's ghost.json: the app, background service or helper
+// the folder holds, and the hosts it is deployed to.
+type App struct {
 	Schema int    `json:"schema"`
 	Name   string `json:"name"`
 	// Kind is "service" for a background service, which runs beside the
@@ -71,18 +55,18 @@ type appConfig struct {
 	RequestTimeout  string `json:"request_timeout,omitempty"`
 	// MaxReleaseMB asks a node to take a larger executable than its own
 	// limit of 64, in MiB.
-	MaxReleaseMB int64                 `json:"max_release_mb,omitempty"`
-	Health       health                `json:"health"`
-	Hosts        map[string]deployHost `json:"hosts,omitempty"`
+	MaxReleaseMB int64           `json:"max_release_mb,omitempty"`
+	Health       Health          `json:"health"`
+	Hosts        map[string]Host `json:"hosts,omitempty"`
 	// Secrets is the folder holding ghost's credentials, relative to the app
 	// folder or absolute. It defaults to the operator's config folder,
 	// ~/.config/ghost.
 	Secrets string `json:"secrets,omitempty"`
 }
 
-// deployHost is one node. Beside its address, it holds the settings ghost
+// Host is one node. Beside its address, it holds the settings ghost
 // enrol gives the node: an image holds none of them.
-type deployHost struct {
+type Host struct {
 	Address string `json:"address"`
 	Manual  bool   `json:"manual,omitempty"`
 	// HTTPS is the hostname or IPv4 address the node serves to the public.
@@ -134,73 +118,19 @@ type deployHost struct {
 	UpdateCA string `json:"update_ca,omitempty"`
 }
 
-type health struct {
+// Health is the path a node checks a new release of the app on before it
+// switches to it, and how long it waits for an answer.
+type Health struct {
 	Path    string `json:"path"`
 	Timeout string `json:"timeout"`
 }
 
-// initialize writes ghost.json, and a Makefile that builds a Go app when the
-// folder has none, which it reports in makefile. With keys it also makes a
-// deploy key, and returns its public key.
-func initialize(dir string, keys bool) (publicKey string, makefile bool, err error) {
-	err = checkRuntime(dir)
-	if err != nil {
-		return "", false, exit.Usage(err)
-	}
-	name := filepath.Join(dir, configName)
-	err = os.MkdirAll(filepath.Dir(name), 0700)
-	if err != nil {
-		return "", false, exit.Usage(fmt.Errorf("create %s: %w", filepath.Dir(configName), err))
-	}
-	f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return "", false, exit.Usage(fmt.Errorf("create %s: %w", configName, err))
-	}
-	config := appConfig{
-		Schema: 1,
-		Name:   filepath.Base(dir),
-		Health: health{Path: "/health", Timeout: "15s"},
-	}
-	encoder := json.NewEncoder(f)
-	encoder.SetIndent("", "  ")
-	writeErr := encoder.Encode(config)
-	closeErr := f.Close()
-	if writeErr != nil || closeErr != nil {
-		os.Remove(name)
-		if writeErr != nil {
-			return "", false, writeErr
-		}
-		return "", false, closeErr
-	}
-	if keys {
-		secrets, err := secretsDir(dir, config)
-		if err != nil {
-			os.Remove(name)
-			return "", false, exit.Failed(err)
-		}
-		publicKey, err = generateDeployKey(secrets)
-		if err != nil {
-			os.Remove(name)
-			return "", false, exit.Failed(err)
-		}
-	}
-	// A Makefile already there is the app's own, and is left as it is.
-	if exists(filepath.Join(dir, makefileName)) {
-		return publicKey, false, nil
-	}
-	err = os.WriteFile(filepath.Join(dir, makefileName), []byte(goMakefile), 0644)
-	if err != nil {
-		return publicKey, false, err
-	}
-	return publicKey, true, nil
-}
-
-// decodeConfig reads ghost.json into config. A key ghost does not know is
+// decode reads ghost.json into config. A key ghost does not know is
 // refused, so that a misspelt or misplaced setting is not quietly ignored.
-func decodeConfig(data []byte, config *appConfig) error {
+func decode(data []byte, app *App) error {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
-	err := decoder.Decode(config)
+	err := decoder.Decode(app)
 	if err != nil {
 		return err
 	}
@@ -210,83 +140,86 @@ func decodeConfig(data []byte, config *appConfig) error {
 	return nil
 }
 
-func findApp(dir string) (string, appConfig, error) {
-	var config appConfig
+// Find returns the app folder holding dir, the nearest at or above it with a
+// ghost.json, and its checked config. It stops at the root of the Git
+// repository.
+func Find(dir string) (string, App, error) {
+	var app App
 	for {
-		data, err := os.ReadFile(filepath.Join(dir, configName))
+		data, err := os.ReadFile(filepath.Join(dir, FileName))
 		if err == nil {
-			err = decodeConfig(data, &config)
+			err = decode(data, &app)
 			if err != nil {
-				return "", config, fmt.Errorf("read %s: %w", configName, err)
+				return "", app, fmt.Errorf("read %s: %w", FileName, err)
 			}
-			if config.Schema != 1 || strings.TrimSpace(config.Name) == "" {
-				return "", config, fmt.Errorf("%s requires schema 1 and a nonempty app name", configName)
+			if app.Schema != 1 || strings.TrimSpace(app.Name) == "" {
+				return "", app, fmt.Errorf("%s requires schema 1 and a nonempty app name", FileName)
 			}
-			if config.Kind != "" {
-				err := checkService(dir, config)
-				return dir, config, err
+			if app.Kind != "" {
+				err := checkService(dir, app)
+				return dir, app, err
 			}
-			err := checkRuntime(dir)
+			err := CheckRuntime(dir)
 			if err != nil {
-				return "", config, err
+				return "", app, err
 			}
-			err = checkHelpers(config.Helpers)
+			err = checkHelpers(app.Helpers)
 			if err != nil {
-				return "", config, err
+				return "", app, err
 			}
-			err = checkRequestLimits(config)
+			err = checkRequestLimits(app)
 			if err != nil {
-				return "", config, err
+				return "", app, err
 			}
-			err = checkReleaseLimit(config)
+			err = checkReleaseLimit(app)
 			if err != nil {
-				return "", config, err
+				return "", app, err
 			}
-			err = checkVolume(config)
+			err = checkVolume(app)
 			if err != nil {
-				return "", config, err
+				return "", app, err
 			}
-			return dir, config, nil
+			return dir, app, nil
 		}
 		if !os.IsNotExist(err) {
-			return "", config, err
+			return "", app, err
 		}
 		parent := filepath.Dir(dir)
 		// The search stops at the root of the repository.
 		if parent == dir || exists(filepath.Join(dir, ".git")) {
-			return "", config, fmt.Errorf("not inside a GoHost app: no %s found", configName)
+			return "", app, fmt.Errorf("not inside a GoHost app: no %s found", FileName)
 		}
 		dir = parent
 	}
 }
 
-// secretsDir returns the folder holding ghost's credentials. They live in
+// SecretsDir returns the folder holding ghost's credentials. They live in
 // the operator's config folder, outside any checkout, so that neither an app
 // nor a build sees them. The "secrets" setting in ghost.json names another.
-func secretsDir(dir string, config appConfig) (string, error) {
-	if config.Secrets != "" {
-		if filepath.IsAbs(config.Secrets) {
-			return filepath.Clean(config.Secrets), nil
+func SecretsDir(dir string, app App) (string, error) {
+	if app.Secrets != "" {
+		if filepath.IsAbs(app.Secrets) {
+			return filepath.Clean(app.Secrets), nil
 		}
-		return filepath.Join(dir, config.Secrets), nil
+		return filepath.Join(dir, app.Secrets), nil
 	}
 	return operator.Dir()
 }
 
-// background reports whether the folder is a background service's or a
+// Background reports whether the folder is a background service's or a
 // helper's, and not the node's app. Each is deployed to a store of its own
 // on the node, with no config, no health path and none of the node's
 // settings.
-func (config appConfig) background() bool {
-	return config.Kind != ""
+func (app App) Background() bool {
+	return app.Kind != ""
 }
 
-// what names the kind of thing the folder holds, for messages.
-func (config appConfig) what() string {
-	switch config.Kind {
-	case kindService:
+// What names the kind of thing the folder holds, for messages.
+func (app App) What() string {
+	switch app.Kind {
+	case KindService:
 		return "background service"
-	case kindHelper:
+	case KindHelper:
 		return "helper"
 	}
 	return "app"
@@ -296,34 +229,34 @@ func (config appConfig) what() string {
 // the node's app, or of a helper, which the app runs. Neither has a health
 // path or a config: a service gets an empty environment, and a helper the
 // one the app gives it.
-func checkService(dir string, config appConfig) error {
-	if config.Kind != kindService && config.Kind != kindHelper {
-		return fmt.Errorf("%s: kind must be %q, %q or left out", configName, kindService, kindHelper)
+func checkService(dir string, app App) error {
+	if app.Kind != KindService && app.Kind != KindHelper {
+		return fmt.Errorf("%s: kind must be %q, %q or left out", FileName, KindService, KindHelper)
 	}
-	err := checkRuntime(dir)
+	err := CheckRuntime(dir)
 	if err != nil {
 		return err
 	}
-	if len(config.Helpers) != 0 {
-		return fmt.Errorf("%s: only the node's app may list helpers", configName)
+	if len(app.Helpers) != 0 {
+		return fmt.Errorf("%s: only the node's app may list helpers", FileName)
 	}
-	if config.MaxRequestBytes != 0 || config.RequestTimeout != "" {
-		return fmt.Errorf("%s: only the node's app may set max_request_bytes or request_timeout, as no request reaches a %s", configName, config.Kind)
+	if app.MaxRequestBytes != 0 || app.RequestTimeout != "" {
+		return fmt.Errorf("%s: only the node's app may set max_request_bytes or request_timeout, as no request reaches a %s", FileName, app.Kind)
 	}
-	err = checkReleaseLimit(config)
+	err = checkReleaseLimit(app)
 	if err != nil {
 		return err
 	}
-	err = checkVolume(config)
+	err = checkVolume(app)
 	if err != nil {
 		return err
 	}
-	if config.Health.Path != "" {
-		return fmt.Errorf("%s: a %s has no health path", configName, config.Kind)
+	if app.Health.Path != "" {
+		return fmt.Errorf("%s: a %s has no health path", FileName, app.Kind)
 	}
-	for _, name := range []string{serviceConfigName, oldServiceConfigName} {
+	for _, name := range []string{ServiceFileName, OldServiceFileName} {
 		if exists(filepath.Join(dir, name)) {
-			return fmt.Errorf("a %s takes no config, so remove %s", config.Kind, filepath.Join(dir, name))
+			return fmt.Errorf("a %s takes no config, so remove %s", app.Kind, filepath.Join(dir, name))
 		}
 	}
 	return nil
@@ -338,16 +271,16 @@ const (
 
 // checkVolume checks the volume each host names in ghost.json, for an app
 // or a background service.
-func checkVolume(config appConfig) error {
-	for name, host := range config.Hosts {
+func checkVolume(app App) error {
+	for name, host := range app.Hosts {
 		if host.Volume == "" {
 			continue
 		}
-		if config.Kind == kindHelper {
-			return fmt.Errorf("%s: host %s: a helper names no volume: it uses the volume of the app that runs it", configName, name)
+		if app.Kind == KindHelper {
+			return fmt.Errorf("%s: host %s: a helper names no volume: it uses the volume of the app that runs it", FileName, name)
 		}
 		if !helperName.MatchString(host.Volume) {
-			return fmt.Errorf("%s: host %s: volume must be the name of an attached volume, such as \"volume-ghost\"", configName, name)
+			return fmt.Errorf("%s: host %s: volume must be the name of an attached volume, such as \"volume-ghost\"", FileName, name)
 		}
 	}
 	return nil
@@ -358,39 +291,39 @@ func checkVolume(config appConfig) error {
 // for, in MiB, which a node enforces.
 const (
 	defaultReleaseBytes = 64 << 20
-	maxReleaseMB        = 500
+	MaxReleaseMB        = 500
 )
 
 // checkReleaseLimit checks the limit on the size of its executable that an
 // app, a service or a helper asks for in ghost.json.
-func checkReleaseLimit(config appConfig) error {
-	if config.MaxReleaseMB < 0 || config.MaxReleaseMB > maxReleaseMB {
-		return fmt.Errorf("%s: max_release_mb must be a number of MiB up to %d", configName, maxReleaseMB)
+func checkReleaseLimit(app App) error {
+	if app.MaxReleaseMB < 0 || app.MaxReleaseMB > MaxReleaseMB {
+		return fmt.Errorf("%s: max_release_mb must be a number of MiB up to %d", FileName, MaxReleaseMB)
 	}
 	return nil
 }
 
-// releaseLimit is the largest executable a node takes from the release of
+// ReleaseLimit is the largest executable a node takes from the release of
 // config, in bytes.
-func releaseLimit(config appConfig) int64 {
-	if config.MaxReleaseMB != 0 {
-		return config.MaxReleaseMB << 20
+func ReleaseLimit(app App) int64 {
+	if app.MaxReleaseMB != 0 {
+		return app.MaxReleaseMB << 20
 	}
 	return defaultReleaseBytes
 }
 
 // checkRequestLimits checks the limits on a request that an app asks for in
 // ghost.json.
-func checkRequestLimits(config appConfig) error {
-	if config.MaxRequestBytes < 0 || config.MaxRequestBytes > maxRequestBytes {
-		return fmt.Errorf("%s: max_request_bytes must be at most %d, which is 8 GiB", configName, int64(maxRequestBytes))
+func checkRequestLimits(app App) error {
+	if app.MaxRequestBytes < 0 || app.MaxRequestBytes > maxRequestBytes {
+		return fmt.Errorf("%s: max_request_bytes must be at most %d, which is 8 GiB", FileName, int64(maxRequestBytes))
 	}
-	if config.RequestTimeout == "" {
+	if app.RequestTimeout == "" {
 		return nil
 	}
-	timeout, err := time.ParseDuration(config.RequestTimeout)
+	timeout, err := time.ParseDuration(app.RequestTimeout)
 	if err != nil || timeout < time.Second || timeout > maxRequestTimeout {
-		return fmt.Errorf("%s: request_timeout must be a length of time between 1s and %s, such as \"1h\"", configName, maxRequestTimeout)
+		return fmt.Errorf("%s: request_timeout must be a length of time between 1s and %s, such as \"1h\"", FileName, maxRequestTimeout)
 	}
 	return nil
 }
@@ -398,20 +331,20 @@ func checkRequestLimits(config appConfig) error {
 // checkHelpers checks the helpers an app lists in ghost.json.
 func checkHelpers(helpers []string) error {
 	if len(helpers) > maxHelpers {
-		return fmt.Errorf("%s: an app may list at most %d helpers", configName, maxHelpers)
+		return fmt.Errorf("%s: an app may list at most %d helpers", FileName, maxHelpers)
 	}
 	seen := map[string]bool{}
 	for _, name := range helpers {
 		if !helperName.MatchString(name) || seen[name] {
-			return fmt.Errorf("%s: helpers must be the names of helpers, each listed once", configName)
+			return fmt.Errorf("%s: helpers must be the names of helpers, each listed once", FileName)
 		}
 		seen[name] = true
 	}
 	return nil
 }
 
-// checkRuntime refuses folders that are part of GoHost itself.
-func checkRuntime(dir string) error {
+// CheckRuntime refuses folders that are part of GoHost itself.
+func CheckRuntime(dir string) error {
 	if exists(filepath.Join(dir, "src", "initramfs.list")) ||
 		(filepath.Base(dir) == "gohost" && exists(filepath.Join(filepath.Dir(dir), "src", "initramfs.list"))) {
 		return fmt.Errorf("the GoHost runtime and repository root cannot be used as an app")

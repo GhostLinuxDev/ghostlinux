@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 )
 
 func TestTagRelease(t *testing.T) {
@@ -119,7 +121,7 @@ func TestTagRelease(t *testing.T) {
 }
 
 func TestOnThisMachine(t *testing.T) {
-	config := appConfig{Hosts: map[string]deployHost{
+	app := config.App{Hosts: map[string]config.Host{
 		"qemu":      {Address: "127.0.0.1:44678"},
 		"qemu-ipv6": {Address: "[::1]:44678"},
 		"name":      {Address: "localhost:44678"},
@@ -136,7 +138,7 @@ func TestOnThisMachine(t *testing.T) {
 		{[]string{"qemu", "droplet"}, false},
 		{[]string{"dns"}, false},
 	} {
-		got := onThisMachine(config, test.names)
+		got := onThisMachine(app, test.names)
 		if got != test.want {
 			t.Errorf("onThisMachine(%v) = %t, want %t", test.names, got, test.want)
 		}

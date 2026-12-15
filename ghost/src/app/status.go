@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/terminal"
@@ -20,8 +21,8 @@ import (
 
 // showStatus shows the status of each host in turn, and stops at the first
 // it cannot read.
-func showStatus(dir string, config appConfig, options deployOptions) error {
-	names, err := targetHosts(config, options.host)
+func showStatus(dir string, app config.App, options deployOptions) error {
+	names, err := targetHosts(app, options.host)
 	if err != nil {
 		return err
 	}
@@ -31,7 +32,7 @@ func showStatus(dir string, config appConfig, options deployOptions) error {
 	var results []hostStatus
 	var statusErr error
 	for _, name := range names {
-		status, err := hostStatusOf(dir, config, name, options)
+		status, err := hostStatusOf(dir, app, name, options)
 		if err != nil {
 			statusErr = err
 			if len(names) > 1 {
@@ -56,10 +57,10 @@ func showStatus(dir string, config appConfig, options deployOptions) error {
 
 // hostStatusOf reads one host's status, and prints it unless the output is
 // JSON, which the caller prints for every host together.
-func hostStatusOf(dir string, config appConfig, host string, options deployOptions) (deployStatus, error) {
+func hostStatusOf(dir string, app config.App, host string, options deployOptions) (deployStatus, error) {
 	var status deployStatus
-	target := config.Hosts[host]
-	client, err := newDeployClient(dir, config, host, target.Address, options.verbose)
+	target := app.Hosts[host]
+	client, err := newDeployClient(dir, app, host, target.Address, options.verbose)
 	if err != nil {
 		return status, err
 	}
@@ -71,7 +72,7 @@ func hostStatusOf(dir string, config appConfig, host string, options deployOptio
 	if err != nil {
 		return status, err
 	}
-	err = servesApp(host, status.App, config.Name)
+	err = servesApp(host, status.App, app.Name)
 	if err != nil {
 		return status, err
 	}
@@ -114,7 +115,7 @@ type statusView struct {
 // statusTitle is the first line of a host's status.
 func statusTitle(v statusView) string {
 	kind := ""
-	if v.status.Kind == kindService || v.status.Kind == kindHelper {
+	if v.status.Kind == config.KindService || v.status.Kind == config.KindHelper {
 		kind = v.status.Kind + " "
 	}
 	return fmt.Sprintf("%s%s on %s (%s)", kind, v.status.App, v.host, v.address)
@@ -143,7 +144,7 @@ func printStatus(w io.Writer, v statusView) {
 	if v.local != "" && v.local == status.Current {
 		running += " (local build)"
 	}
-	if status.Kind == kindHelper {
+	if status.Kind == config.KindHelper {
 		// A helper never runs: this is the release an app that lists it gets.
 		fmt.Fprintf(w, "  Selected:  %s\n", running)
 	} else {
@@ -197,7 +198,7 @@ func volumeLine(volume volumeSpace) string {
 func printFullStatus(w io.Writer, v statusView) {
 	status := v.status
 	fmt.Fprintln(w, statusTitle(v))
-	if status.Kind == kindHelper {
+	if status.Kind == config.KindHelper {
 		// A helper never runs: this is the release an app that lists it gets.
 		fmt.Fprintf(w, "  Selected:  %s\n", orNone(status.Current))
 	} else {

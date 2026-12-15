@@ -13,22 +13,6 @@ import (
 	"testing"
 )
 
-func TestReleaseLimit(t *testing.T) {
-	for _, test := range []struct {
-		name   string
-		config appConfig
-		want   int64
-	}{
-		{"an app's own", appConfig{}, 64 << 20},
-		{"a service's own", appConfig{Kind: kindService}, 64 << 20},
-		{"a larger one", appConfig{MaxReleaseMB: 128}, 128 << 20},
-	} {
-		if got := releaseLimit(test.config); got != test.want {
-			t.Errorf("%s: %d, want %d", test.name, got, test.want)
-		}
-	}
-}
-
 // A release with max_release_mb goes only to a node that takes that much.
 func TestCheckReleaseLimitOn(t *testing.T) {
 	for _, test := range []struct {
