@@ -316,8 +316,8 @@ check-claim:
 
 # check-git deploys the git helper and ghostgit, from apps/ghostgit, to a node
 # with a volume of its own, larger than the volume checks', and clones and
-# pushes through it with this machine's git. The helper is built first if it
-# has not been, which needs Docker.
+# pushes through it with this machine's git. The helper is downloaded first,
+# and its volume made with Docker the first time.
 CHECK_GIT_VOLUME = output/check-git-volume.img
 
 check-git:

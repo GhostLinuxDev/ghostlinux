@@ -1,0 +1,121 @@
+# git-helper builds the git helper, apps/ghostgit/git, from its pinned
+# sources, prints its SHA-256 and keeps it as a workflow artifact, which a
+# maintainer publishes with make publish-helper. Nothing is published here.
+#
+# It compares the build with the published helper's pin, HELPER_SHA256. On a
+# push or pull request that changes the pins, a mismatch fails the job: that
+# is the commit of a helper just published, which must rebuild from its
+# sources. On any other run a mismatch only warns that the sources have moved
+# on, as they do after a new git, zlib, flags or build image, until a new
+# helper is published.
+#
+# It watches only apps/ghostgit/git, not src/build/Dockerfile, so that a new
+# Debian snapshot does not ask for a new helper on its own.
+name: git-helper
+
+on:
+  push:
+    branches: [main]
+    paths: ['apps/ghostgit/git/**']
+  pull_request:
+    paths: ['apps/ghostgit/git/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: git-helper-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      # The whole history, to read the pins as they were before this push or
+      # pull request.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      # The build image's layers come from the Actions cache, which check
+      # fills on each push to main. The docker CLI reaches that cache with the
+      # job's runtime token, which only a JavaScript action sees, so this
+      # hands it to the steps after it.
+      - name: Cache access for Docker
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            for (const name of ['ACTIONS_RUNTIME_TOKEN', 'ACTIONS_CACHE_URL', 'ACTIONS_RESULTS_URL', 'ACTIONS_CACHE_SERVICE_V2']) {
+              const value = process.env[name]
+              if (value) {
+                core.exportVariable(name, value)
+              }
+            }
+
+      # Docker's own builder cannot use the Actions cache, so docker build
+      # runs in a buildx builder, which loads each image into Docker as usual.
+      - name: Docker builder
+        run: docker buildx create --name gohost --driver docker-container --driver-opt default-load=true --use
+
+      - name: Build
+        run: |
+          make -C apps/ghostgit/git from-source DOCKER_CACHE=gha
+          cp apps/ghostgit/git/bin/app git-linux-amd64
+
+      - name: Compare with the pin
+        env:
+          EVENT: ${{ github.event_name }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          makefile=apps/ghostgit/git/Makefile
+          pins() {
+            sed -n -e 's/^HELPER_RELEASE ?= *//p' -e 's/^HELPER_SHA256 ?= *//p' | tr '\n' ' '
+          }
+          built="$(shasum -a 256 git-linux-amd64 | cut -d' ' -f1)"
+          release="$(sed -n 's/^HELPER_RELEASE ?= *//p' "$makefile")"
+          pinned="$(sed -n 's/^HELPER_SHA256 ?= *//p' "$makefile")"
+          case "$EVENT" in
+            push) base="$PUSH_BEFORE" ;;
+            pull_request) base="$PR_BASE" ;;
+            *) base="" ;;
+          esac
+          changed=no
+          if [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null; then
+            if [ "$(git show "$base:$makefile" 2>/dev/null | pins)" != "$(pins < "$makefile")" ]; then
+              changed=yes
+            fi
+          fi
+          {
+            echo '### Git helper'
+            echo
+            echo '```'
+            echo "$built  git-linux-amd64"
+            echo '```'
+            echo
+            if [ -z "$pinned" ]; then
+              echo "No helper is pinned yet."
+            elif [ "$built" = "$pinned" ]; then
+              echo "Matches the published helper $release."
+            elif [ "$changed" = yes ]; then
+              echo "**Does not match the pin of $release, $pinned, which this change sets.** The published helper does not rebuild from its sources."
+            else
+              echo "Does not match the published helper $release, $pinned: the sources have moved on, so publish a new helper."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$pinned" ] && [ "$built" != "$pinned" ]; then
+            if [ "$changed" = yes ]; then
+              echo "::error::The build, $built, does not match the pin of $release, $pinned, which this change sets."
+              exit 1
+            fi
+            echo "::warning::The build, $built, does not match the published helper $release: publish a new helper."
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: git-linux-amd64
+          path: git-linux-amd64
+          if-no-files-found: error

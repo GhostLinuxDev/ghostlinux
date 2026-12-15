@@ -13,7 +13,7 @@ Every route is served over HTTPS only. The node's proxy holds the TLS certificat
 
 ghostgit needs two deploys to a new node, in this order: the git helper, then the app.
 
-1. The git helper, in `git/`, is a static git that GoHost puts at `/helpers/git`. Its `ghost.json` names the same hosts as the app's, with `"kind": "helper"`. The first build compiles git in Docker, so Docker has to be running, and later builds reuse it until its sources change. From `git/`:
+1. The git helper, in `git/`, is a static git that GoHost puts at `/helpers/git`. Its `ghost.json` names the same hosts as the app's, with `"kind": "helper"`. The build downloads the published helper from the project's GitHub releases and checks it against the SHA-256 pinned in `git/Makefile`, so it needs neither Docker nor a compiler. `make from-source` builds it from git's source in Docker instead, which is how the pin can be checked. From `git/`:
 
    ```
    ghost deploy
