@@ -328,7 +328,7 @@ func TestCloneAndPush(t *testing.T) {
 	run, must := localGit(t)
 
 	work := t.TempDir()
-	must(work, "init", "--quiet", "--initial-branch=main")
+	must(work, "init", "--quiet", "--initial-branch=main", "--object-format=sha256")
 	os.WriteFile(filepath.Join(work, "README"), []byte("hello\n"), 0o644)
 	// A megabyte that doesn't compress, so the push takes more than one
 	// write.
@@ -406,35 +406,44 @@ func localGit(t *testing.T) (func(dir string, args ...string) (string, error), f
 	return run, must
 }
 
-// A repository made with sha256 takes a push from a SHA-256 repository, and
-// one made with the default sha1 refuses it, as git can't mix the two.
-func TestSHA256Repo(t *testing.T) {
+// A repository takes pushes only from one of its own object format:
+// sha256, the default, or sha1, as git can't mix the two.
+func TestObjectFormats(t *testing.T) {
 	secrets := setupGit(t)
-	if w := postRepo(t, secrets["admin"], `{"name":"demo","object_format":"sha256"}`); w.Code != http.StatusCreated || !strings.Contains(w.Body.String(), `"object_format":"sha256"`) {
-		t.Fatalf("create: %d %s", w.Code, w.Body)
-	}
-	if w := postRepo(t, secrets["admin"], `{"name":"older"}`); w.Code != http.StatusCreated || !strings.Contains(w.Body.String(), `"object_format":"sha1"`) {
+	if w := postRepo(t, secrets["admin"], `{"name":"demo"}`); w.Code != http.StatusCreated || !strings.Contains(w.Body.String(), `"object_format":"sha256"`) {
 		t.Fatalf("create with the default: %d %s", w.Code, w.Body)
+	}
+	if w := postRepo(t, secrets["admin"], `{"name":"older","object_format":"sha1"}`); w.Code != http.StatusCreated || !strings.Contains(w.Body.String(), `"object_format":"sha1"`) {
+		t.Fatalf("create with sha1: %d %s", w.Code, w.Body)
 	}
 	server := httptest.NewServer(routes())
 	defer server.Close()
 	run, must := localGit(t)
-
-	work := t.TempDir()
-	must(work, "init", "--quiet", "--initial-branch=main", "--object-format=sha256")
-	os.WriteFile(filepath.Join(work, "README"), []byte("hello\n"), 0o644)
-	must(work, "add", ".")
-	must(work, "commit", "--quiet", "-m", "first")
-	must(work, "push", "--quiet", remoteURL(server, "demo", secrets["admin"]), "main")
-	output, err := run(work, "push", "--quiet", remoteURL(server, "older", secrets["admin"]), "main")
-	if err == nil || !strings.Contains(output, "hash algorithm") {
-		t.Fatalf("a SHA-1 repository took a push from a SHA-256 one: %v\n%s", err, output)
+	commit := func(format string) string {
+		work := t.TempDir()
+		must(work, "init", "--quiet", "--initial-branch=main", "--object-format="+format)
+		os.WriteFile(filepath.Join(work, "README"), []byte(format+"\n"), 0o644)
+		must(work, "add", ".")
+		must(work, "commit", "--quiet", "-m", "first")
+		return work
 	}
-	clone := filepath.Join(t.TempDir(), "clone")
-	must(t.TempDir(), "clone", "--quiet", remoteURL(server, "demo", secrets["admin"]), clone)
-	format, _ := run(clone, "rev-parse", "--show-object-format")
-	if strings.TrimSpace(format) != "sha256" {
-		t.Fatalf("the clone's object format is %q", format)
+	newer, older := commit("sha256"), commit("sha1")
+
+	must(newer, "push", "--quiet", remoteURL(server, "demo", secrets["admin"]), "main")
+	must(older, "push", "--quiet", remoteURL(server, "older", secrets["admin"]), "main")
+	for _, push := range []struct{ work, repo string }{{newer, "older"}, {older, "demo"}} {
+		output, err := run(push.work, "push", "--quiet", remoteURL(server, push.repo, secrets["admin"]), "main")
+		if err == nil || !strings.Contains(output, "hash algorithm") {
+			t.Fatalf("%s took a push of the other format: %v\n%s", push.repo, err, output)
+		}
+	}
+	for repo, want := range map[string]string{"demo": "sha256", "older": "sha1"} {
+		clone := filepath.Join(t.TempDir(), "clone")
+		must(t.TempDir(), "clone", "--quiet", remoteURL(server, repo, secrets["admin"]), clone)
+		format, _ := run(clone, "rev-parse", "--show-object-format")
+		if strings.TrimSpace(format) != want {
+			t.Fatalf("the clone of %s has the object format %q", repo, format)
+		}
 	}
 }
 
@@ -487,7 +496,7 @@ func TestDeleteRepo(t *testing.T) {
 		t.Errorf("left %v %v", leftover, top)
 	}
 	// The name is free again, for a repository of the other format.
-	if w := postRepo(t, secrets["admin"], `{"name":"team/empty","object_format":"sha256"}`); w.Code != http.StatusCreated {
+	if w := postRepo(t, secrets["admin"], `{"name":"team/empty","object_format":"sha1"}`); w.Code != http.StatusCreated {
 		t.Fatalf("create again: %d %s", w.Code, w.Body)
 	}
 }

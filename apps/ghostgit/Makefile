@@ -11,7 +11,7 @@ ghost-build:
 # $USER with a token that has the admin right, which curl asks for. A
 # repository is private unless PUBLIC=true, starts on the branch BRANCH,
 # takes force pushes unless DENY_FORCE_PUSH=true, and names its objects with
-# FORMAT, sha1 or sha256, which must match the repositories pushed to it.
+# FORMAT, sha256 or sha1, which must match the repositories pushed to it.
 #
 # make delete-repo <name> deletes a repository with no branches or tags,
 # such as one made with the wrong FORMAT. The server refuses any other.
@@ -19,7 +19,7 @@ ghost-build:
 BRANCH ?= main
 PUBLIC ?= false
 DENY_FORCE_PUSH ?= false
-FORMAT ?= sha1
+FORMAT ?= sha256
 
 # The words after repo or delete-repo are its name, not targets of their own.
 ifneq ($(filter repo delete-repo,$(firstword $(MAKECMDGOALS))),)
@@ -34,7 +34,7 @@ repo:
 	@test -n "$(NAME)" || { echo "Name the repository: make repo project, or make repo team/project" >&2; exit 2; }
 	@test "$(words $(NAME))" = 1 || { echo "Name one repository: make repo project" >&2; exit 2; }
 	@case "$(PUBLIC)$(DENY_FORCE_PUSH)" in truetrue|truefalse|falsetrue|falsefalse) ;; *) echo "PUBLIC and DENY_FORCE_PUSH are true or false" >&2; exit 2;; esac
-	@case "$(FORMAT)" in sha1|sha256) ;; *) echo "FORMAT is sha1 or sha256" >&2; exit 2;; esac
+	@case "$(FORMAT)" in sha256|sha1) ;; *) echo "FORMAT is sha256 or sha1" >&2; exit 2;; esac
 	@curl --fail-with-body -sS -u "$$USER" -X POST "$(GHOST_GIT_SERVER)/admin/repos" -H 'Content-Type: application/json' \
 		-d '{"name":"$(NAME)","branch":"$(BRANCH)","public":$(PUBLIC),"deny_force_push":$(DENY_FORCE_PUSH),"object_format":"$(FORMAT)"}'
 	@echo "Created $(NAME). Clone it with: git clone $(GHOST_GIT_SERVER)/$(NAME).git"

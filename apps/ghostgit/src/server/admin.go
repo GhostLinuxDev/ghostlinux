@@ -27,7 +27,8 @@ type newRepo struct {
 	// DenyForcePush refuses a push that would drop commits from a branch.
 	DenyForcePush bool `json:"deny_force_push"`
 	// ObjectFormat is the hash that names the repository's objects, sha1 or
-	// sha256. It defaults to sha1, as git's does. A repository takes pushes
+	// sha256. It defaults to sha256, the stronger hash, though git's own
+	// default is still sha1. A repository takes pushes
 	// only from one of the same format, and git can't change it later.
 	ObjectFormat string `json:"object_format"`
 }
@@ -71,7 +72,7 @@ func HandleCreateRepo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if request.ObjectFormat == "" {
-		request.ObjectFormat = "sha1"
+		request.ObjectFormat = "sha256"
 	}
 	if request.ObjectFormat != "sha1" && request.ObjectFormat != "sha256" {
 		http.Error(w, "the object format is sha1 or sha256", http.StatusBadRequest)

@@ -257,7 +257,8 @@ func (c *checker) cloneAndPush(admin, reader string) error {
 	if err != nil {
 		return err
 	}
-	err = must(work, "init", "--quiet", "--initial-branch=main")
+	// ghostgit makes repositories with SHA-256 unless asked for SHA-1.
+	err = must(work, "init", "--quiet", "--initial-branch=main", "--object-format=sha256")
 	if err != nil {
 		return err
 	}

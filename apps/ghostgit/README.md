@@ -81,7 +81,7 @@ It signs in as `$USER`, and curl asks for the password, which is a token with th
 - `PUBLIC=true` lets anyone clone and fetch it without a token. Pushing always needs a token with push rights.
 - `BRANCH=trunk` starts it on another branch than `main`.
 - `DENY_FORCE_PUSH=true` refuses pushes that rewrite history.
-- `FORMAT=sha256` names its objects with SHA-256 in place of git's default, SHA-1. See below.
+- `FORMAT=sha1` names its objects with SHA-1 in place of the default, SHA-256, for pushing a repository that uses SHA-1. See below.
 
 A repository is private unless it's made public, and to a token that can't read it, it doesn't exist: the server answers "not found". Then clone it:
 
@@ -91,7 +91,13 @@ git clone https://git.example.com/project.git
 
 ### SHA-1 and SHA-256
 
-git names each object by its hash, SHA-1 unless a repository was made with `git init --object-format=sha256`. The two can't exchange objects, so a repository on the server takes pushes only from repositories of its own format, and git can't change a repository's format once it's made. Pushing a SHA-256 repository into a SHA-1 one fails with "the receiving end does not support this repository's hash algorithm".
+git names each object by its hash. ghostgit makes repositories with SHA-256, the stronger hash, but git's own default is still SHA-1: a repository made with a plain `git init`, and most on other hosts, use SHA-1. The two can't exchange objects, so a repository on the server takes pushes only from repositories of its own format, and git can't change a repository's format once it's made. Pushing into a repository of the other format fails with "the receiving end does not support this repository's hash algorithm".
+
+To start a new project that uses SHA-256, as the server's repositories do:
+
+```
+git init --object-format=sha256
+```
 
 To see an existing repository's format, run this in a checkout of it:
 
@@ -99,11 +105,13 @@ To see an existing repository's format, run this in a checkout of it:
 git rev-parse --show-object-format
 ```
 
-If it says `sha256`, make the repository on the server to match:
+If it says `sha1`, make the repository on the server to match:
 
 ```
-make repo project FORMAT=sha256
+make repo project FORMAT=sha1
 ```
+
+Cloning a repository from the server gives a checkout of its own format, so a clone needs nothing more.
 
 ### Delete an empty repository
 
@@ -117,7 +125,7 @@ The server refuses to delete a repository with any branch or tag, so no history 
 
 ## Move an existing repository
 
-To move a repository from another host, such as GitHub, make an empty one with `make repo project`, with `FORMAT=sha256` if the old one uses SHA-256, then copy every branch and tag into it from a bare copy of the old one. A bare copy has the old host's branches as its own, not only the one a checkout has:
+To move a repository from another host, such as GitHub, make an empty one with `make repo project`, with `FORMAT=sha1` if the old one uses SHA-1, as most do, then copy every branch and tag into it from a bare copy of the old one. A bare copy has the old host's branches as its own, not only the one a checkout has:
 
 ```
 git clone --bare https://github.com/owner/project.git project-move.git
