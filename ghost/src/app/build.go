@@ -67,11 +67,8 @@ func buildApp(dir string, app config.App, noSign, verbose bool) (releaseManifest
 	var manifest releaseManifest
 	var key ed25519.PrivateKey
 	if !noSign {
-		secrets, err := config.SecretsDir(dir, app)
-		if err != nil {
-			return manifest, exit.Failed(err)
-		}
-		key, err = loadDeployKey(secrets)
+		var err error
+		key, err = loadDeployKey(app.Secrets)
 		if err != nil {
 			return manifest, exit.Failed(err)
 		}

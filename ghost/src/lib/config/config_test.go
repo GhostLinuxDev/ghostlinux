@@ -25,7 +25,7 @@ func TestSecretsDir(t *testing.T) {
 		"relative": {"../keys", filepath.Join(root, "keys")},
 		"absolute": {"/opt/keys", "/opt/keys"},
 	} {
-		got, err := SecretsDir(app, App{Secrets: test.secrets})
+		got, err := secretsDir(app, App{Secrets: test.secrets})
 		if err != nil || got != test.want {
 			t.Errorf("%s: secretsDir = %q, %v; want %q", name, got, err, test.want)
 		}

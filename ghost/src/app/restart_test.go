@@ -83,7 +83,7 @@ func TestRestart(t *testing.T) {
 	dialHost, restartPoll = pipes.dial, time.Millisecond
 	t.Cleanup(func() { dialHost, restartPoll = originalDial, originalPoll })
 
-	app := config.App{Name: "demo", Secrets: "credentials",
+	app := config.App{Name: "demo", Secrets: filepath.Join(dir, "credentials"),
 		Hosts: map[string]config.Host{"test": {Address: "127.0.0.1:44678"}}}
 	options := deployOptions{host: "test", timeout: 10 * time.Second, asJSON: true}
 	answers(t)
@@ -92,12 +92,12 @@ func TestRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	service := config.App{Name: "agent", Kind: config.KindService, Secrets: "credentials", Hosts: app.Hosts}
-	err = restart(dir, service, options)
+	service := config.App{Name: "agent", Kind: config.KindService, Secrets: filepath.Join(dir, "credentials"), Hosts: app.Hosts}
+	err = restart(service, options)
 	if err == nil || restarts.Load() != 0 {
 		t.Fatalf("restarted from a service's folder: %v", err)
 	}
-	result, err := restartHost(dir, app, "test", options)
+	result, err := restartHost(app, "test", options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func TestRestart(t *testing.T) {
 		t.Fatalf("times: %+v", result.Times)
 	}
 	// A second restart takes a new one-time value, and works too.
-	err = restart(dir, app, options)
+	err = restart(app, options)
 	if err != nil || restarts.Load() != 2 {
 		t.Fatalf("a second restart: %v, %d restarts", err, restarts.Load())
 	}
@@ -116,7 +116,7 @@ func TestRestart(t *testing.T) {
 	// A GoHost too old for this ghost is told to upgrade first.
 	oldGoHost.Store(true)
 	boot(time.Now(), &hostapi.BootTimes{})
-	err = restart(dir, app, options)
+	err = restart(app, options)
 	if !errors.Is(err, errOldImage) || restarts.Load() != 2 {
 		t.Fatalf("restarted an old GoHost: %v", err)
 	}

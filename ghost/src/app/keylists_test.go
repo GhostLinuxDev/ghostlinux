@@ -74,7 +74,7 @@ func TestGiveKeyList(t *testing.T) {
 	dialHost = pipes.dial
 	t.Cleanup(func() { dialHost = originalDial })
 
-	app := config.App{Name: "demo", Secrets: "credentials",
+	app := config.App{Name: "demo", Secrets: filepath.Join(dir, "credentials"),
 		Hosts: map[string]config.Host{"test": {Address: "127.0.0.1:44678", Name: "node-a"}}}
 	options := deployOptions{host: "test", timeout: 10 * time.Second, asJSON: true}
 
@@ -116,7 +116,7 @@ func TestGiveKeyList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client, err := newDeployClient(dir, app, "test", "127.0.0.1:44678", false)
+	client, err := newDeployClient(app, "test", "127.0.0.1:44678", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +128,7 @@ func TestGiveKeyList(t *testing.T) {
 	if err != nil || status.KeyLists["operator"] != 1 {
 		t.Fatalf("status: %v, %v", status.KeyLists, err)
 	}
-	client.updateKeyList(ctx, dir, app, "test", status, true)
+	client.updateKeyList(ctx, app.Secrets, "test", status, true)
 	if keyring.Versions()["operator"] != 2 || keyring.Allows(ci, keys.ScopeDeploy, "demo") != nil {
 		t.Fatalf("the node did not take version 2: %v", keyring.Versions())
 	}

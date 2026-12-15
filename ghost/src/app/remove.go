@@ -16,7 +16,7 @@ import (
 // removeService stops a background service on a host and deletes its
 // releases. The host needs a deploy intent, signed with the release signing
 // key, that names the service and asks for its removal.
-func removeService(dir string, app config.App, options deployOptions) error {
+func removeService(app config.App, options deployOptions) error {
 	if !app.Background() {
 		return exit.Usage(fmt.Errorf("ghost remove is for background services and helpers; %s is the node's app", app.Name))
 	}
@@ -24,14 +24,15 @@ func removeService(dir string, app config.App, options deployOptions) error {
 	if options.host == "" {
 		return exit.Usage(fmt.Errorf("ghost remove needs --host: it removes the service from one host at a time"))
 	}
-	host, target, err := resolveDeployHost(app, options.host)
+	host := options.host
+	target, err := app.Host(host)
 	if err != nil {
 		return err
 	}
 	if options.timeout <= 0 {
 		return exit.Usage(fmt.Errorf("--timeout must be positive"))
 	}
-	client, err := newDeployClient(dir, app, host, target.Address, options.verbose)
+	client, err := newDeployClient(app, host, target.Address, options.verbose)
 	if err != nil {
 		return err
 	}
@@ -47,11 +48,7 @@ func removeService(dir string, app config.App, options deployOptions) error {
 	if err != nil {
 		return err
 	}
-	secrets, err := config.SecretsDir(dir, app)
-	if err != nil {
-		return exit.Failed(err)
-	}
-	key, err := loadDeployKey(secrets)
+	key, err := loadDeployKey(app.Secrets)
 	if err != nil {
 		return exit.Failed(err)
 	}

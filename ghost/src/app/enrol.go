@@ -62,7 +62,8 @@ func enrol(dir string, app config.App, options deployOptions, enrolment enrolOpt
 	if options.host == "" {
 		return exit.Usage(fmt.Errorf("ghost enrol needs --host: it enrols one host at a time"))
 	}
-	host, target, err := resolveDeployHost(app, options.host)
+	host := options.host
+	target, err := app.Host(host)
 	if err != nil {
 		return err
 	}
@@ -78,18 +79,14 @@ func enrol(dir string, app config.App, options deployOptions, enrolment enrolOpt
 			return exit.Usage(fmt.Errorf("--code: %w", err))
 		}
 	}
-	secrets, err := config.SecretsDir(dir, app)
-	if err != nil {
-		return exit.Failed(err)
-	}
-	issuer, err := nodeIssuer(secrets)
+	issuer, err := nodeIssuer(app.Secrets)
 	if err != nil {
 		return exit.Failed(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), options.timeout)
 	defer cancel()
 
-	client, err := newDeployClient(dir, app, host, target.Address, options.verbose)
+	client, err := newDeployClient(app, host, target.Address, options.verbose)
 	if err != nil {
 		return err
 	}
@@ -107,7 +104,7 @@ func enrol(dir string, app config.App, options deployOptions, enrolment enrolOpt
 		}
 		client.http.CloseIdleConnections()
 		client.pin(pinned)
-		err = claimOrConfirm(ctx, client, host, secrets, pinned, enrolment)
+		err = claimOrConfirm(ctx, client, host, app.Secrets, pinned, enrolment)
 		if err != nil {
 			return err
 		}
@@ -125,7 +122,7 @@ func enrol(dir string, app config.App, options deployOptions, enrolment enrolOpt
 	if err != nil {
 		return err
 	}
-	node, err := nodeSettings(secrets, app, target, gohost)
+	node, err := nodeSettings(app.Secrets, app.Name, target, gohost)
 	if err != nil {
 		return exit.Usage(err)
 	}
@@ -133,18 +130,18 @@ func enrol(dir string, app config.App, options deployOptions, enrolment enrolOpt
 	if client.peer != nil {
 		previous = identity.Fingerprint(client.peer.PublicKey)
 	}
-	requested, names, certificate, outcome, err := client.installCertificate(ctx, secrets, app, issuer, target.Address, enrolment.names, status.Nonce, pinned, enrolment.rekey, enrolment.force, node)
+	requested, names, certificate, outcome, err := client.installCertificate(ctx, app.Secrets, app.Name, issuer, target.Address, enrolment.names, status.Nonce, pinned, enrolment.rekey, enrolment.force, node)
 	if err != nil {
 		return err
 	}
-	given, err := client.giveRoots(ctx, secrets, status)
+	given, err := client.giveRoots(ctx, app.Secrets, status)
 	if err != nil {
 		return fmt.Errorf("the host took its certificate, but not the key list: %w", err)
 	}
 
 	// Connect again with the usual checks, to see the host serve it.
 	client.http.CloseIdleConnections()
-	verified, err := newDeployClient(dir, app, host, target.Address, options.verbose)
+	verified, err := newDeployClient(app, host, target.Address, options.verbose)
 	if err != nil {
 		return err
 	}
@@ -189,12 +186,12 @@ func enrol(dir string, app config.App, options deployOptions, enrolment enrolOpt
 // nodeSettings returns the encoded settings for a host: what ghost.json says
 // about it, where GoHost sends its events and with what key, from the app's
 // gohost.env, and the CA certificates it needs from the secrets folder.
-func nodeSettings(secrets string, app config.App, target config.Host, gohost map[string]string) ([]byte, error) {
+func nodeSettings(secrets, app string, target config.Host, gohost map[string]string) ([]byte, error) {
 	logURL := target.LogURL
 	if logURL == "" && !target.Manual {
 		logURL = gohost["LOGD_URL"]
 	}
-	node := settings.Node{App: app.Name, Name: target.Name, LogURL: logURL, Private: target.Private, Debug: target.Debug, RelaxLimits: target.RelaxLimits,
+	node := settings.Node{App: app, Name: target.Name, LogURL: logURL, Private: target.Private, Debug: target.Debug, RelaxLimits: target.RelaxLimits,
 		DeployFrom: target.DeployFrom, UpdateChannel: target.UpdateChannel, UpdateWindow: target.UpdateWindow, UpdateURLs: target.UpdateURLs}
 	if target.UpdateCA != "" {
 		path := target.UpdateCA
@@ -248,7 +245,7 @@ func servesApp(host, serves, app string) error {
 // encoded settings, or nil to leave the ones it has. It returns the node
 // key's fingerprint, the certificate's names, the certificate, and what the
 // host did with the settings.
-func (client *deployClient) installCertificate(ctx context.Context, secrets string, app config.App, issuer deployIssuer, address, extraNames, nonce, pinned string, rekey, force bool, nodeSettings []byte) (string, []string, *x509.Certificate, string, error) {
+func (client *deployClient) installCertificate(ctx context.Context, secrets, app string, issuer deployIssuer, address, extraNames, nonce, pinned string, rekey, force bool, nodeSettings []byte) (string, []string, *x509.Certificate, string, error) {
 	var node hostIdentity
 	err := client.request(ctx, http.MethodGet, "/v1/identity", "", nil, &node)
 	if err != nil {
@@ -284,7 +281,7 @@ func (client *deployClient) installCertificate(ctx context.Context, secrets stri
 		return "", nil, nil, "", exit.Failed(err)
 	}
 	signed, err := intent.SignCertificate(signing, intent.Certificate{
-		App: app.Name, SHA256: intent.CertificateHash(chain), Nonce: nonce,
+		App: app, SHA256: intent.CertificateHash(chain), Nonce: nonce,
 		Settings: intent.ConfigHash(nodeSettings),
 	})
 	if err != nil {

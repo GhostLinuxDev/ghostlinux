@@ -40,17 +40,13 @@ type deployClient struct {
 	window string
 }
 
-func newDeployClient(dir string, app config.App, host, address string, verbose bool) (*deployClient, error) {
+func newDeployClient(app config.App, host, address string, verbose bool) (*deployClient, error) {
 	name, port, err := net.SplitHostPort(address)
 	parsed, urlErr := url.Parse("https://" + address)
 	if err != nil || urlErr != nil || name == "" || port == "" || parsed.Host != address || parsed.User != nil {
 		return nil, exit.Usage(fmt.Errorf("host %q requires an address in host:port form", host))
 	}
-	secrets, err := config.SecretsDir(dir, app)
-	if err != nil {
-		return nil, exit.Failed(err)
-	}
-	config, verifier, err := deployTLSConfig(secrets, host)
+	config, verifier, err := deployTLSConfig(app.Secrets)
 	if err != nil {
 		return nil, exit.Failed(err)
 	}
@@ -111,9 +107,9 @@ func (client *deployClient) warnBeforeExpiry(host string) {
 	}
 }
 
-// deployTLSConfig returns the TLS config for the deploy API of host, and
-// what checks the certificate host presents.
-func deployTLSConfig(secrets, host string) (*tls.Config, *hostVerifier, error) {
+// deployTLSConfig returns the TLS config for a host's deploy API, and
+// what checks the certificate the host presents.
+func deployTLSConfig(secrets string) (*tls.Config, *hostVerifier, error) {
 	err := config.CheckPrivateDir(secrets)
 	if err != nil {
 		return nil, nil, err

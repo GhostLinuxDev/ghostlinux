@@ -21,22 +21,19 @@ const unlockAttempts = 3
 // unlockHost sends a host a knock, signed with the deploy key, that lets this
 // machine's address reach its deploy API for duration past its deploy_from,
 // and checks that the host then answers.
-func unlockHost(dir string, app config.App, options deployOptions, duration time.Duration) error {
+func unlockHost(app config.App, options deployOptions, duration time.Duration) error {
 	if app.Background() {
 		return exit.Usage(fmt.Errorf("%s is a %s; run ghost unlock in the folder of the node's app", app.Name, app.What()))
 	}
 	if options.host == "" {
 		return exit.Usage(errors.New("ghost unlock needs --host: it unlocks one host at a time"))
 	}
-	host, target, err := resolveDeployHost(app, options.host)
+	host := options.host
+	target, err := app.Host(host)
 	if err != nil {
 		return err
 	}
-	secrets, err := config.SecretsDir(dir, app)
-	if err != nil {
-		return exit.Failed(err)
-	}
-	key, err := loadDeployKey(secrets)
+	key, err := loadDeployKey(app.Secrets)
 	if err != nil {
 		return exit.Failed(err)
 	}
@@ -50,7 +47,7 @@ func unlockHost(dir string, app config.App, options deployOptions, duration time
 		return err
 	}
 	defer conn.Close()
-	client, err := newDeployClient(dir, app, host, target.Address, options.verbose)
+	client, err := newDeployClient(app, host, target.Address, options.verbose)
 	if err != nil {
 		return err
 	}

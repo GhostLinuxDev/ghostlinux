@@ -22,7 +22,7 @@ import (
 // showStatus shows the status of each host in turn, and stops at the first
 // it cannot read.
 func showStatus(dir string, app config.App, options deployOptions) error {
-	names, err := targetHosts(app, options.host)
+	names, err := app.Targets(options.host)
 	if err != nil {
 		return err
 	}
@@ -60,7 +60,7 @@ func showStatus(dir string, app config.App, options deployOptions) error {
 func hostStatusOf(dir string, app config.App, host string, options deployOptions) (deployStatus, error) {
 	var status deployStatus
 	target := app.Hosts[host]
-	client, err := newDeployClient(dir, app, host, target.Address, options.verbose)
+	client, err := newDeployClient(app, host, target.Address, options.verbose)
 	if err != nil {
 		return status, err
 	}

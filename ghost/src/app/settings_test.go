@@ -28,7 +28,7 @@ func TestNodeSettingsTakeTheLogFromGohostEnv(t *testing.T) {
 		{"a URL and no key", config.Host{Address: "10.0.0.1:44678", LogURL: "https://10.0.2.110"}, nil, "https://10.0.2.110", ""},
 	}
 	for _, test := range tests {
-		data, err := nodeSettings(secrets, config.App{Name: "shop"}, test.target, test.gohost)
+		data, err := nodeSettings(secrets, "shop", test.target, test.gohost)
 		if err != nil {
 			t.Fatalf("%s: %v", test.name, err)
 		}
@@ -52,7 +52,7 @@ func TestNodeSettingsTakeTheLogFromGohostEnv(t *testing.T) {
 func TestNodeSettingsHoldThePrivateAddress(t *testing.T) {
 	secrets := t.TempDir()
 	target := config.Host{Address: "203.0.113.10:44678", Private: "10.131.0.7/16"}
-	data, err := nodeSettings(secrets, config.App{Name: "shop"}, target, nil)
+	data, err := nodeSettings(secrets, "shop", target, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestNodeSettingsHoldThePrivateAddress(t *testing.T) {
 		t.Errorf("the node's private address is %q, want %q", node.Private, target.Private)
 	}
 	target.Private = "10.131.0.7"
-	_, err = nodeSettings(secrets, config.App{Name: "shop"}, target, nil)
+	_, err = nodeSettings(secrets, "shop", target, nil)
 	if err == nil {
 		t.Error("a private address with no network size was accepted")
 	}
@@ -74,7 +74,7 @@ func TestNodeSettingsHoldThePrivateAddress(t *testing.T) {
 func TestNodeSettingsHoldTheRedirects(t *testing.T) {
 	secrets := t.TempDir()
 	target := config.Host{Address: "203.0.113.10:44678", HTTPS: "example.com", RedirectFrom: []string{"www.example.com"}}
-	data, err := nodeSettings(secrets, config.App{Name: "demo"}, target, nil)
+	data, err := nodeSettings(secrets, "demo", target, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestNodeSettingsHoldTheRedirects(t *testing.T) {
 // A host that asks for port 80 redirects gets them.
 func TestNodeSettingsHoldPort80(t *testing.T) {
 	target := config.Host{Address: "203.0.113.10:44678", HTTPS: "example.com", RedirectPort80: true}
-	data, err := nodeSettings(t.TempDir(), config.App{Name: "demo"}, target, nil)
+	data, err := nodeSettings(t.TempDir(), "demo", target, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestNodeSettingsHoldPort80(t *testing.T) {
 func TestNodeSettingsHoldTheUpdates(t *testing.T) {
 	secrets := t.TempDir()
 	target := config.Host{Address: "203.0.113.10:44678", UpdateChannel: "testing", UpdateWindow: "thu 02:00"}
-	data, err := nodeSettings(secrets, config.App{Name: "shop"}, target, nil)
+	data, err := nodeSettings(secrets, "shop", target, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func TestNodeSettingsHoldTheUpdates(t *testing.T) {
 		t.Errorf("the node follows %s in %s", node.Channel(), node.Window())
 	}
 	target.UpdateChannel = "nightly"
-	_, err = nodeSettings(secrets, config.App{Name: "shop"}, target, nil)
+	_, err = nodeSettings(secrets, "shop", target, nil)
 	if err == nil {
 		t.Error("an unknown channel was accepted")
 	}

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/operator"
 )
 
@@ -60,7 +61,8 @@ type App struct {
 	Hosts        map[string]Host `json:"hosts,omitempty"`
 	// Secrets is the folder holding ghost's credentials, relative to the app
 	// folder or absolute. It defaults to the operator's config folder,
-	// ~/.config/ghost.
+	// ~/.config/ghost. Find makes it the folder itself, so that a command
+	// uses it as it is.
 	Secrets string `json:"secrets,omitempty"`
 }
 
@@ -141,9 +143,22 @@ func decode(data []byte, app *App) error {
 }
 
 // Find returns the app folder holding dir, the nearest at or above it with a
-// ghost.json, and its checked config. It stops at the root of the Git
-// repository.
+// ghost.json, and its checked config, whose Secrets is then the folder of
+// ghost's credentials. It stops at the root of the Git repository.
 func Find(dir string) (string, App, error) {
+	dir, app, err := find(dir)
+	if err != nil {
+		return "", app, err
+	}
+	app.Secrets, err = secretsDir(dir, app)
+	if err != nil {
+		return "", app, exit.Failed(err)
+	}
+	return dir, app, nil
+}
+
+// find returns the app folder holding dir and its checked config.
+func find(dir string) (string, App, error) {
 	var app App
 	for {
 		data, err := os.ReadFile(filepath.Join(dir, FileName))
@@ -193,10 +208,10 @@ func Find(dir string) (string, App, error) {
 	}
 }
 
-// SecretsDir returns the folder holding ghost's credentials. They live in
+// secretsDir returns the folder holding ghost's credentials. They live in
 // the operator's config folder, outside any checkout, so that neither an app
 // nor a build sees them. The "secrets" setting in ghost.json names another.
-func SecretsDir(dir string, app App) (string, error) {
+func secretsDir(dir string, app App) (string, error) {
 	if app.Secrets != "" {
 		if filepath.IsAbs(app.Secrets) {
 			return filepath.Clean(app.Secrets), nil

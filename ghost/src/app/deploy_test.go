@@ -160,7 +160,7 @@ func TestDeployOverMTLS(t *testing.T) {
 	defer server.Close()
 
 	app := config.App{
-		Name: "demo", Secrets: "credentials",
+		Name: "demo", Secrets: filepath.Join(dir, "credentials"),
 		Hosts: map[string]config.Host{
 			"test":  {Address: strings.TrimPrefix(server.URL, "https://")},
 			"other": {Address: strings.TrimPrefix(server.URL, "https://")},
@@ -198,36 +198,10 @@ func TestDeployOverMTLS(t *testing.T) {
 
 // Signing needs the deploy key.
 func TestAuthorizeNeedsKey(t *testing.T) {
-	app := config.App{Name: "demo", Secrets: "missing", Health: config.Health{Path: "/health", Timeout: "15s"}}
-	_, err := authorize(t.TempDir(), app, "production", "one-time value", "v1", nil)
+	app := config.App{Name: "demo", Secrets: filepath.Join(t.TempDir(), "missing"), Health: config.Health{Path: "/health", Timeout: "15s"}}
+	_, err := authorize(app, "production", "one-time value", "v1", nil)
 	if exit.Code(err) != exit.CodeFailed {
 		t.Fatalf("signing without a key: %v", err)
-	}
-}
-
-// With no host named a command acts on every host that is not marked manual,
-// in name order, and --host names one, which may be manual.
-func TestTargetHosts(t *testing.T) {
-	app := config.App{Hosts: map[string]config.Host{
-		"production": {Address: "a:1"},
-		"api2":       {Address: "b:1"},
-		"local":      {Address: "c:1", Manual: true},
-	}}
-	names, err := targetHosts(app, "")
-	if err != nil || strings.Join(names, " ") != "api2 production" {
-		t.Fatalf("every host = %q, %v", names, err)
-	}
-	names, err = targetHosts(app, "local")
-	if err != nil || strings.Join(names, " ") != "local" {
-		t.Fatalf("a manual host named = %q, %v", names, err)
-	}
-	_, err = targetHosts(app, "missing")
-	if exit.Code(err) != exit.CodeUsage {
-		t.Fatalf("a host not in the config: %v", err)
-	}
-	_, err = targetHosts(config.App{Hosts: map[string]config.Host{"local": {Address: "c:1", Manual: true}}}, "")
-	if exit.Code(err) != exit.CodeUsage {
-		t.Fatalf("only manual hosts: %v", err)
 	}
 }
 

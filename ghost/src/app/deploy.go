@@ -15,7 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
+
 	"strings"
 	"syscall"
 	"time"
@@ -171,41 +171,6 @@ type releaseFiles struct {
 	manifest, signature []byte
 }
 
-// resolveDeployHost returns the host named, which must be one in ghost.json.
-func resolveDeployHost(app config.App, host string) (string, config.Host, error) {
-	target, ok := app.Hosts[host]
-	if !ok || host == "" || !filepath.IsLocal(host) || filepath.Base(host) != host || host == "." {
-		return "", config.Host{}, exit.Usage(fmt.Errorf("name a host in %s with --host", config.FileName))
-	}
-	return host, target, nil
-}
-
-// targetHosts returns the hosts a command acts on, in name order: the one
-// named, or with none named every host in ghost.json that is not marked
-// manual. A command works through them in turn and stops at the first to fail.
-func targetHosts(app config.App, host string) ([]string, error) {
-	names := []string{host}
-	if host == "" {
-		names = nil
-		for name, target := range app.Hosts {
-			if !target.Manual {
-				names = append(names, name)
-			}
-		}
-		sort.Strings(names)
-	}
-	if len(names) == 0 {
-		return nil, exit.Usage(fmt.Errorf("no hosts to act on in %s; add one, or name a manual one with --host", config.FileName))
-	}
-	for _, name := range names {
-		_, _, err := resolveDeployHost(app, name)
-		if err != nil {
-			return nil, err
-		}
-	}
-	return names, nil
-}
-
 // hostStatus is one host's status in the JSON of a command that acted on
 // every host. A command given --host prints that host's status alone.
 type hostStatus struct {
@@ -214,7 +179,7 @@ type hostStatus struct {
 }
 
 func deploy(dir string, app config.App, options deployOptions) error {
-	names, err := targetHosts(app, options.host)
+	names, err := app.Targets(options.host)
 	if err != nil {
 		return err
 	}
@@ -313,7 +278,7 @@ func deploy(dir string, app config.App, options deployOptions) error {
 
 func deployTo(dir string, app config.App, host string, files releaseFiles, manifest releaseManifest, options deployOptions) (deployStatus, error) {
 	var status deployStatus
-	client, err := newDeployClient(dir, app, host, app.Hosts[host].Address, options.verbose)
+	client, err := newDeployClient(app, host, app.Hosts[host].Address, options.verbose)
 	if err != nil {
 		return status, err
 	}
@@ -332,13 +297,13 @@ func deployTo(dir string, app config.App, host string, files releaseFiles, manif
 	if options.dryRun || app.Background() {
 		client.warnBeforeExpiry(host)
 	} else {
-		status, err = client.renew(ctx, dir, app, host, status, options.asJSON)
+		status, err = client.renew(ctx, app, host, status, options.asJSON)
 		if err != nil {
 			return status, err
 		}
 	}
 	if !options.dryRun {
-		client.updateKeyList(ctx, dir, app, host, status, options.asJSON)
+		client.updateKeyList(ctx, app.Secrets, host, status, options.asJSON)
 	}
 	if !options.asJSON {
 		fmt.Printf("%s current release: %s\n", host, shortRelease(status.Current))
@@ -420,7 +385,7 @@ func deployTo(dir string, app config.App, host string, files releaseFiles, manif
 			fmt.Printf("%s: uploaded release %s\n", host, shortRelease(release))
 		}
 	}
-	request, err := authorize(dir, app, host, nonce, release, serviceConfig)
+	request, err := authorize(app, host, nonce, release, serviceConfig)
 	if err != nil {
 		return status, err
 	}

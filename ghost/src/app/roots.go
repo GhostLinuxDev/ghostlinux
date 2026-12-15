@@ -618,9 +618,9 @@ func keySecrets() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	dir, app, err := config.Find(dir)
+	_, app, err := config.Find(dir)
 	if err == nil {
-		return config.SecretsDir(dir, app)
+		return app.Secrets, nil
 	}
 	return operator.Dir()
 }

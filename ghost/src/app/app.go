@@ -227,10 +227,10 @@ func run(args []string, log *outputLog) error {
 		log.start(dir, args)
 	}
 	if command == "passphrase" && removeProtection {
-		return unprotectDeployKey(dir, app)
+		return unprotectDeployKey(app.Secrets)
 	}
 	if command == "passphrase" {
-		return protectDeployKey(dir, app)
+		return protectDeployKey(app.Secrets)
 	}
 	if command == "enrol" {
 		return enrol(dir, app, deployment, enrolment)
@@ -243,16 +243,16 @@ func run(args []string, log *outputLog) error {
 	case "status":
 		return showStatus(dir, app, deployment)
 	case "remove":
-		return removeService(dir, app, deployment)
+		return removeService(app, deployment)
 	case "upgrade":
 		if component != "" {
 			return exit.Usage(fmt.Errorf("ghost upgrade sends the kernel and GoHost together, and takes no %q: use ghost upgrade --local, with --kernel or --initramfs to send another file in place of either", component))
 		}
 		return upgrade(dir, app, deployment, upgradeChoice)
 	case "restart":
-		return restart(dir, app, deployment)
+		return restart(app, deployment)
 	case "unlock":
-		return unlockHost(dir, app, deployment, unlockFor)
+		return unlockHost(app, deployment, unlockFor)
 	}
 	manifest, err := buildApp(dir, app, noSign, *verbose)
 	if err != nil {
@@ -270,11 +270,7 @@ func run(args []string, log *outputLog) error {
 }
 
 // protectDeployKey sets or changes the passphrase on the deploy key.
-func protectDeployKey(dir string, app config.App) error {
-	secrets, err := config.SecretsDir(dir, app)
-	if err != nil {
-		return exit.Failed(err)
-	}
+func protectDeployKey(secrets string) error {
 	changed, err := setPassphrase(secrets)
 	if err != nil {
 		return exit.Failed(err)
@@ -289,11 +285,7 @@ func protectDeployKey(dir string, app config.App) error {
 }
 
 // unprotectDeployKey removes the passphrase from the deploy key.
-func unprotectDeployKey(dir string, app config.App) error {
-	secrets, err := config.SecretsDir(dir, app)
-	if err != nil {
-		return exit.Failed(err)
-	}
+func unprotectDeployKey(secrets string) error {
 	removed, err := removePassphrase(secrets)
 	if err != nil {
 		return exit.Failed(err)

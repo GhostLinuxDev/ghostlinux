@@ -90,11 +90,11 @@ var restartPoll = time.Second
 // restart restarts each host in turn, waits for it to come back running the
 // release it ran, and says how long it took. It stops at the first host
 // that fails.
-func restart(dir string, app config.App, options deployOptions) error {
+func restart(app config.App, options deployOptions) error {
 	if app.Background() {
 		return exit.Usage(fmt.Errorf("run ghost restart from the folder of the node's app, not of a %s", app.What()))
 	}
-	names, err := targetHosts(app, options.host)
+	names, err := app.Targets(options.host)
 	if err != nil {
 		return err
 	}
@@ -104,7 +104,7 @@ func restart(dir string, app config.App, options deployOptions) error {
 	var results []restartResult
 	var restartErr error
 	for _, host := range names {
-		result, err := restartHost(dir, app, host, options)
+		result, err := restartHost(app, host, options)
 		if err != nil {
 			restartErr = fmt.Errorf("%s: %w", host, err)
 			break
@@ -124,9 +124,9 @@ func restart(dir string, app config.App, options deployOptions) error {
 }
 
 // restartHost restarts one host and waits for it to come back.
-func restartHost(dir string, app config.App, host string, options deployOptions) (restartResult, error) {
+func restartHost(app config.App, host string, options deployOptions) (restartResult, error) {
 	result := restartResult{Host: host}
-	client, err := newDeployClient(dir, app, host, app.Hosts[host].Address, options.verbose)
+	client, err := newDeployClient(app, host, app.Hosts[host].Address, options.verbose)
 	if err != nil {
 		return result, err
 	}
@@ -141,11 +141,7 @@ func restartHost(dir string, app config.App, host string, options deployOptions)
 	if err != nil {
 		return result, err
 	}
-	secrets, err := config.SecretsDir(dir, app)
-	if err != nil {
-		return result, exit.Failed(err)
-	}
-	key, err := loadDeployKey(secrets)
+	key, err := loadDeployKey(app.Secrets)
 	if err != nil {
 		return result, exit.Failed(err)
 	}

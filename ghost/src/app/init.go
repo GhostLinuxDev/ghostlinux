@@ -8,6 +8,7 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/operator"
 )
 
 // buildTarget is the make target that builds the app's executable to
@@ -63,7 +64,9 @@ func initialize(dir string, keys bool) (publicKey string, makefile bool, err err
 		return "", false, closeErr
 	}
 	if keys {
-		secrets, err := config.SecretsDir(dir, app)
+		// A new ghost.json names no secrets folder, so the key goes in the
+		// operator's.
+		secrets, err := operator.Dir()
 		if err != nil {
 			os.Remove(name)
 			return "", false, exit.Failed(err)

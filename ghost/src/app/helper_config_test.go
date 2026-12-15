@@ -1,29 +1,12 @@
 package app
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 )
-
-// writeGhostConfig makes an app folder holding ghost.json with content.
-func writeGhostConfig(t *testing.T, content string) string {
-	t.Helper()
-	dir := t.TempDir()
-	err := os.Mkdir(filepath.Join(dir, "secrets"), 0700)
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = os.WriteFile(filepath.Join(dir, config.FileName), []byte(content), 0600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return dir
-}
 
 // A helper is deployed as a service is: to a store of its own, with no
 // config and none of the node's settings.

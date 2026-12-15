@@ -17,7 +17,7 @@ import (
 // rollback selects the previous release, or the one target names, on each
 // host in turn, and stops at the first host to fail.
 func rollback(dir string, app config.App, options deployOptions, target string) error {
-	names, err := targetHosts(app, options.host)
+	names, err := app.Targets(options.host)
 	if err != nil {
 		return err
 	}
@@ -63,7 +63,7 @@ func rollback(dir string, app config.App, options deployOptions, target string) 
 // It returns the host's status afterwards.
 func rollbackHost(dir string, app config.App, host string, options deployOptions, target string) (deployStatus, error) {
 	var none deployStatus
-	client, err := newDeployClient(dir, app, host, app.Hosts[host].Address, options.verbose)
+	client, err := newDeployClient(app, host, app.Hosts[host].Address, options.verbose)
 	if err != nil {
 		return none, err
 	}
@@ -114,7 +114,7 @@ func rollbackHost(dir string, app config.App, host string, options deployOptions
 			return none, err
 		}
 	}
-	request, err := authorize(dir, app, host, nonce, target, serviceConfig)
+	request, err := authorize(app, host, nonce, target, serviceConfig)
 	if err != nil {
 		return none, err
 	}

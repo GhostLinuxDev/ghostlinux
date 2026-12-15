@@ -141,7 +141,7 @@ func TestUpgrade(t *testing.T) {
 	t.Cleanup(func() { dialHost, upgradePoll, projectReleases = originalDial, originalPoll, originalReleases })
 	answers(t)
 
-	app := config.App{Name: "demo", Secrets: "credentials",
+	app := config.App{Name: "demo", Secrets: filepath.Join(dir, "credentials"),
 		Hosts: map[string]config.Host{"test": {Address: "127.0.0.1:44678"}}}
 	options := deployOptions{host: "test", timeout: 10 * time.Second, asJSON: true}
 	local := upgradeOptions{local: true}
@@ -189,7 +189,7 @@ func TestUpgrade(t *testing.T) {
 		"a missing file":           {app, upgradeOptions{local: true, kernel: filepath.Join(dir, "missing")}},
 		"no channel":               {app, upgradeOptions{}},
 		"a release not published":  {app, upgradeOptions{release: "2026.12.9"}},
-		"a service's folder": {config.App{Name: "agent", Kind: config.KindService, Secrets: "credentials",
+		"a service's folder": {config.App{Name: "agent", Kind: config.KindService, Secrets: filepath.Join(dir, "credentials"),
 			Hosts: app.Hosts}, local},
 	} {
 		err = upgrade(dir, test.config, options, test.choice)
@@ -213,7 +213,7 @@ func TestUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	expect("a local build", bzImage("second"), []byte("\x1f\x8bsecond"), 1)
-	status, err := readHostStatus(dir, app, "test", options)
+	status, err := readHostStatus(app, "test", options)
 	if err != nil || status.Updates == nil || !strings.HasPrefix(status.Updates.Build, "local-") || status.Updates.Running != "" {
 		t.Fatalf("status after a local build: %+v, %v", status.Updates, err)
 	}
@@ -262,7 +262,7 @@ func TestUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	expect("a release", bzImage("release 2026.12.4"), []byte("\x1f\x8brelease 2026.12.4"), 4)
-	status, err = readHostStatus(dir, app, "test", options)
+	status, err = readHostStatus(app, "test", options)
 	if err != nil || status.Updates.Running != "2026.12.4" || status.Updates.Build != "" {
 		t.Fatalf("status after a release: %+v, %v", status.Updates, err)
 	}
@@ -404,7 +404,7 @@ func TestUpgradeNeedsReleaseKey(t *testing.T) {
 		return nil, errors.New("no network in this test")
 	}
 	t.Cleanup(func() { dialHost = originalDial })
-	app := config.App{Name: "demo", Secrets: "credentials",
+	app := config.App{Name: "demo", Secrets: filepath.Join(dir, "credentials"),
 		Hosts: map[string]config.Host{"test": {Address: "127.0.0.1:44678"}}}
 	options := deployOptions{timeout: time.Second, asJSON: true}
 

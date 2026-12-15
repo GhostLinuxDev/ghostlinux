@@ -258,7 +258,7 @@ func TestEnrol(t *testing.T) {
 	t.Cleanup(func() { dialHost = originalDial })
 	const address = "127.0.0.1:44678"
 
-	app := config.App{Name: "demo", Secrets: "credentials",
+	app := config.App{Name: "demo", Secrets: filepath.Join(dir, "credentials"),
 		Hosts: map[string]config.Host{"test": {Address: address, Name: "node-a"}}}
 	options := deployOptions{host: "test", timeout: 10 * time.Second, asJSON: true}
 	asked := answers(t)
@@ -362,7 +362,7 @@ func TestEnrol(t *testing.T) {
 	// A deploy leaves a certificate in the first half of its life alone.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	client, err := newDeployClient(dir, app, "test", address, false)
+	client, err := newDeployClient(app, "test", address, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -378,7 +378,7 @@ func TestEnrol(t *testing.T) {
 		return status
 	}
 	fresh := served.Leaf
-	_, err = client.renew(ctx, dir, app, "test", readStatus(), true)
+	_, err = client.renew(ctx, app, "test", readStatus(), true)
 	served, _ = node.GetCertificate(nil)
 	if err != nil || !served.Leaf.Equal(fresh) {
 		t.Fatalf("a deploy renewed a new certificate: %v", err)
@@ -413,7 +413,7 @@ func TestEnrol(t *testing.T) {
 		return served.Leaf
 	}
 	aged := age()
-	status, err := client.renew(ctx, dir, app, "test", readStatus(), true)
+	status, err := client.renew(ctx, app, "test", readStatus(), true)
 	served, _ = node.GetCertificate(nil)
 	if err != nil || served.Leaf.Equal(aged) || time.Until(served.Leaf.NotAfter) < (nodeCertificateDays-1)*24*time.Hour ||
 		len(served.Leaf.DNSNames) != 1 || served.Leaf.DNSNames[0] != "node.example.com" || len(served.Leaf.IPAddresses) != 1 {
@@ -463,18 +463,18 @@ func TestEnrol(t *testing.T) {
 		t.Fatalf("service status: %v", err)
 	}
 	// The app's folder cannot remove it, and its own can.
-	err = removeService(dir, app, options)
+	err = removeService(app, options)
 	if err == nil || agent.stopped {
 		t.Fatalf("remove from the app's folder: %v", err)
 	}
 	// It never removes a service from every host.
 	every := options
 	every.host = ""
-	err = removeService(serviceDir, service, every)
+	err = removeService(service, every)
 	if exit.Code(err) != exit.CodeUsage || agent.stopped {
 		t.Fatalf("remove with no host named: %v", err)
 	}
-	err = removeService(serviceDir, service, options)
+	err = removeService(service, options)
 	if err != nil || !agent.stopped {
 		t.Fatalf("remove: %v", err)
 	}

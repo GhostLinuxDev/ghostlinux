@@ -113,18 +113,14 @@ func upgrade(dir string, app config.App, options deployOptions, choice upgradeOp
 	if app.Background() {
 		return exit.Usage(fmt.Errorf("run ghost upgrade from the folder of the node's app, not of a %s", app.What()))
 	}
-	hosts, err := targetHosts(app, options.host)
+	hosts, err := app.Targets(options.host)
 	if err != nil {
 		return err
 	}
 	if options.timeout <= 0 {
 		return exit.Usage(fmt.Errorf("--timeout must be positive"))
 	}
-	secrets, err := config.SecretsDir(dir, app)
-	if err != nil {
-		return exit.Failed(err)
-	}
-	err = checkReleaseKey(secrets)
+	err = checkReleaseKey(app.Secrets)
 	if err != nil {
 		return exit.Failed(err)
 	}
@@ -133,7 +129,7 @@ func upgrade(dir string, app config.App, options deployOptions, choice upgradeOp
 	// so a missing one stops the upgrade before it starts.
 	var pair systemPair
 	if choice.local {
-		pair, err = localPair(dir, secrets, choice)
+		pair, err = localPair(dir, app.Secrets, choice)
 		if err != nil {
 			return err
 		}
@@ -145,12 +141,12 @@ func upgrade(dir string, app config.App, options deployOptions, choice upgradeOp
 		defer os.RemoveAll(fetched)
 		manifest := ""
 		if version.IsZero() {
-			version, manifest, err = channelRelease(dir, app, hosts, secrets, options, fetched)
+			version, manifest, err = channelRelease(app, hosts, options, fetched)
 			if err != nil {
 				return err
 			}
 		}
-		pair, err = fetchRelease(secrets, version, projectReleases, fetched)
+		pair, err = fetchRelease(app.Secrets, version, projectReleases, fetched)
 		if err != nil {
 			return exit.Failed(err)
 		}
@@ -167,7 +163,7 @@ func upgrade(dir string, app config.App, options deployOptions, choice upgradeOp
 	var results []upgradeResult
 	var upgradeErr error
 	for _, host := range hosts {
-		result, err := upgradeHost(dir, app, host, pair, options)
+		result, err := upgradeHost(app, host, pair, options)
 		if err != nil {
 			upgradeErr = fmt.Errorf("%s: %w", host, err)
 			break
@@ -220,10 +216,10 @@ func localPair(dir, secrets string, choice upgradeOptions) (systemPair, error) {
 // channelRelease returns the release the channel of every host names, and
 // the SHA-256 of its manifest, from the channel's file, signed. The hosts
 // must follow one channel.
-func channelRelease(dir string, app config.App, hosts []string, secrets string, options deployOptions, fetched string) (release.Version, string, error) {
+func channelRelease(app config.App, hosts []string, options deployOptions, fetched string) (release.Version, string, error) {
 	channel := ""
 	for _, host := range hosts {
-		status, err := readHostStatus(dir, app, host, options)
+		status, err := readHostStatus(app, host, options)
 		if err != nil {
 			return release.Version{}, "", fmt.Errorf("%s: %w", host, err)
 		}
@@ -236,7 +232,7 @@ func channelRelease(dir string, app config.App, hosts []string, secrets string, 
 		}
 		channel = follows
 	}
-	keyring, err := operatorKeyring(secrets)
+	keyring, err := operatorKeyring(app.Secrets)
 	if err != nil {
 		return release.Version{}, "", exit.Failed(err)
 	}
@@ -266,8 +262,8 @@ func channelRelease(dir string, app config.App, hosts []string, secrets string, 
 }
 
 // readHostStatus reads one host's status.
-func readHostStatus(dir string, app config.App, host string, options deployOptions) (deployStatus, error) {
-	client, err := newDeployClient(dir, app, host, app.Hosts[host].Address, options.verbose)
+func readHostStatus(app config.App, host string, options deployOptions) (deployStatus, error) {
+	client, err := newDeployClient(app, host, app.Hosts[host].Address, options.verbose)
 	if err != nil {
 		return deployStatus{}, err
 	}
@@ -379,9 +375,9 @@ func short(hash string) string {
 
 // upgradeHost sends pair's manifest, kernel and initramfs to one host, which
 // boots them once together, and waits for it to come back running both.
-func upgradeHost(dir string, app config.App, host string, pair systemPair, options deployOptions) (upgradeResult, error) {
+func upgradeHost(app config.App, host string, pair systemPair, options deployOptions) (upgradeResult, error) {
 	result := upgradeResult{Host: host, Release: pair.name}
-	client, err := newDeployClient(dir, app, host, app.Hosts[host].Address, options.verbose)
+	client, err := newDeployClient(app, host, app.Hosts[host].Address, options.verbose)
 	if err != nil {
 		return result, err
 	}
@@ -400,11 +396,7 @@ func upgradeHost(dir string, app config.App, host string, pair systemPair, optio
 	if before.Kernel == pair.kernel.hash && before.Initramfs == pair.initramfs.hash {
 		return result, nil
 	}
-	secrets, err := config.SecretsDir(dir, app)
-	if err != nil {
-		return result, exit.Failed(err)
-	}
-	key, err := loadDeployKey(secrets)
+	key, err := loadDeployKey(app.Secrets)
 	if err != nil {
 		return result, exit.Failed(err)
 	}

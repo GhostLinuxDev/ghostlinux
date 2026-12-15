@@ -32,12 +32,8 @@ func (client *deployClient) sendConfig(ctx context.Context, dir string) ([]byte,
 // authorize returns the request body that activates release with the config
 // serviceConfig and the volume the host names: a deploy intent for the
 // host's one-time value, signed with the deploy key.
-func authorize(dir string, app config.App, host, nonce, release string, serviceConfig []byte) (intent.Signed, error) {
-	secrets, err := config.SecretsDir(dir, app)
-	if err != nil {
-		return intent.Signed{}, exit.Failed(err)
-	}
-	key, err := loadDeployKey(secrets)
+func authorize(app config.App, host, nonce, release string, serviceConfig []byte) (intent.Signed, error) {
+	key, err := loadDeployKey(app.Secrets)
 	if err != nil {
 		return intent.Signed{}, exit.Failed(err)
 	}
