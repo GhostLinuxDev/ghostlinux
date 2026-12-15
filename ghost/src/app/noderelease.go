@@ -164,7 +164,10 @@ func verifyRelease(root, secrets string, version release.Version, oldestGhost st
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "Signed the manifest of release %s, for ghost %s or later, with key %s: %s\n", version, oldestGhost, signer.Public().Fingerprint(), path)
+	fmt.Fprintf(out, "Signed the manifest of release %s, for ghost %s or later.\n", version, oldestGhost)
+	fmt.Fprintf(out, "  Key:      %s\n", signer.Public().Fingerprint())
+	fmt.Fprintf(out, "  Manifest: %s\n", filepath.Join(releaseOutput, manifestFile))
+	fmt.Fprintf(out, "\nRelease verified, publish with: ghost release publish %s\n", version)
 	return nil
 }
 

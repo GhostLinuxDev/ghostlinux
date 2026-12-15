@@ -220,6 +220,11 @@ func TestRelease(t *testing.T) {
 	if err != nil || builds != 1 {
 		t.Fatalf("verify: %v, %d builds", err, builds)
 	}
+	// Only a verify that succeeded says so, last, after a blank line.
+	verified := "\n\nRelease verified, publish with: ghost release publish 2026.12.2\n"
+	if !strings.HasSuffix(out.String(), verified) || strings.Count(out.String(), "Release verified") != 1 {
+		t.Fatalf("verify did not end by saying the release was verified:\n%s", out.String())
+	}
 	data, err := os.ReadFile(manifestPath)
 	if err != nil {
 		t.Fatal(err)
