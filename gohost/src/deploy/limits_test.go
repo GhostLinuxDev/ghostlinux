@@ -4,9 +4,12 @@ import (
 	"crypto/ed25519"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"testing"
 	"time"
@@ -170,5 +173,41 @@ func TestConnectionLimits(t *testing.T) {
 			t.Fatal("a connection was refused with the limits lifted")
 		}
 		_ = conn.Close()
+	}
+}
+
+// The deploy API's port closes a connection from an address it does not
+// allow before its handshake, and counts it as refused.
+func TestConnectionsAllowed(t *testing.T) {
+	conns := make(chan net.Conn)
+	l := LimitConnections(pipeListener{conns})
+	l.TLS = &tls.Config{MinVersion: tls.VersionTLS13}
+	l.Allowed = func(address netip.Addr) bool { return address == netip.MustParseAddr("192.0.2.1") }
+	go l.Accept()
+	defer l.Close()
+	connect := func(address string) net.Conn {
+		server, client := net.Pipe()
+		t.Cleanup(func() { client.Close() })
+		conns <- addressedConn{server, &net.TCPAddr{IP: net.ParseIP(address), Port: 4000}}
+		return client
+	}
+
+	stranger := connect("203.0.113.9")
+	_ = stranger.SetReadDeadline(time.Now().Add(5 * time.Second))
+	_, err := stranger.Read(make([]byte, 1))
+	if !errors.Is(err, io.EOF) {
+		t.Fatalf("a connection from an address not allowed: read %v, want it closed", err)
+	}
+	if counts := l.Counts(); counts.Refused != 1 || counts.Handshaking != 0 {
+		t.Fatalf("after one from an address not allowed: %+v, want 1 refused", counts)
+	}
+
+	connect("192.0.2.1")
+	deadline := time.Now().Add(5 * time.Second)
+	for l.Counts().Handshaking != 1 {
+		if time.Now().After(deadline) {
+			t.Fatalf("a connection from an allowed address did not start its handshake: %+v", l.Counts())
+		}
+		time.Sleep(time.Millisecond)
 	}
 }

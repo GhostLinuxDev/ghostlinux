@@ -34,6 +34,9 @@ type enrolOptions struct {
 	// rekey has an enrolled node make a new key and switch to it with its
 	// new certificate.
 	rekey bool
+	// force has the node take settings whose deploy_from leaves out the
+	// address ghost connects from.
+	force bool
 }
 
 // hostIdentity is the reply to GET /v1/identity.
@@ -128,7 +131,7 @@ func enrol(dir string, config appConfig, options deployOptions, enrolment enrolO
 	if client.peer != nil {
 		previous = identity.Fingerprint(client.peer.PublicKey)
 	}
-	requested, names, certificate, outcome, err := client.installCertificate(ctx, secrets, config, issuer, target.Address, enrolment.names, status.Nonce, pinned, enrolment.rekey, node)
+	requested, names, certificate, outcome, err := client.installCertificate(ctx, secrets, config, issuer, target.Address, enrolment.names, status.Nonce, pinned, enrolment.rekey, enrolment.force, node)
 	if err != nil {
 		return err
 	}
@@ -190,7 +193,7 @@ func nodeSettings(secrets string, config appConfig, target deployHost, gohost ma
 		logURL = gohost["LOGD_URL"]
 	}
 	node := settings.Node{App: config.Name, Name: target.Name, LogURL: logURL, Private: target.Private, Debug: target.Debug, RelaxLimits: target.RelaxLimits,
-		UpdateChannel: target.UpdateChannel, UpdateWindow: target.UpdateWindow, UpdateURLs: target.UpdateURLs}
+		DeployFrom: target.DeployFrom, UpdateChannel: target.UpdateChannel, UpdateWindow: target.UpdateWindow, UpdateURLs: target.UpdateURLs}
 	if target.UpdateCA != "" {
 		path := target.UpdateCA
 		if !filepath.IsAbs(path) {
@@ -238,11 +241,12 @@ func servesApp(host, serves, app string) error {
 // host's one-time value. pinned is the fingerprint of the key the host
 // presented when it could not be verified, or empty. With rekey, the host
 // makes a new key and the certificate is for that one, which the host
-// switches to as it installs it. node is the host's
+// switches to as it installs it. With force, the host takes settings whose
+// deploy_from leaves out ghost's address. node is the host's
 // encoded settings, or nil to leave the ones it has. It returns the node
 // key's fingerprint, the certificate's names, the certificate, and what the
 // host did with the settings.
-func (client *deployClient) installCertificate(ctx context.Context, secrets string, config appConfig, issuer deployIssuer, address, extraNames, nonce, pinned string, rekey bool, nodeSettings []byte) (string, []string, *x509.Certificate, string, error) {
+func (client *deployClient) installCertificate(ctx context.Context, secrets string, config appConfig, issuer deployIssuer, address, extraNames, nonce, pinned string, rekey, force bool, nodeSettings []byte) (string, []string, *x509.Certificate, string, error) {
 	var node hostIdentity
 	err := client.request(ctx, http.MethodGet, "/v1/identity", "", nil, &node)
 	if err != nil {
@@ -287,8 +291,9 @@ func (client *deployClient) installCertificate(ctx context.Context, secrets stri
 	body, err := json.Marshal(struct {
 		Certificate string `json:"certificate"`
 		Settings    []byte `json:"settings,omitempty"`
+		Force       bool   `json:"force,omitempty"`
 		intent.Signed
-	}{string(chain), nodeSettings, signed})
+	}{string(chain), nodeSettings, force, signed})
 	if err != nil {
 		return "", nil, nil, "", err
 	}

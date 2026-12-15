@@ -174,7 +174,10 @@ func TestNodeSettings(t *testing.T) {
 		}
 		return data
 	}
-	// put sends a chain and settings, with a statement for app and signed.
+	// put sends a chain and settings, with a statement for app and signed,
+	// and asks for them to be forced past the deploy_from check if force is
+	// set.
+	force := false
 	put := func(app string, sent, signed []byte) *httptest.ResponseRecorder {
 		t.Helper()
 		statement, err := intent.SignCertificate(testKey, intent.Certificate{App: app,
@@ -185,8 +188,9 @@ func TestNodeSettings(t *testing.T) {
 		body, err := json.Marshal(struct {
 			Certificate string `json:"certificate"`
 			Settings    []byte `json:"settings,omitempty"`
+			Force       bool   `json:"force,omitempty"`
 			intent.Signed
-		}{chain, sent, statement})
+		}{chain, sent, force, statement})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -246,6 +250,24 @@ func TestNodeSettings(t *testing.T) {
 	stored, err = settings.Load(filepath.Join(root, SettingsFile))
 	if err != nil || stored.HTTPS != "10.0.0.2" {
 		t.Fatalf("stored settings after a change: %+v, %v", stored, err)
+	}
+	// Settings whose deploy_from leaves out the address they came from,
+	// 192.0.2.1 for httptest, are refused unless forced.
+	elsewhere := encode(settings.Node{App: "demo", HTTPS: "10.0.0.2", DeployFrom: []string{"203.0.113.0/24"}})
+	w = put("demo", elsewhere, elsewhere)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "deploy_from") {
+		t.Fatalf("settings that lock out their sender: %d %s", w.Code, w.Body)
+	}
+	here := encode(settings.Node{App: "demo", HTTPS: "10.0.0.2", DeployFrom: []string{"203.0.113.0/24", "192.0.2.1"}})
+	w = put("demo", here, here)
+	if w.Code != http.StatusOK {
+		t.Fatalf("settings that allow their sender: %d %s", w.Code, w.Body)
+	}
+	force = true
+	w = put("demo", elsewhere, elsewhere)
+	force = false
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"settings":"stored"`) {
+		t.Fatalf("forced settings that lock out their sender: %d %s", w.Code, w.Body)
 	}
 	// The app is fixed.
 	another := encode(settings.Node{App: "other", HTTPS: "10.0.0.1"})

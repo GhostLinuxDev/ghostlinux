@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 
@@ -140,6 +141,9 @@ func (s *Server) putIdentity(w http.ResponseWriter, r *http.Request) {
 		// Settings are the encoded node settings, or empty to keep what the
 		// node has.
 		Settings []byte `json:"settings,omitempty"`
+		// Force takes settings whose deploy_from leaves out the address
+		// they came from.
+		Force bool `json:"force,omitempty"`
 		intent.Signed
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxCertificateChain+2*settings.MaxSize)
@@ -162,6 +166,10 @@ func (s *Server) putIdentity(w http.ResponseWriter, r *http.Request) {
 		node, err = settings.Parse(request.Settings)
 		if err != nil {
 			fail(w, 400, "settings", err.Error())
+			return
+		}
+		if !request.Force && !deployAllows(node, r.RemoteAddr) {
+			fail(w, 409, "deploy_from", "the settings' deploy_from leaves out "+r.RemoteAddr+", where this request came from, so the node would refuse your next connection: add your address, or run ghost enrol with --force")
 			return
 		}
 	}
@@ -206,6 +214,19 @@ func (s *Server) putIdentity(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, 200, map[string]string{"settings": outcome})
+}
+
+// deployAllows reports whether node's deploy_from allows remote, a request's
+// remote address.
+func deployAllows(node settings.Node, remote string) bool {
+	if len(node.DeployFrom) == 0 {
+		return true
+	}
+	address, err := netip.ParseAddrPort(remote)
+	if err != nil {
+		return false
+	}
+	return node.DeployAllows(address.Addr())
 }
 
 // takeSettings stores a node's settings and reports what became of them:

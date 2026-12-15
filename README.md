@@ -24,6 +24,8 @@ GoHost replaces the usual Linux userspace with one small PID 1 supervisor that r
 
 By default a node has two ports open: 443, where your app is served over HTTPS, and 44678, for ghost. Let's Encrypt checks your hostname on port 443, so port 80 stays closed. If your site has old `http://` links, set `"redirect_port_80": true` on the host in `ghost.json` and run `ghost enrol` to open port 80 and redirect it to HTTPS. On a hostname, GoHost adds an HSTS header to your app's responses, telling browsers to use HTTPS for a year, unless your app sends its own.
 
+To let only some addresses reach port 44678, list them on the host in `ghost.json` with `"deploy_from": ["203.0.113.7", "198.51.100.0/24"]` and run `ghost enrol`. The node resets a connection from any other address before its TLS handshake, so a scanner learns nothing about what listens there. The node refuses a list that leaves out the address you enrol from, so you can't lock yourself out by mistake; `ghost enrol --force` sends it anyway. A change to the list takes effect when the node next restarts, as other settings do.
+
 ## Ghost command line app
 
 The ghost command allows you to deploy apps from a local checkout and upgrade nodes to the latest releases (though upgrades happen automatically in the background). It secures deploys with keys generated locally that stay on your device: a deploy key, which can have a passphrase, and a root key sealed with a passphrase, which signs the list of deploy keys your nodes trust. Without these keys, nobody can talk to your nodes.

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"net"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -66,6 +67,10 @@ type Connections struct {
 	// Relaxed reports whether the node's settings lift the limits on each
 	// address, as the checks' do. The limits on the whole port stay.
 	Relaxed func() bool
+	// Allowed reports whether an address may connect at all. A connection
+	// from one it refuses is reset before anything else is done with it, and
+	// counts against nothing. With none, every address may.
+	Allowed func(netip.Addr) bool
 	// Banned is told of a ban and how many there were since it was last
 	// told, at most once in each connectionLogInterval.
 	Banned func(address string, bans uint64)
@@ -98,8 +103,9 @@ type Connections struct {
 // ConnectionCounts says what the deploy API's port has refused since boot,
 // and what it holds now, for the node's status.
 type ConnectionCounts struct {
-	// Refused counts connections closed before TLS: from a banned address,
-	// or from one that opened or held too many.
+	// Refused counts connections closed before TLS: from an address not in
+	// deploy_from, from a banned one, or from one that opened or held too
+	// many.
 	Refused uint64 `json:"refused"`
 	// Dropped counts handshakes cut short to make room for a newer one, and
 	// connections closed because too many were open.
@@ -170,6 +176,17 @@ func (l *Connections) accept() {
 		}
 		// An IPv4 address, or an IPv6 /64, as for the request limits.
 		address := ratelimit.AddressKey(conn.RemoteAddr().String())
+		if !l.allowed(conn) {
+			l.mu.Lock()
+			l.refuse(address, "its address is not in deploy_from", l.clock())
+			l.mu.Unlock()
+			if tcp, ok := conn.(*net.TCPConn); ok {
+				// Reset, not close, as for a port with nothing behind it.
+				_ = tcp.SetLinger(0)
+			}
+			_ = conn.Close()
+			continue
+		}
 		limited, dropped := l.admit(conn, address)
 		if dropped != nil {
 			// Its handshake fails, and it is then closed.
@@ -181,6 +198,18 @@ func (l *Connections) accept() {
 		}
 		go l.handshake(limited)
 	}
+}
+
+// allowed reports whether conn comes from an address that may connect.
+func (l *Connections) allowed(conn net.Conn) bool {
+	if l.Allowed == nil {
+		return true
+	}
+	remote, err := netip.ParseAddrPort(conn.RemoteAddr().String())
+	if err != nil {
+		return false
+	}
+	return l.Allowed(remote.Addr())
 }
 
 // handshake makes the TLS handshake of conn and gives it to Accept. A

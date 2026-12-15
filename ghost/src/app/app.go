@@ -148,6 +148,7 @@ func run(args []string, log *outputLog) error {
 			flags.StringVar(&enrolment.names, "names", "", "more names or addresses for the certificate, separated by commas")
 			flags.StringVar(&enrolment.fingerprint, "fingerprint", "", "the node key fingerprint from the host's console, for a host not yet enrolled")
 			flags.BoolVar(&enrolment.rekey, "rekey", false, "have an enrolled host make a new node key and switch to it")
+			flags.BoolVar(&enrolment.force, "force", false, "send settings whose deploy_from leaves out the address ghost connects from")
 			flags.StringVar(&enrolment.code, "code", "", "the claim code from the console of a node that holds no roots, to claim it")
 		}
 	case "root", "keys":

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -58,6 +59,10 @@ func TestSettings(t *testing.T) {
 		{"a private network's own address", Node{App: "app", HTTPS: "10.0.0.1", Private: "10.131.0.0/16"}, "not a host's"},
 		{"a private network's broadcast address", Node{App: "app", HTTPS: "10.0.0.1", Private: "10.131.255.255/16"}, "not a host's"},
 		{"a private network of one address", Node{App: "app", HTTPS: "10.0.0.1", Private: "10.131.0.7/32"}, "private address"},
+		{"addresses to deploy from", Node{App: "app", HTTPS: "10.0.0.1", DeployFrom: []string{"203.0.113.7", "198.51.100.0/24"}}, ""},
+		{"an IPv6 address to deploy from", Node{App: "app", HTTPS: "10.0.0.1", DeployFrom: []string{"2001:db8::1"}}, "IPv4"},
+		{"a name to deploy from", Node{App: "app", HTTPS: "10.0.0.1", DeployFrom: []string{"office.example.com"}}, "deploy_from"},
+		{"too many to deploy from", Node{App: "app", HTTPS: "10.0.0.1", DeployFrom: slices.Repeat([]string{"203.0.113.7"}, MaxDeployFrom+1)}, "at most"},
 		{"no app", Node{HTTPS: "10.0.0.1"}, "app name"},
 		{"a bad app", Node{App: "../app", HTTPS: "10.0.0.1"}, "app name"},
 		{"no address", Node{App: "app"}, "not a hostname"},
@@ -87,6 +92,21 @@ func TestSettings(t *testing.T) {
 		if err != nil || !reflect.DeepEqual(parsed, test.node) {
 			t.Errorf("%s: parsed %+v, %v", test.name, parsed, err)
 		}
+	}
+}
+
+func TestDeployAllows(t *testing.T) {
+	node := Node{DeployFrom: []string{"203.0.113.7", "198.51.100.9/24"}}
+	for address, want := range map[string]bool{
+		"203.0.113.7": true, "203.0.113.8": false, "198.51.100.200": true, "198.51.101.1": false,
+		"::ffff:203.0.113.7": true, "2001:db8::1": false,
+	} {
+		if got := node.DeployAllows(netip.MustParseAddr(address)); got != want {
+			t.Errorf("%s: allowed %t, want %t", address, got, want)
+		}
+	}
+	if !(Node{}).DeployAllows(netip.MustParseAddr("192.0.2.1")) {
+		t.Error("a node with no deploy_from refused an address")
 	}
 }
 

@@ -113,6 +113,10 @@ type deployHost struct {
 	// RelaxLimits lifts the node's limits on connections and requests to
 	// its deploy API. It is for the checks, and is unset on a real node.
 	RelaxLimits bool `json:"relax_limits,omitempty"`
+	// DeployFrom lists the IPv4 addresses and networks, such as 203.0.113.7
+	// or 198.51.100.0/24, that may connect to the node's deploy API. With
+	// none, any address may. ghost unlock lets in another for a while.
+	DeployFrom []string `json:"deploy_from,omitempty"`
 	// UpdateChannel is the channel of project releases the node upgrades
 	// itself to: stable, the default, testing, or none.
 	UpdateChannel string `json:"update_channel,omitempty"`

@@ -64,6 +64,11 @@ type Node struct {
 	// for failed handshakes. It is for the checks, which reach a node from
 	// one address many times a minute: leave it unset on a real node.
 	RelaxLimits bool `json:"relax_limits,omitempty"`
+	// DeployFrom lists the IPv4 addresses and networks, such as 203.0.113.7
+	// or 198.51.100.0/24, that may connect to the deploy API. The node resets
+	// a connection from any other address before its TLS handshake. With
+	// none, any address may connect, and its key decides.
+	DeployFrom []string `json:"deploy_from,omitempty"`
 	// UpdateChannel is the channel of the project's releases the node
 	// follows: stable, the default, testing, or none for no automatic
 	// upgrades.
@@ -229,6 +234,41 @@ func (n Node) URLs() []string {
 	return n.UpdateURLs
 }
 
+// MaxDeployFrom is how many addresses and networks DeployFrom may list.
+const MaxDeployFrom = 32
+
+// ParseDeployFrom reads an entry of DeployFrom: an IPv4 address, or a network
+// such as 198.51.100.0/24.
+func ParseDeployFrom(value string) (netip.Prefix, error) {
+	prefix, err := netip.ParsePrefix(value)
+	if err != nil {
+		addr, addrErr := netip.ParseAddr(value)
+		if addrErr == nil {
+			prefix, err = addr.Prefix(addr.BitLen())
+		}
+	}
+	if err != nil || !prefix.Addr().Is4() {
+		return netip.Prefix{}, fmt.Errorf("the deploy_from entry %q must be an IPv4 address or network, such as 203.0.113.7 or 198.51.100.0/24", value)
+	}
+	return prefix.Masked(), nil
+}
+
+// DeployAllows reports whether address may connect to the deploy API: if
+// DeployFrom is empty, or lists it.
+func (n Node) DeployAllows(address netip.Addr) bool {
+	if len(n.DeployFrom) == 0 {
+		return true
+	}
+	address = address.Unmap()
+	for _, entry := range n.DeployFrom {
+		prefix, err := ParseDeployFrom(entry)
+		if err == nil && prefix.Contains(address) {
+			return true
+		}
+	}
+	return false
+}
+
 // ParsePrivate reads a private address as settings hold it. The address must
 // be a host's in one of the IPv4 ranges kept for private networks, so that a
 // public address put here by mistake is refused.
@@ -336,6 +376,15 @@ func (n Node) check() error {
 	err = n.checkUpdates()
 	if err != nil {
 		return err
+	}
+	if len(n.DeployFrom) > MaxDeployFrom {
+		return fmt.Errorf("deploy_from lists at most %d addresses and networks", MaxDeployFrom)
+	}
+	for _, entry := range n.DeployFrom {
+		_, err := ParseDeployFrom(entry)
+		if err != nil {
+			return err
+		}
 	}
 	if n.LogURL == "" {
 		if n.LogKey != "" || n.LogCA != "" {

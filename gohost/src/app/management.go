@@ -12,6 +12,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"time"
@@ -177,6 +178,13 @@ func relaxedLimits() bool {
 	return node != nil && node.RelaxLimits
 }
 
+// deployAllowed reports whether address may connect to the deploy API: if
+// the node's settings list it in deploy_from, or list nothing.
+func deployAllowed(address netip.Addr) bool {
+	node := nodeSettings.Load()
+	return node == nil || node.DeployAllows(address)
+}
+
 // reportDeployBan sends an event about an address banned from the deploy
 // API, which the listener has logged.
 func reportDeployBan(address string, bans uint64) {
@@ -218,6 +226,7 @@ func startDeployAPI(ctx context.Context, store *deploy.Server, apps *live.Apps, 
 	listener := deploy.LimitConnections(port)
 	listener.TLS, listener.ErrorLog = api.TLSConfig, api.ErrorLog
 	listener.Relaxed = relaxedLimits
+	listener.Allowed = deployAllowed
 	listener.Banned = reportDeployBan
 	store.Connections = func() any { return listener.Counts() }
 	log.Print("GoHost deploy: serving mTLS on port 44678")
