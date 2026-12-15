@@ -109,7 +109,7 @@ A build at exactly an `r` tag, with no changes to tracked files, stamps GoHost w
 
 The build and test tools are written in Go, apart from the kernel and image build script `src/build/build-kernel.sh`, which runs in Docker.
 
-- Go 1.21 or newer. The build fetches the version `go.mod` names, currently 1.27.4.
+- Go 1.27.5 or newer.
 - Docker, able to run linux/amd64 containers. On an Apple Silicon Mac, turn on Rosetta in Docker Desktop's settings to speed up the kernel build.
 - QEMU, for `qemu-system-x86_64`, to run the image and the checks.
 - git, make, nc and shasum.
