@@ -219,8 +219,10 @@ func (n *Node) Request() ([]byte, error) {
 
 // request returns a PEM certificate request for key.
 func request(key *ecdsa.PrivateKey) ([]byte, error) {
+	// The name says nothing of GoHost, as a scanner sees it on the
+	// certificate a node serves before a client proves it holds a key.
 	der, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{
-		Subject: pkix.Name{CommonName: "GoHost node"},
+		Subject: pkix.Name{CommonName: "node"},
 	}, key)
 	if err != nil {
 		return nil, err
@@ -336,7 +338,7 @@ func (n *Node) selfSigned() (*tls.Certificate, error) {
 	now := time.Now()
 	template := &x509.Certificate{
 		SerialNumber: big.NewInt(1),
-		Subject:      pkix.Name{CommonName: "GoHost node, not enrolled"},
+		Subject:      pkix.Name{CommonName: "node"},
 		NotBefore:    now.Add(-time.Hour),
 		NotAfter:     now.AddDate(10, 0, 0),
 		KeyUsage:     x509.KeyUsageDigitalSignature,

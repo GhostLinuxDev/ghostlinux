@@ -27,11 +27,13 @@ type deployIssuer struct {
 
 // deployKeyCertificate describes a deploy key as the issuer of node
 // certificates. It is no CA certificate: ghost checks a node's certificate
-// against the key itself, so nothing else in it is trusted.
+// against the key itself, so nothing else in it is trusted. Its name, the
+// issuer on every node certificate, says nothing of GoHost, as a scanner sees
+// it on the certificate a node serves.
 func deployKeyCertificate(key ed25519.PublicKey) *x509.Certificate {
 	sum := sha256.Sum256(key)
 	return &x509.Certificate{
-		Subject:            pkix.Name{CommonName: "GoHost deploy key " + keys.Ed25519Key(key).Fingerprint()},
+		Subject:            pkix.Name{CommonName: "deploy key " + keys.Ed25519Key(key).Fingerprint()},
 		SubjectKeyId:       sum[:20],
 		PublicKey:          key,
 		PublicKeyAlgorithm: x509.Ed25519,
