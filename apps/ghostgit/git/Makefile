@@ -24,8 +24,6 @@ ARCHIVE = build/git-$(VERSION).tar.xz
 ZLIB_VERSION ?= 1.4
 ZLIB_SHA256 ?= 4f11c512053d7bab8d9e9b89bde3575add3e4c50a383b42ef6cb837035fc5a7c
 ZLIB_ARCHIVE = build/zlib-$(ZLIB_VERSION).tar.xz
-# Each download retries any error, not only those curl retries by default, as
-# the CDNs drop HTTP/2 streams now and then. The checksum catches a bad copy.
 # The published helper: a release on a git_ tag, such as git_2.56.1-1, with
 # the file git-linux-amd64. The number after git's version counts helpers
 # built from that version, so a new zlib, new flags or a new build image give
@@ -54,6 +52,8 @@ ghost-build: $(HELPER_FILE)
 	mv bin/app.tmp bin/app
 endif
 
+# Each download retries any error, not only those curl retries by default, as
+# the CDNs drop HTTP/2 streams now and then. The checksum catches a bad copy.
 $(HELPER_FILE):
 	mkdir -p build
 	curl -fsSL --retry 3 --retry-all-errors -o "$@.part" "https://github.com/$(HELPER_REPO)/releases/download/$(HELPER_RELEASE)/$(HELPER_ASSET)"
@@ -83,26 +83,50 @@ from-source: $(ARCHIVE) $(ZLIB_ARCHIVE)
 	shasum -a 256 bin/app
 
 # publish-helper publishes FILE, the helper from a git-helper workflow run, as
-# RELEASE, then prints the pins to commit. The release is made as a draft, the
-# file attached, and then published, so that it is complete before anyone can
-# download it, as immutable releases need. It is never the latest release:
-# that is GoHost's. The tag is made at COMMIT, which must be the commit the
-# workflow built and be on GitHub.
-COMMIT ?= $(shell git rev-parse HEAD)
+# RELEASE, then prints the pins to commit. COMMIT, by default HEAD, must be
+# the commit the workflow built, and already on a branch of HELPER_REMOTE, as
+# pushing a tag would otherwise push its commit too. It is tagged RELEASE with
+# a signed tag, as the r tags are, which is pushed, and the release is made on
+# that tag with --verify-tag, so GitHub never makes the tag itself. The
+# release is made as a draft, the file attached, and then published, so that
+# it is complete before anyone can download it, as immutable releases need.
+# It is never the latest release: that is GoHost's. Run it again after a
+# failure: a tag already at COMMIT is checked and kept, and a draft release
+# has its file attached again, but a release already published is refused.
+COMMIT ?= HEAD
+HELPER_REMOTE ?= origin
 
 publish-helper:
-	@test -n "$(RELEASE)" -a -n "$(FILE)" || { echo "Usage: make publish-helper RELEASE=git_$(VERSION)-<n> FILE=<path to $(HELPER_ASSET)>" >&2; exit 1; }
+	@test -n "$(RELEASE)" -a -n "$(FILE)" || { echo "Usage: make publish-helper RELEASE=git_$(VERSION)-<n> FILE=<path to $(HELPER_ASSET)> [COMMIT=<commit>]" >&2; exit 1; }
 	@case "$(RELEASE)" in git_$(VERSION)-[0-9]*) ;; *) echo "RELEASE must be git_$(VERSION)-<n>, for git $(VERSION)" >&2; exit 1 ;; esac
 	@test -f "$(FILE)" || { echo "$(FILE) is not a file" >&2; exit 1; }
-	rm -rf build/publish
-	mkdir -p build/publish
-	cp "$(FILE)" "build/publish/$(HELPER_ASSET)"
-	@sum=$$(shasum -a 256 "build/publish/$(HELPER_ASSET)" | cut -d' ' -f1) && \
-	gh release create "$(RELEASE)" --repo "$(HELPER_REPO)" --draft --latest=false --target "$(COMMIT)" \
-		--title "$(RELEASE)" \
-		--notes "The git helper: git $(VERSION) with zlib $(ZLIB_VERSION), static for x86-64 Linux, built from commit $(COMMIT) by the git-helper workflow. SHA-256 $$sum." \
-		"build/publish/$(HELPER_ASSET)" && \
-	gh release edit "$(RELEASE)" --repo "$(HELPER_REPO)" --draft=false --latest=false && \
+	@set -e; \
+	commit=$$(git rev-parse --verify "$(COMMIT)^{commit}"); \
+	git fetch --quiet "$(HELPER_REMOTE)"; \
+	if [ -z "$$(git branch -r --contains "$$commit" --list "$(HELPER_REMOTE)/*")" ]; then \
+		echo "Commit $$commit is on no branch of $(HELPER_REMOTE): push it, and build it with the git-helper workflow, first." >&2; exit 1; \
+	fi; \
+	if git rev-parse --verify --quiet "refs/tags/$(RELEASE)" >/dev/null; then \
+		tagged=$$(git rev-parse "refs/tags/$(RELEASE)^{commit}"); \
+		if [ "$$tagged" != "$$commit" ]; then echo "Tag $(RELEASE) is at $$tagged, not $$commit" >&2; exit 1; fi; \
+		git tag -v "$(RELEASE)"; \
+	else \
+		git tag -s -m "Git helper $(RELEASE): git $(VERSION) with zlib $(ZLIB_VERSION)" "$(RELEASE)" "$$commit"; \
+	fi; \
+	git push "$(HELPER_REMOTE)" "refs/tags/$(RELEASE)"; \
+	mkdir -p build/publish; \
+	cp "$(FILE)" "build/publish/$(HELPER_ASSET)"; \
+	sum=$$(shasum -a 256 "build/publish/$(HELPER_ASSET)" | cut -d' ' -f1); \
+	if draft=$$(gh release view "$(RELEASE)" --repo "$(HELPER_REPO)" --json isDraft --jq .isDraft 2>/dev/null); then \
+		if [ "$$draft" != true ]; then echo "Release $(RELEASE) is already published: publish a new helper as the next number." >&2; exit 1; fi; \
+		gh release upload "$(RELEASE)" --repo "$(HELPER_REPO)" --clobber "build/publish/$(HELPER_ASSET)"; \
+	else \
+		gh release create "$(RELEASE)" --repo "$(HELPER_REPO)" --verify-tag --draft --latest=false \
+			--title "$(RELEASE)" \
+			--notes "The git helper: git $(VERSION) with zlib $(ZLIB_VERSION), static for x86-64 Linux, built from commit $$commit by the git-helper workflow. SHA-256 $$sum." \
+			"build/publish/$(HELPER_ASSET)"; \
+	fi; \
+	gh release edit "$(RELEASE)" --repo "$(HELPER_REPO)" --draft=false --latest=false; \
 	printf '\nPublished %s. Commit these pins in apps/ghostgit/git/Makefile:\n\nHELPER_RELEASE ?= %s\nHELPER_SHA256 ?= %s\n' "$(RELEASE)" "$(RELEASE)" "$$sum"
 
 clean:
