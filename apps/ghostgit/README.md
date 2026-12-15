@@ -1,0 +1,101 @@
+# Ghost Git
+
+A full git binary behind a simple wrapper app. ghostgit serves bare repositories over git's smart HTTP protocol, so that `git clone`, `fetch` and `push` work over HTTPS with a token as the password. For each fetch or push it runs the git helper, which GoHost puts at `/helpers/git`, and it keeps the repositories on the node's volume. It offers three routes:
+
+- `GET /health` answers 200 with `ok:` and the helper's git version, or 503 if git or the volume can't be used. It needs no token.
+- `POST /admin/repos` creates a repository. It needs a token with the admin right. `make repo` below sends it.
+- Everything else is git's smart HTTP protocol: `/<name>.git/info/refs`, `/<name>.git/git-upload-pack` for a clone or fetch, and `/<name>.git/git-receive-pack` for a push.
+
+Every route is served over HTTPS only. The node's proxy holds the TLS certificate, from Let's Encrypt, and passes requests to ghostgit on the node itself, so tokens and repositories never cross the network unencrypted. Port 80 is closed unless the host sets `redirect_port_80`, and even then it only redirects a GET to HTTPS and refuses a push, before git has sent a token. Use `https://` URLs, as git sends the token with every request.
+
+## Set up
+
+ghostgit needs two deploys to a new node, in this order: the git helper, then the app.
+
+1. The git helper, in `git/`, is a static git that GoHost puts at `/helpers/git`. Its `ghost.json` names the same hosts as the app's, with `"kind": "helper"`. The first build compiles git in Docker, so Docker has to be running, and later builds reuse it until its sources change. From `git/`:
+
+   ```
+   ghost deploy
+   ```
+
+2. The app's `ghost.json` names the node, its HTTPS hostname, the volume that holds the repositories, and the helper, under `"helpers": ["git"]`. A node refuses a release that lists a helper it doesn't have, so deploy the helper first. From this folder:
+
+   ```
+   ghost deploy
+   ```
+
+Later, deploy only what has changed: the app on its own, or the helper to update git. A new helper release restarts the app on it. If that breaks ghostgit, `ghost rollback` from `git/` puts the helper back. `ghost status` in either folder shows what the node runs.
+
+### Large pushes and clones
+
+A push or a clone is one HTTPS request, and the node's proxy limits its size and time: by default 100 MiB sent, 5 minutes to send it and 10 minutes to answer, too little for a large repository. Two settings in `ghost.json` raise the limits:
+
+```
+"max_request_bytes": 4294967296,
+"request_timeout": "1h"
+```
+
+- `max_request_bytes` is the most a client may send in one request, in bytes, which limits a push. A clone sends little, so only the time limits it. This sets 4 GiB, and it may be up to 8 GiB, which is 8589934592.
+- `request_timeout` is the longest a request may take, sending and answering, such as a push or a clone over a slow connection. It may be up to `3h`.
+
+Raise them and run `ghost deploy`. ghostgit's own limits are the most these settings allow, so the settings in `ghost.json` are the ones that apply. A push larger than 8 GiB has to be split, by pushing older commits first.
+
+## Tokens
+
+Each token is a line in `secrets/app.env`, which holds its SHA-256 hash, never the token itself. Make one on your laptop, from this folder, naming whose token it is and its rights:
+
+```
+go run . token <name> 'push=*:admin'
+```
+
+The name appears in the server's log lines. It prints the line for `secrets/app.env` and the token. Add the line and run `ghost deploy`, then give the token to its user, once, privately: it isn't stored anywhere.
+
+Rights are separated by colons:
+
+- `read=<repos>` may clone and fetch the repositories named, separated by commas, or `*` for all.
+- `push=<repos>` may push to them, and read them too.
+- `admin` may create repositories.
+- `expires=2027-12-31` is the last day, in UTC, the token works.
+
+For example `read=website,tools:expires=2027-12-31` reads two repositories until the end of 2027.
+
+git sends the token as the password. The username is ignored, so any name works, and putting one in the URL, as in `https://user@git.example.com/project.git`, saves git asking for it. A client that gets 20 passwords wrong in a minute is refused until the minute is up.
+
+## Create a repository
+
+Set the server's address in `secrets/local.env`, which git ignores:
+
+```
+GHOST_GIT_SERVER=https://git.example.com
+```
+
+Then, from this folder:
+
+```
+make repo project
+```
+
+It signs in as `$USER`, and curl asks for the password, which is a token with the admin right. Names are lowercase letters, digits, `-` and `_`, up to 100 characters with one folder at most, as in `make repo team/project`. Options go after the name:
+
+- `PUBLIC=true` lets anyone clone and fetch it without a token. Pushing always needs a token with push rights.
+- `BRANCH=trunk` starts it on another branch than `main`.
+- `DENY_FORCE_PUSH=true` refuses pushes that rewrite history.
+
+A repository is private unless it's made public, and to a token that can't read it, it doesn't exist: the server answers "not found". Then clone it, or push an existing one:
+
+```
+git clone https://git.example.com/project.git
+```
+
+```
+git push https://git.example.com/project.git main --tags
+```
+
+## Limitations
+
+- There's no route to delete or rename a repository, or to change whether it's public or takes force pushes, after it's made. The node has no shell, so these wait for routes of their own.
+- Only git's smart HTTP protocol is served, over HTTPS: no SSH, no plain HTTP, no dumb HTTP, and no web pages for browsing.
+- Tokens are changed only by editing `secrets/app.env` and deploying.
+- At most four git processes run at once, as a fetch of a large repository uses a lot of memory. Further requests wait for one to finish.
+- A push may be only as large as `max_request_bytes` in `ghost.json` allows, at most 8 GiB, and a push or a clone may take only as long as `request_timeout` allows, at most 3 hours. See Large pushes and clones above.
+- Repositories live on one volume on one node. Back them up by cloning them elsewhere, or with your host's volume snapshots.
