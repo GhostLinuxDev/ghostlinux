@@ -32,7 +32,7 @@ const (
 )
 
 // uploadTimeout is how long a client has to send each uploadUnit of a
-// release, which fits at about 1.1 Mbit/s, and a system upgrade. It replaces
+// release or a system upgrade, which fits at about 1.1 Mbit/s. It replaces
 // the server's shorter timeouts.
 var uploadTimeout = 2 * time.Minute
 

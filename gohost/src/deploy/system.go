@@ -32,9 +32,10 @@ const (
 	grubEnvFile = grubDir + "/grubenv"
 	// upgradePrefix marks a boot file that is still being written.
 	upgradePrefix = ".upgrade-"
-	// maxSystemUpload bounds a boot file. A node's initramfs is about 4 MiB
-	// and its kernel about 2 MiB.
-	maxSystemUpload = 16 << 20
+	// maxSystemUpload bounds a boot file. A node's initramfs is about 7 MiB
+	// and its kernel about 2 MiB, which leaves them room to grow, as raising
+	// it takes a new GoHost on every node.
+	maxSystemUpload = 32 << 20
 	// kernelTry and bootTry are the new kernel and initramfs that GRUB
 	// boots once, together, in place of kernelFile and bootFile.
 	kernelTry = "boot/bzImage.try"
@@ -240,10 +241,11 @@ func (s *Server) upgradeRelease(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer uploading.Unlock()
-	extendUploadDeadlines(w, uploadTimeout)
+	timeout := uploadWaitFor(2 * maxSystemUpload)
+	extendUploadDeadlines(w, timeout)
 	r.Body = http.MaxBytesReader(w, r.Body, 2*maxSystemUpload+maxManifestUpload+maxUploadFields)
 	sizes := map[string]int64{"manifest": maxManifestUpload, "kernel": maxSystemUpload, "initramfs": maxSystemUpload, "statement": 4096}
-	limits := &fieldLimits{sizes: sizes, timeout: uploadTimeout}
+	limits := &fieldLimits{sizes: sizes, timeout: timeout}
 	files, ok := readFields(w, r, limits)
 	if !ok {
 		return
