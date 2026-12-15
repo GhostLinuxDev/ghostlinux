@@ -1,6 +1,14 @@
 .DS_Store
 .vscode
 .env
+
+# Secrets belong in a secrets folder, ignored below: these catch one left elsewhere.
+*.env
+.env.*
+*.pem
+*.key
+id_rsa*
+id_ed25519*
 /.claude/
 
 /output
