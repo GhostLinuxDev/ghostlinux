@@ -257,6 +257,42 @@ func TestRPCChecksItsBody(t *testing.T) {
 	}
 }
 
+// watchedBody notes whether the response's headers had been sent when git
+// first read the body.
+type watchedBody struct {
+	reader  io.Reader
+	w       *httptest.ResponseRecorder
+	read    bool
+	flushed bool
+}
+
+func (b *watchedBody) Read(p []byte) (int, error) {
+	if !b.read {
+		b.read = true
+		b.flushed = b.w.Flushed && b.w.Code == http.StatusOK
+	}
+	return b.reader.Read(p)
+}
+
+// GoHost's proxy waits only 10s for headers, and git answers a large push
+// only when it has checked the whole pack, so the headers go first.
+func TestRPCSendsHeadersBeforeGitReads(t *testing.T) {
+	secrets := setupGit(t)
+	postRepo(t, secrets["admin"], `{"name":"demo"}`)
+	w := httptest.NewRecorder()
+	body := &watchedBody{reader: strings.NewReader("0000"), w: w}
+	r := httptest.NewRequest(http.MethodPost, "/demo.git/git-receive-pack", body)
+	r.SetBasicAuth("git", secrets["pusher"])
+	r.Header.Set("Content-Type", "application/x-git-receive-pack-request")
+	routes().ServeHTTP(w, r)
+	if !body.read || !body.flushed {
+		t.Fatalf("read %t, headers sent first %t", body.read, body.flushed)
+	}
+	if w.Header().Get("Content-Type") != "application/x-git-receive-pack-result" {
+		t.Errorf("content type %q", w.Header().Get("Content-Type"))
+	}
+}
+
 func TestCappedReader(t *testing.T) {
 	var zipped bytes.Buffer
 	writer := gzip.NewWriter(&zipped)

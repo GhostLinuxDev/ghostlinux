@@ -248,32 +248,35 @@ func serveRPC(w http.ResponseWriter, r *http.Request, dir, service, protocol str
 
 	// git may write progress while it still reads, which an HTTP/1 server
 	// allows only when asked. A test's recorder can't, which is fine.
-	http.NewResponseController(w).EnableFullDuplex()
+	controller := http.NewResponseController(w)
+	controller.EnableFullDuplex()
+
+	// Send the headers before git runs, as git http-backend does. A push
+	// writes nothing until git has read and checked the whole pack, which for
+	// a large one takes longer than GoHost's proxy waits for headers. If git
+	// fails after this, the client sees a result cut short and says so.
 	w.Header().Set("Content-Type", "application/x-"+service+"-result")
+	w.WriteHeader(http.StatusOK)
+	controller.Flush()
+
 	cmd := gitCommand(r.Context(), protocol, strings.TrimPrefix(service, "git-"), "--stateless-rpc", dir)
 	cmd.Stdin = body
-	out := &flushWriter{w: w}
-	cmd.Stdout = out
+	cmd.Stdout = &flushWriter{w: w}
 	var stderr bytes.Buffer
 	cmd.Stderr = &limitedBuffer{buffer: &stderr, limit: 4096}
 	err := cmd.Run()
 	if err != nil {
 		slog.Error("git failed", "dir", dir, "service", service, "error", err.Error(), "stderr", stderr.String())
-		if !out.wrote {
-			http.Error(w, "git failed", http.StatusInternalServerError)
-		}
 	}
 }
 
 // flushWriter sends each write to the client at once, so that a long fetch
 // or push shows git's progress.
 type flushWriter struct {
-	w     http.ResponseWriter
-	wrote bool
+	w http.ResponseWriter
 }
 
 func (f *flushWriter) Write(p []byte) (int, error) {
-	f.wrote = true
 	n, err := f.w.Write(p)
 	if err != nil {
 		return n, err
