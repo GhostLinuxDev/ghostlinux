@@ -98,12 +98,15 @@ func restartHost(app config.App, host string, options hosts.Options) (restartRes
 	if !options.JSON {
 		fmt.Printf("%s: restarting.\n", host)
 	}
+	// Any boot after the request was sent is the restart, however soon the
+	// node restarts after it answers.
+	sent := time.Now()
 	err = client.Request(ctx, http.MethodPost, "/v1/system/restart", "application/json", bytes.NewReader(body), nil)
 	if err != nil {
 		return result, err
 	}
 	agreed := time.Now()
-	after, err := client.WaitForRestart(ctx, agreed, restartPoll)
+	after, err := client.WaitForRestart(ctx, sent, restartPoll)
 	if err != nil {
 		return result, exit.Timeout(fmt.Errorf("the node agreed to restart, but did not come back within %s: %w", options.Timeout, err))
 	}

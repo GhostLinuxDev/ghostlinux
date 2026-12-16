@@ -454,8 +454,15 @@ func nodeRequest(t *testing.T) (*x509.CertificateRequest, *ecdsa.PrivateKey) {
 }
 
 func TestMain(m *testing.M) {
-	// The real round count takes a noticeable time on every open.
+	// The real round count takes a noticeable time on every open, and the
+	// fake nodes activate and take a knock at once. They restart at once
+	// too, but ghost knows a restart by an uptime shorter than the time since
+	// it asked, which a node must be down for longer than a TLS handshake
+	// takes to show, so they pause a little first.
 	passphrase.Rounds = 1000
+	nodeclient.ActivationPoll = time.Millisecond
+	unlockWait = time.Millisecond
+	hostapi.RestartDelay = 50 * time.Millisecond
 	// No test asks for a passphrase on the operator's terminal, reaches a
 	// host but a fake node on this machine, or fetches from GitHub.
 	passphrase.Ask = func(string) (string, error) { return "", passphrase.ErrNoTerminal }

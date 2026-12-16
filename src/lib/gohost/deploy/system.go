@@ -50,9 +50,9 @@ func isSystemPair(kernel, initramfs []byte) bool {
 		bytes.HasPrefix(initramfs, []byte{0x1f, 0x8b})
 }
 
-// restartDelay is how long the node waits to restart after accepting a boot
-// file, so that the answer reaches ghost first.
-var restartDelay = 250 * time.Millisecond
+// RestartDelay is how long the node waits to restart after accepting a boot
+// file or a restart, so that its answer reaches ghost first. Tests shorten it.
+var RestartDelay = 250 * time.Millisecond
 
 // Booted returns the SHA-256 of the kernel and the initramfs on the disk at
 // root that the node started from: the new ones when tried, as the kernel
@@ -185,7 +185,7 @@ func (s *Server) canTry(kernel, initramfs []byte) error {
 }
 
 // tryPair writes kernel and initramfs where GRUB boots them once, together,
-// sets GRUB to, and restarts the node after restartDelay, so an answer can
+// sets GRUB to, and restarts the node after RestartDelay, so an answer can
 // reach the client first. Call it with uploading and s.mu held, after canTry.
 func (s *Server) tryPair(name string, kernel, initramfs []byte) error {
 	err := s.replaceBootFile(kernelTry, kernel)
@@ -202,7 +202,7 @@ func (s *Server) tryPair(name string, kernel, initramfs []byte) error {
 	}
 	s.restarting = true
 	log.Printf("GoHost deploy: stored %s; restarting to run it", name)
-	time.AfterFunc(restartDelay, s.Restart)
+	time.AfterFunc(RestartDelay, s.Restart)
 	return nil
 }
 

@@ -1335,8 +1335,8 @@ func TestUpgrade(t *testing.T) {
 
 		// A node that takes the pair and never answers again is a failure.
 		broken.Store(true)
-		// Long enough for the node's pause before it restarts.
-		options.Timeout = time.Second
+		// Long enough for the node to take the pair, and no longer.
+		options.Timeout = 100 * time.Millisecond
 		err = runUpgrade(dir, app, options, local)
 		if err == nil || !strings.Contains(err.Error(), "did not come back") || restarts.Load() != 6 {
 			t.Fatalf("a node that did not come back: %v, %d restarts", err, restarts.Load())

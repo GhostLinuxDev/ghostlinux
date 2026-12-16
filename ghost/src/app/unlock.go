@@ -58,7 +58,7 @@ func runUnlock(app config.App, options hosts.Options, duration time.Duration) er
 		if err != nil {
 			return err
 		}
-		time.Sleep(500 * time.Millisecond)
+		time.Sleep(unlockWait)
 		ctx, cancel := context.WithTimeout(context.Background(), options.Timeout)
 		_, err = client.Status(ctx)
 		cancel()
@@ -81,3 +81,7 @@ func runUnlock(app config.App, options hosts.Options, duration time.Duration) er
 // unlockAttempts is how many times ghost unlock sends its knock, which may
 // be lost, before it gives up.
 const unlockAttempts = 3
+
+// unlockWait is how long ghost unlock gives a host to take its knock before
+// it checks that the host answers. Tests shorten it.
+var unlockWait = 500 * time.Millisecond

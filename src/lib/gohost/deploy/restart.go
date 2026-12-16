@@ -77,7 +77,7 @@ func (s *Server) restart(w http.ResponseWriter, r *http.Request) {
 	s.restarting = true
 	log.Print("GoHost deploy: restarting, as a signed statement asks")
 	writeJSON(w, http.StatusAccepted, map[string]bool{"restarting": true})
-	time.AfterFunc(restartDelay, s.Restart)
+	time.AfterFunc(RestartDelay, s.Restart)
 }
 
 // verifyRestart returns the statement if one of the host's keys signed it.

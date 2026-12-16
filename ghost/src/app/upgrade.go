@@ -369,6 +369,9 @@ func upgradeHost(app config.App, host string, pair systemrelease.Pair, options h
 	if !options.JSON {
 		fmt.Printf("%s: sending %s. The node restarts when it has it.\n", host, pair.Name)
 	}
+	// Any boot after the request was sent is the restart, however soon the
+	// node restarts after it answers.
+	sent := time.Now()
 	err = client.Request(ctx, http.MethodPut, "/v1/system/release", writer.FormDataContentType(), &body, nil)
 	if err != nil && strings.Contains(err.Error(), "has no version") {
 		return result, fmt.Errorf("the node's GoHost is too old to take a local build: upgrade it to a release first, with ghost upgrade or ghost upgrade --release: %w", err)
@@ -381,7 +384,7 @@ func upgradeHost(app config.App, host string, pair systemrelease.Pair, options h
 
 	// The node runs the pair only once it reports both files. One that
 	// answers from a new boot and reports either old file fell back.
-	after, err := client.WaitForRestart(ctx, agreed, upgradePoll)
+	after, err := client.WaitForRestart(ctx, sent, upgradePoll)
 	if err != nil {
 		return result, exit.Timeout(fmt.Errorf("the node took %s, but did not come back running it within %s: %w", pair.Name, options.Timeout, err))
 	}

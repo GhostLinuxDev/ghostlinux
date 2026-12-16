@@ -35,9 +35,9 @@ func bzImage(content string) []byte {
 // and a channel that gets a value each time the node is told to restart.
 func systemNode(t *testing.T) (*Server, http.Handler, chan struct{}) {
 	t.Helper()
-	original := restartDelay
-	restartDelay = 0
-	t.Cleanup(func() { restartDelay = original })
+	original := RestartDelay
+	RestartDelay = 0
+	t.Cleanup(func() { RestartDelay = original })
 	root := brokenStore(t, goodRelease+"\n\n")
 	boot := filepath.Join(root, filepath.Dir(bootFile))
 	err := os.MkdirAll(filepath.Join(root, grubDir), 0755)
