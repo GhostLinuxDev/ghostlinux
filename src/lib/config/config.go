@@ -64,10 +64,10 @@ func Parse(text string) map[string]string {
 	return parsed
 }
 
-// GetPEM returns a certificate or key stored under name. A config value is
+// getPEM returns a certificate or key stored under name. A config value is
 // one line, so PEM data is stored base64 encoded, as "base64 < cert.pem"
 // prints it. It returns nil when name is not set.
-func GetPEM(name string) ([]byte, error) {
+func getPEM(name string) ([]byte, error) {
 	value := Get(name)
 	if value == "" {
 		return nil, nil

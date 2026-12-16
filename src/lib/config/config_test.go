@@ -38,18 +38,18 @@ func TestGetPEM(t *testing.T) {
 	pem := "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
 	// As base64 prints it, wrapped over lines, and with spaces around.
 	t.Setenv("TEST_PEM", " LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUIKLS0tLS1FTkQgQ0VSVElG\n SUNBVEUtLS0tLQo= ")
-	got, err := GetPEM("TEST_PEM")
+	got, err := getPEM("TEST_PEM")
 	if err != nil || string(got) != pem {
 		t.Errorf("got %q, %v, want %q", got, err, pem)
 	}
 
-	got, err = GetPEM("TEST_PEM_MISSING")
+	got, err = getPEM("TEST_PEM_MISSING")
 	if err != nil || got != nil {
 		t.Errorf("a missing PEM gave %q, %v", got, err)
 	}
 
 	t.Setenv("TEST_PEM_BAD", "not base64!")
-	_, err = GetPEM("TEST_PEM_BAD")
+	_, err = getPEM("TEST_PEM_BAD")
 	if err == nil || !strings.Contains(err.Error(), "TEST_PEM_BAD is not base64") {
 		t.Errorf("bad base64 gave %v", err)
 	}

@@ -11,7 +11,7 @@ func edKey(t *testing.T, s Signer) ed25519.PublicKey {
 	t.Helper()
 	key, ok := s.Public().Ed25519()
 	if !ok {
-		t.Fatal("not an Ed25519 key")
+		t.Fatal("not an algEd25519 key")
 	}
 	return key
 }

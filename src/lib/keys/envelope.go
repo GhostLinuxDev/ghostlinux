@@ -12,7 +12,7 @@ import (
 // Each signed type has its own prefix in the signed bytes, so that a
 // signature on one is never accepted as another.
 const (
-	KeyListPrefix = "ghostlinux key list v1"
+	keyListPrefix = "ghostlinux key list v1"
 	ReleasePrefix = "ghostlinux release v1"
 	ChannelPrefix = "ghostlinux channel v1"
 )
@@ -41,7 +41,7 @@ type readable struct {
 }
 
 // keyToken matches a key written as a JSON string, as algorithm:hex.
-var keyToken = regexp.MustCompile(`"(?:` + regexp.QuoteMeta(Ed25519) + `|` + regexp.QuoteMeta(MLDSA65Ed25519) + `):[0-9a-f]+"`)
+var keyToken = regexp.MustCompile(`"(?:` + regexp.QuoteMeta(algEd25519) + `|` + regexp.QuoteMeta(algMLDSA65Ed25519) + `):[0-9a-f]+"`)
 
 // Readable returns the envelope as indented JSON, with the payload as JSON
 // under "signed", so that people can read what was signed. Each key in the

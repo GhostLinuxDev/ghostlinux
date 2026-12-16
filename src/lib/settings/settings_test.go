@@ -62,7 +62,7 @@ func TestSettings(t *testing.T) {
 		{"addresses to deploy from", Node{App: "app", HTTPS: "10.0.0.1", DeployFrom: []string{"203.0.113.7", "198.51.100.0/24"}}, ""},
 		{"an IPv6 address to deploy from", Node{App: "app", HTTPS: "10.0.0.1", DeployFrom: []string{"2001:db8::1"}}, "IPv4"},
 		{"a name to deploy from", Node{App: "app", HTTPS: "10.0.0.1", DeployFrom: []string{"office.example.com"}}, "deploy_from"},
-		{"too many to deploy from", Node{App: "app", HTTPS: "10.0.0.1", DeployFrom: slices.Repeat([]string{"203.0.113.7"}, MaxDeployFrom+1)}, "at most"},
+		{"too many to deploy from", Node{App: "app", HTTPS: "10.0.0.1", DeployFrom: slices.Repeat([]string{"203.0.113.7"}, maxDeployFrom+1)}, "at most"},
 		{"no app", Node{HTTPS: "10.0.0.1"}, "app name"},
 		{"a bad app", Node{App: "../app", HTTPS: "10.0.0.1"}, "app name"},
 		{"no address", Node{App: "app"}, "not a hostname"},
@@ -171,7 +171,7 @@ func TestUpdateSettings(t *testing.T) {
 		}
 	}
 	node := base
-	node.UpdateChannel, node.UpdateWindow, node.UpdateURLs = ChannelTesting, "Wed 22:30", []string{"https://mirror.example.com:8443/ghost/releases"}
+	node.UpdateChannel, node.UpdateWindow, node.UpdateURLs = channelTesting, "Wed 22:30", []string{"https://mirror.example.com:8443/ghost/releases"}
 	data, err := node.Encode()
 	if err != nil {
 		t.Fatal(err)
@@ -180,7 +180,7 @@ func TestUpdateSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if parsed.Channel() != ChannelTesting || parsed.Window().String() != "wed 22:30" || parsed.URLs()[0] != node.UpdateURLs[0] {
+	if parsed.Channel() != channelTesting || parsed.Window().String() != "wed 22:30" || parsed.URLs()[0] != node.UpdateURLs[0] {
 		t.Fatalf("parsed %+v", parsed)
 	}
 	node.UpdateWindow = "Daily 07:00"
@@ -205,7 +205,7 @@ func TestUpdateSettings(t *testing.T) {
 	if err != nil {
 		t.Error(err)
 	}
-	if base.Channel() != ChannelStable || !slices.Equal(base.URLs(), []string{"https://updates.ghostlinux.dev", "https://github.com/GhostLinuxDev/ghostlinux/releases/download"}) {
+	if base.Channel() != channelStable || !slices.Equal(base.URLs(), []string{"https://updates.ghostlinux.dev", "https://github.com/GhostLinuxDev/ghostlinux/releases/download"}) {
 		t.Fatalf("defaults: %s %v", base.Channel(), base.URLs())
 	}
 
@@ -214,7 +214,7 @@ func TestUpdateSettings(t *testing.T) {
 	for i := range 20 {
 		node := Node{App: "demo", Name: fmt.Sprintf("node-%d", i)}
 		window := node.Window()
-		if window.Start < time.Hour || window.Start+WindowLength > 5*time.Hour {
+		if window.Start < time.Hour || window.Start+windowLength > 5*time.Hour {
 			t.Fatalf("%s has window %s", node.Name, window)
 		}
 		if node.Window() != window {

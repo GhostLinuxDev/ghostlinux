@@ -17,17 +17,17 @@ const (
 	ScopeDeploy = "deploy"
 	// ScopeEnrol enrols nodes and signs their certificates.
 	ScopeEnrol = "enrol"
-	// ScopeSettings changes a node's settings.
-	ScopeSettings = "settings"
+	// scopeSettings changes a node's settings.
+	scopeSettings = "settings"
 	// ScopeRelease signs releases of the kernel and GoHost.
 	ScopeRelease = "release"
 )
 
 // scopes lists every scope, in the order they are written.
-var scopes = []string{ScopeRoot, ScopeDeploy, ScopeEnrol, ScopeSettings, ScopeRelease}
+var scopes = []string{ScopeRoot, ScopeDeploy, ScopeEnrol, scopeSettings, ScopeRelease}
 
 // DeployScopes are the scopes of an operator's deploy key.
-var DeployScopes = []string{ScopeDeploy, ScopeEnrol, ScopeSettings, ScopeRelease}
+var DeployScopes = []string{ScopeDeploy, ScopeEnrol, scopeSettings, ScopeRelease}
 
 // A List is a version of a list of keys, each with its scopes and expiry.
 // It is signed by a root in the version before it, and a node takes it only
@@ -86,8 +86,8 @@ func (l *List) Validate() error {
 			if len(entry.Scopes) != 1 || len(entry.Apps) != 0 {
 				return fmt.Errorf("root %s may sign only key lists", entry.Key.Fingerprint())
 			}
-			if entry.Key.Algorithm() != MLDSA65Ed25519 {
-				return fmt.Errorf("root %s must be a %s key", entry.Key.Fingerprint(), MLDSA65Ed25519)
+			if entry.Key.Algorithm() != algMLDSA65Ed25519 {
+				return fmt.Errorf("root %s must be a %s key", entry.Key.Fingerprint(), algMLDSA65Ed25519)
 			}
 			roots++
 		}
@@ -141,7 +141,7 @@ func SignList(list List, root Signer) (Envelope, error) {
 	if err != nil {
 		return Envelope{}, err
 	}
-	return Seal(KeyListPrefix, payload, root)
+	return Seal(keyListPrefix, payload, root)
 }
 
 // ListRoots returns the roots that the list in envelope names, unchecked. It
@@ -206,7 +206,7 @@ func (l *List) Accept(envelope Envelope, now time.Time) (*List, error) {
 // openList checks the envelope's signer with trusted and its signature, and
 // returns the valid list in it.
 func openList(envelope Envelope, trusted func(PublicKey) error) (*List, error) {
-	payload, err := envelope.Open(KeyListPrefix, trusted)
+	payload, err := envelope.Open(keyListPrefix, trusted)
 	if err != nil {
 		return nil, err
 	}

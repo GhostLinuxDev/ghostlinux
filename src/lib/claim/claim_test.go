@@ -56,7 +56,7 @@ func TestSplit(t *testing.T) {
 
 func TestMACs(t *testing.T) {
 	lowIterations(t)
-	salt := make([]byte, SaltSize)
+	salt := make([]byte, saltSize)
 	key, err := Key("7KQ2MX9D4P", salt)
 	if err != nil {
 		t.Fatal(err)
@@ -93,11 +93,11 @@ func TestMACs(t *testing.T) {
 
 func TestCheck(t *testing.T) {
 	lowIterations(t)
-	key, err := Key("7KQ2MX9D4P", make([]byte, SaltSize))
+	key, err := Key("7KQ2MX9D4P", make([]byte, saltSize))
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := Key("7KQ2MX9D4Q", make([]byte, SaltSize))
+	other, err := Key("7KQ2MX9D4Q", make([]byte, saltSize))
 	if err != nil {
 		t.Fatal(err)
 	}

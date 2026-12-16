@@ -13,7 +13,7 @@ import (
 
 // OperatorScopes are what an operator's root covers on a node it enrols:
 // everything but releases from the project.
-var OperatorScopes = []string{ScopeDeploy, ScopeEnrol, ScopeSettings, ScopeRelease}
+var OperatorScopes = []string{ScopeDeploy, ScopeEnrol, scopeSettings, ScopeRelease}
 
 // A Keyring is what a node trusts. Until the node is given a root, it trusts
 // the deploy keys its image carries with every scope, as nodes did before

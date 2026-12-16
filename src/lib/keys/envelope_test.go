@@ -12,7 +12,7 @@ import (
 // when only its spaces change, and loses it on any other change.
 func TestReadableEnvelope(t *testing.T) {
 	signer := edSigner("r")
-	envelope, err := Seal(KeyListPrefix, []byte(`{"name":"operator","version":1,"note":"<a&b>"}`), signer)
+	envelope, err := Seal(keyListPrefix, []byte(`{"name":"operator","version":1,"note":"<a&b>"}`), signer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +38,7 @@ func TestReadableEnvelope(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		payload, err := read.Open(KeyListPrefix, trustAll)
+		payload, err := read.Open(keyListPrefix, trustAll)
 		if err != nil || !bytes.Equal(payload, envelope.Payload) {
 			t.Fatalf("%s: %q, %v", name, payload, err)
 		}
@@ -49,7 +49,7 @@ func TestReadableEnvelope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = changed.Open(KeyListPrefix, trustAll)
+	_, err = changed.Open(keyListPrefix, trustAll)
 	if err == nil {
 		t.Fatal("a changed list kept its signature")
 	}
@@ -98,7 +98,7 @@ func TestReadableKeyList(t *testing.T) {
 	if !bytes.Equal(read.Payload, envelope.Payload) || !read.Key.Equal(root.Public()) {
 		t.Fatal("did not read back the list as signed")
 	}
-	_, err = read.Open(KeyListPrefix, func(PublicKey) error { return nil })
+	_, err = read.Open(keyListPrefix, func(PublicKey) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +121,7 @@ func TestReadableKeyList(t *testing.T) {
 	}
 	err = json.Unmarshal(missing, &read)
 	if err == nil {
-		_, err = read.Open(KeyListPrefix, func(PublicKey) error { return nil })
+		_, err = read.Open(keyListPrefix, func(PublicKey) error { return nil })
 	}
 	if err == nil {
 		t.Fatal("opened a list with a key missing from the block")

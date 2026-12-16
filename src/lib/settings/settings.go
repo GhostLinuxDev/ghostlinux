@@ -75,12 +75,12 @@ type Node struct {
 	UpdateChannel string `json:"update_channel,omitempty"`
 	// UpdateWindow is when the node may restart into a new release, as a
 	// day and a time in UTC, such as "tue 03:00" each week, or "daily
-	// 03:00" each day. It lasts WindowLength. With none, the node takes a
+	// 03:00" each day. It lasts windowLength. With none, the node takes a
 	// weekly night-time slot from its name.
 	UpdateWindow string `json:"update_window,omitempty"`
 	// UpdateURLs are where the node fetches releases from, tried in order,
 	// each laid out as GitHub's release download URLs are. With none, it
-	// fetches from DefaultUpdateURLs.
+	// fetches from defaultUpdateURLs.
 	UpdateURLs []string `json:"update_urls,omitempty"`
 	// UpdateCA, in PEM, is a private CA the node trusts for its update URLs
 	// as well as the public ones. It is for the checks' local feed, which
@@ -94,25 +94,25 @@ type Node struct {
 // The channels a node can follow, and the one that turns automatic
 // upgrades off.
 const (
-	ChannelStable  = "stable"
-	ChannelTesting = "testing"
+	channelStable  = "stable"
+	channelTesting = "testing"
 	ChannelNone    = "none"
 )
 
-// DefaultUpdateURLs are where a node with no update URLs of its own fetches
+// defaultUpdateURLs are where a node with no update URLs of its own fetches
 // releases: the project's update feed, which serves only releases it has
 // checked against the project's keys, and GitHub, where the project
 // publishes them, for when the feed cannot be reached.
-var DefaultUpdateURLs = []string{
+var defaultUpdateURLs = []string{
 	"https://updates.ghostlinux.dev",
 	"https://github.com/GhostLinuxDev/ghostlinux/releases/download",
 }
 
-// MaxUpdateURLs bounds the update URLs a node tries.
-const MaxUpdateURLs = 4
+// maxUpdateURLs bounds the update URLs a node tries.
+const maxUpdateURLs = 4
 
-// WindowLength is how long a node's update window lasts.
-const WindowLength = 2 * time.Hour
+// windowLength is how long a node's update window lasts.
+const windowLength = 2 * time.Hour
 
 // daily is how settings name a window that opens every day.
 const daily = "daily"
@@ -146,7 +146,7 @@ func (w Window) period() int {
 
 // Contains reports whether t falls in the window.
 func (w Window) Contains(t time.Time) bool {
-	return t.UTC().Before(w.openingBefore(t).Add(WindowLength))
+	return t.UTC().Before(w.openingBefore(t).Add(windowLength))
 }
 
 // openingBefore returns the most recent opening of the window at or before t.
@@ -168,7 +168,7 @@ func (w Window) openingBefore(t time.Time) time.Time {
 // window opened if t is inside it.
 func (w Window) Next(t time.Time) time.Time {
 	start := w.openingBefore(t)
-	if t.UTC().Before(start.Add(WindowLength)) {
+	if t.UTC().Before(start.Add(windowLength)) {
 		return start
 	}
 	return start.AddDate(0, 0, w.period())
@@ -202,7 +202,7 @@ func ParseWindow(value string) (Window, error) {
 // Channel returns the channel the node follows, ChannelNone for none.
 func (n Node) Channel() string {
 	if n.UpdateChannel == "" {
-		return ChannelStable
+		return channelStable
 	}
 	return n.UpdateChannel
 }
@@ -229,17 +229,17 @@ func (n Node) Window() Window {
 // URLs returns where the node fetches releases from, in order.
 func (n Node) URLs() []string {
 	if len(n.UpdateURLs) == 0 {
-		return slices.Clone(DefaultUpdateURLs)
+		return slices.Clone(defaultUpdateURLs)
 	}
 	return n.UpdateURLs
 }
 
-// MaxDeployFrom is how many addresses and networks DeployFrom may list.
-const MaxDeployFrom = 32
+// maxDeployFrom is how many addresses and networks DeployFrom may list.
+const maxDeployFrom = 32
 
-// ParseDeployFrom reads an entry of DeployFrom: an IPv4 address, or a network
+// parseDeployFrom reads an entry of DeployFrom: an IPv4 address, or a network
 // such as 198.51.100.0/24.
-func ParseDeployFrom(value string) (netip.Prefix, error) {
+func parseDeployFrom(value string) (netip.Prefix, error) {
 	prefix, err := netip.ParsePrefix(value)
 	if err != nil {
 		addr, addrErr := netip.ParseAddr(value)
@@ -261,7 +261,7 @@ func (n Node) DeployAllows(address netip.Addr) bool {
 	}
 	address = address.Unmap()
 	for _, entry := range n.DeployFrom {
-		prefix, err := ParseDeployFrom(entry)
+		prefix, err := parseDeployFrom(entry)
 		if err == nil && prefix.Contains(address) {
 			return true
 		}
@@ -377,11 +377,11 @@ func (n Node) check() error {
 	if err != nil {
 		return err
 	}
-	if len(n.DeployFrom) > MaxDeployFrom {
-		return fmt.Errorf("deploy_from lists at most %d addresses and networks", MaxDeployFrom)
+	if len(n.DeployFrom) > maxDeployFrom {
+		return fmt.Errorf("deploy_from lists at most %d addresses and networks", maxDeployFrom)
 	}
 	for _, entry := range n.DeployFrom {
-		_, err := ParseDeployFrom(entry)
+		_, err := parseDeployFrom(entry)
 		if err != nil {
 			return err
 		}
@@ -409,9 +409,9 @@ var updateURL = regexp.MustCompile(`^https://[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-
 
 func (n Node) checkUpdates() error {
 	switch n.UpdateChannel {
-	case "", ChannelStable, ChannelTesting, ChannelNone:
+	case "", channelStable, channelTesting, ChannelNone:
 	default:
-		return fmt.Errorf("the update channel %q is not %s, %s or %s", n.UpdateChannel, ChannelStable, ChannelTesting, ChannelNone)
+		return fmt.Errorf("the update channel %q is not %s, %s or %s", n.UpdateChannel, channelStable, channelTesting, ChannelNone)
 	}
 	if n.UpdateWindow != "" {
 		_, err := ParseWindow(n.UpdateWindow)
@@ -422,8 +422,8 @@ func (n Node) checkUpdates() error {
 	if n.UpdateCA != "" && !validCA(n.UpdateCA) {
 		return errors.New("the update CA is not a PEM certificate")
 	}
-	if len(n.UpdateURLs) > MaxUpdateURLs {
-		return fmt.Errorf("a node tries at most %d update URLs", MaxUpdateURLs)
+	if len(n.UpdateURLs) > maxUpdateURLs {
+		return fmt.Errorf("a node tries at most %d update URLs", maxUpdateURLs)
 	}
 	for _, u := range n.UpdateURLs {
 		if !updateURL.MatchString(u) {
@@ -433,8 +433,8 @@ func (n Node) checkUpdates() error {
 	return nil
 }
 
-// MaxRedirects is how many hostnames a node redirects to its own.
-const MaxRedirects = 8
+// maxRedirects is how many hostnames a node redirects to its own.
+const maxRedirects = 8
 
 func (n Node) checkRedirects() error {
 	if len(n.RedirectFrom) == 0 {
@@ -443,8 +443,8 @@ func (n Node) checkRedirects() error {
 	if net.ParseIP(n.HTTPS) != nil {
 		return errors.New("only a node whose public address is a hostname redirects other hostnames to it")
 	}
-	if len(n.RedirectFrom) > MaxRedirects {
-		return fmt.Errorf("a node redirects at most %d hostnames", MaxRedirects)
+	if len(n.RedirectFrom) > maxRedirects {
+		return fmt.Errorf("a node redirects at most %d hostnames", maxRedirects)
 	}
 	seen := map[string]bool{strings.ToLower(n.HTTPS): true}
 	for _, name := range n.RedirectFrom {

@@ -59,7 +59,7 @@ func TestHybridSignatureNeedsBothHalves(t *testing.T) {
 		t.Fatal("verified another message")
 	}
 	split := len(signature) - ed25519.SignatureSize
-	for name, index := range map[string]int{"ML-DSA": 0, "Ed25519": split} {
+	for name, index := range map[string]int{"ML-DSA": 0, "algEd25519": split} {
 		damaged := bytes.Clone(signature)
 		damaged[index] ^= 1
 		if public.Verify(message, damaged) == nil {
@@ -76,7 +76,7 @@ func TestHybridSignatureNeedsBothHalves(t *testing.T) {
 	}
 	mixed := append(bytes.Clone(signature[:split]), other[split:]...)
 	if public.Verify(message, mixed) == nil {
-		t.Error("verified with another key's Ed25519 half")
+		t.Error("verified with another key's algEd25519 half")
 	}
 }
 
@@ -101,7 +101,7 @@ func TestPublicKeyText(t *testing.T) {
 		bare,
 		"rsa:" + bare,
 		"ed25519:" + bare[2:],
-		MLDSA65Ed25519 + ":" + bare,
+		algMLDSA65Ed25519 + ":" + bare,
 		"ed25519:zz",
 	} {
 		_, err := ParsePublicKey(text)
@@ -141,7 +141,7 @@ func TestEnvelopePrefixes(t *testing.T) {
 		t.Fatal("opened under a key that did not sign")
 	}
 	// An envelope is JSON with its key as text.
-	envelope, err = Seal(KeyListPrefix, []byte("x"), signer)
+	envelope, err = Seal(keyListPrefix, []byte("x"), signer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +192,7 @@ func TestValidate(t *testing.T) {
 		{"unknown scope", func(l *List) { l.Keys[1].Scopes = []string{"everything"} }},
 		{"scope twice", func(l *List) { l.Keys[1].Scopes = []string{ScopeDeploy, ScopeDeploy} }},
 		{"root with another scope", func(l *List) { l.Keys[0].Scopes = []string{ScopeRoot, ScopeDeploy} }},
-		{"Ed25519 root", func(l *List) { l.Keys[1].Scopes = []string{ScopeRoot} }},
+		{"algEd25519 root", func(l *List) { l.Keys[1].Scopes = []string{ScopeRoot} }},
 		{"apps with no deploy", func(l *List) { l.Keys[1].Scopes, l.Keys[1].Apps = []string{ScopeEnrol}, []string{"demo"} }},
 	} {
 		list := firstList(root, deploy)
@@ -359,7 +359,7 @@ func TestAcceptFirst(t *testing.T) {
 		t.Error("accepted a list changed after signing")
 	}
 	payload := append([]byte(`{"extra":1,`), sign(t, list, root).Payload[1:]...)
-	signed, err := Seal(KeyListPrefix, payload, root)
+	signed, err := Seal(keyListPrefix, payload, root)
 	if err != nil {
 		t.Fatal(err)
 	}

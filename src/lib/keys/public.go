@@ -14,13 +14,13 @@ import (
 	"strings"
 )
 
-// Ed25519 names an Ed25519 key, written as 64 hex digits.
-const Ed25519 = "ed25519"
+// algEd25519 names an Ed25519 key, written as 64 hex digits.
+const algEd25519 = "ed25519"
 
-// MLDSA65Ed25519 names a hybrid key: an ML-DSA-65 public key followed by an
+// algMLDSA65Ed25519 names a hybrid key: an ML-DSA-65 public key followed by an
 // Ed25519 one, written as hex. Its signatures hold one of each, and are good
 // only if both verify.
-const MLDSA65Ed25519 = "mldsa65-ed25519"
+const algMLDSA65Ed25519 = "mldsa65-ed25519"
 
 // A PublicKey is a public key that names its algorithm. The zero PublicKey
 // is no key, and verifies nothing.
@@ -31,7 +31,7 @@ type PublicKey struct {
 
 // Ed25519Key returns key as a PublicKey.
 func Ed25519Key(key ed25519.PublicKey) PublicKey {
-	return PublicKey{Ed25519, bytes.Clone(key)}
+	return PublicKey{algEd25519, bytes.Clone(key)}
 }
 
 // ParsePublicKey reads a key written as algorithm:hex. Every key names its
@@ -46,11 +46,11 @@ func ParsePublicKey(text string) (PublicKey, error) {
 		return PublicKey{}, fmt.Errorf("invalid %s public key", algorithm)
 	}
 	switch algorithm {
-	case Ed25519:
+	case algEd25519:
 		if len(raw) != ed25519.PublicKeySize {
-			return PublicKey{}, errors.New("invalid Ed25519 public key")
+			return PublicKey{}, errors.New("invalid algEd25519 public key")
 		}
-	case MLDSA65Ed25519:
+	case algMLDSA65Ed25519:
 		_, _, err = splitHybrid(raw)
 		if err != nil {
 			return PublicKey{}, err
@@ -70,7 +70,7 @@ func (k PublicKey) IsZero() bool { return k.algorithm == "" }
 // Ed25519 returns the key as an Ed25519 key, for TLS, and false if it is of
 // another algorithm.
 func (k PublicKey) Ed25519() (ed25519.PublicKey, bool) {
-	if k.algorithm != Ed25519 {
+	if k.algorithm != algEd25519 {
 		return nil, false
 	}
 	return bytes.Clone(k.raw), true
@@ -118,12 +118,12 @@ func (k *PublicKey) UnmarshalText(text []byte) error {
 // Verify reports whether signature is the key's signature of message.
 func (k PublicKey) Verify(message, signature []byte) error {
 	switch k.algorithm {
-	case Ed25519:
+	case algEd25519:
 		if !ed25519.Verify(k.raw, message, signature) {
-			return errors.New("invalid Ed25519 signature")
+			return errors.New("invalid algEd25519 signature")
 		}
 		return nil
-	case MLDSA65Ed25519:
+	case algMLDSA65Ed25519:
 		return verifyHybrid(k.raw, message, signature)
 	}
 	return errors.New("no key to verify with")

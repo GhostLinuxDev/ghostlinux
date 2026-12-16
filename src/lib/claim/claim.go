@@ -40,8 +40,8 @@ const length = 10
 // checkLength is the number of characters in a code's check of the node key.
 const checkLength = 8
 
-// SaltSize is the size of the salt a node makes with each code.
-const SaltSize = 16
+// saltSize is the size of the salt a node makes with each code.
+const saltSize = 16
 
 // Iterations is how many rounds of PBKDF2 make a code's key. Each side
 // derives it once per code. Tests lower it.
@@ -105,7 +105,7 @@ func NewCode() (string, error) {
 
 // NewSalt returns a new random salt for a code.
 func NewSalt() ([]byte, error) {
-	salt := make([]byte, SaltSize)
+	salt := make([]byte, saltSize)
 	_, err := rand.Read(salt)
 	if err != nil {
 		return nil, err
@@ -150,7 +150,7 @@ func Key(secret string, salt []byte) ([]byte, error) {
 	if len(secret) != length {
 		return nil, errors.New("a claim code's secret has ten letters and digits")
 	}
-	if len(salt) != SaltSize {
+	if len(salt) != saltSize {
 		return nil, errors.New("the node gave a salt of the wrong size")
 	}
 	return pbkdf2.Key(sha256.New, secret, append([]byte(keyLabel), salt...), Iterations, sha256.Size)

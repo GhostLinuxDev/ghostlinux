@@ -86,7 +86,7 @@ func (k *HybridKey) Seed() []byte { return append([]byte(nil), k.seed...) }
 // Public returns the key's public key.
 func (k *HybridKey) Public() PublicKey {
 	raw := append(k.ml.PublicKey().Bytes(), k.ed.Public().(ed25519.PublicKey)...)
-	return PublicKey{MLDSA65Ed25519, raw}
+	return PublicKey{algMLDSA65Ed25519, raw}
 }
 
 // Sign returns an ML-DSA-65 signature of message followed by an Ed25519 one.
