@@ -17,6 +17,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/outputlog"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/repo"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/systemrelease"
@@ -414,8 +415,10 @@ type releaseOptions struct {
 }
 
 // releaseCommand runs ghost release verify, publish or promote, in the
-// ghostlinux checkout, with the operator's deploy key and key list.
-func releaseCommand(subcommand string, args []string, options releaseOptions) error {
+// ghostlinux checkout, with the operator's deploy key and key list. It keeps
+// a log of what it prints in the checkout's output/log, beside the logs make
+// writes. command is the whole command line, to head the log.
+func releaseCommand(log *outputlog.Log, command []string, subcommand string, args []string, options releaseOptions) error {
 	usage := exit.Usage(errors.New("usage: ghost release verify <version>, ghost release publish <version> or ghost release promote <channel> <version>"))
 	want := 1
 	if subcommand == "promote" {
@@ -447,6 +450,7 @@ func releaseCommand(subcommand string, args []string, options releaseOptions) er
 	if repo.Module(root) != repo.Ghost {
 		return exit.Usage(fmt.Errorf("run ghost release in the ghostlinux checkout, not in %s", root))
 	}
+	log.Start(filepath.Join(root, "output", "log"), command)
 	secrets, err := operator.Dir()
 	if err != nil {
 		return exit.Failed(err)

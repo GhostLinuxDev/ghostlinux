@@ -12,9 +12,11 @@ import (
 	"time"
 )
 
-// logDir is where, in an app's folder, ghost keeps a copy of what its
+// AppFolder is where, in the app folder dir, ghost keeps a copy of what its
 // commands printed. A node's logs may be among it, so keep it out of Git.
-var logDir = filepath.Join("build", "log")
+func AppFolder(dir string) string {
+	return filepath.Join(dir, "build", "log")
+}
 
 // Log copies what a command prints to a file as well as the terminal,
 // so that it can be read afterwards. Its zero value copies nothing.
@@ -25,18 +27,17 @@ type Log struct {
 }
 
 // Start sends standard output and standard error to both the terminal and
-// build/log/ghost-<command>.log in dir, replacing the file. Prompts for a
+// ghost-<command>.log in folder, replacing the file. Prompts for a
 // passphrase go to the terminal alone. A log that cannot be written is no
 // reason to fail the command, so start warns and copies nothing.
-func (l *Log) Start(dir string, args []string) {
-	err := l.open(dir, args)
+func (l *Log) Start(folder string, args []string) {
+	err := l.open(folder, args)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "ghost: keeping no log of this command:", err)
 	}
 }
 
-func (l *Log) open(dir string, args []string) error {
-	folder := filepath.Join(dir, logDir)
+func (l *Log) open(folder string, args []string) error {
 	err := os.MkdirAll(folder, 0700)
 	if err != nil {
 		return err

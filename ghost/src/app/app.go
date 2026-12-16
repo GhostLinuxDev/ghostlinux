@@ -85,9 +85,8 @@ func Run(args []string) int {
 	return exit.Code(err)
 }
 
-// run runs the command. It starts log once it knows the app folder to keep
-// it in, and leaves stopping it to the caller, so that the log holds an error
-// too.
+// run runs the command. It starts log once it knows the folder to keep it in,
+// and leaves stopping it to the caller, so that the log holds an error too.
 func run(args []string, log *outputlog.Log) error {
 	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
 		fmt.Println(usage)
@@ -182,7 +181,7 @@ func run(args []string, log *outputlog.Log) error {
 	}
 	extra := flags.Args()
 	if command == "release" {
-		return releaseCommand(subcommand, extra, releaseChoice)
+		return releaseCommand(log, args, subcommand, extra, releaseChoice)
 	}
 	if command == "root" || command == "keys" {
 		keyChange.asJSON = *asJSON
@@ -214,7 +213,7 @@ func run(args []string, log *outputlog.Log) error {
 			return err
 		}
 		// Only now is dir an app's folder, to keep a log in.
-		log.Start(dir, args)
+		log.Start(outputlog.AppFolder(dir), args)
 		if *asJSON {
 			created := map[string]string{"config": config.FileName, "public_key": publicKey}
 			if makefile {
@@ -239,7 +238,7 @@ func run(args []string, log *outputlog.Log) error {
 		return exit.Usage(err)
 	}
 	deployment.asJSON, deployment.verbose = *asJSON, *verbose
-	log.Start(dir, args)
+	log.Start(outputlog.AppFolder(dir), args)
 	if command == "passphrase" && removeProtection {
 		return unprotectDeployKey(app.Secrets)
 	}

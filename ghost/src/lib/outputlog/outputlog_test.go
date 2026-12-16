@@ -15,7 +15,7 @@ func TestOutputLogKeepsWhatIsPrinted(t *testing.T) {
 	stdout, stderr := os.Stdout, os.Stderr
 	for _, word := range []string{"first", "second"} {
 		var log Log
-		log.Start(dir, []string{"status", "--host", "prod"})
+		log.Start(AppFolder(dir), []string{"status", "--host", "prod"})
 		fmt.Println(word, "line")
 		fmt.Fprintln(os.Stderr, word, "warning")
 		log.Stop()
@@ -51,7 +51,7 @@ func TestOutputLogThatCannotBeWritten(t *testing.T) {
 	}
 	stdout := os.Stdout
 	var log Log
-	log.Start(dir, []string{"status"})
+	log.Start(AppFolder(dir), []string{"status"})
 	if os.Stdout != stdout {
 		t.Error("output was redirected with no log to hold it")
 	}
