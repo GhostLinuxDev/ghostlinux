@@ -12,6 +12,7 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 )
 
 // rollback selects the previous release, or the one target names, on each
@@ -49,7 +50,7 @@ func rollback(dir string, app config.App, options deployOptions, target string) 
 	if options.asJSON && len(results) != 0 {
 		var output any = results
 		if options.host != "" {
-			output = results[0].deployStatus
+			output = results[0].Status
 		}
 		err = json.NewEncoder(os.Stdout).Encode(output)
 		if err != nil {
@@ -61,17 +62,17 @@ func rollback(dir string, app config.App, options deployOptions, target string) 
 
 // rollbackHost rolls one host back and waits for the release to be active.
 // It returns the host's status afterwards.
-func rollbackHost(dir string, app config.App, host string, options deployOptions, target string) (deployStatus, error) {
-	var none deployStatus
-	client, err := newDeployClient(app, host, app.Hosts[host].Address, options.verbose)
+func rollbackHost(dir string, app config.App, host string, options deployOptions, target string) (nodeclient.Status, error) {
+	var none nodeclient.Status
+	client, err := nodeclient.New(app, host, app.Hosts[host].Address, options.verbose)
 	if err != nil {
 		return none, err
 	}
-	defer client.http.CloseIdleConnections()
+	defer client.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), options.timeout)
 	defer cancel()
 
-	before, err := client.status(ctx)
+	before, err := client.Status(ctx)
 	if err != nil {
 		return none, err
 	}
@@ -90,7 +91,7 @@ func rollbackHost(dir string, app config.App, host string, options deployOptions
 	case target == before.Previous || target == before.Current || target == before.Selected:
 		// A release reported by status can also be a named bootstrap release.
 	default:
-		target, err = client.resolveReleasePrefix(ctx, target)
+		target, err = resolveReleasePrefix(ctx, client, target)
 		if err != nil {
 			return none, err
 		}
@@ -109,7 +110,7 @@ func rollbackHost(dir string, app config.App, host string, options deployOptions
 	// A background service has none.
 	var serviceConfig []byte
 	if !app.Background() {
-		serviceConfig, _, err = client.sendConfig(ctx, dir)
+		serviceConfig, _, err = sendConfig(ctx, client, dir)
 		if err != nil {
 			return none, err
 		}
@@ -122,14 +123,14 @@ func rollbackHost(dir string, app config.App, host string, options deployOptions
 	if err != nil {
 		return none, err
 	}
-	err = client.request(ctx, http.MethodPost, "/v1/rollback", "application/json", bytes.NewReader(body), nil)
+	err = client.Request(ctx, http.MethodPost, "/v1/rollback", "application/json", bytes.NewReader(body), nil)
 	if err != nil {
 		return none, err
 	}
 	wait := time.NewTimer(2 * activationPoll)
 	defer wait.Stop()
 	for {
-		after, err := client.status(ctx)
+		after, err := client.Status(ctx)
 		if err != nil {
 			return none, err
 		}
@@ -170,7 +171,7 @@ const minReleasePrefix = 12
 
 // resolveReleasePrefix returns the ID of the one release on the host that
 // begins with prefix.
-func (client *deployClient) resolveReleasePrefix(ctx context.Context, prefix string) (string, error) {
+func resolveReleasePrefix(ctx context.Context, client *nodeclient.Client, prefix string) (string, error) {
 	err := checkReleasePrefix(prefix)
 	if err != nil {
 		return "", err
@@ -180,7 +181,7 @@ func (client *deployClient) resolveReleasePrefix(ctx context.Context, prefix str
 			SHA256 string `json:"sha256"`
 		} `json:"releases"`
 	}
-	err = client.request(ctx, http.MethodGet, "/v1/releases", "", nil, &releases)
+	err = client.Request(ctx, http.MethodGet, "/v1/releases", "", nil, &releases)
 	if err != nil {
 		return "", err
 	}

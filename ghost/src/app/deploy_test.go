@@ -17,12 +17,13 @@ import (
 	"reflect"
 	"strings"
 	"sync/atomic"
-	"syscall"
+
 	"testing"
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 )
@@ -92,7 +93,7 @@ func TestDeployOverMTLS(t *testing.T) {
 		switch r.Method + " " + r.URL.Path {
 		case "GET /v1/status":
 			statusRequests.Add(1)
-			status := deployStatus{App: "demo", Current: "v1", Nonce: nonce, Updates: &nodeUpdates{}}
+			status := nodeclient.Status{App: "demo", Current: "v1", Nonce: nonce, Updates: &nodeclient.Updates{}}
 			if activated.Load() {
 				status.Current = hash
 				status.Selected = hash
@@ -202,23 +203,5 @@ func TestAuthorizeNeedsKey(t *testing.T) {
 	_, err := authorize(app, "production", "one-time value", "v1", nil)
 	if exit.Code(err) != exit.CodeFailed {
 		t.Fatalf("signing without a key: %v", err)
-	}
-}
-
-// A refused connection says that the node may be restarting, with its window
-// when ghost.json names one, and other errors say nothing more.
-func TestRestartHint(t *testing.T) {
-	refused := &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}
-	hint := restartHint(refused, "mon 22:30")
-	if !strings.Contains(hint, "may be restarting") || !strings.Contains(hint, "mon 22:30 UTC") {
-		t.Errorf("with a window: %q", hint)
-	}
-	hint = restartHint(refused, "")
-	if !strings.Contains(hint, "may be restarting") || strings.Contains(hint, "UTC") {
-		t.Errorf("without a window: %q", hint)
-	}
-	hint = restartHint(&net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ETIMEDOUT)}, "mon 22:30")
-	if hint != "" {
-		t.Errorf("a timeout: %q", hint)
 	}
 }

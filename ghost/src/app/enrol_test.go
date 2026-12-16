@@ -23,6 +23,7 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/passphrase"
 	hostapi "github.com/ghostlinuxdev/ghostlinux/gohost/src/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
@@ -56,7 +57,7 @@ func TestNodeIssuer(t *testing.T) {
 		t.Fatal(err)
 	}
 	issuer := deployIssuer{private}
-	verifier := &hostVerifier{signers: []ed25519.PublicKey{public}}
+	signers := []ed25519.PublicKey{public}
 	request, _ := nodeRequest(t)
 	chain, certificate, err := issuer.issue(request, []string{"203.0.113.7", "node.example.com"})
 	if err != nil {
@@ -64,16 +65,16 @@ func TestNodeIssuer(t *testing.T) {
 	}
 	chained := []*x509.Certificate{certificate}
 	for _, name := range []string{"203.0.113.7", "node.example.com"} {
-		err = verifier.check(chained, name, time.Now())
+		err = deploykey.CheckNode(chained, signers, name, time.Now())
 		if err != nil {
 			t.Errorf("certificate for %s: %v", name, err)
 		}
 	}
-	err = verifier.check(chained, "203.0.113.8", time.Now())
+	err = deploykey.CheckNode(chained, signers, "203.0.113.8", time.Now())
 	if err == nil {
 		t.Error("certificate is valid for another node's address")
 	}
-	err = verifier.check(chained, "203.0.113.7", time.Now().AddDate(0, 0, nodeCertificateDays+1))
+	err = deploykey.CheckNode(chained, signers, "203.0.113.7", time.Now().AddDate(0, 0, nodeCertificateDays+1))
 	if err == nil {
 		t.Error("an expired certificate is valid")
 	}
@@ -81,7 +82,7 @@ func TestNodeIssuer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = (&hostVerifier{signers: []ed25519.PublicKey{other}}).check(chained, "203.0.113.7", time.Now())
+	err = deploykey.CheckNode(chained, []ed25519.PublicKey{other}, "203.0.113.7", time.Now())
 	if err == nil {
 		t.Error("a certificate is valid for a key that did not sign it")
 	}
@@ -108,7 +109,7 @@ func TestNodeIssuer(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		err = verifier.check([]*x509.Certificate{leaf, certificate}, "forged.test", time.Now())
+		err = deploykey.CheckNode([]*x509.Certificate{leaf, certificate}, signers, "forged.test", time.Now())
 		if err == nil {
 			t.Error("a node certificate signed for another name")
 		}
@@ -254,9 +255,9 @@ func TestEnrol(t *testing.T) {
 	server := &http.Server{Handler: api.Handler()}
 	go server.Serve(listener)
 	defer server.Close()
-	originalDial := dialHost
-	dialHost = pipes.dial
-	t.Cleanup(func() { dialHost = originalDial })
+	originalDial := nodeclient.Dial
+	nodeclient.Dial = pipes.dial
+	t.Cleanup(func() { nodeclient.Dial = originalDial })
 	const address = "127.0.0.1:44678"
 
 	app := config.App{Name: "demo", Secrets: filepath.Join(dir, "credentials"),
@@ -363,23 +364,23 @@ func TestEnrol(t *testing.T) {
 	// A deploy leaves a certificate in the first half of its life alone.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	client, err := newDeployClient(app, "test", address, false)
+	client, err := nodeclient.New(app, "test", address, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer client.http.CloseIdleConnections()
-	readStatus := func() deployStatus {
+	defer client.Close()
+	readStatus := func() nodeclient.Status {
 		t.Helper()
-		client.http.CloseIdleConnections()
-		var status deployStatus
-		err := client.request(ctx, http.MethodGet, "/v1/status", "", nil, &status)
+		client.Close()
+		var status nodeclient.Status
+		err := client.Request(ctx, http.MethodGet, "/v1/status", "", nil, &status)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return status
 	}
 	fresh := served.Leaf
-	_, err = client.renew(ctx, app, "test", readStatus(), true)
+	_, err = renew(ctx, client, app, "test", readStatus(), true)
 	served, _ = node.GetCertificate(nil)
 	if err != nil || !served.Leaf.Equal(fresh) {
 		t.Fatalf("a deploy renewed a new certificate: %v", err)
@@ -387,7 +388,7 @@ func TestEnrol(t *testing.T) {
 
 	// It renews one that is past half its life, keeping its names.
 	var asks hostIdentity
-	err = client.request(ctx, http.MethodGet, "/v1/identity", "", nil, &asks)
+	err = client.Request(ctx, http.MethodGet, "/v1/identity", "", nil, &asks)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -414,13 +415,13 @@ func TestEnrol(t *testing.T) {
 		return served.Leaf
 	}
 	aged := age()
-	status, err := client.renew(ctx, app, "test", readStatus(), true)
+	status, err := renew(ctx, client, app, "test", readStatus(), true)
 	served, _ = node.GetCertificate(nil)
 	if err != nil || served.Leaf.Equal(aged) || time.Until(served.Leaf.NotAfter) < (nodeCertificateDays-1)*24*time.Hour ||
 		len(served.Leaf.DNSNames) != 1 || served.Leaf.DNSNames[0] != "node.example.com" || len(served.Leaf.IPAddresses) != 1 {
 		t.Fatalf("a deploy did not renew an old certificate: %v, expires %s, names %v %v", err, served.Leaf.NotAfter, served.Leaf.DNSNames, served.Leaf.IPAddresses)
 	}
-	if status.Nonce == "" || status.App != "demo" || !client.peer.Equal(served.Leaf) {
+	if status.Nonce == "" || status.App != "demo" || !client.Peer.Equal(served.Leaf) {
 		t.Fatalf("status after a renewal: %+v", status)
 	}
 
@@ -503,17 +504,3 @@ func (f *fakeService) Activate(id string, _ time.Duration, persist func() error)
 func (f *fakeService) Stop()            { f.stopped = true }
 func (f *fakeService) Restarts() uint64 { return 0 }
 func (f *fakeService) Logs() []string   { return nil }
-
-func TestRenewalDue(t *testing.T) {
-	start := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
-	certificate := &x509.Certificate{NotBefore: start, NotAfter: start.AddDate(0, 0, 100)}
-	if renewalDue(nil, start) || renewalDue(certificate, start.AddDate(0, 0, 49)) {
-		t.Error("renewal due in the first half of a certificate's life")
-	}
-	if !renewalDue(certificate, start.AddDate(0, 0, 51)) || !renewalDue(certificate, start.AddDate(0, 0, 200)) {
-		t.Error("renewal not due in the second half of a certificate's life")
-	}
-	if daysLeft(certificate, start.AddDate(0, 0, 90)) != 10 {
-		t.Errorf("days left: %d", daysLeft(certificate, start.AddDate(0, 0, 90)))
-	}
-}

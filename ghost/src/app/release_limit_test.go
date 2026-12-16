@@ -1,16 +1,16 @@
 package app
 
 import (
-	"bytes"
-	"context"
 	"io"
 	"mime"
 	"mime/multipart"
-	"net/http"
+
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 )
 
 // A release with max_release_mb goes only to a node that takes that much.
@@ -28,7 +28,7 @@ func TestCheckReleaseLimitOn(t *testing.T) {
 		{"more than the node takes", 64, 32, "up to 32"},
 	} {
 		manifest := releaseManifest{MaxReleaseMB: test.asked}
-		status := deployStatus{MaxReleaseMB: test.node}
+		status := nodeclient.Status{MaxReleaseMB: test.node}
 		err := checkReleaseLimitOn("production", manifest, status)
 		if test.wantErr == "" {
 			if err != nil {
@@ -42,52 +42,22 @@ func TestCheckReleaseLimitOn(t *testing.T) {
 	}
 }
 
-type roundTripFunc func(*http.Request) (*http.Response, error)
-
-func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
 // The signed manifest goes before the executable, so that a node can take
-// the executable's limit from it, and the executable is read from its file,
-// in a body of a known length that can be read again.
-func TestUploadStreamsTheRelease(t *testing.T) {
+// the executable's limit from it, and the executable is read from its file.
+func TestReleaseBody(t *testing.T) {
 	binary := filepath.Join(t.TempDir(), "app")
 	err := os.WriteFile(binary, []byte("the app"), 0755)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var fields []string
-	var sent map[string]string
-	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		data, err := io.ReadAll(r.Body)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if int64(len(data)) != r.ContentLength {
-			t.Errorf("sent %d bytes with a length of %d", len(data), r.ContentLength)
-		}
-		sent = readUpload(t, r.Header.Get("Content-Type"), bytes.NewReader(data), &fields)
-		if r.GetBody == nil {
-			t.Error("the body cannot be read again")
-		} else {
-			again, err := r.GetBody()
-			if err != nil {
-				t.Fatal(err)
-			}
-			replayed := readUpload(t, r.Header.Get("Content-Type"), again, nil)
-			again.Close()
-			if replayed["app"] != "the app" {
-				t.Errorf("the body read again gave the executable %q", replayed["app"])
-			}
-		}
-		response := &http.Response{StatusCode: http.StatusCreated, Body: io.NopCloser(strings.NewReader("")), Header: http.Header{}}
-		return response, nil
-	})
-	client := &deployClient{baseURL: "https://node.test", http: &http.Client{Transport: transport}}
 	files := releaseFiles{binary: binary, manifest: []byte("{}"), signature: []byte("sig")}
-	err = client.upload(context.Background(), "/v1/releases/abc", files)
+	body, contentType, err := releaseBody(files)
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer body.Close()
+	var fields []string
+	sent := readUpload(t, contentType, body, &fields)
 	if strings.Join(fields, " ") != "manifest signature app" {
 		t.Fatalf("fields sent in the order %v", fields)
 	}

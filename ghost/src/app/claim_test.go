@@ -15,6 +15,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/passphrase"
 	hostapi "github.com/ghostlinuxdev/ghostlinux/gohost/src/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/claim"
@@ -77,9 +78,9 @@ func TestClaimEnrol(t *testing.T) {
 	server := &http.Server{Handler: api.Handler()}
 	go server.Serve(tls.NewListener(pipes, serverTLS))
 	defer server.Close()
-	originalDial := dialHost
-	dialHost = pipes.dial
-	t.Cleanup(func() { dialHost = originalDial })
+	originalDial := nodeclient.Dial
+	nodeclient.Dial = pipes.dial
+	t.Cleanup(func() { nodeclient.Dial = originalDial })
 	originalAskLine := passphrase.AskLine
 	t.Cleanup(func() { passphrase.AskLine = originalAskLine })
 	passphrase.AskLine = func(string) (string, error) {

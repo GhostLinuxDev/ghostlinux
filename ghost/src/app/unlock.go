@@ -11,6 +11,7 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/unlock"
 )
@@ -48,11 +49,11 @@ func unlockHost(app config.App, options deployOptions, duration time.Duration) e
 		return err
 	}
 	defer conn.Close()
-	client, err := newDeployClient(app, host, target.Address, options.verbose)
+	client, err := nodeclient.New(app, host, target.Address, options.verbose)
 	if err != nil {
 		return err
 	}
-	defer client.http.CloseIdleConnections()
+	defer client.Close()
 
 	for attempt := 1; ; attempt++ {
 		_, err = conn.Write(packet)
@@ -61,7 +62,7 @@ func unlockHost(app config.App, options deployOptions, duration time.Duration) e
 		}
 		time.Sleep(500 * time.Millisecond)
 		ctx, cancel := context.WithTimeout(context.Background(), options.timeout)
-		_, err = client.status(ctx)
+		_, err = client.Status(ctx)
 		cancel()
 		if err == nil {
 			break
@@ -69,7 +70,7 @@ func unlockHost(app config.App, options deployOptions, duration time.Duration) e
 		if attempt == unlockAttempts {
 			return fmt.Errorf("sent %s an unlock, but still cannot reach it: check that the deploy key may deploy %s, and this machine's clock: %w", host, app.Name, err)
 		}
-		client.http.CloseIdleConnections()
+		client.Close()
 	}
 	if options.asJSON {
 		return json.NewEncoder(os.Stdout).Encode(map[string]any{"host": host, "until": until})

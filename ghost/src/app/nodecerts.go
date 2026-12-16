@@ -5,7 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/tls"
+
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -17,7 +17,7 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
+
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
@@ -61,73 +61,6 @@ func nodeIssuer(secrets string) (deployIssuer, error) {
 		return deployIssuer{}, fmt.Errorf("the deploy key cannot sign node certificates: %w", err)
 	}
 	return deployIssuer{key}, nil
-}
-
-// reissueDue reports whether the host's certificate should be replaced at
-// this deploy although it is not past half its life: when another key signed
-// it. That moves nodes off a deploy key that is being rolled.
-func (client *deployClient) reissueDue(secrets string) bool {
-	if client.peer == nil {
-		return false
-	}
-	if !exists(keylist.Path(secrets)) {
-		return false
-	}
-	key, err := signing.Load(secrets)
-	if err != nil {
-		return false
-	}
-	return !signedByKey(client.peer, key.Public().(ed25519.PublicKey))
-}
-
-// signedByKey reports whether key signed certificate.
-func signedByKey(certificate *x509.Certificate, key ed25519.PublicKey) bool {
-	return deploykey.SignedBy(certificate, key)
-}
-
-// A hostVerifier checks the certificate a host presents: it must be signed
-// by a deploy key in the operator's key list that may enrol.
-type hostVerifier struct {
-	signers []ed25519.PublicKey
-}
-
-// newHostVerifier returns the verifier for the hosts of secrets, from the
-// key list.
-func newHostVerifier(secrets string) (*hostVerifier, error) {
-	_, list, err := keylist.Read(secrets)
-	if err != nil {
-		return nil, err
-	}
-	verifier := &hostVerifier{}
-	for _, entry := range list.Keys {
-		key, ok := entry.Key.Ed25519()
-		if ok && list.Allows(entry.Key, keys.ScopeEnrol, "", keylist.Clock()) == nil {
-			verifier.signers = append(verifier.signers, key)
-		}
-	}
-	if len(verifier.signers) == 0 {
-		return nil, errors.New("no key in the key list may sign node certificates")
-	}
-	return verifier, nil
-}
-
-// verify checks the certificate a host presented for name. A failure is a
-// tls.CertificateVerificationError, as Go's own checks give, so that ghost
-// enrol can offer to check a new node's fingerprint.
-func (v *hostVerifier) verify(state tls.ConnectionState, name string) error {
-	certificates := state.PeerCertificates
-	if len(certificates) == 0 {
-		return errors.New("the host presented no certificate")
-	}
-	err := v.check(certificates, name, time.Now())
-	if err != nil {
-		return &tls.CertificateVerificationError{UnverifiedCertificates: certificates, Err: err}
-	}
-	return nil
-}
-
-func (v *hostVerifier) check(certificates []*x509.Certificate, name string, now time.Time) error {
-	return deploykey.CheckNode(certificates, v.signers, name, now)
 }
 
 // nodeCertificateDays is how long a node's certificate lasts. ghost enrol

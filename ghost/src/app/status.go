@@ -15,6 +15,7 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/terminal"
 )
@@ -45,7 +46,7 @@ func showStatus(dir string, app config.App, options deployOptions) error {
 	if options.asJSON && len(results) != 0 {
 		var output any = results
 		if options.host != "" {
-			output = results[0].deployStatus
+			output = results[0].Status
 		}
 		err = json.NewEncoder(os.Stdout).Encode(output)
 		if err != nil {
@@ -57,18 +58,18 @@ func showStatus(dir string, app config.App, options deployOptions) error {
 
 // hostStatusOf reads one host's status, and prints it unless the output is
 // JSON, which the caller prints for every host together.
-func hostStatusOf(dir string, app config.App, host string, options deployOptions) (deployStatus, error) {
-	var status deployStatus
+func hostStatusOf(dir string, app config.App, host string, options deployOptions) (nodeclient.Status, error) {
+	var status nodeclient.Status
 	target := app.Hosts[host]
-	client, err := newDeployClient(app, host, target.Address, options.verbose)
+	client, err := nodeclient.New(app, host, target.Address, options.verbose)
 	if err != nil {
 		return status, err
 	}
-	defer client.http.CloseIdleConnections()
+	defer client.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), options.timeout)
 	defer cancel()
 
-	err = client.request(ctx, http.MethodGet, "/v1/status", "", nil, &status)
+	err = client.Request(ctx, http.MethodGet, "/v1/status", "", nil, &status)
 	if err != nil {
 		return status, err
 	}
@@ -77,13 +78,13 @@ func hostStatusOf(dir string, app config.App, host string, options deployOptions
 		return status, err
 	}
 	status.Nonce = ""
-	status.Releases, err = client.releaseIDs(ctx)
+	status.Releases, err = releaseIDs(ctx, client)
 	if err != nil {
 		return status, err
 	}
 	now := time.Now()
-	if client.peer != nil {
-		status.CertificateExpires = &client.peer.NotAfter
+	if client.Peer != nil {
+		status.CertificateExpires = &client.Peer.NotAfter
 	}
 	if options.asJSON {
 		return status, nil
@@ -92,7 +93,7 @@ func hostStatusOf(dir string, app config.App, host string, options deployOptions
 	if err != nil {
 		return status, err
 	}
-	view := statusView{host: host, address: target.Address, status: status, local: local, peer: client.peer, now: now}
+	view := statusView{host: host, address: target.Address, status: status, local: local, peer: client.Peer, now: now}
 	if options.verbose {
 		printFullStatus(os.Stdout, view)
 	} else {
@@ -104,7 +105,7 @@ func hostStatusOf(dir string, app config.App, host string, options deployOptions
 // statusView is what ghost status prints for one host.
 type statusView struct {
 	host, address string
-	status        deployStatus
+	status        nodeclient.Status
 	// local is the ID of the release in the app's bin folder, if any.
 	local string
 	// peer is the node's certificate, if the connection had one.
@@ -161,8 +162,8 @@ func printStatus(w io.Writer, v statusView) {
 	if v.local != "" && v.local != status.Current {
 		fmt.Fprintf(w, "  Local:     %s (%s)\n", shortRelease(v.local), localPlace(v.local, status))
 	}
-	if v.peer != nil && renewalDue(v.peer, v.now) {
-		fmt.Fprintf(w, "  Cert:      expires %s, in %d days; the next ghost deploy renews it\n", v.peer.NotAfter.Format("2 January 2006"), daysLeft(v.peer, v.now))
+	if v.peer != nil && nodeclient.RenewalDue(v.peer, v.now) {
+		fmt.Fprintf(w, "  Cert:      expires %s, in %d days; the next ghost deploy renews it\n", v.peer.NotAfter.Format("2 January 2006"), nodeclient.DaysLeft(v.peer, v.now))
 	}
 	system := systemLine(status)
 	if system != "" {
@@ -185,7 +186,7 @@ func printStatus(w io.Writer, v statusView) {
 
 // volumeLine is a volume's name, with its free space and size once the node
 // has mounted it.
-func volumeLine(volume volumeSpace) string {
+func volumeLine(volume nodeclient.Volume) string {
 	name := terminal.Clean(volume.Name)
 	if volume.Size == 0 {
 		return name
@@ -240,10 +241,10 @@ func printFullStatus(w io.Writer, v statusView) {
 	}
 	if v.peer != nil {
 		renewal := ""
-		if renewalDue(v.peer, v.now) {
+		if nodeclient.RenewalDue(v.peer, v.now) {
 			renewal = "; the next ghost deploy renews it"
 		}
-		fmt.Fprintf(w, "  Cert:      expires %s, in %d days%s\n", v.peer.NotAfter.Format("2 January 2006"), daysLeft(v.peer, v.now), renewal)
+		fmt.Fprintf(w, "  Cert:      expires %s, in %d days%s\n", v.peer.NotAfter.Format("2 January 2006"), nodeclient.DaysLeft(v.peer, v.now), renewal)
 	}
 	if status.Trust != nil {
 		for _, line := range trustLines(*status.Trust) {
@@ -301,7 +302,7 @@ func shortRelease(id string) string {
 
 // systemLine names the Ghost Linux release and the kernel a node runs, such
 // as "release 2026.12.5, Linux 7.3.8".
-func systemLine(status deployStatus) string {
+func systemLine(status nodeclient.Status) string {
 	var parts []string
 	switch {
 	case status.Updates != nil && status.Updates.Running != "":
@@ -319,7 +320,7 @@ func systemLine(status deployStatus) string {
 
 // updatesShort says how a node updates itself and what it will do next,
 // leaving out the release it runs, which systemLine gives.
-func updatesShort(u nodeUpdates) string {
+func updatesShort(u nodeclient.Updates) string {
 	if u.Channel == settings.ChannelNone {
 		return "automatic upgrades are off"
 	}
@@ -342,17 +343,9 @@ func updatesShort(u nodeUpdates) string {
 	return line
 }
 
-// failedHandshakes counts the TLS handshakes from clients that failed on one
-// port of a node since it booted, and keeps the last.
-type failedHandshakes struct {
-	Failed uint64    `json:"failed"`
-	Last   string    `json:"last"`
-	LastAt time.Time `json:"last_at"`
-}
-
 // handshakeLine describes the failed handshakes on port for ghost status.
 // trustLines describes what a node trusts and which key it is, a line each.
-func trustLines(trust nodeTrust) []string {
+func trustLines(trust nodeclient.Trust) []string {
 	var lines []string
 	if trust.NodeKey != "" {
 		lines = append(lines, fmt.Sprintf("Node key:  %s (%s)", trust.NodeKey, trust.NodeKeyKind))
@@ -366,7 +359,7 @@ func trustLines(trust nodeTrust) []string {
 	return lines
 }
 
-func handshakeLine(port string, failed failedHandshakes) string {
+func handshakeLine(port string, failed nodeclient.FailedHandshakes) string {
 	name := "HTTPS"
 	if port == "deploy" {
 		name = "the deploy API"
@@ -376,13 +369,13 @@ func handshakeLine(port string, failed failedHandshakes) string {
 }
 
 // releaseIDs returns the IDs of the releases the host keeps, sorted.
-func (client *deployClient) releaseIDs(ctx context.Context) ([]string, error) {
+func releaseIDs(ctx context.Context, client *nodeclient.Client) ([]string, error) {
 	var list struct {
 		Releases []struct {
 			ID string `json:"id"`
 		} `json:"releases"`
 	}
-	err := client.request(ctx, http.MethodGet, "/v1/releases", "", nil, &list)
+	err := client.Request(ctx, http.MethodGet, "/v1/releases", "", nil, &list)
 	if err != nil {
 		return nil, err
 	}
@@ -396,7 +389,7 @@ func (client *deployClient) releaseIDs(ctx context.Context) ([]string, error) {
 
 // otherReleases returns the releases the host keeps that are not running,
 // selected or previous.
-func otherReleases(status deployStatus) []string {
+func otherReleases(status nodeclient.Status) []string {
 	var others []string
 	for _, id := range status.Releases {
 		if id != status.Current && id != status.Selected && id != status.Previous {
@@ -408,7 +401,7 @@ func otherReleases(status deployStatus) []string {
 
 // localBuild returns the ID on the node whose status is given of the
 // release in the app's bin folder, or "" when there is none.
-func localBuild(dir string, status deployStatus) (string, error) {
+func localBuild(dir string, status nodeclient.Status) (string, error) {
 	data, err := os.ReadFile(filepath.Join(dir, "bin", "manifest.json"))
 	if os.IsNotExist(err) {
 		return "", nil
@@ -425,7 +418,7 @@ func localBuild(dir string, status deployStatus) (string, error) {
 }
 
 // localPlace says where the local build is on the host.
-func localPlace(local string, status deployStatus) string {
+func localPlace(local string, status nodeclient.Status) string {
 	switch local {
 	case status.Current:
 		return "running"
@@ -444,7 +437,7 @@ func mebibytes(size int64) string {
 
 // diskUsed says what each part of a node's boot disk uses, such as
 // "releases 29.2 MiB, services 14.6 MiB, boot 6.3 MiB".
-func diskUsed(disk diskSpace) string {
+func diskUsed(disk nodeclient.DiskSpace) string {
 	parts := make([]string, 0, len(disk.Used))
 	for _, part := range disk.Used {
 		parts = append(parts, part.Name+" "+mebibytes(part.Bytes))
@@ -454,7 +447,7 @@ func diskUsed(disk diskSpace) string {
 
 // updatesLine says what a node's update client knows: the release it runs,
 // its channel and window, and what it last saw.
-func updatesLine(u nodeUpdates) string {
+func updatesLine(u nodeclient.Updates) string {
 	running := "files from no release"
 	switch {
 	case u.Running != "":

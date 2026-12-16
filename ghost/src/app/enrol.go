@@ -19,6 +19,7 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/passphrase"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/claim"
@@ -88,29 +89,29 @@ func enrol(dir string, app config.App, options deployOptions, enrolment enrolOpt
 	ctx, cancel := context.WithTimeout(context.Background(), options.timeout)
 	defer cancel()
 
-	client, err := newDeployClient(app, host, target.Address, options.verbose)
+	client, err := nodeclient.New(app, host, target.Address, options.verbose)
 	if err != nil {
 		return err
 	}
-	defer client.http.CloseIdleConnections()
-	status, err := client.status(ctx)
+	defer client.Close()
+	status, err := client.Status(ctx)
 	pinned := ""
 	var unverified *tls.CertificateVerificationError
 	if errors.As(err, &unverified) && enrolment.rekey {
 		return fmt.Errorf("%s cannot be verified, so it cannot be rekeyed: run ghost enrol without --rekey first: %w", host, err)
 	}
 	if errors.As(err, &unverified) {
-		pinned, err = presentedFingerprint(ctx, client, target.Address, enrolment.fingerprint)
+		pinned, err = client.PresentedFingerprint(ctx, target.Address, enrolment.fingerprint)
 		if err != nil {
 			return err
 		}
-		client.http.CloseIdleConnections()
-		client.pin(pinned)
+		client.Close()
+		client.Pin(pinned)
 		err = claimOrConfirm(ctx, client, host, app.Secrets, pinned, enrolment)
 		if err != nil {
 			return err
 		}
-		status, err = client.status(ctx)
+		status, err = client.Status(ctx)
 	}
 	if err != nil {
 		return err
@@ -129,30 +130,30 @@ func enrol(dir string, app config.App, options deployOptions, enrolment enrolOpt
 		return exit.Usage(err)
 	}
 	previous := ""
-	if client.peer != nil {
-		previous = identity.Fingerprint(client.peer.PublicKey)
+	if client.Peer != nil {
+		previous = identity.Fingerprint(client.Peer.PublicKey)
 	}
-	requested, names, certificate, outcome, err := client.installCertificate(ctx, app.Secrets, app.Name, issuer, target.Address, enrolment.names, status.Nonce, pinned, enrolment.rekey, enrolment.force, node)
+	requested, names, certificate, outcome, err := installCertificate(ctx, client, app.Secrets, app.Name, issuer, target.Address, enrolment.names, status.Nonce, pinned, enrolment.rekey, enrolment.force, node)
 	if err != nil {
 		return err
 	}
-	given, err := client.giveRoots(ctx, app.Secrets, status)
+	given, err := giveRoots(ctx, client, app.Secrets, status)
 	if err != nil {
 		return fmt.Errorf("the host took its certificate, but not the key list: %w", err)
 	}
 
 	// Connect again with the usual checks, to see the host serve it.
-	client.http.CloseIdleConnections()
-	verified, err := newDeployClient(app, host, target.Address, options.verbose)
+	client.Close()
+	verified, err := nodeclient.New(app, host, target.Address, options.verbose)
 	if err != nil {
 		return err
 	}
-	defer verified.http.CloseIdleConnections()
-	status, err = verified.status(ctx)
+	defer verified.Close()
+	status, err = verified.Status(ctx)
 	if err != nil {
 		return fmt.Errorf("the host took the certificate but could not then be verified: %w", err)
 	}
-	if verified.peer == nil || !verified.peer.Equal(certificate) {
+	if verified.Peer == nil || !verified.Peer.Equal(certificate) {
 		return errors.New("the host took the certificate but is serving another")
 	}
 	if options.asJSON {
@@ -247,9 +248,9 @@ func servesApp(host, serves, app string) error {
 // encoded settings, or nil to leave the ones it has. It returns the node
 // key's fingerprint, the certificate's names, the certificate, and what the
 // host did with the settings.
-func (client *deployClient) installCertificate(ctx context.Context, secrets, app string, issuer deployIssuer, address, extraNames, nonce, pinned string, rekey, force bool, nodeSettings []byte) (string, []string, *x509.Certificate, string, error) {
+func installCertificate(ctx context.Context, client *nodeclient.Client, secrets, app string, issuer deployIssuer, address, extraNames, nonce, pinned string, rekey, force bool, nodeSettings []byte) (string, []string, *x509.Certificate, string, error) {
 	var node hostIdentity
-	err := client.request(ctx, http.MethodGet, "/v1/identity", "", nil, &node)
+	err := client.Request(ctx, http.MethodGet, "/v1/identity", "", nil, &node)
 	if err != nil {
 		return "", nil, nil, "", err
 	}
@@ -257,7 +258,7 @@ func (client *deployClient) installCertificate(ctx context.Context, secrets, app
 		if !node.Enrolled {
 			return "", nil, nil, "", errors.New("the host is not enrolled, so it cannot be rekeyed")
 		}
-		err = client.request(ctx, http.MethodPost, "/v1/identity/rekey", "", nil, &node)
+		err = client.Request(ctx, http.MethodPost, "/v1/identity/rekey", "", nil, &node)
 		if err != nil {
 			return "", nil, nil, "", fmt.Errorf("have the host make a new key: %w", err)
 		}
@@ -270,7 +271,7 @@ func (client *deployClient) installCertificate(ctx context.Context, secrets, app
 	if pinned != "" && requested != pinned {
 		return "", nil, nil, "", fmt.Errorf("the host asked for a certificate for key %s, not the key it presented", requested)
 	}
-	names, err := certificateNames(address, extraNames, node.Enrolled, client.peer)
+	names, err := certificateNames(address, extraNames, node.Enrolled, client.Peer)
 	if err != nil {
 		return "", nil, nil, "", exit.Usage(err)
 	}
@@ -301,38 +302,11 @@ func (client *deployClient) installCertificate(ctx context.Context, secrets, app
 	var reply struct {
 		Settings string `json:"settings"`
 	}
-	err = client.request(ctx, http.MethodPut, "/v1/identity", "application/json", bytes.NewReader(body), &reply)
+	err = client.Request(ctx, http.MethodPut, "/v1/identity", "application/json", bytes.NewReader(body), &reply)
 	if err != nil {
 		return "", nil, nil, "", err
 	}
 	return requested, names, certificate, reply.Settings, nil
-}
-
-// presentedFingerprint returns the fingerprint of the key a host presents,
-// which must be expected if it is not empty.
-func presentedFingerprint(ctx context.Context, client *deployClient, address, expected string) (string, error) {
-	config := client.http.Transport.(*http.Transport).TLSClientConfig.Clone()
-	config.InsecureSkipVerify = true
-	config.VerifyConnection = nil
-	raw, err := dialHost(ctx, "tcp", address)
-	if err != nil {
-		return "", exit.Unreachable(fmt.Errorf("connect to %s: %w", address, err))
-	}
-	conn := tls.Client(raw, config)
-	defer conn.Close()
-	err = conn.HandshakeContext(ctx)
-	if err != nil {
-		return "", exit.Unreachable(fmt.Errorf("connect to %s: %w", address, err))
-	}
-	presented := conn.ConnectionState().PeerCertificates
-	if len(presented) == 0 {
-		return "", errors.New("the host presented no certificate")
-	}
-	fingerprint := identity.Fingerprint(presented[0].PublicKey)
-	if expected != "" && fingerprint != expected {
-		return "", fmt.Errorf("the host presents key %s, not %s", fingerprint, expected)
-	}
-	return fingerprint, nil
 }
 
 // confirmFingerprint returns nil once the key a host presents, with this

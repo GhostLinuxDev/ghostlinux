@@ -7,11 +7,13 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 )
 
 func TestLocalBuild(t *testing.T) {
 	dir := t.TempDir()
-	local, err := localBuild(dir, deployStatus{})
+	local, err := localBuild(dir, nodeclient.Status{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,7 +28,7 @@ func TestLocalBuild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	local, err = localBuild(dir, deployStatus{})
+	local, err = localBuild(dir, nodeclient.Status{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +38,7 @@ func TestLocalBuild(t *testing.T) {
 }
 
 func TestLocalPlace(t *testing.T) {
-	status := deployStatus{Current: "a", Selected: "b", Previous: "c"}
+	status := nodeclient.Status{Current: "a", Selected: "b", Previous: "c"}
 	for local, want := range map[string]string{
 		"a": "running",
 		"b": "selected",
@@ -51,7 +53,7 @@ func TestLocalPlace(t *testing.T) {
 }
 
 func TestOtherReleases(t *testing.T) {
-	status := deployStatus{Current: "a", Selected: "b", Previous: "c", Releases: []string{"a", "b", "c", "d"}}
+	status := nodeclient.Status{Current: "a", Selected: "b", Previous: "c", Releases: []string{"a", "b", "c", "d"}}
 	got := otherReleases(status)
 	if len(got) != 1 || got[0] != "d" {
 		t.Fatalf("otherReleases = %q, want [d]", got)
@@ -73,7 +75,7 @@ func TestMebibytes(t *testing.T) {
 }
 
 func TestDiskUsed(t *testing.T) {
-	var disk diskSpace
+	var disk nodeclient.DiskSpace
 	err := json.Unmarshal([]byte(`{"size":59113472,"free":2097152,"used":[{"name":"releases","bytes":30670848},{"name":"services","bytes":15335424},{"name":"boot","bytes":6606028}]}`), &disk)
 	if err != nil {
 		t.Fatal(err)
@@ -87,12 +89,12 @@ func TestDiskUsed(t *testing.T) {
 
 func TestHandshakeLine(t *testing.T) {
 	at := time.Date(2026, 12, 7, 23, 40, 0, 0, time.UTC)
-	got := handshakeLine("https", failedHandshakes{Failed: 37, Last: "192.0.2.4:51234: EOF\x1b[2J", LastAt: at})
+	got := handshakeLine("https", nodeclient.FailedHandshakes{Failed: 37, Last: "192.0.2.4:51234: EOF\x1b[2J", LastAt: at})
 	want := "37 failed client handshakes on HTTPS since boot, the last at 2026-12-07T23:40:00Z from 192.0.2.4:51234: EOF"
 	if !strings.HasPrefix(got, want) || strings.Contains(got, "\x1b") {
 		t.Fatalf("got %q", got)
 	}
-	if got := handshakeLine("deploy", failedHandshakes{Failed: 1, LastAt: at}); !strings.Contains(got, "on the deploy API") {
+	if got := handshakeLine("deploy", nodeclient.FailedHandshakes{Failed: 1, LastAt: at}); !strings.Contains(got, "on the deploy API") {
 		t.Fatalf("got %q", got)
 	}
 }
@@ -101,14 +103,14 @@ func TestUpdatesLine(t *testing.T) {
 	checked := time.Date(2026, 12, 9, 2, 10, 0, 0, time.UTC)
 	earlier := checked.Add(-24 * time.Hour)
 	for _, test := range []struct {
-		updates nodeUpdates
+		updates nodeclient.Updates
 		want    string
 	}{
-		{nodeUpdates{Channel: "none", Window: "tue 01:30"}, "files from no release; automatic upgrades are off"},
-		{nodeUpdates{Channel: "stable", Window: "tue 01:30"}, "files from no release; follows stable, window tue 01:30 UTC; not checked yet"},
-		{nodeUpdates{Channel: "stable", Window: "tue 01:30", Running: "2026.12.2", Newest: "2026.12.3", Staged: "2026.12.3", LastCheck: &checked, LastSuccess: &checked},
+		{nodeclient.Updates{Channel: "none", Window: "tue 01:30"}, "files from no release; automatic upgrades are off"},
+		{nodeclient.Updates{Channel: "stable", Window: "tue 01:30"}, "files from no release; follows stable, window tue 01:30 UTC; not checked yet"},
+		{nodeclient.Updates{Channel: "stable", Window: "tue 01:30", Running: "2026.12.2", Newest: "2026.12.3", Staged: "2026.12.3", LastCheck: &checked, LastSuccess: &checked},
 			"release 2026.12.2; follows stable, window tue 01:30 UTC; stable names 2026.12.3, checked 9 Dec 02:10; 2026.12.3 is staged for the window"},
-		{nodeUpdates{Channel: "testing", Window: "wed 03:00", Running: "2026.12.2", Failed: "2026.12.3", LastCheck: &checked, LastSuccess: &earlier},
+		{nodeclient.Updates{Channel: "testing", Window: "wed 03:00", Running: "2026.12.2", Failed: "2026.12.3", LastCheck: &checked, LastSuccess: &earlier},
 			"release 2026.12.2; follows testing, window wed 03:00 UTC; the last check, 9 Dec 02:10, failed; fell back from 2026.12.3"},
 	} {
 		got := updatesLine(test.updates)
@@ -122,18 +124,18 @@ func TestUpdatesShort(t *testing.T) {
 	checked := time.Date(2026, 12, 9, 2, 10, 0, 0, time.UTC)
 	earlier := checked.Add(-24 * time.Hour)
 	for _, test := range []struct {
-		updates nodeUpdates
+		updates nodeclient.Updates
 		want    string
 	}{
-		{nodeUpdates{Channel: "none", Window: "tue 01:30"}, "automatic upgrades are off"},
-		{nodeUpdates{Channel: "stable", Window: "tue 01:30"}, "follows stable, window tue 01:30 UTC; not checked yet"},
-		{nodeUpdates{Channel: "stable", Window: "tue 01:30", Running: "2026.12.2", Newest: "2026.12.3", Staged: "2026.12.3", LastCheck: &checked, LastSuccess: &checked},
+		{nodeclient.Updates{Channel: "none", Window: "tue 01:30"}, "automatic upgrades are off"},
+		{nodeclient.Updates{Channel: "stable", Window: "tue 01:30"}, "follows stable, window tue 01:30 UTC; not checked yet"},
+		{nodeclient.Updates{Channel: "stable", Window: "tue 01:30", Running: "2026.12.2", Newest: "2026.12.3", Staged: "2026.12.3", LastCheck: &checked, LastSuccess: &checked},
 			"follows stable, window tue 01:30 UTC; 2026.12.3 is staged for the window"},
-		{nodeUpdates{Channel: "stable", Window: "tue 01:30", Running: "2026.12.2", Newest: "2026.12.3", LastCheck: &checked, LastSuccess: &checked},
+		{nodeclient.Updates{Channel: "stable", Window: "tue 01:30", Running: "2026.12.2", Newest: "2026.12.3", LastCheck: &checked, LastSuccess: &checked},
 			"follows stable, window tue 01:30 UTC; stable names 2026.12.3, checked 9 Dec 02:10"},
-		{nodeUpdates{Channel: "stable", Window: "tue 01:30", Running: "2026.12.3", Newest: "2026.12.3", LastCheck: &checked, LastSuccess: &checked},
+		{nodeclient.Updates{Channel: "stable", Window: "tue 01:30", Running: "2026.12.3", Newest: "2026.12.3", LastCheck: &checked, LastSuccess: &checked},
 			"follows stable, window tue 01:30 UTC; up to date, checked 9 Dec 02:10"},
-		{nodeUpdates{Channel: "testing", Window: "wed 03:00", Running: "2026.12.2", Failed: "2026.12.3", LastCheck: &checked, LastSuccess: &earlier},
+		{nodeclient.Updates{Channel: "testing", Window: "wed 03:00", Running: "2026.12.2", Failed: "2026.12.3", LastCheck: &checked, LastSuccess: &earlier},
 			"follows testing, window wed 03:00 UTC; the last check, 9 Dec 02:10, failed; fell back from 2026.12.3"},
 	} {
 		got := updatesShort(test.updates)
@@ -148,10 +150,10 @@ func TestUpdatesShort(t *testing.T) {
 func statusFixture() statusView {
 	checked := time.Date(2026, 12, 13, 22, 0, 0, 0, time.UTC)
 	var restarts uint64
-	status := deployStatus{App: "web", Current: strings.Repeat("a", 64), Previous: strings.Repeat("b", 64), Restarts: &restarts,
+	status := nodeclient.Status{App: "web", Current: strings.Repeat("a", 64), Previous: strings.Repeat("b", 64), Restarts: &restarts,
 		GoHost: strings.Repeat("c", 64), Kernel: strings.Repeat("d", 64), KernelRelease: "7.3.8",
-		Updates: &nodeUpdates{Channel: "stable", Window: "sat 03:00", Running: "2026.12.5", Newest: "2026.12.6", Staged: "2026.12.6", LastCheck: &checked, LastSuccess: &checked},
-		Disk:    &diskSpace{Size: 100 << 20, Free: 90 << 20}}
+		Updates: &nodeclient.Updates{Channel: "stable", Window: "sat 03:00", Running: "2026.12.5", Newest: "2026.12.6", Staged: "2026.12.6", LastCheck: &checked, LastSuccess: &checked},
+		Disk:    &nodeclient.DiskSpace{Size: 100 << 20, Free: 90 << 20}}
 	status.Activation.State = "active"
 	status.Activation.HealthPath = "/health"
 	return statusView{host: "production", address: "203.0.113.10:44678", status: status, local: strings.Repeat("a", 64), now: checked}
@@ -206,12 +208,12 @@ func TestPrintStatusShowsProblems(t *testing.T) {
 // once the node has mounted it, and no line shows when there is none.
 func TestPrintStatusVolume(t *testing.T) {
 	tests := []struct {
-		volume *volumeSpace
+		volume *nodeclient.Volume
 		want   string
 	}{
 		{nil, ""},
-		{&volumeSpace{Name: "volume-ghost"}, "  Volume:    volume-ghost\n"},
-		{&volumeSpace{Name: "volume-ghost", Size: 200 << 20, Free: 150 << 20}, "  Volume:    volume-ghost, 150.0 MiB free of 200.0 MiB\n"},
+		{&nodeclient.Volume{Name: "volume-ghost"}, "  Volume:    volume-ghost\n"},
+		{&nodeclient.Volume{Name: "volume-ghost", Size: 200 << 20, Free: 150 << 20}, "  Volume:    volume-ghost, 150.0 MiB free of 200.0 MiB\n"},
 	}
 	for _, test := range tests {
 		view := statusFixture()

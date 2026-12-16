@@ -16,6 +16,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
@@ -265,15 +266,15 @@ func channelRelease(app config.App, hosts []string, options deployOptions, fetch
 }
 
 // readHostStatus reads one host's status.
-func readHostStatus(app config.App, host string, options deployOptions) (deployStatus, error) {
-	client, err := newDeployClient(app, host, app.Hosts[host].Address, options.verbose)
+func readHostStatus(app config.App, host string, options deployOptions) (nodeclient.Status, error) {
+	client, err := nodeclient.New(app, host, app.Hosts[host].Address, options.verbose)
 	if err != nil {
-		return deployStatus{}, err
+		return nodeclient.Status{}, err
 	}
-	defer client.http.CloseIdleConnections()
+	defer client.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), options.timeout)
 	defer cancel()
-	return client.status(ctx)
+	return client.Status(ctx)
 }
 
 // checkReleaseKey returns nil if the deploy key may sign releases in the
@@ -380,14 +381,14 @@ func short(hash string) string {
 // boots them once together, and waits for it to come back running both.
 func upgradeHost(app config.App, host string, pair systemPair, options deployOptions) (upgradeResult, error) {
 	result := upgradeResult{Host: host, Release: pair.name}
-	client, err := newDeployClient(app, host, app.Hosts[host].Address, options.verbose)
+	client, err := nodeclient.New(app, host, app.Hosts[host].Address, options.verbose)
 	if err != nil {
 		return result, err
 	}
-	defer client.http.CloseIdleConnections()
+	defer client.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), options.timeout)
 	defer cancel()
-	before, err := client.status(ctx)
+	before, err := client.Status(ctx)
 	if err != nil {
 		return result, err
 	}
@@ -434,7 +435,7 @@ func upgradeHost(app config.App, host string, pair systemPair, options deployOpt
 	if !options.asJSON {
 		fmt.Printf("%s: sending %s. The node restarts when it has it.\n", host, pair.name)
 	}
-	err = client.request(ctx, http.MethodPut, "/v1/system/release", writer.FormDataContentType(), &body, nil)
+	err = client.Request(ctx, http.MethodPut, "/v1/system/release", writer.FormDataContentType(), &body, nil)
 	if err != nil && strings.Contains(err.Error(), "has no version") {
 		return result, fmt.Errorf("the node's GoHost is too old to take a local build: upgrade it to a release first, with ghost upgrade or ghost upgrade --release: %w", err)
 	}

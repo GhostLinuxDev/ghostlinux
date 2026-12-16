@@ -13,27 +13,10 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 )
-
-// bootTimes is how long a node's boot took, stage by stage, in milliseconds,
-// as its status gives them.
-type bootTimes struct {
-	// Stopping is how long the run before took to stop, or zero when it did
-	// not end in a restart GoHost made.
-	Stopping int64 `json:"stopping_ms,omitempty"`
-	Kernel   int64 `json:"kernel_ms"`
-	Disk     int64 `json:"disk_ms"`
-	App      int64 `json:"app_ms"`
-	API      int64 `json:"api_ms"`
-}
-
-// ready is how long after the kernel started the node's deploy API was
-// ready.
-func (b bootTimes) ready() int64 {
-	return b.Kernel + b.Disk + b.App + b.API
-}
 
 // nodeRestartDelay is how long a node waits after agreeing to restart before
 // it starts to stop, so that its answer reaches ghost.
@@ -48,17 +31,17 @@ type restartTimes struct {
 	// starting: the firmware, GRUB and loading the boot files. ghost works it
 	// out from the rest, so it is out by the time a request takes.
 	BeforeKernel int64 `json:"before_kernel_ms"`
-	bootTimes
+	nodeclient.BootTimes
 }
 
 // measureRestart works out how long a node took to restart. elapsed is from
 // the node agreeing to restart to its answer with the status after.
-func measureRestart(elapsed time.Duration, after deployStatus) restartTimes {
+func measureRestart(elapsed time.Duration, after nodeclient.Status) restartTimes {
 	boot, uptime := after.Boot, after.UptimeMS
 	// The node answered some time after its deploy API was ready.
-	total := elapsed.Milliseconds() - (uptime - boot.ready())
-	before := total - nodeRestartDelay.Milliseconds() - boot.Stopping - boot.ready()
-	return restartTimes{Total: total, BeforeKernel: max(before, 0), bootTimes: boot}
+	total := elapsed.Milliseconds() - (uptime - boot.Ready())
+	before := total - nodeRestartDelay.Milliseconds() - boot.Stopping - boot.Ready()
+	return restartTimes{Total: total, BeforeKernel: max(before, 0), BootTimes: boot}
 }
 
 // String gives the times for a person to read.
@@ -127,14 +110,14 @@ func restart(app config.App, options deployOptions) error {
 // restartHost restarts one host and waits for it to come back.
 func restartHost(app config.App, host string, options deployOptions) (restartResult, error) {
 	result := restartResult{Host: host}
-	client, err := newDeployClient(app, host, app.Hosts[host].Address, options.verbose)
+	client, err := nodeclient.New(app, host, app.Hosts[host].Address, options.verbose)
 	if err != nil {
 		return result, err
 	}
-	defer client.http.CloseIdleConnections()
+	defer client.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), options.timeout)
 	defer cancel()
-	before, err := client.status(ctx)
+	before, err := client.Status(ctx)
 	if err != nil {
 		return result, err
 	}
@@ -157,7 +140,7 @@ func restartHost(app config.App, host string, options deployOptions) (restartRes
 	if !options.asJSON {
 		fmt.Printf("%s: restarting.\n", host)
 	}
-	err = client.request(ctx, http.MethodPost, "/v1/system/restart", "application/json", bytes.NewReader(body), nil)
+	err = client.Request(ctx, http.MethodPost, "/v1/system/restart", "application/json", bytes.NewReader(body), nil)
 	if err != nil {
 		return result, err
 	}
@@ -176,7 +159,7 @@ func restartHost(app config.App, host string, options deployOptions) (restartRes
 
 // waitForRestart asks the node for its status until it answers from a boot
 // that started after since, and returns it.
-func waitForRestart(ctx context.Context, client *deployClient, since time.Time, poll time.Duration) (deployStatus, error) {
+func waitForRestart(ctx context.Context, client *nodeclient.Client, since time.Time, poll time.Duration) (nodeclient.Status, error) {
 	// The node is away while it restarts, so a failed request is no news.
 	// A restart takes a few seconds, so the first question waits twice as
 	// long as the rest.
@@ -189,19 +172,19 @@ func waitForRestart(ctx context.Context, client *deployClient, since time.Time, 
 			if last == nil {
 				last = errors.New("it has not restarted")
 			}
-			return deployStatus{}, last
+			return nodeclient.Status{}, last
 		case <-wait.C:
 		}
 		wait.Reset(poll)
 		// A connection from before the restart would only time out.
-		client.http.CloseIdleConnections()
+		client.Close()
 		// The node measures its uptime after the request is sent, so an uptime
 		// shorter than the time from since to sending means it started after
 		// since, however long the answer takes to arrive. It rounds its uptime
 		// down to the millisecond, so the uptime is rounded up here.
 		elapsed := time.Since(since)
-		var after deployStatus
-		after, last = client.status(ctx)
+		var after nodeclient.Status
+		after, last = client.Status(ctx)
 		if last != nil {
 			continue
 		}

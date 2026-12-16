@@ -16,6 +16,7 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 
 	hostapi "github.com/ghostlinuxdev/ghostlinux/gohost/src/deploy"
@@ -73,9 +74,9 @@ func TestGiveKeyList(t *testing.T) {
 	server := &http.Server{Handler: api.Handler()}
 	go server.Serve(tls.NewListener(pipes, serverTLS))
 	defer server.Close()
-	originalDial := dialHost
-	dialHost = pipes.dial
-	t.Cleanup(func() { dialHost = originalDial })
+	originalDial := nodeclient.Dial
+	nodeclient.Dial = pipes.dial
+	t.Cleanup(func() { nodeclient.Dial = originalDial })
 
 	app := config.App{Name: "demo", Secrets: filepath.Join(dir, "credentials"),
 		Hosts: map[string]config.Host{"test": {Address: "127.0.0.1:44678", Name: "node-a"}}}
@@ -99,8 +100,8 @@ func TestGiveKeyList(t *testing.T) {
 	if err != nil {
 		t.Fatalf("enrol with the key list: %v", err)
 	}
-	if keyring.Versions()["operator"] != 1 || !signedByKey(served(t, node), public) {
-		t.Fatalf("after enrol: lists %v, signed by the deploy key %v", keyring.Versions(), signedByKey(served(t, node), public))
+	if keyring.Versions()["operator"] != 1 || !deploykey.SignedBy(served(t, node), public) {
+		t.Fatalf("after enrol: lists %v, signed by the deploy key %v", keyring.Versions(), deploykey.SignedBy(served(t, node), public))
 	}
 	stored, err := os.ReadFile(filepath.Join(store, "keys.json"))
 	if err != nil || len(stored) == 0 {
@@ -119,25 +120,25 @@ func TestGiveKeyList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client, err := newDeployClient(app, "test", "127.0.0.1:44678", false)
+	client, err := nodeclient.New(app, "test", "127.0.0.1:44678", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer client.http.CloseIdleConnections()
+	defer client.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	var status deployStatus
-	err = client.request(ctx, http.MethodGet, "/v1/status", "", nil, &status)
+	var status nodeclient.Status
+	err = client.Request(ctx, http.MethodGet, "/v1/status", "", nil, &status)
 	if err != nil || status.KeyLists["operator"] != 1 {
 		t.Fatalf("status: %v, %v", status.KeyLists, err)
 	}
-	client.updateKeyList(ctx, app.Secrets, "test", status, true)
+	updateKeyList(ctx, client, app.Secrets, "test", status, true)
 	if keyring.Versions()["operator"] != 2 || keyring.Allows(ci, keys.ScopeDeploy, "demo") != nil {
 		t.Fatalf("the node did not take version 2: %v", keyring.Versions())
 	}
 
 	// A node holding the list takes no roots again.
-	_, err = client.putKeyList(ctx, keyListRequest{List: mustEnvelope(t, secrets), Roots: []keys.PublicKey{ci}, Scopes: keys.OperatorScopes})
+	_, err = putKeyList(ctx, client, keyListRequest{List: mustEnvelope(t, secrets), Roots: []keys.PublicKey{ci}, Scopes: keys.OperatorScopes})
 	if err == nil {
 		t.Fatal("the node took roots twice")
 	}

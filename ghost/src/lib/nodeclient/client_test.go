@@ -1,0 +1,94 @@
+package nodeclient
+
+import (
+	"context"
+	"crypto/x509"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// A body read from a file is sent with its length, and can be read again
+// from the start, so that a request whose connection fails can be retried.
+func TestRequestSendsFileBody(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app")
+	err := os.WriteFile(path, []byte("the app"), 0755)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := NewFileBody(path, []byte("head "), []byte(" tail"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer body.Close()
+	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		data, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(data) != "head the app tail" || int64(len(data)) != r.ContentLength {
+			t.Errorf("sent %q with a length of %d", data, r.ContentLength)
+		}
+		if r.GetBody == nil {
+			t.Error("the body cannot be read again")
+		} else {
+			again, err := r.GetBody()
+			if err != nil {
+				t.Fatal(err)
+			}
+			replayed, err := io.ReadAll(again)
+			again.Close()
+			if err != nil || string(replayed) != "head the app tail" {
+				t.Errorf("the body read again gave %q, %v", replayed, err)
+			}
+		}
+		return &http.Response{StatusCode: http.StatusCreated, Body: io.NopCloser(strings.NewReader("")), Header: http.Header{}}, nil
+	})
+	client := &Client{baseURL: "https://node.test", http: &http.Client{Transport: transport}}
+	err = client.Request(context.Background(), http.MethodPut, "/v1/releases/abc", "application/octet-stream", body, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRenewalDue(t *testing.T) {
+	start := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	certificate := &x509.Certificate{NotBefore: start, NotAfter: start.AddDate(0, 0, 100)}
+	if RenewalDue(nil, start) || RenewalDue(certificate, start.AddDate(0, 0, 49)) {
+		t.Error("renewal due in the first half of a certificate's life")
+	}
+	if !RenewalDue(certificate, start.AddDate(0, 0, 51)) || !RenewalDue(certificate, start.AddDate(0, 0, 200)) {
+		t.Error("renewal not due in the second half of a certificate's life")
+	}
+	if DaysLeft(certificate, start.AddDate(0, 0, 90)) != 10 {
+		t.Errorf("days left: %d", DaysLeft(certificate, start.AddDate(0, 0, 90)))
+	}
+}
+
+// A refused connection says that the node may be restarting, with its window
+// when ghost.json names one, and other errors say nothing more.
+func TestRestartHint(t *testing.T) {
+	refused := &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}
+	hint := restartHint(refused, "mon 22:30")
+	if !strings.Contains(hint, "may be restarting") || !strings.Contains(hint, "mon 22:30 UTC") {
+		t.Errorf("with a window: %q", hint)
+	}
+	hint = restartHint(refused, "")
+	if !strings.Contains(hint, "may be restarting") || strings.Contains(hint, "UTC") {
+		t.Errorf("without a window: %q", hint)
+	}
+	hint = restartHint(&net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ETIMEDOUT)}, "mon 22:30")
+	if hint != "" {
+		t.Errorf("a timeout: %q", hint)
+	}
+}

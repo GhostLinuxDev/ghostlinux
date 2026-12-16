@@ -11,6 +11,7 @@ import (
 	"slices"
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
@@ -33,7 +34,7 @@ type keyListResult struct {
 // has a list and the node has none. The node then trusts only the list, so
 // it must name the deploy key ghost connects with, which the node checks. A
 // node that holds the list already is sent a newer version, if there is one.
-func (client *deployClient) giveRoots(ctx context.Context, secrets string, status deployStatus) (*keyListResult, error) {
+func giveRoots(ctx context.Context, client *nodeclient.Client, secrets string, status nodeclient.Status) (*keyListResult, error) {
 	if !exists(keylist.Path(secrets)) {
 		return nil, nil
 	}
@@ -46,13 +47,13 @@ func (client *deployClient) giveRoots(ctx context.Context, secrets string, statu
 		if held >= list.Version {
 			return &keyListResult{Name: list.Name, Version: held}, nil
 		}
-		return client.putKeyList(ctx, keyListRequest{List: envelope})
+		return putKeyList(ctx, client, keyListRequest{List: envelope})
 	}
 	roots, err := enrollingRoots(secrets, list)
 	if err != nil {
 		return nil, err
 	}
-	return client.putKeyList(ctx, keyListRequest{List: envelope, Roots: roots, Scopes: keys.OperatorScopes})
+	return putKeyList(ctx, client, keyListRequest{List: envelope, Roots: roots, Scopes: keys.OperatorScopes})
 }
 
 // enrollingRoots returns the roots of list, the key list a node is to be
@@ -79,7 +80,7 @@ func enrollingRoots(secrets string, list *keys.List) ([]keys.PublicKey, error) {
 // updateKeyList sends a node that holds the operator's key list the version
 // this machine has, if it is newer. A deploy matters more than the list, so
 // a failure is only reported.
-func (client *deployClient) updateKeyList(ctx context.Context, secrets string, host string, status deployStatus, quiet bool) {
+func updateKeyList(ctx context.Context, client *nodeclient.Client, secrets string, host string, status nodeclient.Status, quiet bool) {
 	if !exists(keylist.Path(secrets)) {
 		return
 	}
@@ -99,7 +100,7 @@ func (client *deployClient) updateKeyList(ctx context.Context, secrets string, h
 	if held == list.Version {
 		return
 	}
-	result, err := client.putKeyList(ctx, keyListRequest{List: envelope})
+	result, err := putKeyList(ctx, client, keyListRequest{List: envelope})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "ghost: could not give %s version %d of the key list: %v\n", host, list.Version, err)
 		return
@@ -109,13 +110,13 @@ func (client *deployClient) updateKeyList(ctx context.Context, secrets string, h
 	}
 }
 
-func (client *deployClient) putKeyList(ctx context.Context, request keyListRequest) (*keyListResult, error) {
+func putKeyList(ctx context.Context, client *nodeclient.Client, request keyListRequest) (*keyListResult, error) {
 	body, err := json.Marshal(request)
 	if err != nil {
 		return nil, err
 	}
 	var result keyListResult
-	err = client.request(ctx, http.MethodPut, "/v1/keys", "application/json", bytes.NewReader(body), &result)
+	err = client.Request(ctx, http.MethodPut, "/v1/keys", "application/json", bytes.NewReader(body), &result)
 	if err != nil {
 		return nil, err
 	}

@@ -7,6 +7,7 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 )
@@ -15,7 +16,7 @@ import (
 // the next activation. It returns the config and whether the host now has
 // one waiting to be applied. A service with no config sends an empty one, so
 // that the host holds exactly what the deploy intent names.
-func (client *deployClient) sendConfig(ctx context.Context, dir string) ([]byte, bool, error) {
+func sendConfig(ctx context.Context, client *nodeclient.Client, dir string) ([]byte, bool, error) {
 	data, _, err := config.ReadService(dir)
 	if err != nil {
 		return nil, false, err
@@ -23,7 +24,7 @@ func (client *deployClient) sendConfig(ctx context.Context, dir string) ([]byte,
 	var reply struct {
 		Pending bool `json:"pending"`
 	}
-	err = client.request(ctx, http.MethodPut, "/v1/config", "application/octet-stream", bytes.NewReader(data), &reply)
+	err = client.Request(ctx, http.MethodPut, "/v1/config", "application/octet-stream", bytes.NewReader(data), &reply)
 	if err != nil {
 		return nil, false, err
 	}

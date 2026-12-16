@@ -11,6 +11,7 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/claim"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
@@ -20,13 +21,13 @@ import (
 // holds no roots is claimed with the code from its console, which proves it
 // is the node on that console. Any other is checked against its console's
 // fingerprint, as SSH does. client is pinned to fingerprint.
-func claimOrConfirm(ctx context.Context, client *deployClient, host, secrets, fingerprint string, enrolment enrolOptions) error {
+func claimOrConfirm(ctx context.Context, client *nodeclient.Client, host, secrets, fingerprint string, enrolment enrolOptions) error {
 	var offer claim.Offer
-	err := client.request(ctx, http.MethodGet, "/v1/claim", "", nil, &offer)
+	err := client.Request(ctx, http.MethodGet, "/v1/claim", "", nil, &offer)
 	if err != nil {
 		// A GoHost from before claims has no such route, and holds roots.
-		var failed statusError
-		if !errors.As(err, &failed) || failed.status != http.StatusNotFound {
+		var failed nodeclient.StatusError
+		if !errors.As(err, &failed) || failed.Status != http.StatusNotFound {
 			return err
 		}
 		offer.Claimed = true
@@ -54,7 +55,7 @@ func claimOrConfirm(ctx context.Context, client *deployClient, host, secrets, fi
 // key with fingerprint gives the check in the code, and sends nothing that
 // depends on the code to one that does not: something posing as the node
 // would search the MAC for the code offline.
-func claimNode(ctx context.Context, client *deployClient, secrets, fingerprint, code string, offer claim.Offer) (*claim.Result, error) {
+func claimNode(ctx context.Context, client *nodeclient.Client, secrets, fingerprint, code string, offer claim.Offer) (*claim.Result, error) {
 	if !exists(keylist.Path(secrets)) {
 		return nil, exit.Failed(errors.New("there is no key list to claim the node with: make a root with ghost root new"))
 	}
@@ -86,7 +87,7 @@ func claimNode(ctx context.Context, client *deployClient, secrets, fingerprint, 
 		return nil, err
 	}
 	var result claim.Result
-	err = client.request(ctx, http.MethodPost, "/v1/claim", "application/json", bytes.NewReader(body), &result)
+	err = client.Request(ctx, http.MethodPost, "/v1/claim", "application/json", bytes.NewReader(body), &result)
 	if err != nil {
 		return nil, err
 	}

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	hostapi "github.com/ghostlinuxdev/ghostlinux/gohost/src/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/identity"
@@ -79,9 +80,9 @@ func TestRestart(t *testing.T) {
 	})}
 	go server.Serve(tls.NewListener(pipes, serverTLS))
 	defer server.Close()
-	originalDial, originalPoll := dialHost, restartPoll
-	dialHost, restartPoll = pipes.dial, time.Millisecond
-	t.Cleanup(func() { dialHost, restartPoll = originalDial, originalPoll })
+	originalDial, originalPoll := nodeclient.Dial, restartPoll
+	nodeclient.Dial, restartPoll = pipes.dial, time.Millisecond
+	t.Cleanup(func() { nodeclient.Dial, restartPoll = originalDial, originalPoll })
 
 	app := config.App{Name: "demo", Secrets: filepath.Join(dir, "credentials"),
 		Hosts: map[string]config.Host{"test": {Address: "127.0.0.1:44678"}}}
@@ -117,17 +118,17 @@ func TestRestart(t *testing.T) {
 	oldGoHost.Store(true)
 	boot(time.Now(), &hostapi.BootTimes{})
 	err = restart(app, options)
-	if !errors.Is(err, errOldImage) || restarts.Load() != 2 {
+	if !errors.Is(err, nodeclient.ErrOldImage) || restarts.Load() != 2 {
 		t.Fatalf("restarted an old GoHost: %v", err)
 	}
 }
 
 func TestMeasureRestart(t *testing.T) {
-	boot := bootTimes{Stopping: 1200, Kernel: 900, Disk: 100, App: 2200, API: 100}
+	boot := nodeclient.BootTimes{Stopping: 1200, Kernel: 900, Disk: 100, App: 2200, API: 100}
 	uptime := int64(3800)
 	// ghost heard back 10.5s after the node agreed, 500ms after its API was
 	// ready.
-	times := measureRestart(10500*time.Millisecond, deployStatus{Boot: boot, UptimeMS: uptime})
+	times := measureRestart(10500*time.Millisecond, nodeclient.Status{Boot: boot, UptimeMS: uptime})
 	// 10s to the API, less 0.25s waiting, 1.2s stopping and 3.3s booting.
 	if times.Total != 10000 || times.BeforeKernel != 5250 {
 		t.Fatalf("times: %+v", times)
@@ -138,7 +139,7 @@ func TestMeasureRestart(t *testing.T) {
 	}
 	// Without a record of the stop, nothing is said of it.
 	boot.Stopping = 0
-	times = measureRestart(10500*time.Millisecond, deployStatus{Boot: boot, UptimeMS: uptime})
+	times = measureRestart(10500*time.Millisecond, nodeclient.Status{Boot: boot, UptimeMS: uptime})
 	if times.String() != "back in 10.0s: kernel and DHCP 0.9s, disk 0.1s, settings and app 2.2s, deploy API 0.1s" {
 		t.Errorf("without stopping: %s", times)
 	}

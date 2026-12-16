@@ -20,6 +20,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github/githubtest"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	hostapi "github.com/ghostlinuxdev/ghostlinux/gohost/src/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/update"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
@@ -139,9 +140,9 @@ func TestUpgrade(t *testing.T) {
 	go server.Serve(tls.NewListener(pipes, serverTLS))
 	defer server.Close()
 	hub := githubtest.New()
-	originalDial, originalPoll, originalReleases := dialHost, upgradePoll, projectReleases
-	dialHost, upgradePoll, projectReleases = pipes.dial, time.Millisecond, hub
-	t.Cleanup(func() { dialHost, upgradePoll, projectReleases = originalDial, originalPoll, originalReleases })
+	originalDial, originalPoll, originalReleases := nodeclient.Dial, upgradePoll, projectReleases
+	nodeclient.Dial, upgradePoll, projectReleases = pipes.dial, time.Millisecond, hub
+	t.Cleanup(func() { nodeclient.Dial, upgradePoll, projectReleases = originalDial, originalPoll, originalReleases })
 	answers(t)
 
 	app := config.App{Name: "demo", Secrets: filepath.Join(dir, "credentials"),
@@ -326,7 +327,7 @@ func TestUpgrade(t *testing.T) {
 	old.Store(true)
 	boot()
 	err = upgrade(dir, app, options, upgradeOptions{release: "2026.12.4"})
-	if !errors.Is(err, errOldImage) {
+	if !errors.Is(err, nodeclient.ErrOldImage) {
 		t.Fatalf("an old GoHost: %v", err)
 	}
 }
@@ -401,12 +402,12 @@ func TestUpgradeNeedsReleaseKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	var dials atomic.Int32
-	originalDial := dialHost
-	dialHost = func(context.Context, string, string) (net.Conn, error) {
+	originalDial := nodeclient.Dial
+	nodeclient.Dial = func(context.Context, string, string) (net.Conn, error) {
 		dials.Add(1)
 		return nil, errors.New("no network in this test")
 	}
-	t.Cleanup(func() { dialHost = originalDial })
+	t.Cleanup(func() { nodeclient.Dial = originalDial })
 	app := config.App{Name: "demo", Secrets: filepath.Join(dir, "credentials"),
 		Hosts: map[string]config.Host{"test": {Address: "127.0.0.1:44678"}}}
 	options := deployOptions{timeout: time.Second, asJSON: true}

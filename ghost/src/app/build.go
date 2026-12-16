@@ -19,6 +19,7 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 )
@@ -57,7 +58,7 @@ func (m releaseManifest) releaseID() string {
 // idOn is the release's ID on the node whose status is given: its
 // releaseID, or the SHA-256 of its executable on a node from before nodes
 // took those.
-func (m releaseManifest) idOn(status deployStatus) string {
+func (m releaseManifest) idOn(status nodeclient.Status) string {
 	if status.ReleaseIDs == apprelease.IDs {
 		return m.releaseID()
 	}

@@ -10,6 +10,7 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 )
@@ -33,15 +34,15 @@ func removeService(app config.App, options deployOptions) error {
 	if options.timeout <= 0 {
 		return exit.Usage(fmt.Errorf("--timeout must be positive"))
 	}
-	client, err := newDeployClient(app, host, target.Address, options.verbose)
+	client, err := nodeclient.New(app, host, target.Address, options.verbose)
 	if err != nil {
 		return err
 	}
-	defer client.http.CloseIdleConnections()
+	defer client.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), options.timeout)
 	defer cancel()
 
-	status, err := client.status(ctx)
+	status, err := client.Status(ctx)
 	if err != nil {
 		return err
 	}
@@ -64,7 +65,7 @@ func removeService(app config.App, options deployOptions) error {
 		return err
 	}
 	// The service's routes are /v1/services/{name}, so this is its root.
-	err = client.request(ctx, http.MethodDelete, "/v1", "application/json", bytes.NewReader(body), nil)
+	err = client.Request(ctx, http.MethodDelete, "/v1", "application/json", bytes.NewReader(body), nil)
 	if err != nil {
 		return err
 	}
