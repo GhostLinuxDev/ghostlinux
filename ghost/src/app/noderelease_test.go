@@ -3,8 +3,7 @@ package app
 import (
 	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
+
 	"errors"
 	"fmt"
 	"maps"
@@ -14,89 +13,19 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github/githubtest"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
 )
-
-// fakeGitHub holds releases and CI's builds in memory, in place of gh.
-type fakeGitHub struct {
-	// builds are CI's files for each tag: name to contents.
-	builds map[string]map[string][]byte
-	// releases are the published files of each release.
-	releases map[string]map[string][]byte
-}
-
-func newFakeGitHub() *fakeGitHub {
-	return &fakeGitHub{builds: map[string]map[string][]byte{}, releases: map[string]map[string][]byte{}}
-}
-
-func (g *fakeGitHub) ciRelease(tag, commit, dir string) error {
-	files, ok := g.builds[tag]
-	if !ok {
-		return fmt.Errorf("no CI build of %s", tag)
-	}
-	return writeReleaseBuild(dir, files)
-}
-
-func (g *fakeGitHub) download(tag, name, dir string) (bool, error) {
-	data, ok := g.releases[tag][name]
-	if !ok {
-		return false, nil
-	}
-	return true, os.WriteFile(filepath.Join(dir, name), data, 0644)
-}
-
-func (g *fakeGitHub) publish(tag string, files []string, replace bool) error {
-	if g.releases[tag] == nil {
-		g.releases[tag] = map[string][]byte{}
-	}
-	for _, path := range files {
-		name := filepath.Base(path)
-		if _, ok := g.releases[tag][name]; ok && !replace {
-			return fmt.Errorf("release %s already has %s", tag, name)
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		g.releases[tag][name] = data
-	}
-	return nil
-}
 
 // buildRelease stands for make release-hashes in the checkout at root: it
 // writes the files in builtFiles as the release's build, and counts its runs.
 func buildRelease(root string, runs *int) func() error {
 	return func() error {
 		*runs++
-		return writeReleaseBuild(filepath.Join(root, "output"), builtFiles)
+		return githubtest.WriteBuild(filepath.Join(root, "output"), builtFiles)
 	}
-}
-
-// writeReleaseBuild writes files as make release-hashes leaves them under
-// dir: release/ and log/release-hashes.log.
-func writeReleaseBuild(dir string, files map[string][]byte) error {
-	err := os.MkdirAll(filepath.Join(dir, "release"), 0755)
-	if err == nil {
-		err = os.MkdirAll(filepath.Join(dir, "log"), 0755)
-	}
-	if err != nil {
-		return err
-	}
-	var log strings.Builder
-	for _, name := range []string{"bzImage", "initramfs-node.cpio.gz", "gohost-linux-7.3.8.img", "ghost-linux-amd64"} {
-		data, ok := files[name]
-		if !ok {
-			continue
-		}
-		err = os.WriteFile(filepath.Join(dir, "release", name), data, 0644)
-		if err != nil {
-			return err
-		}
-		sum := sha256.Sum256(data)
-		fmt.Fprintf(&log, "%s  %s\n", hex.EncodeToString(sum[:]), name)
-	}
-	return os.WriteFile(filepath.Join(dir, "log", "release-hashes.log"), []byte(log.String()), 0644)
 }
 
 // releaseCheckout makes a Git checkout at tag r2026.12.2, with v0.1.0 before
@@ -176,7 +105,7 @@ func TestRelease(t *testing.T) {
 	}
 	builds := 0
 	built := buildRelease(root, &builds)
-	github := newFakeGitHub()
+	hub := githubtest.New()
 	keyring, err := operatorKeyring(secrets)
 	if err != nil {
 		t.Fatal(err)
@@ -187,36 +116,36 @@ func TestRelease(t *testing.T) {
 	// A build that differs from CI's is not signed.
 	different := maps.Clone(builtFiles)
 	different["initramfs-node.cpio.gz"] = []byte("another initramfs")
-	github.builds["r2026.12.2"] = different
-	err = verifyRelease(root, secrets, version, "", built, github, &out)
+	hub.Builds["r2026.12.2"] = different
+	err = verifyRelease(root, secrets, version, "", built, hub, &out)
 	if err == nil || !strings.Contains(err.Error(), "initramfs-node.cpio.gz") || exists(manifestPath) {
 		t.Fatalf("verified a build that differs from CI's: %v", err)
 	}
 	// Nor is a release with no tag, which is not built.
 	builds = 0
 	other, _ := release.ParseVersion("2026.12.3")
-	err = verifyRelease(root, secrets, other, "", built, github, &out)
+	err = verifyRelease(root, secrets, other, "", built, hub, &out)
 	if err == nil || !strings.Contains(err.Error(), "no tag") || builds != 0 {
 		t.Fatalf("verified a release with no tag: %v, %d builds", err, builds)
 	}
 	// A release CI has not built is not built here either.
-	delete(github.builds, "r2026.12.2")
-	err = verifyRelease(root, secrets, version, "", built, github, &out)
+	delete(hub.Builds, "r2026.12.2")
+	err = verifyRelease(root, secrets, version, "", built, hub, &out)
 	if err == nil || !strings.Contains(err.Error(), "no CI build") || builds != 0 {
 		t.Fatalf("verified a release CI has not built: %v, %d builds", err, builds)
 	}
 	// A build here that fails stops verify.
-	github.builds["r2026.12.2"] = builtFiles
+	hub.Builds["r2026.12.2"] = builtFiles
 	failed := func() error { return fmt.Errorf("make release-hashes: exit status 2") }
-	err = verifyRelease(root, secrets, version, "", failed, github, &out)
+	err = verifyRelease(root, secrets, version, "", failed, hub, &out)
 	if err == nil || !strings.Contains(err.Error(), "exit status 2") || exists(manifestPath) {
 		t.Fatalf("verified after a failed build: %v", err)
 	}
 
 	// The same build is signed, with the node's files only and the newest v
 	// tag as the oldest ghost.
-	github.builds["r2026.12.2"] = builtFiles
-	err = verifyRelease(root, secrets, version, "", built, github, &out)
+	hub.Builds["r2026.12.2"] = builtFiles
+	err = verifyRelease(root, secrets, version, "", built, hub, &out)
 	if err != nil || builds != 1 {
 		t.Fatalf("verify: %v, %d builds", err, builds)
 	}
@@ -241,42 +170,42 @@ func TestRelease(t *testing.T) {
 	}
 
 	// Publishing attaches the files and the manifest, then moves testing.
-	err = publishRelease(root, secrets, version, release.Testing, github, &out)
+	err = publishRelease(root, secrets, version, release.Testing, hub, &out)
 	if err != nil {
 		t.Fatal(err)
 	}
-	published := github.releases["r2026.12.2"]
+	published := hub.Releases["r2026.12.2"]
 	if len(published) != 4 || published[manifestFile] == nil || published["bzImage"] == nil {
 		t.Fatalf("published %v", slicesOf(published))
 	}
-	testing1 := channelAt(t, github, keyring, release.Testing)
+	testing1 := channelAt(t, hub, keyring, release.Testing)
 	if testing1.Revision != 1 || testing1.Version != version || testing1.Manifest != release.HashFile(data) {
 		t.Fatalf("testing channel: %+v", testing1)
 	}
-	if _, ok := github.releases[channelsRelease]["stable.json"]; ok {
+	if _, ok := hub.Releases[github.ChannelsRelease]["stable.json"]; ok {
 		t.Fatal("publishing moved stable")
 	}
 
 	// Promoting names the published release in stable, and again in
 	// testing with the next revision.
-	err = promoteRelease(secrets, release.Stable, version, github, &out)
+	err = promoteRelease(secrets, release.Stable, version, hub, &out)
 	if err != nil {
 		t.Fatal(err)
 	}
-	stable := channelAt(t, github, keyring, release.Stable)
+	stable := channelAt(t, hub, keyring, release.Stable)
 	if stable.Revision != 1 || stable.Version != version {
 		t.Fatalf("stable channel: %+v", stable)
 	}
-	err = promoteRelease(secrets, release.Testing, version, github, &out)
+	err = promoteRelease(secrets, release.Testing, version, hub, &out)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if channelAt(t, github, keyring, release.Testing).Revision != 2 {
+	if channelAt(t, hub, keyring, release.Testing).Revision != 2 {
 		t.Fatal("testing did not move to revision 2")
 	}
 
 	// A release that was never published cannot be promoted.
-	err = promoteRelease(secrets, release.Stable, other, github, &out)
+	err = promoteRelease(secrets, release.Stable, other, hub, &out)
 	if err == nil || !strings.Contains(err.Error(), "no manifest") {
 		t.Fatalf("promoted a release that was not published: %v", err)
 	}
@@ -291,17 +220,17 @@ func TestRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	github.releases[channelsRelease]["stable.json"] = forged
-	err = promoteRelease(secrets, release.Stable, version, github, &out)
+	hub.Releases[github.ChannelsRelease]["stable.json"] = forged
+	err = promoteRelease(secrets, release.Stable, version, hub, &out)
 	if err == nil {
 		t.Fatal("moved a channel whose published file another key signed")
 	}
 
 	// A file changed after the manifest was signed is not published.
 	writeText(t, filepath.Join(root, releaseOutput, "bzImage"), "another kernel")
-	github.releases = map[string]map[string][]byte{}
-	err = publishRelease(root, secrets, version, release.Testing, github, &out)
-	if err == nil || len(github.releases) != 0 {
+	hub.Releases = map[string]map[string][]byte{}
+	err = publishRelease(root, secrets, version, release.Testing, hub, &out)
+	if err == nil || len(hub.Releases) != 0 {
 		t.Fatalf("published a file that does not match the manifest: %v", err)
 	}
 }
@@ -333,9 +262,9 @@ func TestVerifyReleaseAtTag(t *testing.T) {
 		at = git("rev-parse", "HEAD")
 		return built()
 	}
-	github := newFakeGitHub()
-	github.builds["r2026.12.2"] = builtFiles
-	err := verifyRelease(root, secrets, version, "", build, github, &strings.Builder{})
+	hub := githubtest.New()
+	hub.Builds["r2026.12.2"] = builtFiles
+	err := verifyRelease(root, secrets, version, "", build, hub, &strings.Builder{})
 	if err != nil || builds != 1 || at != tagged {
 		t.Fatalf("verified %v with %d builds at %s, not once at the tag %s", err, builds, at, tagged)
 	}
@@ -350,7 +279,7 @@ func TestVerifyReleaseAtTag(t *testing.T) {
 		at = git("rev-parse", "HEAD")
 		return errors.New("make failed")
 	}
-	err = verifyRelease(root, secrets, version, "", failed, github, &strings.Builder{})
+	err = verifyRelease(root, secrets, version, "", failed, hub, &strings.Builder{})
 	if err == nil || !strings.Contains(err.Error(), "make failed") || at != tagged {
 		t.Fatalf("a failed build at %s gave %v", at, err)
 	}
@@ -361,15 +290,15 @@ func TestVerifyReleaseAtTag(t *testing.T) {
 	// A change to a tracked file is refused before anything is checked out.
 	writeText(t, filepath.Join(root, ".gitignore"), "output/\nchanged/\n")
 	builds = 0
-	err = verifyRelease(root, secrets, version, "", built, github, &strings.Builder{})
+	err = verifyRelease(root, secrets, version, "", built, hub, &strings.Builder{})
 	if err == nil || !strings.Contains(err.Error(), "uncommitted") || builds != 0 || git("rev-parse", "HEAD") != first {
 		t.Fatalf("verified a changed checkout: %v, %d builds", err, builds)
 	}
 }
 
-func channelAt(t *testing.T, github *fakeGitHub, keyring *keys.Keyring, channel string) *release.Channel {
+func channelAt(t *testing.T, hub *githubtest.GitHub, keyring *keys.Keyring, channel string) *release.Channel {
 	t.Helper()
-	data, ok := github.releases[channelsRelease][channel+".json"]
+	data, ok := hub.Releases[github.ChannelsRelease][channel+".json"]
 	if !ok {
 		t.Fatalf("no %s.json was published", channel)
 	}
@@ -395,17 +324,17 @@ func TestFetchRelease(t *testing.T) {
 	version, _ := release.ParseVersion("2026.12.2")
 	builds := 0
 	built := buildRelease(root, &builds)
-	github := newFakeGitHub()
-	github.builds["r2026.12.2"] = builtFiles
+	hub := githubtest.New()
+	hub.Builds["r2026.12.2"] = builtFiles
 	var out strings.Builder
-	err := verifyRelease(root, secrets, version, "", built, github, &out)
+	err := verifyRelease(root, secrets, version, "", built, hub, &out)
 	if err == nil {
-		err = publishRelease(root, secrets, version, release.Testing, github, &out)
+		err = publishRelease(root, secrets, version, release.Testing, hub, &out)
 	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	pair, err := fetchRelease(secrets, version, github, t.TempDir())
+	pair, err := fetchRelease(secrets, version, hub, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -419,8 +348,8 @@ func TestFetchRelease(t *testing.T) {
 	}
 
 	// A file replaced on the release is refused.
-	github.releases["r2026.12.2"]["bzImage"] = []byte("another kernel")
-	_, err = fetchRelease(secrets, version, github, t.TempDir())
+	hub.Releases["r2026.12.2"]["bzImage"] = []byte("another kernel")
+	_, err = fetchRelease(secrets, version, hub, t.TempDir())
 	if err == nil {
 		t.Fatal("took a kernel that does not match the manifest")
 	}
@@ -435,14 +364,14 @@ func TestFetchRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	github.releases["r2026.12.2"][manifestFile] = forged
-	_, err = fetchRelease(secrets, version, github, t.TempDir())
+	hub.Releases["r2026.12.2"][manifestFile] = forged
+	_, err = fetchRelease(secrets, version, hub, t.TempDir())
 	if err == nil {
 		t.Fatal("took a release whose manifest another key signed")
 	}
 	// And a release that was never published.
 	other, _ := release.ParseVersion("2026.12.3")
-	_, err = fetchRelease(secrets, other, github, t.TempDir())
+	_, err = fetchRelease(secrets, other, hub, t.TempDir())
 	if err == nil || !strings.Contains(err.Error(), "no manifest") {
 		t.Fatalf("fetched an unpublished release: %v", err)
 	}

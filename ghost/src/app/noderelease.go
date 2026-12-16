@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/operator"
@@ -31,8 +32,6 @@ const (
 	releaseHashesLog = "output/log/release-hashes.log"
 	// manifestFile is a release's signed manifest, beside its files.
 	manifestFile = "manifest.json"
-	// channelsRelease is the fixed release that holds the channel files.
-	channelsRelease = "channels"
 	// releaseKernel and releaseInitramfs are a release's kernel and
 	// initramfs, which a node boots, by their names in the release.
 	releaseKernel    = "bzImage"
@@ -40,17 +39,11 @@ const (
 )
 
 // releaseHost is where the project's releases are built and published:
-// GitHub, through gh.
+// GitHub, through gh, as github.Releases does it. Tests replace it.
 type releaseHost interface {
-	// ciRelease puts in dir what the release-hashes workflow built for tag
-	// at commit: release/, its files, and log/release-hashes.log.
-	ciRelease(tag, commit, dir string) error
-	// download fetches the file name of release tag into dir, and reports
-	// false when the release or the file is not there.
-	download(tag, name, dir string) (bool, error)
-	// publish attaches files to release tag, making the release if there
-	// is none. With replace, a file of the same name is replaced.
-	publish(tag string, files []string, replace bool) error
+	CIRelease(tag, commit, dir string) error
+	Download(tag, name, dir string) (bool, error)
+	Publish(tag string, files []string, replace bool) error
 }
 
 // isNodeFile reports whether name, a file make release-hashes built, is one a
@@ -121,7 +114,7 @@ func verifyRelease(root, secrets string, version release.Version, oldestGhost st
 		return err
 	}
 	defer os.RemoveAll(ci)
-	err = host.ciRelease(tag, commit, ci)
+	err = host.CIRelease(tag, commit, ci)
 	if err != nil {
 		return err
 	}
@@ -235,7 +228,7 @@ func publishRelease(root, secrets string, version release.Version, channel strin
 		files = append(files, path)
 	}
 	files = append(files, filepath.Join(dir, manifestFile))
-	err = host.publish(version.Tag(), files, false)
+	err = host.Publish(version.Tag(), files, false)
 	if err != nil {
 		return err
 	}
@@ -256,7 +249,7 @@ func promoteRelease(secrets, channel string, version release.Version, host relea
 		return err
 	}
 	defer os.RemoveAll(dir)
-	found, err := host.download(version.Tag(), manifestFile, dir)
+	found, err := host.Download(version.Tag(), manifestFile, dir)
 	if err != nil {
 		return err
 	}
@@ -286,7 +279,7 @@ func moveChannel(channel string, version release.Version, manifest string, signe
 	}
 	defer os.RemoveAll(dir)
 	name := channel + ".json"
-	found, err := host.download(channelsRelease, name, dir)
+	found, err := host.Download(github.ChannelsRelease, name, dir)
 	if err != nil {
 		return err
 	}
@@ -319,7 +312,7 @@ func moveChannel(channel string, version release.Version, manifest string, signe
 	if err != nil {
 		return err
 	}
-	err = host.publish(channelsRelease, []string{path}, true)
+	err = host.Publish(github.ChannelsRelease, []string{path}, true)
 	if err != nil {
 		return err
 	}
@@ -492,7 +485,7 @@ func releaseCommand(subcommand string, args []string, options releaseOptions) er
 	if err != nil {
 		return exit.Failed(err)
 	}
-	host := githubReleases{dir: root}
+	host := github.Releases{Dir: root}
 	switch subcommand {
 	case "verify":
 		err = verifyRelease(root, secrets, version, options.ghost, makeReleaseHashes(root), host, os.Stdout)
@@ -536,7 +529,7 @@ func fetchRelease(secrets string, version release.Version, host releaseHost, dir
 		return systemPair{}, err
 	}
 	tag := version.Tag()
-	found, err := host.download(tag, manifestFile, dir)
+	found, err := host.Download(tag, manifestFile, dir)
 	if err != nil {
 		return systemPair{}, err
 	}
@@ -566,7 +559,7 @@ func fetchRelease(secrets string, version release.Version, host releaseHost, dir
 		name string
 		into *upgradeFile
 	}{{releaseKernel, &pair.kernel}, {releaseInitramfs, &pair.initramfs}} {
-		found, err := host.download(tag, file.name, dir)
+		found, err := host.Download(tag, file.name, dir)
 		if err != nil {
 			return systemPair{}, err
 		}

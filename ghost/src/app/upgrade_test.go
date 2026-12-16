@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github/githubtest"
 	hostapi "github.com/ghostlinuxdev/ghostlinux/gohost/src/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/update"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
@@ -135,9 +137,9 @@ func TestUpgrade(t *testing.T) {
 	})}
 	go server.Serve(tls.NewListener(pipes, serverTLS))
 	defer server.Close()
-	github := newFakeGitHub()
+	hub := githubtest.New()
 	originalDial, originalPoll, originalReleases := dialHost, upgradePoll, projectReleases
-	dialHost, upgradePoll, projectReleases = pipes.dial, time.Millisecond, github
+	dialHost, upgradePoll, projectReleases = pipes.dial, time.Millisecond, hub
 	t.Cleanup(func() { dialHost, upgradePoll, projectReleases = originalDial, originalPoll, originalReleases })
 	answers(t)
 
@@ -254,7 +256,7 @@ func TestUpgrade(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		github.releases[version.Tag()] = map[string][]byte{manifestFile: manifest, releaseKernel: kernel, releaseInitramfs: initramfs}
+		hub.Releases[version.Tag()] = map[string][]byte{manifestFile: manifest, releaseKernel: kernel, releaseInitramfs: initramfs}
 	}
 	publish("2026.12.4")
 	err = upgrade(dir, app, options, upgradeOptions{release: "2026.12.4"})
@@ -281,11 +283,11 @@ func TestUpgrade(t *testing.T) {
 		t.Helper()
 		version, _ := release.ParseVersion(text)
 		data, err := release.SignChannel(release.Channel{Channel: release.Testing, Revision: revision, Version: version,
-			Manifest: release.HashFile(github.releases[version.Tag()][manifestFile])}, keys.Ed25519Signer(private))
+			Manifest: release.HashFile(hub.Releases[version.Tag()][manifestFile])}, keys.Ed25519Signer(private))
 		if err != nil {
 			t.Fatal(err)
 		}
-		github.releases[channelsRelease] = map[string][]byte{release.Testing + ".json": data}
+		hub.Releases[github.ChannelsRelease] = map[string][]byte{release.Testing + ".json": data}
 	}
 	err = upgrade(dir, app, options, upgradeOptions{})
 	if err == nil || !strings.Contains(err.Error(), "no release is published") {
@@ -300,7 +302,7 @@ func TestUpgrade(t *testing.T) {
 	// A manifest replaced since the channel named it is refused.
 	publish("2026.12.6")
 	point(2, "2026.12.6")
-	github.releases["r2026.12.6"][manifestFile] = github.releases["r2026.12.4"][manifestFile]
+	hub.Releases["r2026.12.6"][manifestFile] = hub.Releases["r2026.12.4"][manifestFile]
 	err = upgrade(dir, app, options, upgradeOptions{})
 	if err == nil {
 		t.Fatal("sent a release whose manifest is not the one its channel names")

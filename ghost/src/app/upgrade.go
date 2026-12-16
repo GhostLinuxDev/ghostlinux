@@ -14,6 +14,7 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
@@ -30,7 +31,7 @@ var (
 
 // projectReleases is where ghost upgrade fetches releases and channel files.
 // A test replaces it.
-var projectReleases releaseHost = githubReleases{repo: projectRepository}
+var projectReleases releaseHost = github.Releases{Repo: github.Project}
 
 // upgradePoll is how often ghost asks a restarting node for its status.
 var upgradePoll = time.Second
@@ -238,7 +239,7 @@ func channelRelease(app config.App, hosts []string, options deployOptions, fetch
 		return release.Version{}, "", exit.Failed(err)
 	}
 	name := channel + ".json"
-	found, err := projectReleases.download(channelsRelease, name, fetched)
+	found, err := projectReleases.Download(github.ChannelsRelease, name, fetched)
 	if err != nil {
 		return release.Version{}, "", exit.Failed(err)
 	}
