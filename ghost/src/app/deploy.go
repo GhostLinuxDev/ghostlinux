@@ -26,16 +26,6 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/terminal"
 )
 
-type deployOptions struct {
-	host       string
-	noBuild    bool
-	allowDirty bool
-	dryRun     bool
-	asJSON     bool
-	verbose    bool
-	timeout    time.Duration
-}
-
 // releaseFiles are a signed release: the path of its executable, which is
 // read as it is uploaded and never held in memory, and its manifest and
 // signature.
@@ -271,7 +261,7 @@ func deployTo(dir string, app config.App, host string, files releaseFiles, manif
 			fmt.Printf("%s: waiting for %s to pass its health check at %s, for up to %s\n", host, app.Name, app.Health.Path, app.Health.Timeout)
 		}
 	}
-	wait := time.NewTimer(2 * activationPoll)
+	wait := time.NewTimer(2 * nodeclient.ActivationPoll)
 	defer wait.Stop()
 	for {
 		status, err = client.Status(ctx)
@@ -298,16 +288,9 @@ func deployTo(dir string, app config.App, host string, files releaseFiles, manif
 			return status, exit.Timeout(fmt.Errorf("waiting for activation of %s: %w", report.ShortRelease(release), ctx.Err()))
 		case <-wait.C:
 		}
-		wait.Reset(activationPoll)
+		wait.Reset(nodeclient.ActivationPoll)
 	}
 }
-
-// activationPoll is how often ghost asks a node whether the release it
-// activated is running. It asks once straight away, for a release that
-// needs no start or fails at once, and then leaves the app twice this long
-// before it asks again, since a start takes two or three seconds. The node
-// limits how often a key may ask.
-var activationPoll = time.Second
 
 func readRelease(bin string, app config.App) (releaseFiles, appbuild.Manifest, error) {
 	files := releaseFiles{binary: filepath.Join(bin, "app")}

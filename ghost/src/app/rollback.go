@@ -129,7 +129,7 @@ func rollbackHost(dir string, app config.App, host string, options deployOptions
 	if err != nil {
 		return none, err
 	}
-	wait := time.NewTimer(2 * activationPoll)
+	wait := time.NewTimer(2 * nodeclient.ActivationPoll)
 	defer wait.Stop()
 	for {
 		after, err := client.Status(ctx)
@@ -162,7 +162,7 @@ func rollbackHost(dir string, app config.App, host string, options deployOptions
 			return none, exit.Timeout(fmt.Errorf("waiting for rollback to %s: %w", report.ShortRelease(target), ctx.Err()))
 		case <-wait.C:
 		}
-		wait.Reset(activationPoll)
+		wait.Reset(nodeclient.ActivationPoll)
 	}
 }
 

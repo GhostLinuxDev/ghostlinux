@@ -20,8 +20,27 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/appbuild"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/report"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 )
+
+// build builds the app and its signed release, and says what it built, or
+// prints its manifest as JSON.
+func build(dir string, app config.App, noSign, verbose, asJSON bool) error {
+	manifest, err := buildApp(dir, app, noSign, verbose)
+	if err != nil {
+		return err
+	}
+	if asJSON {
+		// The manifest, with the release's ID beside it.
+		return json.NewEncoder(os.Stdout).Encode(struct {
+			appbuild.Manifest
+			Release string `json:"release"`
+		}{manifest, manifest.ID()})
+	}
+	fmt.Printf("Built %s (release %s, %d bytes)\n", binaryName, report.ShortRelease(manifest.ID()), manifest.Size)
+	return nil
+}
 
 func buildApp(dir string, app config.App, noSign, verbose bool) (appbuild.Manifest, error) {
 	var manifest appbuild.Manifest

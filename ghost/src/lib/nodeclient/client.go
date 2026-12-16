@@ -28,6 +28,13 @@ import (
 // Dial opens the connection to a host. Tests replace it.
 var Dial = (&net.Dialer{Timeout: 10 * time.Second}).DialContext
 
+// ActivationPoll is how often ghost asks a node whether the release it
+// activated is running. It asks once straight away, for a release that
+// needs no start or fails at once, and then leaves the app twice this long
+// before it asks again, since a start takes two or three seconds. The node
+// limits how often a key may ask.
+var ActivationPoll = time.Second
+
 // Client calls one host's deploy API.
 type Client struct {
 	// Peer is the certificate the host last presented.

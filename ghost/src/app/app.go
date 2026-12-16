@@ -11,11 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/appbuild"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
-	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/report"
-	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
 )
 
@@ -63,6 +60,17 @@ deploy, rollback, status, upgrade and restart act on every host in ghost.json th
 not marked manual, in name order, and stop at the first to fail. --host names one.
 
 Run ghost <command> --help for command options.`
+
+// deployOptions are the options of every command that acts on hosts.
+type deployOptions struct {
+	host       string
+	noBuild    bool
+	allowDirty bool
+	dryRun     bool
+	asJSON     bool
+	verbose    bool
+	timeout    time.Duration
+}
 
 // Run runs the command in args and returns the process's exit code.
 func Run(args []string) int {
@@ -257,47 +265,5 @@ func run(args []string, log *outputLog) error {
 	case "unlock":
 		return unlockHost(app, deployment, unlockFor)
 	}
-	manifest, err := buildApp(dir, app, noSign, *verbose)
-	if err != nil {
-		return err
-	}
-	if *asJSON {
-		// The manifest, with the release's ID beside it.
-		return json.NewEncoder(os.Stdout).Encode(struct {
-			appbuild.Manifest
-			Release string `json:"release"`
-		}{manifest, manifest.ID()})
-	}
-	fmt.Printf("Built %s (release %s, %d bytes)\n", binaryName, report.ShortRelease(manifest.ID()), manifest.Size)
-	return nil
-}
-
-// protectDeployKey sets or changes the passphrase on the deploy key.
-func protectDeployKey(secrets string) error {
-	changed, err := signing.SetPassphrase(secrets)
-	if err != nil {
-		return exit.Failed(err)
-	}
-	if changed {
-		fmt.Println("Changed the passphrase on the deploy key.")
-		return nil
-	}
-	fmt.Println("The deploy key now needs a passphrase. The public key is unchanged.")
-	fmt.Println("Copies of the old key file, such as in backups, still work without one.")
-	return nil
-}
-
-// unprotectDeployKey removes the passphrase from the deploy key.
-func unprotectDeployKey(secrets string) error {
-	removed, err := signing.RemovePassphrase(secrets)
-	if err != nil {
-		return exit.Failed(err)
-	}
-	if !removed {
-		fmt.Println("The deploy key has no passphrase.")
-		return nil
-	}
-	fmt.Println("The deploy key no longer needs a passphrase. The public key is unchanged.")
-	fmt.Println("Anyone with a copy of the key file can now deploy to your hosts.")
-	return nil
+	return build(dir, app, noSign, *verbose, *asJSON)
 }
