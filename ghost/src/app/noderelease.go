@@ -18,6 +18,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/repo"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/operator"
@@ -81,17 +82,17 @@ func checkNoPrivateFiles(files []release.File) error {
 // has not built stops verify before the longer build here.
 func verifyRelease(root, secrets string, version release.Version, oldestGhost string, build func() error, host releaseHost, out io.Writer) error {
 	tag := version.Tag()
-	commit, err := gitOutput(root, "rev-parse", "--verify", "--quiet", tag+"^{commit}")
+	commit, err := repo.Git(root, "rev-parse", "--verify", "--quiet", tag+"^{commit}")
 	if err != nil {
 		return fmt.Errorf("there is no tag %s", tag)
 	}
 	commit = strings.TrimSpace(commit)
-	head, err := gitOutput(root, "rev-parse", "HEAD")
+	head, err := repo.Git(root, "rev-parse", "HEAD")
 	if err != nil {
 		return err
 	}
 	head = strings.TrimSpace(head)
-	changed, err := gitOutput(root, "status", "--porcelain", "--untracked-files=no")
+	changed, err := repo.Git(root, "status", "--porcelain", "--untracked-files=no")
 	if err != nil {
 		return err
 	}
@@ -103,7 +104,7 @@ func verifyRelease(root, secrets string, version release.Version, oldestGhost st
 		return err
 	}
 	if oldestGhost == "" {
-		described, err := gitOutput(root, "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", tag)
+		described, err := repo.Git(root, "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", tag)
 		if err != nil {
 			return errors.New("no v tag comes before the release; name the oldest ghost it takes with --ghost")
 		}
@@ -177,17 +178,17 @@ func buildAtTag(root, tag, commit, head string, build func() error, out io.Write
 		return build()
 	}
 	back := head
-	branch, err := gitOutput(root, "symbolic-ref", "--quiet", "--short", "HEAD")
+	branch, err := repo.Git(root, "symbolic-ref", "--quiet", "--short", "HEAD")
 	if err == nil {
 		back = strings.TrimSpace(branch)
 	}
-	_, err = gitOutput(root, "checkout", "--quiet", "--detach", commit)
+	_, err = repo.Git(root, "checkout", "--quiet", "--detach", commit)
 	if err != nil {
 		return fmt.Errorf("check out %s: %w", tag, err)
 	}
 	fmt.Fprintf(out, "Checked out %s. Building it here with make release-hashes, to compare with CI's build.\n", tag)
 	built := build()
-	_, err = gitOutput(root, "checkout", "--quiet", back)
+	_, err = repo.Git(root, "checkout", "--quiet", back)
 	if err != nil {
 		err = fmt.Errorf("the checkout is left at %s: return it to %s yourself: %w", tag, back, err)
 		return errors.Join(built, err)
@@ -457,7 +458,7 @@ func releaseCommand(subcommand string, args []string, options releaseOptions) er
 		return exit.Usage(err)
 	}
 	root = filepath.Clean(root)
-	if moduleOf(root) != ghostModule {
+	if repo.Module(root) != repo.Ghost {
 		return exit.Usage(fmt.Errorf("run ghost release in the ghostlinux checkout, not in %s", root))
 	}
 	secrets, err := operator.Dir()

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/appbuild"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 )
 
@@ -26,7 +27,7 @@ func TestCheckReleaseLimitOn(t *testing.T) {
 		{"some to an older node", 32, 0, "upgrade it first"},
 		{"more than the node takes", 64, 32, "up to 32"},
 	} {
-		manifest := releaseManifest{MaxReleaseMB: test.asked}
+		manifest := appbuild.Manifest{MaxReleaseMB: test.asked}
 		status := nodeclient.Status{MaxReleaseMB: test.node}
 		err := checkReleaseLimitOn("production", manifest, status)
 		if test.wantErr == "" {

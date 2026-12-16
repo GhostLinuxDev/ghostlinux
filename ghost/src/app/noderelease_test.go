@@ -15,6 +15,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github/githubtest"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/repo"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
 )
@@ -67,7 +68,7 @@ func releaseCheckout(t *testing.T) (root, secrets string) {
 			t.Fatalf("git %s: %v: %s", strings.Join(args, " "), err, output)
 		}
 	}
-	writeText(t, filepath.Join(root, "go.mod"), "module "+ghostModule+"\n")
+	writeText(t, filepath.Join(root, "go.mod"), "module "+repo.Ghost+"\n")
 	writeText(t, filepath.Join(root, ".gitignore"), "output/\n")
 	git("init", "--quiet")
 	git("add", ".")
@@ -243,7 +244,7 @@ func TestVerifyReleaseAtTag(t *testing.T) {
 	version, _ := release.ParseVersion("2026.12.2")
 	git := func(args ...string) string {
 		t.Helper()
-		output, err := gitOutput(root, args...)
+		output, err := repo.Git(root, args...)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -2,7 +2,6 @@ package app
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -15,10 +14,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"syscall"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/appbuild"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodecert"
@@ -59,7 +58,7 @@ func deploy(dir string, app config.App, options deployOptions) error {
 	if options.timeout <= 0 {
 		return exit.Usage(fmt.Errorf("--timeout must be positive"))
 	}
-	app, err = withHealth(app)
+	app, err = appbuild.WithHealth(app)
 	if err != nil {
 		return err
 	}
@@ -92,10 +91,10 @@ func deploy(dir string, app config.App, options deployOptions) error {
 	var deployErr error
 	// A release is tagged once, when every host named is running it. A deploy
 	// only to nodes on this machine is a test, and is not tagged.
-	live := !options.dryRun && !app.Background() && manifest.VCSRevision != "" && !onThisMachine(app, names)
+	live := !options.dryRun && !app.Background() && manifest.VCSRevision != "" && !appbuild.OnThisMachine(app, names)
 	for i, name := range names {
 		status, err := deployTo(dir, app, name, files, manifest, options)
-		if status.Current != manifest.idOn(status) || status.Activation.State == "pending_restart" {
+		if status.Current != manifest.IDOn(status) || status.Activation.State == "pending_restart" {
 			live = false
 		}
 		if status.App == app.Name {
@@ -133,7 +132,7 @@ func deploy(dir string, app config.App, options deployOptions) error {
 		if options.asJSON {
 			out = os.Stderr
 		}
-		tag, created, err := tagRelease(dir, manifest)
+		tag, created, err := appbuild.Tag(dir, manifest)
 		switch {
 		case err != nil:
 			// The release is live, so a missing tag does not fail the deploy.
@@ -149,7 +148,7 @@ func deploy(dir string, app config.App, options deployOptions) error {
 	return deployErr
 }
 
-func deployTo(dir string, app config.App, host string, files releaseFiles, manifest releaseManifest, options deployOptions) (nodeclient.Status, error) {
+func deployTo(dir string, app config.App, host string, files releaseFiles, manifest appbuild.Manifest, options deployOptions) (nodeclient.Status, error) {
 	var status nodeclient.Status
 	client, err := nodeclient.New(app, host, app.Hosts[host].Address, options.verbose)
 	if err != nil {
@@ -202,14 +201,14 @@ func deployTo(dir string, app config.App, host string, files releaseFiles, manif
 	configPending := false
 	var serviceConfig []byte
 	if !options.dryRun && !app.Background() {
-		serviceConfig, configPending, err = sendConfig(ctx, client, dir)
+		serviceConfig, configPending, err = appbuild.SendConfig(ctx, client, dir)
 		if err != nil {
 			return status, err
 		}
 	}
 	// A node says when it takes the ID apprelease gives a release. An older
 	// one takes the SHA-256 of its executable.
-	release := manifest.idOn(status)
+	release := manifest.IDOn(status)
 	running := status.Current == release
 	volume := app.Hosts[host].Volume
 	volumeChanged := status.VolumeName() != volume
@@ -258,7 +257,7 @@ func deployTo(dir string, app config.App, host string, files releaseFiles, manif
 			fmt.Printf("%s: uploaded release %s\n", host, shortRelease(release))
 		}
 	}
-	request, err := authorize(app, host, nonce, release, serviceConfig)
+	request, err := appbuild.Authorize(app, host, nonce, release, serviceConfig)
 	if err != nil {
 		return status, err
 	}
@@ -316,35 +315,9 @@ func deployTo(dir string, app config.App, host string, files releaseFiles, manif
 // limits how often a key may ask.
 var activationPoll = time.Second
 
-// withHealth fills in the default health check and checks it. A background
-// service has no path, and its timeout is how long it must stay up after it
-// starts, 10s unless ghost.json says otherwise, up to a minute. A helper's
-// intent has the same form, though it never runs.
-func withHealth(app config.App) (config.App, error) {
-	if app.Background() {
-		app.Health.Timeout = cmp.Or(app.Health.Timeout, "10s")
-		timeout, err := time.ParseDuration(app.Health.Timeout)
-		if err != nil || timeout <= 0 || timeout > time.Minute {
-			return app, exit.Usage(fmt.Errorf("a %s's health timeout in %s must be at most 60s", app.Kind, config.FileName))
-		}
-		return app, nil
-	}
-	if app.Health.Path == "" {
-		app.Health.Path = "/health"
-	}
-	if app.Health.Timeout == "" {
-		app.Health.Timeout = "15s"
-	}
-	timeout, err := time.ParseDuration(app.Health.Timeout)
-	if err != nil || timeout <= 0 || !strings.HasPrefix(app.Health.Path, "/") {
-		return app, exit.Usage(fmt.Errorf("invalid health path or timeout in %s", config.FileName))
-	}
-	return app, nil
-}
-
-func readRelease(bin string, app config.App) (releaseFiles, releaseManifest, error) {
+func readRelease(bin string, app config.App) (releaseFiles, appbuild.Manifest, error) {
 	files := releaseFiles{binary: filepath.Join(bin, "app")}
-	var manifest releaseManifest
+	var manifest appbuild.Manifest
 	for _, file := range []struct {
 		name string
 		data *[]byte
@@ -374,7 +347,7 @@ func readRelease(bin string, app config.App) (releaseFiles, releaseManifest, err
 // checkReleaseLimitOn refuses a release whose max_release_mb the host
 // would not take: one larger than the host allows, or any to a GoHost from
 // before releases could set it, which would take the release for another.
-func checkReleaseLimitOn(host string, manifest releaseManifest, status nodeclient.Status) error {
+func checkReleaseLimitOn(host string, manifest appbuild.Manifest, status nodeclient.Status) error {
 	if manifest.MaxReleaseMB <= status.MaxReleaseMB {
 		return nil
 	}

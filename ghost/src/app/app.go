@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/appbuild"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
@@ -262,11 +263,11 @@ func run(args []string, log *outputLog) error {
 	if *asJSON {
 		// The manifest, with the release's ID beside it.
 		return json.NewEncoder(os.Stdout).Encode(struct {
-			releaseManifest
+			appbuild.Manifest
 			Release string `json:"release"`
-		}{manifest, manifest.releaseID()})
+		}{manifest, manifest.ID()})
 	}
-	fmt.Printf("Built %s (release %s, %d bytes)\n", binaryName, shortRelease(manifest.releaseID()), manifest.Size)
+	fmt.Printf("Built %s (release %s, %d bytes)\n", binaryName, shortRelease(manifest.ID()), manifest.Size)
 	return nil
 }
 

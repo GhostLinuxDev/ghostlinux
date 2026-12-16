@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/appbuild"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
@@ -102,7 +103,7 @@ func rollbackHost(dir string, app config.App, host string, options deployOptions
 	if before.Current == target && before.Selected == target {
 		return before, nil
 	}
-	app, err = withHealth(app)
+	app, err = appbuild.WithHealth(app)
 	if err != nil {
 		return none, err
 	}
@@ -110,12 +111,12 @@ func rollbackHost(dir string, app config.App, host string, options deployOptions
 	// A background service has none.
 	var serviceConfig []byte
 	if !app.Background() {
-		serviceConfig, _, err = sendConfig(ctx, client, dir)
+		serviceConfig, _, err = appbuild.SendConfig(ctx, client, dir)
 		if err != nil {
 			return none, err
 		}
 	}
-	request, err := authorize(app, host, nonce, target, serviceConfig)
+	request, err := appbuild.Authorize(app, host, nonce, target, serviceConfig)
 	if err != nil {
 		return none, err
 	}

@@ -17,56 +17,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/appbuild"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
-	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 )
 
-type releaseManifest struct {
-	Schema int    `json:"schema"`
-	App    string `json:"app"`
-	Kind   string `json:"kind,omitempty"`
-	// Helpers are the helpers an app's release may run on a node.
-	Helpers []string `json:"helpers,omitempty"`
-	// MaxRequestBytes and RequestTimeout are the limits on a request the
-	// app asks a node's proxy for, in place of its own.
-	MaxRequestBytes int64  `json:"max_request_bytes,omitempty"`
-	RequestTimeout  string `json:"request_timeout,omitempty"`
-	// MaxReleaseMB is the largest executable the release asks a node to
-	// take, in MiB, in place of its own limit.
-	MaxReleaseMB int64     `json:"max_release_mb,omitempty"`
-	SHA256       string    `json:"sha256"`
-	Size         int64     `json:"size"`
-	GoVersion    string    `json:"go_version,omitempty"`
-	VCSRevision  string    `json:"vcs_revision"`
-	VCSDirty     bool      `json:"vcs_dirty"`
-	BuiltAt      time.Time `json:"built_at"`
-}
-
-// releaseID is the release's ID: the SHA-256 of what its manifest asks of a
-// node, which changes with its executable, helpers or limits.
-func (m releaseManifest) releaseID() string {
-	return apprelease.ID(apprelease.Manifest{
-		Schema: m.Schema, App: m.App, Kind: m.Kind, Helpers: m.Helpers,
-		MaxRequestBytes: m.MaxRequestBytes, RequestTimeout: m.RequestTimeout, MaxReleaseMB: m.MaxReleaseMB,
-		SHA256: m.SHA256, Size: m.Size,
-	})
-}
-
-// idOn is the release's ID on the node whose status is given: its
-// releaseID, or the SHA-256 of its executable on a node from before nodes
-// took those.
-func (m releaseManifest) idOn(status nodeclient.Status) string {
-	if status.ReleaseIDs == apprelease.IDs {
-		return m.releaseID()
-	}
-	return m.SHA256
-}
-
-func buildApp(dir string, app config.App, noSign, verbose bool) (releaseManifest, error) {
-	var manifest releaseManifest
+func buildApp(dir string, app config.App, noSign, verbose bool) (appbuild.Manifest, error) {
+	var manifest appbuild.Manifest
 	var key ed25519.PrivateKey
 	if !noSign {
 		var err error
@@ -134,11 +92,11 @@ func buildApp(dir string, app config.App, noSign, verbose bool) (releaseManifest
 // app's executable to bin/app in whatever language it is written, then moves
 // that to binary and describes it. ghost removes bin/app first, so that a
 // build that writes nothing cannot pass off an old executable as new.
-func makeRelease(dir string, app config.App, binary string, verbose bool) (releaseManifest, error) {
+func makeRelease(dir string, app config.App, binary string, verbose bool) (appbuild.Manifest, error) {
 	built := filepath.Join(dir, binaryName)
 	err := os.Remove(built)
 	if err != nil && !os.IsNotExist(err) {
-		return releaseManifest{}, err
+		return appbuild.Manifest{}, err
 	}
 	cmd := exec.Command("make", buildTarget)
 	cmd.Dir = dir
@@ -149,18 +107,18 @@ func makeRelease(dir string, app config.App, binary string, verbose bool) (relea
 	}
 	err = cmd.Run()
 	if err != nil {
-		return releaseManifest{}, fmt.Errorf("make %s in %s, which must write %s: %w", buildTarget, dir, binaryName, err)
+		return appbuild.Manifest{}, fmt.Errorf("make %s in %s, which must write %s: %w", buildTarget, dir, binaryName, err)
 	}
 	err = os.Rename(built, binary)
 	if os.IsNotExist(err) {
-		return releaseManifest{}, fmt.Errorf("make %s wrote no %s", buildTarget, binaryName)
+		return appbuild.Manifest{}, fmt.Errorf("make %s wrote no %s", buildTarget, binaryName)
 	}
 	if err != nil {
-		return releaseManifest{}, err
+		return appbuild.Manifest{}, err
 	}
 	err = checkExecutable(binary)
 	if err != nil {
-		return releaseManifest{}, err
+		return appbuild.Manifest{}, err
 	}
 	manifest, err := describeRelease(binary, app.Name)
 	if err != nil {
@@ -245,8 +203,8 @@ func appChanged(dir string) (bool, error) {
 
 // describeRelease hashes the executable at path, and names the Go version
 // that built it when it is a Go program.
-func describeRelease(path, name string) (releaseManifest, error) {
-	manifest := releaseManifest{Schema: 1, App: name, BuiltAt: time.Now().UTC()}
+func describeRelease(path, name string) (appbuild.Manifest, error) {
+	manifest := appbuild.Manifest{Schema: 1, App: name, BuiltAt: time.Now().UTC()}
 	file, err := os.Open(path)
 	if err != nil {
 		return manifest, err

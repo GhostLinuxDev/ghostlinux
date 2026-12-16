@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/appbuild"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 )
@@ -19,7 +20,7 @@ func TestHelperIsBackground(t *testing.T) {
 	if app.Background() {
 		t.Fatal("an app that lists helpers is still the node's app")
 	}
-	app, err := withHealth(helper)
+	app, err := appbuild.WithHealth(helper)
 	if err != nil || app.Health.Path != "" || app.Health.Timeout == "" {
 		t.Fatalf("a helper's health: %+v, %v", app.Health, err)
 	}

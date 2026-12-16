@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/appbuild"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
@@ -59,7 +60,7 @@ func TestDeployOverMTLS(t *testing.T) {
 	binary := []byte("test app")
 	sum := sha256.Sum256(binary)
 	hash := hex.EncodeToString(sum[:])
-	manifest, err := json.Marshal(releaseManifest{Schema: 1, App: "demo", SHA256: hash, Size: int64(len(binary))})
+	manifest, err := json.Marshal(appbuild.Manifest{Schema: 1, App: "demo", SHA256: hash, Size: int64(len(binary))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +200,7 @@ func TestDeployOverMTLS(t *testing.T) {
 // Signing needs the deploy key.
 func TestAuthorizeNeedsKey(t *testing.T) {
 	app := config.App{Name: "demo", Secrets: filepath.Join(t.TempDir(), "missing"), Health: config.Health{Path: "/health", Timeout: "15s"}}
-	_, err := authorize(app, "production", "one-time value", "v1", nil)
+	_, err := appbuild.Authorize(app, "production", "one-time value", "v1", nil)
 	if exit.Code(err) != exit.CodeFailed {
 		t.Fatalf("signing without a key: %v", err)
 	}

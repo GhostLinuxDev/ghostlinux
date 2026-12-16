@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/appbuild"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
@@ -409,12 +410,12 @@ func localBuild(dir string, status nodeclient.Status) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var manifest releaseManifest
+	var manifest appbuild.Manifest
 	err = json.Unmarshal(data, &manifest)
 	if err != nil {
 		return "", fmt.Errorf("read local release manifest: %w", err)
 	}
-	return manifest.idOn(status), nil
+	return manifest.IDOn(status), nil
 }
 
 // localPlace says where the local build is on the host.

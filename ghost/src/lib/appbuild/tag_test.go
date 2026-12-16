@@ -1,4 +1,4 @@
-package app
+package appbuild
 
 import (
 	"os"
@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/repo"
 )
 
 func TestTagRelease(t *testing.T) {
@@ -49,7 +50,7 @@ func TestTagRelease(t *testing.T) {
 
 	check := func(step, app, revision, want string, wantCreated bool) {
 		t.Helper()
-		tag, created, err := tagRelease(root, releaseManifest{App: app, SHA256: "abc", VCSRevision: revision})
+		tag, created, err := Tag(root, Manifest{App: app, SHA256: "abc", VCSRevision: revision})
 		if err != nil {
 			t.Fatalf("%s: %v", step, err)
 		}
@@ -67,16 +68,16 @@ func TestTagRelease(t *testing.T) {
 	check("next release", "demo", second, "demo_r12", true)
 	check("next release again", "demo", second, "demo_r12", false)
 
-	_, _, err := tagRelease(root, releaseManifest{App: "demo", VCSRevision: side})
+	_, _, err := Tag(root, Manifest{App: "demo", VCSRevision: side})
 	if err == nil {
 		t.Fatal("tagged a commit that is not on main")
 	}
-	_, _, err = tagRelease(root, releaseManifest{App: "demo", VCSRevision: second, VCSDirty: true})
+	_, _, err = Tag(root, Manifest{App: "demo", VCSRevision: second, VCSDirty: true})
 	if err == nil {
 		t.Fatal("tagged a release built with uncommitted changes")
 	}
 	message := git("tag", "--list", "--format=%(contents:subject)", "demo_r12")
-	if message != "demo release "+(releaseManifest{App: "demo", SHA256: "abc"}).releaseID() {
+	if message != "demo release "+(Manifest{App: "demo", SHA256: "abc"}).ID() {
 		t.Fatalf("tag message %q", message)
 	}
 
@@ -98,20 +99,20 @@ func TestTagRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = tagRelease(copied, releaseManifest{App: "copy", VCSRevision: git("rev-parse", "HEAD")})
+	_, _, err = Tag(copied, Manifest{App: "copy", VCSRevision: git("rev-parse", "HEAD")})
 	if err == nil {
 		t.Fatal("tagged a release built from an untracked folder")
 	}
 
 	// ghost's own repository, whose canary app is deployed only to test,
 	// tags no releases.
-	err = os.WriteFile(filepath.Join(root, "go.mod"), []byte("module "+ghostModule+"\n\ngo 1.27.0\n"), 0644)
+	err = os.WriteFile(filepath.Join(root, "go.mod"), []byte("module "+repo.Ghost+"\n\ngo 1.27.0\n"), 0644)
 	if err != nil {
 		t.Fatal(err)
 	}
 	git("add", "go.mod")
 	git("commit", "-qm", "ghost")
-	tag, created, err := tagRelease(root, releaseManifest{App: "app", VCSRevision: git("rev-parse", "HEAD")})
+	tag, created, err := Tag(root, Manifest{App: "app", VCSRevision: git("rev-parse", "HEAD")})
 	if err != nil || tag != "" || created {
 		t.Fatalf("ghost's repository: tag %q, created %t, error %v", tag, created, err)
 	}
@@ -138,9 +139,9 @@ func TestOnThisMachine(t *testing.T) {
 		{[]string{"qemu", "droplet"}, false},
 		{[]string{"dns"}, false},
 	} {
-		got := onThisMachine(app, test.names)
+		got := OnThisMachine(app, test.names)
 		if got != test.want {
-			t.Errorf("onThisMachine(%v) = %t, want %t", test.names, got, test.want)
+			t.Errorf("OnThisMachine(%v) = %t, want %t", test.names, got, test.want)
 		}
 	}
 }
