@@ -1,4 +1,6 @@
-package app
+// Package outputlog keeps a copy of what a ghost command prints, in the
+// folder of the app it was run in.
+package outputlog
 
 import (
 	"fmt"
@@ -10,41 +12,31 @@ import (
 	"time"
 )
 
-// outputLogDir is where, in an app's folder, ghost keeps a copy of what its
+// logDir is where, in an app's folder, ghost keeps a copy of what its
 // commands printed. A node's logs may be among it, so keep it out of Git.
-var outputLogDir = filepath.Join("build", "log")
+var logDir = filepath.Join("build", "log")
 
-// outputLog copies what a command prints to a file as well as the terminal,
+// Log copies what a command prints to a file as well as the terminal,
 // so that it can be read afterwards. Its zero value copies nothing.
-type outputLog struct {
+type Log struct {
 	file           *os.File
 	stdout, stderr *os.File
 	copies         sync.WaitGroup
 }
 
-// logsOutput reports whether a command's output is kept. These are the
-// commands that talk to a node.
-func logsOutput(command string) bool {
-	switch command {
-	case "deploy", "rollback", "status", "enrol", "remove", "upgrade", "restart":
-		return true
-	}
-	return false
-}
-
-// start sends standard output and standard error to both the terminal and
+// Start sends standard output and standard error to both the terminal and
 // build/log/ghost-<command>.log in dir, replacing the file. Prompts for a
 // passphrase go to the terminal alone. A log that cannot be written is no
 // reason to fail the command, so start warns and copies nothing.
-func (l *outputLog) start(dir string, args []string) {
+func (l *Log) Start(dir string, args []string) {
 	err := l.open(dir, args)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "ghost: keeping no log of this command:", err)
 	}
 }
 
-func (l *outputLog) open(dir string, args []string) error {
-	folder := filepath.Join(dir, outputLogDir)
+func (l *Log) open(dir string, args []string) error {
+	folder := filepath.Join(dir, logDir)
 	err := os.MkdirAll(folder, 0700)
 	if err != nil {
 		return err
@@ -78,7 +70,7 @@ func (l *outputLog) open(dir string, args []string) error {
 }
 
 // copy writes all that is read from a pipe to the terminal and to the file.
-func (l *outputLog) copy(from *os.File, terminal *os.File) {
+func (l *Log) copy(from *os.File, terminal *os.File) {
 	l.copies.Add(1)
 	go func() {
 		defer l.copies.Done()
@@ -101,9 +93,9 @@ func (l *outputLog) copy(from *os.File, terminal *os.File) {
 	}()
 }
 
-// stop gives the terminal back and waits for the file to hold everything
+// Stop gives the terminal back and waits for the file to hold everything
 // printed.
-func (l *outputLog) stop() {
+func (l *Log) Stop() {
 	if l.file == nil {
 		return
 	}

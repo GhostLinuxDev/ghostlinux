@@ -14,6 +14,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/appbuild"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/outputlog"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
 )
 
@@ -75,18 +76,18 @@ type deployOptions struct {
 
 // Run runs the command in args and returns the process's exit code.
 func Run(args []string) int {
-	var log outputLog
+	var log outputlog.Log
 	err := run(args, &log)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "ghost:", err)
 	}
-	log.stop()
+	log.Stop()
 	return exit.Code(err)
 }
 
 // run runs the command. It starts log for a command whose output is kept, and
 // leaves stopping it to the caller, so that the log holds an error too.
-func run(args []string, log *outputLog) error {
+func run(args []string, log *outputlog.Log) error {
 	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
 		fmt.Println(usage)
 		return nil
@@ -236,7 +237,7 @@ func run(args []string, log *outputLog) error {
 	}
 	deployment.asJSON, deployment.verbose = *asJSON, *verbose
 	if logsOutput(command) {
-		log.start(dir, args)
+		log.Start(dir, args)
 	}
 	if command == "passphrase" && removeProtection {
 		return unprotectDeployKey(app.Secrets)
@@ -267,4 +268,14 @@ func run(args []string, log *outputLog) error {
 		return unlockHost(app, deployment, unlockFor)
 	}
 	return build(dir, app, noSign, *verbose, *asJSON)
+}
+
+// logsOutput reports whether a command's output is kept. These are the
+// commands that talk to a node.
+func logsOutput(command string) bool {
+	switch command {
+	case "deploy", "rollback", "status", "enrol", "remove", "upgrade", "restart":
+		return true
+	}
+	return false
 }
