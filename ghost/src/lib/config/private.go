@@ -15,7 +15,7 @@ func CheckIgnored(path string) error {
 		return err
 	}
 	for parent := filepath.Dir(path); ; parent = filepath.Dir(parent) {
-		if exists(filepath.Join(parent, ".git")) {
+		if Exists(filepath.Join(parent, ".git")) {
 			cmd := exec.Command("git", "check-ignore", "-q", "--", path)
 			cmd.Dir = parent
 			if err := cmd.Run(); err != nil {

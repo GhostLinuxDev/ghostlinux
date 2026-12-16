@@ -201,7 +201,7 @@ func find(dir string) (string, App, error) {
 		}
 		parent := filepath.Dir(dir)
 		// The search stops at the root of the repository.
-		if parent == dir || exists(filepath.Join(dir, ".git")) {
+		if parent == dir || Exists(filepath.Join(dir, ".git")) {
 			return "", app, fmt.Errorf("not inside a GoHost app: no %s found", FileName)
 		}
 		dir = parent
@@ -270,7 +270,7 @@ func checkService(dir string, app App) error {
 		return fmt.Errorf("%s: a %s has no health path", FileName, app.Kind)
 	}
 	for _, name := range []string{serviceFileName, oldServiceFileName} {
-		if exists(filepath.Join(dir, name)) {
+		if Exists(filepath.Join(dir, name)) {
 			return fmt.Errorf("a %s takes no config, so remove %s", app.Kind, filepath.Join(dir, name))
 		}
 	}
@@ -360,14 +360,15 @@ func checkHelpers(helpers []string) error {
 
 // CheckRuntime refuses folders that are part of GoHost itself.
 func CheckRuntime(dir string) error {
-	if exists(filepath.Join(dir, "src", "initramfs.list")) ||
-		(filepath.Base(dir) == "gohost" && exists(filepath.Join(filepath.Dir(dir), "src", "initramfs.list"))) {
+	if Exists(filepath.Join(dir, "src", "initramfs.list")) ||
+		(filepath.Base(dir) == "gohost" && Exists(filepath.Join(filepath.Dir(dir), "src", "initramfs.list"))) {
 		return fmt.Errorf("the GoHost runtime and repository root cannot be used as an app")
 	}
 	return nil
 }
 
-func exists(path string) bool {
+// Exists reports whether there is a file or folder at path.
+func Exists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
 }

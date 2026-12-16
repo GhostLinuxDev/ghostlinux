@@ -75,7 +75,7 @@ type upgradeResult struct {
 	// Restarted is false when the node already ran these files.
 	Restarted bool `json:"restarted"`
 	// Times says how long the restart took.
-	Times *restartTimes `json:"times,omitempty"`
+	Times *nodeclient.RestartTimes `json:"times,omitempty"`
 }
 
 // upgrade replaces the kernel and GoHost's initramfs on each host in turn,
@@ -324,7 +324,7 @@ func upgradeHost(app config.App, host string, pair systemrelease.Pair, options d
 	if err != nil {
 		return result, err
 	}
-	err = servesApp(host, before.App, app.Name)
+	err = nodeclient.ServesApp(host, before.App, app.Name)
 	if err != nil {
 		return result, err
 	}
@@ -379,7 +379,7 @@ func upgradeHost(app config.App, host string, pair systemrelease.Pair, options d
 
 	// The node runs the pair only once it reports both files. One that
 	// answers from a new boot and reports either old file fell back.
-	after, err := waitForRestart(ctx, client, agreed, upgradePoll)
+	after, err := client.WaitForRestart(ctx, agreed, upgradePoll)
 	if err != nil {
 		return result, exit.Timeout(fmt.Errorf("the node took %s, but did not come back running it within %s: %w", pair.Name, options.timeout, err))
 	}
@@ -387,7 +387,7 @@ func upgradeHost(app config.App, host string, pair systemrelease.Pair, options d
 		return result, exit.Timeout(fmt.Errorf("%s did not run, or the app did not start on it, so the node fell back to the files it had", pair.Name))
 	}
 	result.GoHost, result.Initramfs, result.Kernel, result.KernelRelease, result.Restarted = after.GoHost, after.Initramfs, after.Kernel, after.KernelRelease, true
-	times := measureRestart(time.Since(agreed), after)
+	times := nodeclient.MeasureRestart(time.Since(agreed), after)
 	result.Times = &times
 	if after.Current != before.Current {
 		return result, fmt.Errorf("the node restarted with %s, but runs app release %s where it ran %s: %s",

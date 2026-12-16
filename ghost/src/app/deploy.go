@@ -155,7 +155,7 @@ func deployTo(dir string, app config.App, host string, files releaseFiles, manif
 	if err != nil {
 		return status, err
 	}
-	err = servesApp(host, status.App, app.Name)
+	err = nodeclient.ServesApp(host, status.App, app.Name)
 	if err != nil {
 		return status, err
 	}

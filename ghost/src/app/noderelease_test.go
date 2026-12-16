@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github/githubtest"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
@@ -120,7 +121,7 @@ func TestRelease(t *testing.T) {
 	different["initramfs-node.cpio.gz"] = []byte("another initramfs")
 	hub.Builds["r2026.12.2"] = different
 	err = verifyRelease(root, secrets, version, "", built, hub, &out)
-	if err == nil || !strings.Contains(err.Error(), "initramfs-node.cpio.gz") || exists(manifestPath) {
+	if err == nil || !strings.Contains(err.Error(), "initramfs-node.cpio.gz") || config.Exists(manifestPath) {
 		t.Fatalf("verified a build that differs from CI's: %v", err)
 	}
 	// Nor is a release with no tag, which is not built.
@@ -140,7 +141,7 @@ func TestRelease(t *testing.T) {
 	hub.Builds["r2026.12.2"] = builtFiles
 	failed := func() error { return fmt.Errorf("make release-hashes: exit status 2") }
 	err = verifyRelease(root, secrets, version, "", failed, hub, &out)
-	if err == nil || !strings.Contains(err.Error(), "exit status 2") || exists(manifestPath) {
+	if err == nil || !strings.Contains(err.Error(), "exit status 2") || config.Exists(manifestPath) {
 		t.Fatalf("verified after a failed build: %v", err)
 	}
 

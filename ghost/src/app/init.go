@@ -79,7 +79,7 @@ func initialize(dir string, keys bool) (publicKey string, makefile bool, err err
 		}
 	}
 	// A Makefile already there is the app's own, and is left as it is.
-	if exists(filepath.Join(dir, makefileName)) {
+	if config.Exists(filepath.Join(dir, makefileName)) {
 		return publicKey, false, nil
 	}
 	err = os.WriteFile(filepath.Join(dir, makefileName), []byte(goMakefile), 0644)
@@ -87,9 +87,4 @@ func initialize(dir string, keys bool) (publicKey string, makefile bool, err err
 		return publicKey, false, err
 	}
 	return publicKey, true, nil
-}
-
-func exists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
 }

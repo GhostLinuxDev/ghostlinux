@@ -25,7 +25,7 @@ func TestFindAppUsesGhostConfig(t *testing.T) {
 		t.Error("expected an error before secrets/ghost.json exists")
 	}
 	_, makefile, err := initialize(app, false)
-	if err != nil || !makefile || !exists(filepath.Join(app, makefileName)) {
+	if err != nil || !makefile || !config.Exists(filepath.Join(app, makefileName)) {
 		t.Fatalf("initialize: makefile %t, %v", makefile, err)
 	}
 	dir, appConfig, err := config.Find(nested)

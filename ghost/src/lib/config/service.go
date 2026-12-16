@@ -37,7 +37,7 @@ func ReadService(dir string) ([]byte, bool, error) {
 // old name.
 func refuseOldService(dir string) error {
 	old := filepath.Join(dir, oldServiceFileName)
-	if !exists(old) {
+	if !Exists(old) {
 		return nil
 	}
 	return exit.Failed(fmt.Errorf("%s is now %s; run: mv %s %s", oldServiceFileName, serviceFileName, old, filepath.Join(dir, serviceFileName)))

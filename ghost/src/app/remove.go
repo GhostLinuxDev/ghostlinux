@@ -46,7 +46,7 @@ func removeService(app config.App, options deployOptions) error {
 	if err != nil {
 		return err
 	}
-	err = servesApp(host, status.App, app.Name)
+	err = nodeclient.ServesApp(host, status.App, app.Name)
 	if err != nil {
 		return err
 	}

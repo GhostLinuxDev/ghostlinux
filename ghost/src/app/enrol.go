@@ -214,17 +214,6 @@ func nodeSettings(secrets, app string, target config.Host, gohost map[string]str
 	return node.Encode()
 }
 
-// servesApp checks that a host runs the app ghost was run in.
-func servesApp(host, serves, app string) error {
-	if serves == "" {
-		return fmt.Errorf("%s has no settings yet; run: ghost enrol --host %s", host, host)
-	}
-	if serves != app {
-		return fmt.Errorf("target serves app %q; expected %q", serves, app)
-	}
-	return nil
-}
-
 // confirmFingerprint returns nil once the key a host presents, with this
 // fingerprint, is known to be the node's: it was given with --fingerprint,
 // or the user has compared it with the host's console and said yes.

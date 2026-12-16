@@ -170,7 +170,7 @@ func TestEnrol(t *testing.T) {
 	}
 
 	// Until it is enrolled the node runs no app, and ghost says what to do.
-	err = servesApp("test", "", "demo")
+	err = nodeclient.ServesApp("test", "", "demo")
 	if err == nil || !strings.Contains(err.Error(), "ghost enrol --host test") || len(configured) != 0 {
 		t.Fatalf("a node with no settings: %v, configured %+v", err, configured)
 	}

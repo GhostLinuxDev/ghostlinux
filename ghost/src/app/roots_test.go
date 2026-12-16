@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/passphrase"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
@@ -181,7 +182,7 @@ func TestRootNeedsAPassphrase(t *testing.T) {
 	if err == nil {
 		t.Fatal("made a root with no passphrase")
 	}
-	if exists(rootKeyPath(secrets, "root")) || exists(keylist.Path(secrets)) {
+	if config.Exists(rootKeyPath(secrets, "root")) || config.Exists(keylist.Path(secrets)) {
 		t.Fatal("a failed root left files")
 	}
 	answers(t, "p", "p")
@@ -301,8 +302,8 @@ func TestRootNeedsGoodDeployKey(t *testing.T) {
 	}
 	rootAnswers(t, "", "root passphrase")
 	err = makeRoot(secrets, "root", &bytes.Buffer{})
-	if err == nil || exists(filepath.Dir(rootKeyPath(secrets, "root"))) {
-		t.Fatalf("a bad deploy key: %v, root left %v", err, exists(filepath.Dir(rootKeyPath(secrets, "root"))))
+	if err == nil || config.Exists(filepath.Dir(rootKeyPath(secrets, "root"))) {
+		t.Fatalf("a bad deploy key: %v, root left %v", err, config.Exists(filepath.Dir(rootKeyPath(secrets, "root"))))
 	}
 }
 

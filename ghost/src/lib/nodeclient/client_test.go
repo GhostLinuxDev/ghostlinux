@@ -92,3 +92,25 @@ func TestRestartHint(t *testing.T) {
 		t.Errorf("a timeout: %q", hint)
 	}
 }
+
+func TestMeasureRestart(t *testing.T) {
+	boot := BootTimes{Stopping: 1200, Kernel: 900, Disk: 100, App: 2200, API: 100}
+	uptime := int64(3800)
+	// ghost heard back 10.5s after the node agreed, 500ms after its API was
+	// ready.
+	times := MeasureRestart(10500*time.Millisecond, Status{Boot: boot, UptimeMS: uptime})
+	// 10s to the API, less 0.25s waiting, 1.2s stopping and 3.3s booting.
+	if times.Total != 10000 || times.BeforeKernel != 5250 {
+		t.Fatalf("times: %+v", times)
+	}
+	want := "back in 10.0s: stopping 1.2s, firmware and GRUB about 5.2s, kernel and DHCP 0.9s, disk 0.1s, settings and app 2.2s, deploy API 0.1s"
+	if times.String() != want {
+		t.Errorf("got  %s\nwant %s", times, want)
+	}
+	// Without a record of the stop, nothing is said of it.
+	boot.Stopping = 0
+	times = MeasureRestart(10500*time.Millisecond, Status{Boot: boot, UptimeMS: uptime})
+	if times.String() != "back in 10.0s: kernel and DHCP 0.9s, disk 0.1s, settings and app 2.2s, deploy API 0.1s" {
+		t.Errorf("without stopping: %s", times)
+	}
+}

@@ -78,7 +78,7 @@ func rollbackHost(dir string, app config.App, host string, options deployOptions
 	if err != nil {
 		return none, err
 	}
-	err = servesApp(host, before.App, app.Name)
+	err = nodeclient.ServesApp(host, before.App, app.Name)
 	if err != nil {
 		return none, err
 	}
@@ -136,7 +136,7 @@ func rollbackHost(dir string, app config.App, host string, options deployOptions
 		if err != nil {
 			return none, err
 		}
-		err = servesApp(host, after.App, app.Name)
+		err = nodeclient.ServesApp(host, after.App, app.Name)
 		if err != nil {
 			return none, err
 		}

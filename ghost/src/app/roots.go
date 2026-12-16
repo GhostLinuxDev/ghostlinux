@@ -54,7 +54,7 @@ type keyOptions struct {
 // the key list with it, naming the deploy key, if there is one, with the
 // scopes of a deploy key.
 func makeRoot(secrets, label string, out io.Writer) error {
-	if exists(keylist.Path(secrets)) {
+	if config.Exists(keylist.Path(secrets)) {
 		return fmt.Errorf("%s exists: add another root with ghost root add", keylist.Path(secrets))
 	}
 	// The deploy key is read first, so that a fault in it leaves no root
@@ -293,7 +293,7 @@ func openSigningRoot(secrets string, current *keys.List, options keyOptions) (la
 	if label == "" {
 		var here []string
 		for _, entry := range current.Keys {
-			if slices.Contains(entry.Scopes, keys.ScopeRoot) && exists(rootKeyPath(secrets, entry.Label)) {
+			if slices.Contains(entry.Scopes, keys.ScopeRoot) && config.Exists(rootKeyPath(secrets, entry.Label)) {
 				here = append(here, entry.Label)
 			}
 		}
@@ -400,7 +400,7 @@ func createRoot(secrets, label string, sealed passphrase.Key) (*keys.HybridKey, 
 	if err != nil {
 		return nil, err
 	}
-	if exists(filepath.Dir(path)) {
+	if config.Exists(filepath.Dir(path)) {
 		return nil, fmt.Errorf("%s exists", filepath.Dir(path))
 	}
 	phrase, err := sealed.Fresh()
@@ -483,7 +483,7 @@ func readKeyArgument(text string) (keys.PublicKey, error) {
 	if err == nil {
 		return key, nil
 	}
-	if !exists(text) {
+	if !config.Exists(text) {
 		return keys.PublicKey{}, fmt.Errorf("%q is neither a key written as algorithm:hex nor a file holding one", text)
 	}
 	return readPublicKeyFile(text)
