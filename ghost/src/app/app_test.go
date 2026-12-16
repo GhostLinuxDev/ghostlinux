@@ -29,7 +29,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github/githubtest"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodecert"
-	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
+
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/outputlog"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/passphrase"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/repo"
@@ -221,20 +221,6 @@ func readUpload(t *testing.T, contentType string, body io.Reader, order *[]strin
 			*order = append(*order, part.FormName())
 		}
 	}
-}
-
-// statusFixture is a healthy node running the local build, as ghost status
-// sees it.
-func statusFixture() statusView {
-	checked := time.Date(2026, 12, 13, 22, 0, 0, 0, time.UTC)
-	var restarts uint64
-	status := nodeclient.Status{App: "web", Current: strings.Repeat("a", 64), Previous: strings.Repeat("b", 64), Restarts: &restarts,
-		GoHost: strings.Repeat("c", 64), Kernel: strings.Repeat("d", 64), KernelRelease: "7.3.8",
-		Updates: &nodeclient.Updates{Channel: "stable", Window: "sat 03:00", Running: "2026.12.5", Newest: "2026.12.6", Staged: "2026.12.6", LastCheck: &checked, LastSuccess: &checked},
-		Disk:    &nodeclient.DiskSpace{Size: 100 << 20, Free: 90 << 20}}
-	status.Activation.State = "active"
-	status.Activation.HealthPath = "/health"
-	return statusView{host: "production", address: "203.0.113.10:44678", status: status, local: strings.Repeat("a", 64), now: checked}
 }
 
 // bzImage returns a file that passes for a kernel, with content.
