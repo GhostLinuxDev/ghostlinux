@@ -19,7 +19,7 @@ func CheckIgnored(path string) error {
 			cmd := exec.Command("git", "check-ignore", "-q", "--", path)
 			cmd.Dir = parent
 			if err := cmd.Run(); err != nil {
-				return fmt.Errorf("Git must ignore %s before ghost can use a private key: %w", path, err)
+				return fmt.Errorf("%s must be ignored by Git before ghost can use a private key: %w", path, err)
 			}
 			return nil
 		}

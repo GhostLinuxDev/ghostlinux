@@ -91,7 +91,7 @@ func TestRootsAndKeyLists(t *testing.T) {
 	if err != nil {
 		t.Fatalf("addKey: %v", err)
 	}
-	second, list := signedList(t, secrets)
+	second, _ := signedList(t, secrets)
 	node, err = node.Accept(second, time.Now())
 	if err != nil {
 		t.Fatalf("a node refused version 2: %v", err)
