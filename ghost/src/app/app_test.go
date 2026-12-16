@@ -12,10 +12,12 @@ import (
 	"debug/elf"
 	"encoding/binary"
 	"encoding/json"
+	hostapi "github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/deploy"
 	"io"
 	"mime"
 	"mime/multipart"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,16 +29,20 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github/githubtest"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/hosts"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodecert"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/outputlog"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/passphrase"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/repo"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/rootkey"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/identity"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
 )
 
 // ghost init keeps a log once it has made the folder an app's, and none in a
@@ -466,4 +472,105 @@ func answers(t *testing.T, replies ...string) *int {
 	t.Cleanup(func() { passphrase.Ask = original })
 	t.Setenv(signing.Passphrase.Variable, "")
 	return asked
+}
+
+// testNode is a new node served over a pipe, with a fake background
+// service, that the app demo in dir has enrolled as the host test.
+type testNode struct {
+	dir     string
+	app     config.App
+	options hosts.Options
+	agent   *fakeService
+}
+
+// enrolledNode starts a node and enrols it, as ghost enrol does.
+func enrolledNode(t *testing.T) *testNode {
+	t.Helper()
+	dir := t.TempDir()
+	credentials := filepath.Join(dir, "credentials")
+	err := os.MkdirAll(filepath.Join(credentials, "deploy"), 0700)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = os.WriteFile(filepath.Join(credentials, "deploy", "key"), private.Seed(), 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := filepath.Join(dir, "store")
+	err = os.MkdirAll(filepath.Join(store, "releases"), 0755)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node, err := identity.Load(filepath.Join(store, "identity"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := &fakeService{}
+	keyring := bakedKeyring(t, giveKeyList(t, credentials))
+	api := &hostapi.Server{Root: store, Keyring: keyring, Identity: node, Updates: noUpdates, Relaxed: func() bool { return true },
+		Configure: func(settings.Node) error { return nil },
+		// The app's releases start at once and stay healthy.
+		Activate: func(_, _ string, _ time.Duration, persist func() error) error { return persist() },
+		Services: &hostapi.Services{Root: filepath.Join(store, "services"), Keyring: keyring,
+			New: func(string, string) hostapi.Service { return agent }}}
+	pipes := &pipeListener{conns: make(chan net.Conn), closed: make(chan struct{})}
+	serverTLS := &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: node.GetCertificate}
+	deploykey.RequireAllowedClient(serverTLS, keyring.Client)
+	server := &http.Server{Handler: api.Handler()}
+	go server.Serve(tls.NewListener(pipes, serverTLS))
+	t.Cleanup(func() { server.Close() })
+	originalDial := nodeclient.Dial
+	nodeclient.Dial = pipes.dial
+	t.Cleanup(func() { nodeclient.Dial = originalDial })
+
+	app := config.App{Name: "demo", Secrets: credentials,
+		Hosts: map[string]config.Host{"test": {Address: "127.0.0.1:44678"}}}
+	options := hosts.Options{Host: "test", Timeout: 10 * time.Second, JSON: true}
+	answers(t)
+	err = runEnrol(dir, app, options, enrolOptions{fingerprint: node.Fingerprint()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &testNode{dir: dir, app: app, options: options, agent: agent}
+}
+
+// serviceFolder makes the folder of a background service named agent, whose
+// make target copies a test executable into bin, and returns it and the
+// service's config.
+func serviceFolder(t *testing.T, secrets string, targets map[string]config.Host) (string, config.App) {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "agent")
+	err := os.MkdirAll(dir, 0755)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = os.WriteFile(filepath.Join(dir, "agent.elf"), testExecutable(t, false, "agent"), 0644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = os.WriteFile(filepath.Join(dir, makefileName), []byte("ghost-build:\n\tmkdir -p bin\n\tcp agent.elf bin/app\n"), 0644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir, config.App{Schema: 1, Name: "agent", Kind: config.KindService, Secrets: secrets, Hosts: targets}
+}
+
+// operatorSecrets runs the test outside any app, so that ghost root and
+// ghost keys use the operator's secrets folder, and returns that folder,
+// which holds a deploy key.
+func operatorSecrets(t *testing.T) string {
+	t.Helper()
+	t.Chdir(t.TempDir())
+	config := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", config)
+	secrets := filepath.Join(config, "ghost")
+	_, err := signing.Generate(secrets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return secrets
 }
