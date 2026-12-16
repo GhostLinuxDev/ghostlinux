@@ -11,6 +11,7 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/unlock"
 )
 
@@ -33,7 +34,7 @@ func unlockHost(app config.App, options deployOptions, duration time.Duration) e
 	if err != nil {
 		return err
 	}
-	key, err := loadDeployKey(app.Secrets)
+	key, err := signing.Load(app.Secrets)
 	if err != nil {
 		return exit.Failed(err)
 	}

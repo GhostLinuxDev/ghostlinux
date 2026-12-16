@@ -13,6 +13,7 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
 )
 
@@ -271,7 +272,7 @@ func run(args []string, log *outputLog) error {
 
 // protectDeployKey sets or changes the passphrase on the deploy key.
 func protectDeployKey(secrets string) error {
-	changed, err := setPassphrase(secrets)
+	changed, err := signing.SetPassphrase(secrets)
 	if err != nil {
 		return exit.Failed(err)
 	}
@@ -286,7 +287,7 @@ func protectDeployKey(secrets string) error {
 
 // unprotectDeployKey removes the passphrase from the deploy key.
 func unprotectDeployKey(secrets string) error {
-	removed, err := removePassphrase(secrets)
+	removed, err := signing.RemovePassphrase(secrets)
 	if err != nil {
 		return exit.Failed(err)
 	}

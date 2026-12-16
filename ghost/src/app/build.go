@@ -19,6 +19,7 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 )
 
@@ -68,7 +69,7 @@ func buildApp(dir string, app config.App, noSign, verbose bool) (releaseManifest
 	var key ed25519.PrivateKey
 	if !noSign {
 		var err error
-		key, err = loadDeployKey(app.Secrets)
+		key, err = signing.Load(app.Secrets)
 		if err != nil {
 			return manifest, exit.Failed(err)
 		}

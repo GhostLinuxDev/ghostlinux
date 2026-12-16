@@ -11,6 +11,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
@@ -58,7 +59,7 @@ func (client *deployClient) giveRoots(ctx context.Context, secrets string, statu
 // given, once it is known to let this machine's deploy key enrol, so that the
 // node does not shut it out.
 func enrollingRoots(secrets string, list *keys.List) ([]keys.PublicKey, error) {
-	deploy, err := loadDeployKey(secrets)
+	deploy, err := signing.Load(secrets)
 	if err != nil {
 		return nil, err
 	}

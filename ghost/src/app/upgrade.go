@@ -14,6 +14,7 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
@@ -194,7 +195,7 @@ func localPair(dir, secrets string, choice upgradeOptions) (systemPair, error) {
 	if err != nil {
 		return systemPair{}, err
 	}
-	deploy, err := loadDeployKey(secrets)
+	deploy, err := signing.Load(secrets)
 	if err != nil {
 		return systemPair{}, exit.Failed(err)
 	}
@@ -286,7 +287,7 @@ func checkReleaseKey(secrets string) error {
 	if err != nil {
 		return err
 	}
-	deploy, err := loadDeployKey(secrets)
+	deploy, err := signing.Load(secrets)
 	if err != nil {
 		return err
 	}
@@ -396,7 +397,7 @@ func upgradeHost(app config.App, host string, pair systemPair, options deployOpt
 	if before.Kernel == pair.kernel.hash && before.Initramfs == pair.initramfs.hash {
 		return result, nil
 	}
-	key, err := loadDeployKey(app.Secrets)
+	key, err := signing.Load(app.Secrets)
 	if err != nil {
 		return result, exit.Failed(err)
 	}

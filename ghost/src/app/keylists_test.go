@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 
 	hostapi "github.com/ghostlinuxdev/ghostlinux/gohost/src/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
@@ -37,11 +38,11 @@ func TestGiveKeyList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = os.WriteFile(deployKeyPath(secrets), private.Seed(), 0600)
+	err = os.WriteFile(signing.Path(secrets), private.Seed(), 0600)
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = os.WriteFile(deployKeyPath(secrets)+".pub", []byte(keys.Ed25519Key(public).String()+"\n"), 0644)
+	err = os.WriteFile(signing.Path(secrets)+".pub", []byte(keys.Ed25519Key(public).String()+"\n"), 0644)
 	if err != nil {
 		t.Fatal(err)
 	}

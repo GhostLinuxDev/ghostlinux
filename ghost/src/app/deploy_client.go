@@ -19,6 +19,7 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/identity"
 )
@@ -119,7 +120,7 @@ func deployTLSConfig(secrets string) (*tls.Config, *hostVerifier, error) {
 		return nil, nil, err
 	}
 
-	key, err := loadDeployKey(secrets)
+	key, err := signing.Load(secrets)
 	if err != nil {
 		return nil, nil, fmt.Errorf("load the deploy key: %w", err)
 	}

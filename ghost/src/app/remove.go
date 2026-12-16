@@ -10,6 +10,7 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 )
 
@@ -48,7 +49,7 @@ func removeService(app config.App, options deployOptions) error {
 	if err != nil {
 		return err
 	}
-	key, err := loadDeployKey(app.Secrets)
+	key, err := signing.Load(app.Secrets)
 	if err != nil {
 		return exit.Failed(err)
 	}

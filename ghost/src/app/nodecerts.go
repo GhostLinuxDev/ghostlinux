@@ -15,6 +15,7 @@ import (
 	"net"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
@@ -50,7 +51,7 @@ func nodeIssuer(secrets string) (deployIssuer, error) {
 	if err != nil {
 		return deployIssuer{}, err
 	}
-	key, err := loadDeployKey(secrets)
+	key, err := signing.Load(secrets)
 	if err != nil {
 		return deployIssuer{}, err
 	}
@@ -71,7 +72,7 @@ func (client *deployClient) reissueDue(secrets string) bool {
 	if !exists(keyListPath(secrets)) {
 		return false
 	}
-	key, err := loadDeployKey(secrets)
+	key, err := signing.Load(secrets)
 	if err != nil {
 		return false
 	}

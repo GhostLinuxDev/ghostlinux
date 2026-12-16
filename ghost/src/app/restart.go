@@ -13,6 +13,7 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 )
 
@@ -141,7 +142,7 @@ func restartHost(app config.App, host string, options deployOptions) (restartRes
 	if err != nil {
 		return result, err
 	}
-	key, err := loadDeployKey(app.Secrets)
+	key, err := signing.Load(app.Secrets)
 	if err != nil {
 		return result, exit.Failed(err)
 	}

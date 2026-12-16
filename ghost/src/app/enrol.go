@@ -20,6 +20,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/passphrase"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/claim"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/identity"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
@@ -277,11 +278,11 @@ func (client *deployClient) installCertificate(ctx context.Context, secrets, app
 	if err != nil {
 		return "", nil, nil, "", err
 	}
-	signing, err := loadDeployKey(secrets)
+	key, err := signing.Load(secrets)
 	if err != nil {
 		return "", nil, nil, "", exit.Failed(err)
 	}
-	signed, err := intent.SignCertificate(signing, intent.Certificate{
+	signed, err := intent.SignCertificate(key, intent.Certificate{
 		App: app, SHA256: intent.CertificateHash(chain), Nonce: nonce,
 		Settings: intent.ConfigHash(nodeSettings),
 	})

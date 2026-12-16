@@ -8,6 +8,7 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/operator"
 )
 
@@ -71,7 +72,7 @@ func initialize(dir string, keys bool) (publicKey string, makefile bool, err err
 			os.Remove(name)
 			return "", false, exit.Failed(err)
 		}
-		publicKey, err = generateDeployKey(secrets)
+		publicKey, err = signing.Generate(secrets)
 		if err != nil {
 			os.Remove(name)
 			return "", false, exit.Failed(err)

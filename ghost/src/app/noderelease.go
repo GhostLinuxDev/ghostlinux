@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/operator"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
@@ -342,7 +343,7 @@ func releaseSigner(secrets string) (keys.Signer, *keys.Keyring, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	deploy, err := loadDeployKey(secrets)
+	deploy, err := signing.Load(secrets)
 	if err != nil {
 		return nil, nil, err
 	}

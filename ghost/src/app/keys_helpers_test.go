@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"testing"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
@@ -17,7 +18,7 @@ func giveKeyList(t *testing.T, secrets string) keys.Envelope {
 	if err != nil {
 		t.Fatal(err)
 	}
-	deploy, err := loadDeployKey(secrets)
+	deploy, err := signing.Load(secrets)
 	if err != nil {
 		t.Fatal(err)
 	}

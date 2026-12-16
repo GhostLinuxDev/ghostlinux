@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/passphrase"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
@@ -43,7 +44,7 @@ func signedList(t *testing.T, secrets string) (keys.Envelope, *keys.List) {
 
 func TestRootsAndKeyLists(t *testing.T) {
 	secrets := filepath.Join(t.TempDir(), "secrets")
-	deployPublic, err := generateDeployKey(secrets)
+	deployPublic, err := signing.Generate(secrets)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,7 +261,7 @@ func TestRootFile(t *testing.T) {
 // bare hex, as ghost wrote them before keys named their algorithm.
 func TestRootWithOldDeployKey(t *testing.T) {
 	secrets := filepath.Join(t.TempDir(), "secrets")
-	deployPublic, err := generateDeployKey(secrets)
+	deployPublic, err := signing.Generate(secrets)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +270,7 @@ func TestRootWithOldDeployKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw, _ := deploy.Ed25519()
-	err = os.WriteFile(deployKeyPath(secrets)+".pub", []byte(hex.EncodeToString(raw)+"\n"), 0644)
+	err = os.WriteFile(signing.Path(secrets)+".pub", []byte(hex.EncodeToString(raw)+"\n"), 0644)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -289,11 +290,11 @@ func TestRootWithOldDeployKey(t *testing.T) {
 // cannot be read.
 func TestRootNeedsGoodDeployKey(t *testing.T) {
 	secrets := filepath.Join(t.TempDir(), "secrets")
-	_, err := generateDeployKey(secrets)
+	_, err := signing.Generate(secrets)
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = os.WriteFile(deployKeyPath(secrets)+".pub", []byte("not a key\n"), 0644)
+	err = os.WriteFile(signing.Path(secrets)+".pub", []byte("not a key\n"), 0644)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,8 +321,8 @@ func TestNewRootPassphraseFromEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the root does not open with the passphrase it was made with: %v", err)
 	}
-	t.Setenv(deployKey.Variable, "deploy passphrase")
-	_, err = deployKey.Fresh()
+	t.Setenv(signing.Passphrase.Variable, "deploy passphrase")
+	_, err = signing.Passphrase.Fresh()
 	if !errors.Is(err, passphrase.ErrNoTerminal) {
 		t.Fatalf("a new deploy key passphrase came from the environment: %v", err)
 	}

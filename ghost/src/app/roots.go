@@ -17,6 +17,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/passphrase"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/operator"
 )
@@ -69,7 +70,7 @@ func makeRoot(secrets, label string, out io.Writer) error {
 	}
 	// The deploy key is read first, so that a fault in it leaves no root
 	// behind.
-	deploy, err := readPublicKeyFile(deployKeyPath(secrets) + ".pub")
+	deploy, err := readPublicKeyFile(signing.Path(secrets) + ".pub")
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -435,11 +436,11 @@ func createRoot(secrets, label string, sealed passphrase.Key) (*keys.HybridKey, 
 	if err != nil {
 		return nil, err
 	}
-	err = writeNewFile(path, sealedSeed, 0600)
+	err = signing.WriteNewFile(path, sealedSeed, 0600)
 	if err != nil {
 		return nil, err
 	}
-	err = writeNewFile(path+".pub", []byte(key.Public().String()+"\n"), 0644)
+	err = signing.WriteNewFile(path+".pub", []byte(key.Public().String()+"\n"), 0644)
 	if err != nil {
 		os.Remove(path)
 		return nil, err
@@ -470,11 +471,11 @@ func writeKeyList(secrets string, envelope keys.Envelope, replace bool) error {
 	}
 	data = append(data, '\n')
 	if !replace {
-		return writeNewFile(path, data, 0644)
+		return signing.WriteNewFile(path, data, 0644)
 	}
 	temporary := path + ".new"
 	os.Remove(temporary)
-	err = writeNewFile(temporary, data, 0644)
+	err = signing.WriteNewFile(temporary, data, 0644)
 	if err != nil {
 		return err
 	}

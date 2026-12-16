@@ -7,6 +7,7 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 )
 
@@ -33,7 +34,7 @@ func (client *deployClient) sendConfig(ctx context.Context, dir string) ([]byte,
 // serviceConfig and the volume the host names: a deploy intent for the
 // host's one-time value, signed with the deploy key.
 func authorize(app config.App, host, nonce, release string, serviceConfig []byte) (intent.Signed, error) {
-	key, err := loadDeployKey(app.Secrets)
+	key, err := signing.Load(app.Secrets)
 	if err != nil {
 		return intent.Signed{}, exit.Failed(err)
 	}
