@@ -2,15 +2,12 @@ package app
 
 import (
 	"context"
-
 	"encoding/json"
 	"fmt"
-
 	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
-
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/appbuild"

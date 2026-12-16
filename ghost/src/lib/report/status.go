@@ -2,18 +2,14 @@ package report
 
 import (
 	"crypto/x509"
-
 	"fmt"
 	"io"
-
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
-
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
-
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/terminal"
 )

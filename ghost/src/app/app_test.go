@@ -29,7 +29,6 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github/githubtest"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodecert"
-
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/outputlog"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/passphrase"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/repo"
