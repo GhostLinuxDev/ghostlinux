@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/testenv"
 )
 
 // runMain makes the test binary run ghost itself, since main exits.
@@ -17,7 +19,7 @@ func TestMain(m *testing.M) {
 		main()
 		return
 	}
-	os.Exit(m.Run())
+	testenv.Main(m)
 }
 
 func TestMainExitCodes(t *testing.T) {

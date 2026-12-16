@@ -3,7 +3,6 @@ package rootkey
 import (
 	"os"
 	"path/filepath"
-
 	"strings"
 	"testing"
 

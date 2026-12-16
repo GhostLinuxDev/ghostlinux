@@ -6,11 +6,12 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/testenv"
 	"io"
 	"net"
 	"net/http/httptest"
 	"net/netip"
-	"os"
+
 	"testing"
 	"time"
 )
@@ -19,7 +20,7 @@ import (
 // would pass in a moment. TestRequestLimits puts them back.
 func TestMain(m *testing.M) {
 	unlimitedRequests = true
-	os.Exit(m.Run())
+	testenv.Main(m)
 }
 
 // A key gets a 429 from a route once it has sent it too many requests, while

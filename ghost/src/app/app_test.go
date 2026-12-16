@@ -12,7 +12,7 @@ import (
 	"debug/elf"
 	"encoding/binary"
 	"encoding/json"
-	hostapi "github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/deploy"
+	"fmt"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -39,10 +39,12 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/rootkey"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
+	hostapi "github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/identity"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/testenv"
 )
 
 // ghost init keeps a log once it has made the folder an app's, and none in a
@@ -451,9 +453,26 @@ func nodeRequest(t *testing.T) (*x509.CertificateRequest, *ecdsa.PrivateKey) {
 	return request, key
 }
 
-func init() {
+func TestMain(m *testing.M) {
 	// The real round count takes a noticeable time on every open.
 	passphrase.Rounds = 1000
+	// No test asks for a passphrase on the operator's terminal, reaches a
+	// host but a fake node on this machine, or fetches from GitHub.
+	passphrase.Ask = func(string) (string, error) { return "", passphrase.ErrNoTerminal }
+	dial := nodeclient.Dial
+	nodeclient.Dial = func(ctx context.Context, network, address string) (net.Conn, error) {
+		host, _, err := net.SplitHostPort(address)
+		if err != nil {
+			return nil, err
+		}
+		ip := net.ParseIP(host)
+		if ip == nil || !ip.IsLoopback() {
+			return nil, fmt.Errorf("a test dialled %s %s: tests reach only fake nodes on this machine", network, address)
+		}
+		return dial(ctx, network, address)
+	}
+	projectReleases = githubtest.New()
+	testenv.Main(m)
 }
 
 // answers replaces the passphrase prompt with replies given in turn, and
