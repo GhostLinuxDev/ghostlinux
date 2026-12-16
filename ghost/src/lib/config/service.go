@@ -10,14 +10,14 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 )
 
-// ServiceFileName is the app's settings and secrets, relative to its
+// serviceFileName is the app's settings and secrets, relative to its
 // folder. ghost sends it with every deploy, and only the app reads it.
-const ServiceFileName = "secrets/app.env"
+const serviceFileName = "secrets/app.env"
 
-// OldServiceFileName is what ServiceFileName was called before. ghost
+// oldServiceFileName is what serviceFileName was called before. ghost
 // refuses to deploy while it is there, so that an app is never sent an empty
 // config because its file was not renamed.
-const OldServiceFileName = "secrets/env"
+const oldServiceFileName = "secrets/env"
 
 // maxServiceConfig matches the limit the host enforces.
 const maxServiceConfig = 64 << 10
@@ -30,22 +30,22 @@ func ReadService(dir string) ([]byte, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	return ReadPrivateFile(dir, ServiceFileName)
+	return readPrivateFile(dir, serviceFileName)
 }
 
 // refuseOldService refuses a folder that still has a config under its
 // old name.
 func refuseOldService(dir string) error {
-	old := filepath.Join(dir, OldServiceFileName)
+	old := filepath.Join(dir, oldServiceFileName)
 	if !exists(old) {
 		return nil
 	}
-	return exit.Failed(fmt.Errorf("%s is now %s; run: mv %s %s", OldServiceFileName, ServiceFileName, old, filepath.Join(dir, ServiceFileName)))
+	return exit.Failed(fmt.Errorf("%s is now %s; run: mv %s %s", oldServiceFileName, serviceFileName, old, filepath.Join(dir, serviceFileName)))
 }
 
-// ReadPrivateFile returns a file of secrets in the app's folder, or false when
+// readPrivateFile returns a file of secrets in the app's folder, or false when
 // there is none. It and its folder must be private, and Git must ignore it.
-func ReadPrivateFile(dir, name string) ([]byte, bool, error) {
+func readPrivateFile(dir, name string) ([]byte, bool, error) {
 	path := filepath.Join(dir, name)
 	info, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {

@@ -18,7 +18,7 @@ func TestReadService(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(dir, ServiceFileName)
+	path := filepath.Join(dir, serviceFileName)
 	err = os.WriteFile(path, []byte("API_KEY=secret\n"), 0644)
 	if err != nil {
 		t.Fatal(err)
@@ -66,7 +66,7 @@ func TestReadServiceRefusesTheOldName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = os.WriteFile(filepath.Join(dir, OldServiceFileName), []byte("API_KEY=secret\n"), 0600)
+	err = os.WriteFile(filepath.Join(dir, oldServiceFileName), []byte("API_KEY=secret\n"), 0600)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestReadServiceRefusesTheOldName(t *testing.T) {
 	if exit.Code(err) != exit.CodeFailed {
 		t.Fatalf("a config under its old name: %v", err)
 	}
-	err = os.WriteFile(filepath.Join(dir, ServiceFileName), []byte("API_KEY=secret\n"), 0600)
+	err = os.WriteFile(filepath.Join(dir, serviceFileName), []byte("API_KEY=secret\n"), 0600)
 	if err != nil {
 		t.Fatal(err)
 	}

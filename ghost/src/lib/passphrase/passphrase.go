@@ -32,8 +32,8 @@ var ErrNoTerminal = errors.New("there is no terminal to ask for a passphrase on"
 // Ask is how ghost asks for a passphrase. Tests replace it.
 var Ask = prompt
 
-// Current returns the key's passphrase, from the environment or by asking.
-func (k Key) Current() (string, error) {
+// current returns the key's passphrase, from the environment or by asking.
+func (k Key) current() (string, error) {
 	if value := os.Getenv(k.Variable); value != "" {
 		return value, nil
 	}
@@ -75,7 +75,7 @@ const Attempts = 3
 // does not.
 func (k Key) Open(sealed []byte) ([]byte, error) {
 	for attempt := 1; ; attempt++ {
-		passphrase, err := k.Current()
+		passphrase, err := k.current()
 		if err != nil {
 			return nil, err
 		}

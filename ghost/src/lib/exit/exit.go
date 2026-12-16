@@ -6,55 +6,55 @@ package exit
 import "errors"
 
 // The exit codes ghost ends with. An error that carries none of these ends
-// it with CodeError.
+// it with codeError.
 const (
-	// CodeOK is success.
-	CodeOK = 0
-	// CodeError is any failure not given a code of its own.
-	CodeError = 1
+	// codeOK is success.
+	codeOK = 0
+	// codeError is any failure not given a code of its own.
+	codeError = 1
 	// CodeUsage is a mistake in how ghost was run or in the app's config:
 	// running it again unchanged fails again.
 	CodeUsage = 2
 	// CodeFailed is a failure on this machine, such as a key or file that
 	// cannot be read or written, or a check that a release fails.
 	CodeFailed = 3
-	// CodeUnreachable is a node that could not be connected to.
-	CodeUnreachable = 4
-	// CodeTimeout is a node that did not finish in time.
-	CodeTimeout = 5
+	// codeUnreachable is a node that could not be connected to.
+	codeUnreachable = 4
+	// codeTimeout is a node that did not finish in time.
+	codeTimeout = 5
 )
 
-// codeError is an error with the exit code it ends ghost with.
-type codeError struct {
+// marked is an error with the exit code it ends ghost with.
+type marked struct {
 	code int
 	err  error
 }
 
-func (e codeError) Error() string { return e.err.Error() }
+func (e marked) Error() string { return e.err.Error() }
 
-func (e codeError) Unwrap() error { return e.err }
+func (e marked) Unwrap() error { return e.err }
 
 // Usage marks err as a mistake in how ghost was run or in the app's config.
-func Usage(err error) error { return codeError{CodeUsage, err} }
+func Usage(err error) error { return marked{CodeUsage, err} }
 
 // Failed marks err as a failure on this machine.
-func Failed(err error) error { return codeError{CodeFailed, err} }
+func Failed(err error) error { return marked{CodeFailed, err} }
 
 // Unreachable marks err as a node that could not be connected to.
-func Unreachable(err error) error { return codeError{CodeUnreachable, err} }
+func Unreachable(err error) error { return marked{codeUnreachable, err} }
 
 // Timeout marks err as a node that did not finish in time.
-func Timeout(err error) error { return codeError{CodeTimeout, err} }
+func Timeout(err error) error { return marked{codeTimeout, err} }
 
-// Code returns the exit code for err: CodeOK for nil, the code the first
-// marked error in its chain carries, or CodeError for an error with none.
+// Code returns the exit code for err: codeOK for nil, the code the first
+// marked error in its chain carries, or codeError for an error with none.
 func Code(err error) int {
 	if err == nil {
-		return CodeOK
+		return codeOK
 	}
-	var marked codeError
-	if errors.As(err, &marked) {
-		return marked.code
+	var m marked
+	if errors.As(err, &m) {
+		return m.code
 	}
-	return CodeError
+	return codeError
 }

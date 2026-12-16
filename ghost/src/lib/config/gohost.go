@@ -8,10 +8,10 @@ import (
 	serviceconfig "github.com/ghostlinuxdev/ghostlinux/src/lib/config"
 )
 
-// GohostFileName holds GoHost's own settings for the app's nodes, relative
+// gohostFileName holds GoHost's own settings for the app's nodes, relative
 // to the app's folder. ghost enrol sends them as node settings. ghost deploy
 // never sends this file, so the app cannot read what it holds.
-const GohostFileName = "secrets/gohost.env"
+const gohostFileName = "secrets/gohost.env"
 
 // gohostConfigNames are the names gohost.env may hold:
 //
@@ -25,7 +25,7 @@ var gohostConfigNames = []string{"LOGD_URL", "LOGD_KEY"}
 // it has no such file. A name it does not know is refused, so that a setting
 // spelt wrongly is not left out without a word.
 func ReadGohost(dir string) (map[string]string, error) {
-	data, found, err := ReadPrivateFile(dir, GohostFileName)
+	data, found, err := readPrivateFile(dir, gohostFileName)
 	if err != nil {
 		return nil, err
 	}
@@ -35,7 +35,7 @@ func ReadGohost(dir string) (map[string]string, error) {
 	values := serviceconfig.Parse(string(data))
 	for name := range values {
 		if !slices.Contains(gohostConfigNames, name) {
-			return nil, exit.Usage(fmt.Errorf("%s: unknown name %s; it may hold %v", GohostFileName, name, gohostConfigNames))
+			return nil, exit.Usage(fmt.Errorf("%s: unknown name %s; it may hold %v", gohostFileName, name, gohostConfigNames))
 		}
 	}
 	return values, nil

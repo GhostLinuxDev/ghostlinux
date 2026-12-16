@@ -18,7 +18,7 @@ func TestReadGohost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(dir, GohostFileName)
+	path := filepath.Join(dir, gohostFileName)
 	err = os.WriteFile(path, []byte("LOGD_URL=https://logs.example.com\nLOGD_KEY=key\n"), 0600)
 	if err != nil {
 		t.Fatal(err)

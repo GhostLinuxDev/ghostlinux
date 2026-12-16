@@ -269,7 +269,7 @@ func checkService(dir string, app App) error {
 	if app.Health.Path != "" {
 		return fmt.Errorf("%s: a %s has no health path", FileName, app.Kind)
 	}
-	for _, name := range []string{ServiceFileName, OldServiceFileName} {
+	for _, name := range []string{serviceFileName, oldServiceFileName} {
 		if exists(filepath.Join(dir, name)) {
 			return fmt.Errorf("a %s takes no config, so remove %s", app.Kind, filepath.Join(dir, name))
 		}

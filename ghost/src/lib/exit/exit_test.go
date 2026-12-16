@@ -12,13 +12,13 @@ func TestCode(t *testing.T) {
 		err  error
 		want int
 	}{
-		"nil":         {nil, CodeOK},
-		"plain":       {cause, CodeError},
+		"nil":         {nil, codeOK},
+		"plain":       {cause, codeError},
 		"usage":       {Usage(cause), CodeUsage},
 		"failed":      {Failed(cause), CodeFailed},
-		"unreachable": {Unreachable(cause), CodeUnreachable},
-		"timeout":     {Timeout(cause), CodeTimeout},
-		"wrapped":     {fmt.Errorf("deploy: %w", Timeout(cause)), CodeTimeout},
+		"unreachable": {Unreachable(cause), codeUnreachable},
+		"timeout":     {Timeout(cause), codeTimeout},
+		"wrapped":     {fmt.Errorf("deploy: %w", Timeout(cause)), codeTimeout},
 		"outermost":   {Usage(fmt.Errorf("again: %w", Failed(cause))), CodeUsage},
 	} {
 		if got := Code(test.err); got != test.want {
