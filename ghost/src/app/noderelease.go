@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime/debug"
 	"slices"
 	"strings"
 
@@ -20,6 +19,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/repo"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/systemrelease"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/operator"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
@@ -32,27 +32,13 @@ const (
 	// releaseHashesLog is the SHA-256 of each file make release-hashes
 	// built, one "hash  name" a line, as CI's artifact holds it too.
 	releaseHashesLog = "output/log/release-hashes.log"
-	// manifestFile is a release's signed manifest, beside its files.
-	manifestFile = "manifest.json"
-	// releaseKernel and releaseInitramfs are a release's kernel and
-	// initramfs, which a node boots, by their names in the release.
-	releaseKernel    = "bzImage"
-	releaseInitramfs = "initramfs-node.cpio.gz"
 )
-
-// releaseHost is where the project's releases are built and published:
-// GitHub, through gh, as github.Releases does it. Tests replace it.
-type releaseHost interface {
-	CIRelease(tag, commit, dir string) error
-	Download(tag, name, dir string) (bool, error)
-	Publish(tag string, files []string, replace bool) error
-}
 
 // isNodeFile reports whether name, a file make release-hashes built, is one a
 // node runs, and so goes in the manifest. ghost's own binaries are released
 // with its v tags.
 func isNodeFile(name string) bool {
-	return name == releaseKernel || name == releaseInitramfs || (strings.HasPrefix(name, "gohost-linux-") && strings.HasSuffix(name, ".img") && !isPrivateFile(name))
+	return name == systemrelease.Kernel || name == systemrelease.Initramfs || (strings.HasPrefix(name, "gohost-linux-") && strings.HasSuffix(name, ".img") && !isPrivateFile(name))
 }
 
 // isPrivateFile reports whether name is one of the files that carry the
@@ -80,7 +66,7 @@ func checkNoPrivateFiles(files []release.File) error {
 // place, so that the build's caches are kept, and returned afterwards to the
 // branch or commit it was at. CI's build is fetched first, so a release CI
 // has not built stops verify before the longer build here.
-func verifyRelease(root, secrets string, version release.Version, oldestGhost string, build func() error, host releaseHost, out io.Writer) error {
+func verifyRelease(root, secrets string, version release.Version, oldestGhost string, build func() error, host systemrelease.Host, out io.Writer) error {
 	tag := version.Tag()
 	commit, err := repo.Git(root, "rev-parse", "--verify", "--quiet", tag+"^{commit}")
 	if err != nil {
@@ -156,14 +142,14 @@ func verifyRelease(root, secrets string, version release.Version, oldestGhost st
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(root, releaseOutput, manifestFile)
+	path := filepath.Join(root, releaseOutput, systemrelease.ManifestFile)
 	err = os.WriteFile(path, append(data, '\n'), 0644)
 	if err != nil {
 		return err
 	}
 	fmt.Fprintf(out, "Signed the manifest of release %s, for ghost %s or later.\n", version, oldestGhost)
 	fmt.Fprintf(out, "  Key:      %s\n", signer.Public().Fingerprint())
-	fmt.Fprintf(out, "  Manifest: %s\n", filepath.Join(releaseOutput, manifestFile))
+	fmt.Fprintf(out, "  Manifest: %s\n", filepath.Join(releaseOutput, systemrelease.ManifestFile))
 	fmt.Fprintf(out, "\nRelease verified, publish with: ghost release publish %s\n", version)
 	return nil
 }
@@ -200,13 +186,13 @@ func buildAtTag(root, tag, commit, head string, build func() error, out io.Write
 // publishRelease attaches the release's files and its signed manifest to its
 // tag's release, and then points channel at it. The channel file goes last,
 // so that it never names files that are not there yet.
-func publishRelease(root, secrets string, version release.Version, channel string, host releaseHost, out io.Writer) error {
+func publishRelease(root, secrets string, version release.Version, channel string, host systemrelease.Host, out io.Writer) error {
 	signer, keyring, err := releaseSigner(secrets)
 	if err != nil {
 		return err
 	}
 	dir := filepath.Join(root, releaseOutput)
-	data, err := os.ReadFile(filepath.Join(dir, manifestFile))
+	data, err := os.ReadFile(filepath.Join(dir, systemrelease.ManifestFile))
 	if errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("there is no signed manifest in %s; run ghost release verify %s", releaseOutput, version)
 	}
@@ -229,7 +215,7 @@ func publishRelease(root, secrets string, version release.Version, channel strin
 		}
 		files = append(files, path)
 	}
-	files = append(files, filepath.Join(dir, manifestFile))
+	files = append(files, filepath.Join(dir, systemrelease.ManifestFile))
 	err = host.Publish(version.Tag(), files, false)
 	if err != nil {
 		return err
@@ -241,7 +227,7 @@ func publishRelease(root, secrets string, version release.Version, channel strin
 // promoteRelease points channel at a release already published, by its
 // manifest there. An older release than the channel names pulls a bad one
 // back.
-func promoteRelease(secrets, channel string, version release.Version, host releaseHost, out io.Writer) error {
+func promoteRelease(secrets, channel string, version release.Version, host systemrelease.Host, out io.Writer) error {
 	signer, keyring, err := releaseSigner(secrets)
 	if err != nil {
 		return err
@@ -251,14 +237,14 @@ func promoteRelease(secrets, channel string, version release.Version, host relea
 		return err
 	}
 	defer os.RemoveAll(dir)
-	found, err := host.Download(version.Tag(), manifestFile, dir)
+	found, err := host.Download(version.Tag(), systemrelease.ManifestFile, dir)
 	if err != nil {
 		return err
 	}
 	if !found {
 		return fmt.Errorf("release %s has no manifest; publish it first", version)
 	}
-	data, err := os.ReadFile(filepath.Join(dir, manifestFile))
+	data, err := os.ReadFile(filepath.Join(dir, systemrelease.ManifestFile))
 	if err != nil {
 		return err
 	}
@@ -274,7 +260,7 @@ func promoteRelease(secrets, channel string, version release.Version, host relea
 
 // moveChannel signs the next revision of channel's file, naming version and
 // its manifest, and puts it in place of the one published.
-func moveChannel(channel string, version release.Version, manifest string, signer keys.Signer, keyring *keys.Keyring, host releaseHost, out io.Writer) error {
+func moveChannel(channel string, version release.Version, manifest string, signer keys.Signer, keyring *keys.Keyring, host systemrelease.Host, out io.Writer) error {
 	dir, err := os.MkdirTemp("", "ghost-channel-")
 	if err != nil {
 		return err
@@ -453,7 +439,7 @@ func releaseCommand(subcommand string, args []string, options releaseOptions) er
 	if err != nil {
 		return err
 	}
-	root, err := builtFile(dir, "")
+	root, err := systemrelease.BuiltFile(dir, "")
 	if err != nil {
 		return exit.Usage(err)
 	}
@@ -498,77 +484,4 @@ func makeReleaseHashes(root string) func() error {
 		}
 		return nil
 	}
-}
-
-// fetchRelease downloads into dir the kernel and initramfs of release
-// version, and its manifest, and returns them once they match the manifest,
-// which a key in the operator's list that may sign releases must have signed.
-func fetchRelease(secrets string, version release.Version, host releaseHost, dir string) (systemPair, error) {
-	keyring, err := keylist.Keyring(secrets)
-	if err != nil {
-		return systemPair{}, err
-	}
-	tag := version.Tag()
-	found, err := host.Download(tag, manifestFile, dir)
-	if err != nil {
-		return systemPair{}, err
-	}
-	if !found {
-		return systemPair{}, fmt.Errorf("release %s has no manifest; is it published?", version)
-	}
-	data, err := os.ReadFile(filepath.Join(dir, manifestFile))
-	if err != nil {
-		return systemPair{}, err
-	}
-	manifest, err := release.OpenManifest(data, keyring)
-	if err != nil {
-		return systemPair{}, err
-	}
-	if manifest.Version != version {
-		return systemPair{}, fmt.Errorf("the manifest of release %s is of %s", version, manifest.Name())
-	}
-	own := ghostVersion()
-	if own != "" {
-		err = manifest.AllowsGhost(own)
-		if err != nil {
-			return systemPair{}, err
-		}
-	}
-	pair := systemPair{name: manifest.Name(), manifest: data}
-	for _, file := range []struct {
-		name string
-		into *upgradeFile
-	}{{releaseKernel, &pair.kernel}, {releaseInitramfs, &pair.initramfs}} {
-		found, err := host.Download(tag, file.name, dir)
-		if err != nil {
-			return systemPair{}, err
-		}
-		if !found {
-			return systemPair{}, fmt.Errorf("release %s has no %s", version, file.name)
-		}
-		path := filepath.Join(dir, file.name)
-		body, err := os.ReadFile(path)
-		if err != nil {
-			return systemPair{}, err
-		}
-		err = manifest.Check(file.name, bytes.NewReader(body))
-		if err != nil {
-			return systemPair{}, err
-		}
-		*file.into = upgradeFile{path: path, data: body, hash: release.HashFile(body)}
-	}
-	return pair, nil
-}
-
-// ghostVersion returns this ghost's version when it is a release of ghost,
-// vMAJOR.MINOR.PATCH, and "" for a build between releases.
-func ghostVersion() string {
-	info, ok := debug.ReadBuildInfo()
-	if !ok || strings.ContainsAny(strings.TrimPrefix(info.Main.Version, "v"), "-+") {
-		return ""
-	}
-	if strings.Count(info.Main.Version, ".") != 2 || !strings.HasPrefix(info.Main.Version, "v") {
-		return ""
-	}
-	return info.Main.Version
 }

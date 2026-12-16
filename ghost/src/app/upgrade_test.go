@@ -21,6 +21,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github/githubtest"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/systemrelease"
 	hostapi "github.com/ghostlinuxdev/ghostlinux/gohost/src/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/update"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
@@ -252,13 +253,13 @@ func TestUpgrade(t *testing.T) {
 		version, _ := release.ParseVersion(text)
 		kernel, initramfs := bzImage("release "+text), []byte("\x1f\x8brelease "+text)
 		manifest, err := release.SignManifest(release.Manifest{Version: version, Ghost: "v0.1.0", Files: []release.File{
-			{Name: releaseKernel, SHA256: release.HashFile(kernel), Size: int64(len(kernel))},
-			{Name: releaseInitramfs, SHA256: release.HashFile(initramfs), Size: int64(len(initramfs))},
+			{Name: systemrelease.Kernel, SHA256: release.HashFile(kernel), Size: int64(len(kernel))},
+			{Name: systemrelease.Initramfs, SHA256: release.HashFile(initramfs), Size: int64(len(initramfs))},
 		}}, keys.Ed25519Signer(private))
 		if err != nil {
 			t.Fatal(err)
 		}
-		hub.Releases[version.Tag()] = map[string][]byte{manifestFile: manifest, releaseKernel: kernel, releaseInitramfs: initramfs}
+		hub.Releases[version.Tag()] = map[string][]byte{systemrelease.ManifestFile: manifest, systemrelease.Kernel: kernel, systemrelease.Initramfs: initramfs}
 	}
 	publish("2026.12.4")
 	err = upgrade(dir, app, options, upgradeOptions{release: "2026.12.4"})
@@ -285,7 +286,7 @@ func TestUpgrade(t *testing.T) {
 		t.Helper()
 		version, _ := release.ParseVersion(text)
 		data, err := release.SignChannel(release.Channel{Channel: release.Testing, Revision: revision, Version: version,
-			Manifest: release.HashFile(hub.Releases[version.Tag()][manifestFile])}, keys.Ed25519Signer(private))
+			Manifest: release.HashFile(hub.Releases[version.Tag()][systemrelease.ManifestFile])}, keys.Ed25519Signer(private))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -304,7 +305,7 @@ func TestUpgrade(t *testing.T) {
 	// A manifest replaced since the channel named it is refused.
 	publish("2026.12.6")
 	point(2, "2026.12.6")
-	hub.Releases["r2026.12.6"][manifestFile] = hub.Releases["r2026.12.4"][manifestFile]
+	hub.Releases["r2026.12.6"][systemrelease.ManifestFile] = hub.Releases["r2026.12.4"][systemrelease.ManifestFile]
 	err = upgrade(dir, app, options, upgradeOptions{})
 	if err == nil {
 		t.Fatal("sent a release whose manifest is not the one its channel names")
@@ -356,7 +357,7 @@ func TestBuiltFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = builtFile(app, builtInitramfs)
+	_, err = systemrelease.BuiltFile(app, builtInitramfs)
 	if err == nil {
 		t.Error("found a boot file with no go.mod above the app")
 	}
@@ -364,11 +365,11 @@ func TestBuiltFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path, err := builtFile(app, builtInitramfs)
+	path, err := systemrelease.BuiltFile(app, builtInitramfs)
 	if err != nil || path != filepath.Join(root, "output", "initramfs-node.cpio.gz") {
 		t.Fatalf("boot file: %s, %v", path, err)
 	}
-	path, err = builtFile(app, builtKernel)
+	path, err = systemrelease.BuiltFile(app, builtKernel)
 	if err != nil || path != filepath.Join(root, "output", "bzImage") {
 		t.Fatalf("kernel: %s, %v", path, err)
 	}

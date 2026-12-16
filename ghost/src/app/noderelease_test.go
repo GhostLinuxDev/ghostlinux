@@ -16,6 +16,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github/githubtest"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/repo"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/systemrelease"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
 )
@@ -112,7 +113,7 @@ func TestRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out strings.Builder
-	manifestPath := filepath.Join(root, releaseOutput, manifestFile)
+	manifestPath := filepath.Join(root, releaseOutput, systemrelease.ManifestFile)
 
 	// A build that differs from CI's is not signed.
 	different := maps.Clone(builtFiles)
@@ -176,7 +177,7 @@ func TestRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	published := hub.Releases["r2026.12.2"]
-	if len(published) != 4 || published[manifestFile] == nil || published["bzImage"] == nil {
+	if len(published) != 4 || published[systemrelease.ManifestFile] == nil || published["bzImage"] == nil {
 		t.Fatalf("published %v", slicesOf(published))
 	}
 	testing1 := channelAt(t, hub, keyring, release.Testing)
@@ -335,22 +336,22 @@ func TestFetchRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pair, err := fetchRelease(secrets, version, hub, t.TempDir())
+	pair, err := systemrelease.Fetch(secrets, version, hub, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pair.name != "release 2026.12.2" || string(pair.kernel.data) != "kernel" || string(pair.initramfs.data) != "initramfs" ||
-		pair.kernel.hash != release.HashFile([]byte("kernel")) {
+	if pair.Name != "release 2026.12.2" || string(pair.Kernel.Data) != "kernel" || string(pair.Initramfs.Data) != "initramfs" ||
+		pair.Kernel.Hash != release.HashFile([]byte("kernel")) {
 		t.Fatalf("fetched %+v", pair)
 	}
-	data, err := os.ReadFile(pair.kernel.path)
+	data, err := os.ReadFile(pair.Kernel.Path)
 	if err != nil || string(data) != "kernel" {
 		t.Fatalf("the kernel's file: %q, %v", data, err)
 	}
 
 	// A file replaced on the release is refused.
 	hub.Releases["r2026.12.2"]["bzImage"] = []byte("another kernel")
-	_, err = fetchRelease(secrets, version, hub, t.TempDir())
+	_, err = systemrelease.Fetch(secrets, version, hub, t.TempDir())
 	if err == nil {
 		t.Fatal("took a kernel that does not match the manifest")
 	}
@@ -365,14 +366,14 @@ func TestFetchRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hub.Releases["r2026.12.2"][manifestFile] = forged
-	_, err = fetchRelease(secrets, version, hub, t.TempDir())
+	hub.Releases["r2026.12.2"][systemrelease.ManifestFile] = forged
+	_, err = systemrelease.Fetch(secrets, version, hub, t.TempDir())
 	if err == nil {
 		t.Fatal("took a release whose manifest another key signed")
 	}
 	// And a release that was never published.
 	other, _ := release.ParseVersion("2026.12.3")
-	_, err = fetchRelease(secrets, other, hub, t.TempDir())
+	_, err = systemrelease.Fetch(secrets, other, hub, t.TempDir())
 	if err == nil || !strings.Contains(err.Error(), "no manifest") {
 		t.Fatalf("fetched an unpublished release: %v", err)
 	}
