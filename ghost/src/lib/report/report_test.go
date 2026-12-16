@@ -23,3 +23,12 @@ func TestLogs(t *testing.T) {
 		t.Errorf("no logs printed %q", out.String())
 	}
 }
+
+func TestKernelName(t *testing.T) {
+	if got := KernelName("7.3.7", "903af9ff638e"); got != "Linux 7.3.7, 903af9ff638e" {
+		t.Errorf("with a release: %q", got)
+	}
+	if got := KernelName("", "903af9ff638e"); got != "903af9ff638e" {
+		t.Errorf("without a release: %q", got)
+	}
+}
