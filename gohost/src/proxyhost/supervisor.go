@@ -22,8 +22,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ghostlinuxdev/ghostlinux/gohost/src/events"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/contact"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/events"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/handshakes"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/ratelimit"
 )

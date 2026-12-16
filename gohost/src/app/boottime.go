@@ -9,7 +9,7 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/ghostlinuxdev/ghostlinux/gohost/src/deploy"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/deploy"
 )
 
 // clockBoottime is Linux's clock of the time since the kernel started.

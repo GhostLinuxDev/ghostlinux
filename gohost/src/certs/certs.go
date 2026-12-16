@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ghostlinuxdev/ghostlinux/gohost/src/events"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/events"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/ratelimit"
 	"golang.org/x/crypto/acme/autocert"
 )

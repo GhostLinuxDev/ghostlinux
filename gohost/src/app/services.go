@@ -15,9 +15,9 @@ import (
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/agent"
-	"github.com/ghostlinuxdev/ghostlinux/gohost/src/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/logbuffer"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/uids"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 

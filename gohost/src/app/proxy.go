@@ -16,10 +16,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ghostlinuxdev/ghostlinux/gohost/src/events"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/proxyhost"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/uids"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/contact"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/events"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/handshakes"
 )
 

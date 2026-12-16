@@ -18,8 +18,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ghostlinuxdev/ghostlinux/gohost/src/events"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/logbuffer"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/events"
 )
 
 const (

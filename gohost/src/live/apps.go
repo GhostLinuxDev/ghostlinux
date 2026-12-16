@@ -15,9 +15,9 @@ import (
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/crashloop"
-	"github.com/ghostlinuxdev/ghostlinux/gohost/src/deploy"
-	"github.com/ghostlinuxdev/ghostlinux/gohost/src/events"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/contact"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/deploy"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/events"
 )
 
 // drainWait is how long a replaced app has to finish its requests.

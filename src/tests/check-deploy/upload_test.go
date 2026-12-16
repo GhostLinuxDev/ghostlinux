@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ghostlinuxdev/ghostlinux/gohost/src/deploy"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/deploy"
 )
 
 // pipeListener serves one in-memory connection, so the test needs no port.
