@@ -85,8 +85,9 @@ func Run(args []string) int {
 	return exit.Code(err)
 }
 
-// run runs the command. It starts log for a command whose output is kept, and
-// leaves stopping it to the caller, so that the log holds an error too.
+// run runs the command. It starts log once it knows the app folder to keep
+// it in, and leaves stopping it to the caller, so that the log holds an error
+// too.
 func run(args []string, log *outputlog.Log) error {
 	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
 		fmt.Println(usage)
@@ -212,6 +213,8 @@ func run(args []string, log *outputlog.Log) error {
 		if err != nil {
 			return err
 		}
+		// Only now is dir an app's folder, to keep a log in.
+		log.Start(dir, args)
 		if *asJSON {
 			created := map[string]string{"config": config.FileName, "public_key": publicKey}
 			if makefile {
@@ -236,9 +239,7 @@ func run(args []string, log *outputlog.Log) error {
 		return exit.Usage(err)
 	}
 	deployment.asJSON, deployment.verbose = *asJSON, *verbose
-	if logsOutput(command) {
-		log.Start(dir, args)
-	}
+	log.Start(dir, args)
 	if command == "passphrase" && removeProtection {
 		return unprotectDeployKey(app.Secrets)
 	}
@@ -268,14 +269,4 @@ func run(args []string, log *outputlog.Log) error {
 		return unlockHost(app, deployment, unlockFor)
 	}
 	return build(dir, app, noSign, *verbose, *asJSON)
-}
-
-// logsOutput reports whether a command's output is kept. These are the
-// commands that talk to a node.
-func logsOutput(command string) bool {
-	switch command {
-	case "deploy", "rollback", "status", "enrol", "remove", "upgrade", "restart":
-		return true
-	}
-	return false
 }
