@@ -329,11 +329,11 @@ func moveChannel(channel string, version release.Version, manifest string, signe
 // operator's key list lets it sign them, and a keyring that trusts what the
 // list does, to open what is published.
 func releaseSigner(secrets string) (keys.Signer, *keys.Keyring, error) {
-	err := checkReleaseKey(secrets)
+	err := keylist.CheckReleaseKey(secrets)
 	if err != nil {
 		return nil, nil, err
 	}
-	keyring, err := operatorKeyring(secrets)
+	keyring, err := keylist.Keyring(secrets)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -342,28 +342,6 @@ func releaseSigner(secrets string) (keys.Signer, *keys.Keyring, error) {
 		return nil, nil, err
 	}
 	return keys.Ed25519Signer(deploy), keyring, nil
-}
-
-// operatorKeyring returns a keyring holding the operator's key list, as a
-// node enrolled with it holds it.
-func operatorKeyring(secrets string) (*keys.Keyring, error) {
-	envelope, _, err := keylist.Read(secrets)
-	if err != nil {
-		return nil, err
-	}
-	roots, err := keys.ListRoots(envelope)
-	if err != nil {
-		return nil, err
-	}
-	keyring, err := keys.NewKeyring(nil, nil, func([]byte) error { return nil })
-	if err != nil {
-		return nil, err
-	}
-	_, err = keyring.Install(keys.OperatorScopes, roots, envelope)
-	if err != nil {
-		return nil, err
-	}
-	return keyring, nil
 }
 
 // checkFile returns nil if the file at path is the one manifest names name.
@@ -525,7 +503,7 @@ func makeReleaseHashes(root string) func() error {
 // version, and its manifest, and returns them once they match the manifest,
 // which a key in the operator's list that may sign releases must have signed.
 func fetchRelease(secrets string, version release.Version, host releaseHost, dir string) (systemPair, error) {
-	keyring, err := operatorKeyring(secrets)
+	keyring, err := keylist.Keyring(secrets)
 	if err != nil {
 		return systemPair{}, err
 	}

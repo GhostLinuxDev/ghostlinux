@@ -10,10 +10,9 @@ import (
 	"testing"
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodecert"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
-
-	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodecert"
 )
 
 // giveKeyList writes the operator's key list in secrets, as ghost root new

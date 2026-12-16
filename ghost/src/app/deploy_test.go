@@ -17,7 +17,6 @@ import (
 	"reflect"
 	"strings"
 	"sync/atomic"
-
 	"testing"
 	"time"
 

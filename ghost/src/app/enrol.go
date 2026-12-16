@@ -3,17 +3,13 @@ package app
 import (
 	"context"
 	"crypto/tls"
-
 	"encoding/json"
-
 	"errors"
 	"fmt"
 	"io/fs"
 	"net"
-
 	"os"
 	"path/filepath"
-
 	"strings"
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
@@ -21,10 +17,8 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodecert"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/passphrase"
-
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/claim"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/identity"
-
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
 )
 
@@ -130,7 +124,7 @@ func enrol(dir string, app config.App, options deployOptions, enrolment enrolOpt
 	if err != nil {
 		return err
 	}
-	given, err := giveRoots(ctx, client, app.Secrets, status)
+	given, err := client.GiveRoots(ctx, app.Secrets, status)
 	if err != nil {
 		return fmt.Errorf("the host took its certificate, but not the key list: %w", err)
 	}

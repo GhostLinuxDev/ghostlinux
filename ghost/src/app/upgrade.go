@@ -124,7 +124,7 @@ func upgrade(dir string, app config.App, options deployOptions, choice upgradeOp
 	if options.timeout <= 0 {
 		return exit.Usage(fmt.Errorf("--timeout must be positive"))
 	}
-	err = checkReleaseKey(app.Secrets)
+	err = keylist.CheckReleaseKey(app.Secrets)
 	if err != nil {
 		return exit.Failed(err)
 	}
@@ -236,7 +236,7 @@ func channelRelease(app config.App, hosts []string, options deployOptions, fetch
 		}
 		channel = follows
 	}
-	keyring, err := operatorKeyring(app.Secrets)
+	keyring, err := keylist.Keyring(app.Secrets)
 	if err != nil {
 		return release.Version{}, "", exit.Failed(err)
 	}
@@ -275,30 +275,6 @@ func readHostStatus(app config.App, host string, options deployOptions) (nodecli
 	ctx, cancel := context.WithTimeout(context.Background(), options.timeout)
 	defer cancel()
 	return client.Status(ctx)
-}
-
-// checkReleaseKey returns nil if the deploy key may sign releases in the
-// operator's key list, as a node that holds the list checks, so that a key
-// without the release scope, such as one for CI, is refused before any file
-// is sent. Without a key list there is nothing to check: a node then trusts
-// its image's deploy key with every scope.
-func checkReleaseKey(secrets string) error {
-	if !exists(keylist.Path(secrets)) {
-		return nil
-	}
-	_, list, err := keylist.Read(secrets)
-	if err != nil {
-		return err
-	}
-	deploy, err := signing.Load(secrets)
-	if err != nil {
-		return err
-	}
-	err = list.Allows(keys.Ed25519Signer(deploy).Public(), keys.ScopeRelease, "", keylist.Clock())
-	if err != nil {
-		return fmt.Errorf("the key list does not let this machine's deploy key sign releases, so no node would take the upgrade: %w", err)
-	}
-	return nil
 }
 
 // readUpgradeFile reads the file at path, or the one make image built at

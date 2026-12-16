@@ -15,7 +15,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-
 	"strings"
 	"syscall"
 	"time"
@@ -177,7 +176,7 @@ func deployTo(dir string, app config.App, host string, files releaseFiles, manif
 		}
 	}
 	if !options.dryRun {
-		updateKeyList(ctx, client, app.Secrets, host, status, options.asJSON)
+		client.UpdateKeyList(ctx, app.Secrets, host, status, options.asJSON)
 	}
 	if !options.asJSON {
 		fmt.Printf("%s current release: %s\n", host, shortRelease(status.Current))

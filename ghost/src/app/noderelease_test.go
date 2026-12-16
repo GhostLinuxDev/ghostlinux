@@ -3,7 +3,6 @@ package app
 import (
 	"crypto/ed25519"
 	"crypto/rand"
-
 	"errors"
 	"fmt"
 	"maps"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github/githubtest"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
 )
@@ -106,7 +106,7 @@ func TestRelease(t *testing.T) {
 	builds := 0
 	built := buildRelease(root, &builds)
 	hub := githubtest.New()
-	keyring, err := operatorKeyring(secrets)
+	keyring, err := keylist.Keyring(secrets)
 	if err != nil {
 		t.Fatal(err)
 	}

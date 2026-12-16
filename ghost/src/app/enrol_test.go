@@ -2,9 +2,7 @@ package app
 
 import (
 	"context"
-
 	"crypto/ed25519"
-
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"

@@ -63,7 +63,7 @@ func claimNode(ctx context.Context, client *nodeclient.Client, secrets, fingerpr
 	if err != nil {
 		return nil, err
 	}
-	roots, err := enrollingRoots(secrets, list)
+	roots, err := keylist.EnrollingRoots(secrets, list)
 	if err != nil {
 		return nil, err
 	}

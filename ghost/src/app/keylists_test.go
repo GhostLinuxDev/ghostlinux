@@ -18,7 +18,6 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
-
 	hostapi "github.com/ghostlinuxdev/ghostlinux/gohost/src/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/identity"
@@ -132,13 +131,13 @@ func TestGiveKeyList(t *testing.T) {
 	if err != nil || status.KeyLists["operator"] != 1 {
 		t.Fatalf("status: %v, %v", status.KeyLists, err)
 	}
-	updateKeyList(ctx, client, app.Secrets, "test", status, true)
+	client.UpdateKeyList(ctx, app.Secrets, "test", status, true)
 	if keyring.Versions()["operator"] != 2 || keyring.Allows(ci, keys.ScopeDeploy, "demo") != nil {
 		t.Fatalf("the node did not take version 2: %v", keyring.Versions())
 	}
 
 	// A node holding the list takes no roots again.
-	_, err = putKeyList(ctx, client, keyListRequest{List: mustEnvelope(t, secrets), Roots: []keys.PublicKey{ci}, Scopes: keys.OperatorScopes})
+	_, err = client.PutKeyList(ctx, nodeclient.KeyListRequest{List: mustEnvelope(t, secrets), Roots: []keys.PublicKey{ci}, Scopes: keys.OperatorScopes})
 	if err == nil {
 		t.Fatal("the node took roots twice")
 	}

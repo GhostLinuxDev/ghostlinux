@@ -414,7 +414,7 @@ func TestUpgradeNeedsReleaseKey(t *testing.T) {
 
 	// Without a key list the node trusts its image's key, so ghost goes on
 	// to the host.
-	err = checkReleaseKey(secrets)
+	err = keylist.CheckReleaseKey(secrets)
 	if err != nil {
 		t.Fatalf("no key list: %v", err)
 	}
@@ -440,7 +440,7 @@ func TestUpgradeNeedsReleaseKey(t *testing.T) {
 	}
 
 	writeList(1, keys.Entry{Key: deploy, Scopes: keys.DeployScopes})
-	err = checkReleaseKey(secrets)
+	err = keylist.CheckReleaseKey(secrets)
 	if err != nil {
 		t.Fatalf("a deploy key with the release scope: %v", err)
 	}
