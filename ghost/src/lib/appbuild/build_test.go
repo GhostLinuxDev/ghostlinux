@@ -1,4 +1,4 @@
-package app
+package appbuild
 
 import (
 	"bytes"
@@ -82,8 +82,8 @@ func TestBuildRunsMake(t *testing.T) {
 	appConfig := config.App{Name: "demo"}
 	// Outside Git, a build has no revision and is never counted as changed.
 	write("static.elf", testExecutable(t, false, "one"))
-	write(makefileName, []byte("ghost-build:\n\tmkdir -p bin\n\tcp static.elf bin/app\n"))
-	manifest, err := buildApp(app, appConfig, true, false)
+	write("Makefile", []byte("ghost-build:\n\tmkdir -p bin\n\tcp static.elf bin/app\n"))
+	manifest, err := Build(app, appConfig, true, false)
 	if err != nil || manifest.VCSRevision != "" || manifest.VCSDirty || manifest.Size == 0 || manifest.GoVersion != "" {
 		t.Fatalf("build: %+v, %v", manifest, err)
 	}
@@ -93,19 +93,19 @@ func TestBuildRunsMake(t *testing.T) {
 	}
 
 	// A build that writes nothing fails, and does not sign the old one.
-	write(makefileName, []byte("ghost-build:\n\ttrue\n"))
-	_, err = buildApp(app, appConfig, true, false)
+	write("Makefile", []byte("ghost-build:\n\ttrue\n"))
+	_, err = Build(app, appConfig, true, false)
 	if err == nil || !strings.Contains(err.Error(), "wrote no bin/app") {
 		t.Fatalf("a build that wrote nothing: %v", err)
 	}
 	write("dynamic.elf", testExecutable(t, true, "two"))
-	write(makefileName, []byte("ghost-build:\n\tmkdir -p bin\n\tcp dynamic.elf bin/app\n"))
-	_, err = buildApp(app, appConfig, true, false)
+	write("Makefile", []byte("ghost-build:\n\tmkdir -p bin\n\tcp dynamic.elf bin/app\n"))
+	_, err = Build(app, appConfig, true, false)
 	if err == nil || !strings.Contains(err.Error(), "linked dynamically") {
 		t.Fatalf("a dynamic executable: %v", err)
 	}
-	write(makefileName, []byte("other:\n\ttrue\n"))
-	_, err = buildApp(app, appConfig, true, false)
+	write("Makefile", []byte("other:\n\ttrue\n"))
+	_, err = Build(app, appConfig, true, false)
 	if err == nil || !strings.Contains(err.Error(), "make ghost-build") {
 		t.Fatalf("a Makefile with no ghost-build: %v", err)
 	}
@@ -147,7 +147,7 @@ func TestOnlyAppFolderMakesBuildDirty(t *testing.T) {
 	appConfig := config.App{Name: "demo"}
 	check := func(step string, want bool) {
 		t.Helper()
-		manifest, err := buildApp(app, appConfig, true, false)
+		manifest, err := Build(app, appConfig, true, false)
 		if err != nil {
 			t.Fatalf("%s: %v", step, err)
 		}

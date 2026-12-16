@@ -1,6 +1,6 @@
-// Package appbuild is an app's release as ghost builds and deploys it: its
-// manifest and ID, the Git tag that marks it, and the signed deploy intent
-// and config that activate it on a node.
+// Package appbuild is an app's release as ghost builds and deploys it: the
+// build that makes it, its manifest and ID, the Git tag that marks it, and
+// the signed deploy intent and config that activate it on a node.
 package appbuild
 
 import (

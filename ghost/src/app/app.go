@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/appbuild"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
@@ -219,9 +220,9 @@ func run(args []string, log *outputLog) error {
 		}
 		fmt.Println("Created", config.FileName)
 		if makefile {
-			fmt.Printf("Created %s, whose %s target builds a Go app to %s\n", makefileName, buildTarget, binaryName)
+			fmt.Printf("Created %s, whose %s target builds a Go app to %s\n", makefileName, appbuild.Target, appbuild.Binary)
 		} else {
-			fmt.Printf("Kept %s: its %s target must write a static Linux executable to %s\n", makefileName, buildTarget, binaryName)
+			fmt.Printf("Kept %s: its %s target must write a static Linux executable to %s\n", makefileName, appbuild.Target, appbuild.Binary)
 		}
 		if keys {
 			fmt.Println("Deploy public key:", publicKey)

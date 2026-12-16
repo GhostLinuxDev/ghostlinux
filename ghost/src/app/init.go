@@ -12,13 +12,6 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/operator"
 )
 
-// buildTarget is the make target that builds the app's executable to
-// binaryName, in whatever language the app is written.
-const buildTarget = "ghost-build"
-
-// binaryName is the app's executable, relative to the app folder.
-const binaryName = "bin/app"
-
 // makefileName is the Makefile ghost init writes for a Go app when the
 // folder has none.
 const makefileName = "Makefile"

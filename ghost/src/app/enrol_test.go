@@ -1,12 +1,15 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"debug/elf"
+	"encoding/binary"
 	"encoding/pem"
 	"math/big"
 	"net"
@@ -384,3 +387,35 @@ func (f *fakeService) Activate(id string, _ time.Duration, persist func() error)
 func (f *fakeService) Stop()            { f.stopped = true }
 func (f *fakeService) Restarts() uint64 { return 0 }
 func (f *fakeService) Logs() []string   { return nil }
+
+// testExecutable returns the header of an x86-64 Linux executable, with a
+// loader when dynamic is true, followed by tag so that each differs.
+func testExecutable(t *testing.T, dynamic bool, tag string) []byte {
+	t.Helper()
+	header := elf.Header64{
+		Type: uint16(elf.ET_EXEC), Machine: uint16(elf.EM_X86_64), Version: uint32(elf.EV_CURRENT),
+		Ehsize: 64, Phentsize: 56, Shentsize: 64,
+	}
+	copy(header.Ident[:], elf.ELFMAG)
+	header.Ident[elf.EI_CLASS] = byte(elf.ELFCLASS64)
+	header.Ident[elf.EI_DATA] = byte(elf.ELFDATA2LSB)
+	header.Ident[elf.EI_VERSION] = byte(elf.EV_CURRENT)
+	var progs []elf.Prog64
+	if dynamic {
+		progs = append(progs, elf.Prog64{Type: uint32(elf.PT_INTERP), Off: 64 + 56, Filesz: 1, Memsz: 1})
+		header.Phoff, header.Phnum = 64, 1
+	}
+	var out bytes.Buffer
+	err := binary.Write(&out, binary.LittleEndian, header)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, prog := range progs {
+		err = binary.Write(&out, binary.LittleEndian, prog)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	out.WriteString(tag)
+	return out.Bytes()
+}

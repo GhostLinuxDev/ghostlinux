@@ -59,7 +59,7 @@ func deploy(dir string, app config.App, options deployOptions) error {
 		return fmt.Errorf("lock deploy: %w", err)
 	}
 	if !options.noBuild {
-		if _, err := buildApp(dir, app, false, options.verbose); err != nil {
+		if _, err := appbuild.Build(dir, app, false, options.verbose); err != nil {
 			return err
 		}
 	}
