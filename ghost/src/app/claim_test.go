@@ -14,6 +14,7 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/passphrase"
 	hostapi "github.com/ghostlinuxdev/ghostlinux/gohost/src/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/claim"
@@ -116,7 +117,7 @@ func TestClaimEnrol(t *testing.T) {
 	if err != nil || !keyring.HasRoots() || !node.Enrolled() || len(configured) != 1 || configured[0].App != "demo" {
 		t.Fatalf("claim and enrol with the code: %v, configured %+v", err, configured)
 	}
-	if keyring.Versions()[operatorList] != 1 {
+	if keyring.Versions()[keylist.Name] != 1 {
 		t.Fatalf("the node holds %v", keyring.Versions())
 	}
 	// Claimed, the node takes the operator's key alone, and ghost verifies it

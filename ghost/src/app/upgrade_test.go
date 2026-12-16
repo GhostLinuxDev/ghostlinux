@@ -19,6 +19,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github/githubtest"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
 	hostapi "github.com/ghostlinuxdev/ghostlinux/gohost/src/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/update"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
@@ -424,7 +425,7 @@ func TestUpgradeNeedsReleaseKey(t *testing.T) {
 	deploy := keys.Ed25519Signer(private).Public()
 	writeList := func(version uint64, entry keys.Entry) {
 		t.Helper()
-		list := keys.List{Name: operatorList, Version: version, Keys: []keys.Entry{
+		list := keys.List{Name: keylist.Name, Version: version, Keys: []keys.Entry{
 			{Key: root.Public(), Scopes: []string{keys.ScopeRoot}}, entry,
 		}}
 		envelope, err := keys.SignList(list, root)

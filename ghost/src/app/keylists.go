@@ -4,13 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
+
 	"fmt"
 	"net/http"
 	"os"
 	"slices"
-	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
@@ -34,10 +34,10 @@ type keyListResult struct {
 // it must name the deploy key ghost connects with, which the node checks. A
 // node that holds the list already is sent a newer version, if there is one.
 func (client *deployClient) giveRoots(ctx context.Context, secrets string, status deployStatus) (*keyListResult, error) {
-	if !exists(keyListPath(secrets)) {
+	if !exists(keylist.Path(secrets)) {
 		return nil, nil
 	}
-	envelope, list, err := readKeyListFile(secrets)
+	envelope, list, err := keylist.Read(secrets)
 	if err != nil {
 		return nil, err
 	}
@@ -63,7 +63,7 @@ func enrollingRoots(secrets string, list *keys.List) ([]keys.PublicKey, error) {
 	if err != nil {
 		return nil, err
 	}
-	err = list.Allows(keys.Ed25519Signer(deploy).Public(), keys.ScopeEnrol, "", keyClock())
+	err = list.Allows(keys.Ed25519Signer(deploy).Public(), keys.ScopeEnrol, "", keylist.Clock())
 	if err != nil {
 		return nil, fmt.Errorf("the key list does not let this machine's deploy key enrol, so the node would shut it out: %w", err)
 	}
@@ -80,10 +80,10 @@ func enrollingRoots(secrets string, list *keys.List) ([]keys.PublicKey, error) {
 // this machine has, if it is newer. A deploy matters more than the list, so
 // a failure is only reported.
 func (client *deployClient) updateKeyList(ctx context.Context, secrets string, host string, status deployStatus, quiet bool) {
-	if !exists(keyListPath(secrets)) {
+	if !exists(keylist.Path(secrets)) {
 		return
 	}
-	envelope, list, err := readKeyListFile(secrets)
+	envelope, list, err := keylist.Read(secrets)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "ghost: could not read the key list: %v\n", err)
 		return
@@ -120,33 +120,4 @@ func (client *deployClient) putKeyList(ctx context.Context, request keyListReque
 		return nil, err
 	}
 	return &result, nil
-}
-
-// readKeyListFile reads the key list ghost last signed, and its envelope.
-func readKeyListFile(secrets string) (keys.Envelope, *keys.List, error) {
-	data, err := os.ReadFile(keyListPath(secrets))
-	if errors.Is(err, os.ErrNotExist) {
-		return keys.Envelope{}, nil, fmt.Errorf("there is no key list: make a root with ghost root new")
-	}
-	if err != nil {
-		return keys.Envelope{}, nil, err
-	}
-	var envelope keys.Envelope
-	err = json.Unmarshal(data, &envelope)
-	if err != nil {
-		return keys.Envelope{}, nil, fmt.Errorf("%s: %w", keyListPath(secrets), err)
-	}
-	roots, err := keys.ListRoots(envelope)
-	if err != nil {
-		return keys.Envelope{}, nil, fmt.Errorf("%s: %w", keyListPath(secrets), err)
-	}
-	// A root's expiry does not stop ghost reading the list it signed.
-	list, err := keys.AcceptFirst(envelope, roots, time.Time{})
-	if err != nil {
-		return keys.Envelope{}, nil, fmt.Errorf("%s: %w", keyListPath(secrets), err)
-	}
-	if list.Name != operatorList {
-		return keys.Envelope{}, nil, fmt.Errorf("%s is the %s key list", keyListPath(secrets), list.Name)
-	}
-	return envelope, list, nil
 }

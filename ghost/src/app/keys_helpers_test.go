@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"testing"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
@@ -22,7 +23,7 @@ func giveKeyList(t *testing.T, secrets string) keys.Envelope {
 	if err != nil {
 		t.Fatal(err)
 	}
-	list := keys.List{Name: operatorList, Version: 1, Keys: []keys.Entry{
+	list := keys.List{Name: keylist.Name, Version: 1, Keys: []keys.Entry{
 		{Key: root.Public(), Label: "root", Scopes: []string{keys.ScopeRoot}},
 		{Key: keys.Ed25519Signer(deploy).Public(), Label: "deploy", Scopes: keys.DeployScopes},
 	}}

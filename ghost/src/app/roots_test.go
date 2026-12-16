@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/passphrase"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
@@ -26,7 +27,7 @@ func rootAnswers(t *testing.T, signing, made string) {
 
 func signedList(t *testing.T, secrets string) (keys.Envelope, *keys.List) {
 	t.Helper()
-	data, err := os.ReadFile(keyListPath(secrets))
+	data, err := os.ReadFile(keylist.Path(secrets))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +181,7 @@ func TestRootNeedsAPassphrase(t *testing.T) {
 	if err == nil {
 		t.Fatal("made a root with no passphrase")
 	}
-	if exists(rootKeyPath(secrets, "root")) || exists(keyListPath(secrets)) {
+	if exists(rootKeyPath(secrets, "root")) || exists(keylist.Path(secrets)) {
 		t.Fatal("a failed root left files")
 	}
 	answers(t, "p", "p")

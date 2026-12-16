@@ -17,6 +17,7 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/operator"
@@ -346,7 +347,7 @@ func releaseSigner(secrets string) (keys.Signer, *keys.Keyring, error) {
 // operatorKeyring returns a keyring holding the operator's key list, as a
 // node enrolled with it holds it.
 func operatorKeyring(secrets string) (*keys.Keyring, error) {
-	envelope, _, err := readKeyListFile(secrets)
+	envelope, _, err := keylist.Read(secrets)
 	if err != nil {
 		return nil, err
 	}

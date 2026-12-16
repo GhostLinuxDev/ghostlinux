@@ -16,15 +16,12 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/passphrase"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/operator"
 )
-
-// operatorList names the operator's key list. A node is given it, and its
-// roots, when it is enrolled.
-const operatorList = "operator"
 
 var rootKey = passphrase.Key{Name: "root key", Variable: "GHOST_ROOT_PASSPHRASE"}
 
@@ -37,11 +34,6 @@ var validLabel = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 // rootKeyPath is the sealed seed of the root with label.
 func rootKeyPath(secrets, label string) string {
 	return filepath.Join(secrets, "roots", label, "key")
-}
-
-// keyListPath is the signed key list, the latest version ghost signed.
-func keyListPath(secrets string) string {
-	return filepath.Join(secrets, "keys", operatorList+".json")
 }
 
 // keyOptions are the options of ghost root and ghost keys.
@@ -58,15 +50,12 @@ type keyOptions struct {
 	asJSON   bool
 }
 
-// keyClock is the time keys expire against. Tests replace it.
-var keyClock = time.Now
-
 // makeRoot makes the operator's first root and signs the first version of
 // the key list with it, naming the deploy key, if there is one, with the
 // scopes of a deploy key.
 func makeRoot(secrets, label string, out io.Writer) error {
-	if exists(keyListPath(secrets)) {
-		return fmt.Errorf("%s exists: add another root with ghost root add", keyListPath(secrets))
+	if exists(keylist.Path(secrets)) {
+		return fmt.Errorf("%s exists: add another root with ghost root add", keylist.Path(secrets))
 	}
 	// The deploy key is read first, so that a fault in it leaves no root
 	// behind.
@@ -79,7 +68,7 @@ func makeRoot(secrets, label string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	list := keys.List{Name: operatorList, Version: 1, Keys: []keys.Entry{
+	list := keys.List{Name: keylist.Name, Version: 1, Keys: []keys.Entry{
 		{Key: root.Public(), Label: label, Scopes: []string{keys.ScopeRoot}},
 	}}
 	if hasDeploy {
@@ -89,7 +78,7 @@ func makeRoot(secrets, label string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	_, err = keys.AcceptFirst(envelope, []keys.PublicKey{root.Public()}, keyClock())
+	_, err = keys.AcceptFirst(envelope, []keys.PublicKey{root.Public()}, keylist.Clock())
 	if err != nil {
 		return err
 	}
@@ -98,7 +87,7 @@ func makeRoot(secrets, label string, out io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(out, "Made root %q, %s\n", label, root.Public().Fingerprint())
-	fmt.Fprintf(out, "Signed version 1 of the key list in %s\n", keyListPath(secrets))
+	fmt.Fprintf(out, "Signed version 1 of the key list in %s\n", keylist.Path(secrets))
 	fmt.Fprintln(out, "Keep a copy of the sealed root key offline. Without a root, no list can be changed.")
 	return nil
 }
@@ -153,7 +142,7 @@ func addKey(secrets, text string, options keyOptions, out io.Writer) error {
 		if err != nil {
 			return fmt.Errorf("--expires takes a date such as 2027-12-31: %w", err)
 		}
-		if !entry.Expires.After(keyClock()) {
+		if !entry.Expires.After(keylist.Clock()) {
 			return errors.New("--expires is not in the future")
 		}
 	}
@@ -277,7 +266,7 @@ func signNext(secrets string, current *keys.List, next keys.List, signer labelle
 	if err != nil {
 		return err
 	}
-	_, err = current.Accept(envelope, keyClock())
+	_, err = current.Accept(envelope, keylist.Clock())
 	if err != nil {
 		return err
 	}
@@ -322,7 +311,7 @@ func openSigningRoot(secrets string, current *keys.List, options keyOptions) (la
 		return labelledRoot{}, err
 	}
 	// Check the root may sign before asking for its passphrase.
-	err = current.Allows(public, keys.ScopeRoot, "", keyClock())
+	err = current.Allows(public, keys.ScopeRoot, "", keylist.Clock())
 	if err != nil {
 		return labelledRoot{}, fmt.Errorf("root %q cannot sign the key list: %w", label, err)
 	}
@@ -357,7 +346,7 @@ func openRootFile(current *keys.List, path string) (labelledRoot, error) {
 		return labelledRoot{}, err
 	}
 	if err == nil {
-		err = current.Allows(public, keys.ScopeRoot, "", keyClock())
+		err = current.Allows(public, keys.ScopeRoot, "", keylist.Clock())
 		if err != nil {
 			return labelledRoot{}, fmt.Errorf("%s cannot sign the key list: %w", path, err)
 		}
@@ -380,7 +369,7 @@ func openRootFile(current *keys.List, path string) (labelledRoot, error) {
 	if !public.IsZero() && !key.Public().Equal(public) {
 		return labelledRoot{}, fmt.Errorf("%s does not match its public key", path)
 	}
-	err = current.Allows(key.Public(), keys.ScopeRoot, "", keyClock())
+	err = current.Allows(key.Public(), keys.ScopeRoot, "", keylist.Clock())
 	if err != nil {
 		return labelledRoot{}, fmt.Errorf("%s cannot sign the key list: %w", path, err)
 	}
@@ -453,14 +442,14 @@ func createRoot(secrets, label string, sealed passphrase.Key) (*keys.HybridKey, 
 // signed by one of them: ghost checks the root it signs with against it, and
 // a node checks every list against the one before.
 func readOwnKeyList(secrets string) (*keys.List, error) {
-	_, list, err := readKeyListFile(secrets)
+	_, list, err := keylist.Read(secrets)
 	return list, err
 }
 
 // writeKeyList writes envelope as the key list, replacing the one there only
 // if replace is set.
 func writeKeyList(secrets string, envelope keys.Envelope, replace bool) error {
-	path := keyListPath(secrets)
+	path := keylist.Path(secrets)
 	err := os.MkdirAll(filepath.Dir(path), 0700)
 	if err != nil {
 		return err

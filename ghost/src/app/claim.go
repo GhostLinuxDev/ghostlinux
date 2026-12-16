@@ -10,6 +10,7 @@ import (
 	"os"
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/claim"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
@@ -54,10 +55,10 @@ func claimOrConfirm(ctx context.Context, client *deployClient, host, secrets, fi
 // depends on the code to one that does not: something posing as the node
 // would search the MAC for the code offline.
 func claimNode(ctx context.Context, client *deployClient, secrets, fingerprint, code string, offer claim.Offer) (*claim.Result, error) {
-	if !exists(keyListPath(secrets)) {
+	if !exists(keylist.Path(secrets)) {
 		return nil, exit.Failed(errors.New("there is no key list to claim the node with: make a root with ghost root new"))
 	}
-	envelope, list, err := readKeyListFile(secrets)
+	envelope, list, err := keylist.Read(secrets)
 	if err != nil {
 		return nil, err
 	}

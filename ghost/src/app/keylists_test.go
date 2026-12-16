@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 
 	hostapi "github.com/ghostlinuxdev/ghostlinux/gohost/src/deploy"
@@ -153,7 +154,7 @@ func served(t *testing.T, node *identity.Node) *x509.Certificate {
 
 func mustEnvelope(t *testing.T, secrets string) keys.Envelope {
 	t.Helper()
-	envelope, _, err := readKeyListFile(secrets)
+	envelope, _, err := keylist.Read(secrets)
 	if err != nil {
 		t.Fatal(err)
 	}

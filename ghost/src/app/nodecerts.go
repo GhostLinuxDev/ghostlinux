@@ -15,6 +15,7 @@ import (
 	"net"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
@@ -47,7 +48,7 @@ func (d deployIssuer) issue(request *x509.CertificateRequest, names []string) ([
 // nodeIssuer returns the deploy key as the issuer of node certificates, if
 // the key list lets it enrol.
 func nodeIssuer(secrets string) (deployIssuer, error) {
-	_, list, err := readKeyListFile(secrets)
+	_, list, err := keylist.Read(secrets)
 	if err != nil {
 		return deployIssuer{}, err
 	}
@@ -55,7 +56,7 @@ func nodeIssuer(secrets string) (deployIssuer, error) {
 	if err != nil {
 		return deployIssuer{}, err
 	}
-	err = list.Allows(keys.Ed25519Signer(key).Public(), keys.ScopeEnrol, "", keyClock())
+	err = list.Allows(keys.Ed25519Signer(key).Public(), keys.ScopeEnrol, "", keylist.Clock())
 	if err != nil {
 		return deployIssuer{}, fmt.Errorf("the deploy key cannot sign node certificates: %w", err)
 	}
@@ -69,7 +70,7 @@ func (client *deployClient) reissueDue(secrets string) bool {
 	if client.peer == nil {
 		return false
 	}
-	if !exists(keyListPath(secrets)) {
+	if !exists(keylist.Path(secrets)) {
 		return false
 	}
 	key, err := signing.Load(secrets)
@@ -93,14 +94,14 @@ type hostVerifier struct {
 // newHostVerifier returns the verifier for the hosts of secrets, from the
 // key list.
 func newHostVerifier(secrets string) (*hostVerifier, error) {
-	_, list, err := readKeyListFile(secrets)
+	_, list, err := keylist.Read(secrets)
 	if err != nil {
 		return nil, err
 	}
 	verifier := &hostVerifier{}
 	for _, entry := range list.Keys {
 		key, ok := entry.Key.Ed25519()
-		if ok && list.Allows(entry.Key, keys.ScopeEnrol, "", keyClock()) == nil {
+		if ok && list.Allows(entry.Key, keys.ScopeEnrol, "", keylist.Clock()) == nil {
 			verifier.signers = append(verifier.signers, key)
 		}
 	}

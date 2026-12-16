@@ -15,6 +15,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
@@ -281,10 +282,10 @@ func readHostStatus(app config.App, host string, options deployOptions) (deployS
 // is sent. Without a key list there is nothing to check: a node then trusts
 // its image's deploy key with every scope.
 func checkReleaseKey(secrets string) error {
-	if !exists(keyListPath(secrets)) {
+	if !exists(keylist.Path(secrets)) {
 		return nil
 	}
-	_, list, err := readKeyListFile(secrets)
+	_, list, err := keylist.Read(secrets)
 	if err != nil {
 		return err
 	}
@@ -292,7 +293,7 @@ func checkReleaseKey(secrets string) error {
 	if err != nil {
 		return err
 	}
-	err = list.Allows(keys.Ed25519Signer(deploy).Public(), keys.ScopeRelease, "", keyClock())
+	err = list.Allows(keys.Ed25519Signer(deploy).Public(), keys.ScopeRelease, "", keylist.Clock())
 	if err != nil {
 		return fmt.Errorf("the key list does not let this machine's deploy key sign releases, so no node would take the upgrade: %w", err)
 	}
