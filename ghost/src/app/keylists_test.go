@@ -18,6 +18,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/hosts"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/rootkey"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
 	hostapi "github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/deploy"
@@ -114,9 +115,9 @@ func TestGiveKeyList(t *testing.T) {
 	}
 
 	// The root adds a key, and a deploy's status check passes it on.
-	t.Setenv(rootKey.Variable, "root passphrase")
+	t.Setenv(rootkey.Passphrase.Variable, "root passphrase")
 	ci := keys.Ed25519Key(ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize)).Public().(ed25519.PublicKey))
-	err = addKey(secrets, ci.String(), keyOptions{label: "ci", scopes: "deploy", apps: "demo"}, &strings.Builder{})
+	err = addKey(secrets, ci.String(), keysOptions{label: "ci", scopes: "deploy", apps: "demo"}, &strings.Builder{})
 	if err != nil {
 		t.Fatal(err)
 	}

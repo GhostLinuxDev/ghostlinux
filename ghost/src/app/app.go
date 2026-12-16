@@ -92,7 +92,8 @@ func run(args []string, log *outputlog.Log) error {
 	var rollbackTarget, component string
 	var upgradeChoice upgradeOptions
 	var enrolment enrolOptions
-	var keyChange keyOptions
+	var rootChoice rootOptions
+	var keysChoice keysOptions
 	var releaseChoice releaseOptions
 	var subcommand string
 	var unlockFor time.Duration
@@ -146,15 +147,16 @@ func run(args []string, log *outputlog.Log) error {
 			flags.BoolVar(&enrolment.force, "force", false, "send settings whose deploy_from leaves out the address ghost connects from")
 			flags.StringVar(&enrolment.code, "code", "", "the claim code from the console of a node that holds no roots, to claim it")
 		}
-	case "root", "keys":
-		flags.StringVar(&keyChange.root, "root", "", "label of the root that signs, if more than one is on this machine")
-		flags.StringVar(&keyChange.rootFile, "root-file", "", "sealed root key that signs, kept elsewhere, such as on a USB stick")
-		if command == "keys" {
-			flags.StringVar(&keyChange.label, "label", "", "whose key it is, such as laptop or ci")
-			flags.StringVar(&keyChange.scopes, "scopes", "", "scopes of the key, separated by commas: deploy, enrol, settings and release (default all four)")
-			flags.StringVar(&keyChange.apps, "apps", "", "apps the key may deploy, separated by commas (default all)")
-			flags.StringVar(&keyChange.expires, "expires", "", "date the key stops working, such as 2027-12-31 (default never)")
-		}
+	case "root":
+		flags.StringVar(&rootChoice.root, "root", "", "label of the root that signs, if more than one is on this machine")
+		flags.StringVar(&rootChoice.rootFile, "root-file", "", "sealed root key that signs, kept elsewhere, such as on a USB stick")
+	case "keys":
+		flags.StringVar(&keysChoice.root, "root", "", "label of the root that signs, if more than one is on this machine")
+		flags.StringVar(&keysChoice.rootFile, "root-file", "", "sealed root key that signs, kept elsewhere, such as on a USB stick")
+		flags.StringVar(&keysChoice.label, "label", "", "whose key it is, such as laptop or ci")
+		flags.StringVar(&keysChoice.scopes, "scopes", "", "scopes of the key, separated by commas: deploy, enrol, settings and release (default all four)")
+		flags.StringVar(&keysChoice.apps, "apps", "", "apps the key may deploy, separated by commas (default all)")
+		flags.StringVar(&keysChoice.expires, "expires", "", "date the key stops working, such as 2027-12-31 (default never)")
 	case "release":
 		flags.StringVar(&releaseChoice.ghost, "ghost", "", "oldest ghost that can upgrade nodes to the release, such as v0.1.0 (default the newest v tag before it)")
 		flags.StringVar(&releaseChoice.channel, "channel", release.Testing, "channel ghost release publish points at the release")
@@ -174,9 +176,12 @@ func run(args []string, log *outputlog.Log) error {
 	if command == "release" {
 		return releaseCommand(log, args, subcommand, extra, releaseChoice)
 	}
-	if command == "root" || command == "keys" {
-		keyChange.asJSON = *asJSON
-		return keyCommand(command, subcommand, extra, keyChange)
+	if command == "root" {
+		return runRoot(subcommand, extra, rootChoice)
+	}
+	if command == "keys" {
+		keysChoice.asJSON = *asJSON
+		return runKeys(subcommand, extra, keysChoice)
 	}
 	// ghost deploy may name its host after its options instead.
 	if command == "deploy" && deployTarget == "" && len(extra) == 1 {

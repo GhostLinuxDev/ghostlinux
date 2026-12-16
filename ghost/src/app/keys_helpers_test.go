@@ -36,7 +36,7 @@ func giveKeyList(t *testing.T, secrets string) keys.Envelope {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = writeKeyList(secrets, envelope, false)
+	err = keylist.Write(secrets, envelope, false)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -436,7 +436,7 @@ func TestUpgradeNeedsReleaseKey(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		err = writeKeyList(secrets, envelope, true)
+		err = keylist.Write(secrets, envelope, true)
 		if err != nil {
 			t.Fatal(err)
 		}

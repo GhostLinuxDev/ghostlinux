@@ -208,6 +208,16 @@ func find(dir string) (string, App, error) {
 	}
 }
 
+// SecretsFor returns the secrets folder of the app dir is in, or the
+// operator's when dir is in no app.
+func SecretsFor(dir string) (string, error) {
+	_, app, err := Find(dir)
+	if err == nil {
+		return app.Secrets, nil
+	}
+	return operator.Dir()
+}
+
 // secretsDir returns the folder holding ghost's credentials. They live in
 // the operator's config folder, outside any checkout, so that neither an app
 // nor a build sees them. The "secrets" setting in ghost.json names another.
