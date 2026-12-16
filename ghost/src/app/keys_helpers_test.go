@@ -1,13 +1,19 @@
 package app
 
 import (
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
 	"testing"
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
+
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodecert"
 )
 
 // giveKeyList writes the operator's key list in secrets, as ghost root new
@@ -62,7 +68,7 @@ func bakedKeyring(t *testing.T, envelope keys.Envelope) *keys.Keyring {
 func nodeCertificate(t *testing.T, deploy ed25519.PrivateKey, names ...string) tls.Certificate {
 	t.Helper()
 	request, key := nodeRequest(t)
-	_, certificate, err := deployIssuer{deploy}.issue(request, names)
+	_, certificate, err := nodecert.Issuer{Key: deploy}.Issue(request, names)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,4 +79,22 @@ func nodeCertificate(t *testing.T, deploy ed25519.PrivateKey, names ...string) t
 // has, for a fake node with no updates to report.
 func noUpdates() any {
 	return map[string]any{}
+}
+
+// nodeRequest returns a certificate request from a new key, as a node sends.
+func nodeRequest(t *testing.T) (*x509.CertificateRequest, *ecdsa.PrivateKey) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{}, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, err := x509.ParseCertificateRequest(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return request, key
 }

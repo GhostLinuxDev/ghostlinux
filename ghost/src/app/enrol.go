@@ -1,30 +1,30 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"crypto/tls"
-	"crypto/x509"
+
 	"encoding/json"
-	"encoding/pem"
+
 	"errors"
 	"fmt"
 	"io/fs"
 	"net"
-	"net/http"
+
 	"os"
 	"path/filepath"
-	"slices"
+
 	"strings"
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodecert"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/passphrase"
-	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
+
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/claim"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/identity"
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
+
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
 )
 
@@ -42,13 +42,6 @@ type enrolOptions struct {
 	// force has the node take settings whose deploy_from leaves out the
 	// address ghost connects from.
 	force bool
-}
-
-// hostIdentity is the reply to GET /v1/identity.
-type hostIdentity struct {
-	Enrolled    bool   `json:"enrolled"`
-	Fingerprint string `json:"fingerprint"`
-	Request     string `json:"request"`
 }
 
 // enrol signs a certificate for a host's own key with the deploy key and
@@ -82,7 +75,7 @@ func enrol(dir string, app config.App, options deployOptions, enrolment enrolOpt
 			return exit.Usage(fmt.Errorf("--code: %w", err))
 		}
 	}
-	issuer, err := nodeIssuer(app.Secrets)
+	issuer, err := nodecert.NewIssuer(app.Secrets)
 	if err != nil {
 		return exit.Failed(err)
 	}
@@ -133,7 +126,7 @@ func enrol(dir string, app config.App, options deployOptions, enrolment enrolOpt
 	if client.Peer != nil {
 		previous = identity.Fingerprint(client.Peer.PublicKey)
 	}
-	requested, names, certificate, outcome, err := installCertificate(ctx, client, app.Secrets, app.Name, issuer, target.Address, enrolment.names, status.Nonce, pinned, enrolment.rekey, enrolment.force, node)
+	requested, names, certificate, outcome, err := nodecert.Install(ctx, client, app.Secrets, app.Name, issuer, target.Address, enrolment.names, status.Nonce, pinned, enrolment.rekey, enrolment.force, node)
 	if err != nil {
 		return err
 	}
@@ -238,77 +231,6 @@ func servesApp(host, serves, app string) error {
 	return nil
 }
 
-// installCertificate signs a certificate for the host's own key with the host
-// CA and gives it to the host, which serves it at once. It uses up nonce, the
-// host's one-time value. pinned is the fingerprint of the key the host
-// presented when it could not be verified, or empty. With rekey, the host
-// makes a new key and the certificate is for that one, which the host
-// switches to as it installs it. With force, the host takes settings whose
-// deploy_from leaves out ghost's address. node is the host's
-// encoded settings, or nil to leave the ones it has. It returns the node
-// key's fingerprint, the certificate's names, the certificate, and what the
-// host did with the settings.
-func installCertificate(ctx context.Context, client *nodeclient.Client, secrets, app string, issuer deployIssuer, address, extraNames, nonce, pinned string, rekey, force bool, nodeSettings []byte) (string, []string, *x509.Certificate, string, error) {
-	var node hostIdentity
-	err := client.Request(ctx, http.MethodGet, "/v1/identity", "", nil, &node)
-	if err != nil {
-		return "", nil, nil, "", err
-	}
-	if rekey {
-		if !node.Enrolled {
-			return "", nil, nil, "", errors.New("the host is not enrolled, so it cannot be rekeyed")
-		}
-		err = client.Request(ctx, http.MethodPost, "/v1/identity/rekey", "", nil, &node)
-		if err != nil {
-			return "", nil, nil, "", fmt.Errorf("have the host make a new key: %w", err)
-		}
-	}
-	request, err := parseRequest(node.Request)
-	if err != nil {
-		return "", nil, nil, "", err
-	}
-	requested := identity.Fingerprint(request.PublicKey)
-	if pinned != "" && requested != pinned {
-		return "", nil, nil, "", fmt.Errorf("the host asked for a certificate for key %s, not the key it presented", requested)
-	}
-	names, err := certificateNames(address, extraNames, node.Enrolled, client.Peer)
-	if err != nil {
-		return "", nil, nil, "", exit.Usage(err)
-	}
-	chain, certificate, err := issuer.issue(request, names)
-	if err != nil {
-		return "", nil, nil, "", err
-	}
-	key, err := signing.Load(secrets)
-	if err != nil {
-		return "", nil, nil, "", exit.Failed(err)
-	}
-	signed, err := intent.SignCertificate(key, intent.Certificate{
-		App: app, SHA256: intent.CertificateHash(chain), Nonce: nonce,
-		Settings: intent.ConfigHash(nodeSettings),
-	})
-	if err != nil {
-		return "", nil, nil, "", err
-	}
-	body, err := json.Marshal(struct {
-		Certificate string `json:"certificate"`
-		Settings    []byte `json:"settings,omitempty"`
-		Force       bool   `json:"force,omitempty"`
-		intent.Signed
-	}{string(chain), nodeSettings, force, signed})
-	if err != nil {
-		return "", nil, nil, "", err
-	}
-	var reply struct {
-		Settings string `json:"settings"`
-	}
-	err = client.Request(ctx, http.MethodPut, "/v1/identity", "application/json", bytes.NewReader(body), &reply)
-	if err != nil {
-		return "", nil, nil, "", err
-	}
-	return requested, names, certificate, reply.Settings, nil
-}
-
 // confirmFingerprint returns nil once the key a host presents, with this
 // fingerprint, is known to be the node's: it was given with --fingerprint,
 // or the user has compared it with the host's console and said yes.
@@ -329,46 +251,4 @@ func confirmFingerprint(fingerprint, expected string) error {
 		return errors.New("not enrolled: the fingerprint was not confirmed")
 	}
 	return nil
-}
-
-func parseRequest(encoded string) (*x509.CertificateRequest, error) {
-	block, _ := pem.Decode([]byte(encoded))
-	if block == nil || block.Type != "CERTIFICATE REQUEST" {
-		return nil, errors.New("the host sent no certificate request")
-	}
-	return x509.ParseCertificateRequest(block.Bytes)
-}
-
-// certificateNames returns the names for a host's certificate: the host in
-// its address, any extra names, and on renewal the names it already has.
-func certificateNames(address, extra string, renewing bool, current *x509.Certificate) ([]string, error) {
-	host, _, err := net.SplitHostPort(address)
-	if err != nil {
-		return nil, err
-	}
-	names := []string{host}
-	for _, name := range strings.Split(extra, ",") {
-		name = strings.TrimSpace(name)
-		if name == "" {
-			continue
-		}
-		if net.ParseIP(name) == nil && strings.ContainsAny(name, " /:@") {
-			return nil, fmt.Errorf("invalid certificate name %q", name)
-		}
-		names = append(names, name)
-	}
-	if renewing && current != nil {
-		names = append(names, current.DNSNames...)
-		for _, ip := range current.IPAddresses {
-			names = append(names, ip.String())
-		}
-	}
-	// Keep the first of each, so the host's own address stays first.
-	var unique []string
-	for _, name := range names {
-		if !slices.Contains(unique, name) {
-			unique = append(unique, name)
-		}
-	}
-	return unique, nil
 }

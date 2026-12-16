@@ -22,6 +22,7 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodecert"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/terminal"
 )
@@ -170,7 +171,7 @@ func deployTo(dir string, app config.App, host string, files releaseFiles, manif
 	if options.dryRun || app.Background() {
 		client.WarnBeforeExpiry(host)
 	} else {
-		status, err = renew(ctx, client, app, host, status, options.asJSON)
+		status, err = nodecert.Renew(ctx, client, app, host, status, options.asJSON)
 		if err != nil {
 			return status, err
 		}
