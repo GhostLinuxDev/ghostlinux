@@ -26,6 +26,65 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
 )
 
+// ghost release
+// verify, publish and promote check, publish and move a GoHost release, in
+// the ghostlinux checkout, with the operator's deploy key and key list. It
+// keeps a log of what it prints in the checkout's output/log, beside the logs
+// make writes. command is the whole command line, to head the log.
+func runRelease(log *outputlog.Log, command []string, subcommand string, args []string, options releaseOptions) error {
+	usage := exit.Usage(errors.New("usage: ghost release verify <version>, ghost release publish <version> or ghost release promote <channel> <version>"))
+	want := 1
+	if subcommand == "promote" {
+		want = 2
+	}
+	if len(args) != want {
+		return usage
+	}
+	version, err := release.ParseVersion(strings.TrimPrefix(args[want-1], "r"))
+	if err != nil {
+		return exit.Usage(err)
+	}
+	channel := options.channel
+	if subcommand == "promote" {
+		channel = args[0]
+	}
+	if channel != release.Testing && channel != release.Stable {
+		return exit.Usage(fmt.Errorf("the channels are %s and %s, not %q", release.Testing, release.Stable, channel))
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	root, err := systemrelease.BuiltFile(dir, "")
+	if err != nil {
+		return exit.Usage(err)
+	}
+	root = filepath.Clean(root)
+	if repo.Module(root) != repo.Ghost {
+		return exit.Usage(fmt.Errorf("run ghost release in the ghostlinux checkout, not in %s", root))
+	}
+	log.Start(filepath.Join(root, "output", "log"), command)
+	secrets, err := operator.Dir()
+	if err != nil {
+		return exit.Failed(err)
+	}
+	host := github.Releases{Dir: root}
+	switch subcommand {
+	case "verify":
+		err = verifyRelease(root, secrets, version, options.ghost, makeReleaseHashes(root), host, os.Stdout)
+	case "publish":
+		err = publishRelease(root, secrets, version, channel, host, os.Stdout)
+	case "promote":
+		err = promoteRelease(secrets, channel, version, host, os.Stdout)
+	default:
+		return usage
+	}
+	if err != nil {
+		return exit.Failed(err)
+	}
+	return nil
+}
+
 const (
 	// releaseOutput is where make release-hashes puts a release's files, in
 	// the checkout.
@@ -412,64 +471,6 @@ type releaseOptions struct {
 	ghost string
 	// channel is the channel ghost release publish moves.
 	channel string
-}
-
-// releaseCommand runs ghost release verify, publish or promote, in the
-// ghostlinux checkout, with the operator's deploy key and key list. It keeps
-// a log of what it prints in the checkout's output/log, beside the logs make
-// writes. command is the whole command line, to head the log.
-func releaseCommand(log *outputlog.Log, command []string, subcommand string, args []string, options releaseOptions) error {
-	usage := exit.Usage(errors.New("usage: ghost release verify <version>, ghost release publish <version> or ghost release promote <channel> <version>"))
-	want := 1
-	if subcommand == "promote" {
-		want = 2
-	}
-	if len(args) != want {
-		return usage
-	}
-	version, err := release.ParseVersion(strings.TrimPrefix(args[want-1], "r"))
-	if err != nil {
-		return exit.Usage(err)
-	}
-	channel := options.channel
-	if subcommand == "promote" {
-		channel = args[0]
-	}
-	if channel != release.Testing && channel != release.Stable {
-		return exit.Usage(fmt.Errorf("the channels are %s and %s, not %q", release.Testing, release.Stable, channel))
-	}
-	dir, err := os.Getwd()
-	if err != nil {
-		return err
-	}
-	root, err := systemrelease.BuiltFile(dir, "")
-	if err != nil {
-		return exit.Usage(err)
-	}
-	root = filepath.Clean(root)
-	if repo.Module(root) != repo.Ghost {
-		return exit.Usage(fmt.Errorf("run ghost release in the ghostlinux checkout, not in %s", root))
-	}
-	log.Start(filepath.Join(root, "output", "log"), command)
-	secrets, err := operator.Dir()
-	if err != nil {
-		return exit.Failed(err)
-	}
-	host := github.Releases{Dir: root}
-	switch subcommand {
-	case "verify":
-		err = verifyRelease(root, secrets, version, options.ghost, makeReleaseHashes(root), host, os.Stdout)
-	case "publish":
-		err = publishRelease(root, secrets, version, channel, host, os.Stdout)
-	case "promote":
-		err = promoteRelease(secrets, channel, version, host, os.Stdout)
-	default:
-		return usage
-	}
-	if err != nil {
-		return exit.Failed(err)
-	}
-	return nil
 }
 
 // makeReleaseHashes returns a build that runs make release-hashes in the

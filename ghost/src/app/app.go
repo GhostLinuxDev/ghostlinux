@@ -3,7 +3,6 @@
 package app
 
 import (
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -11,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/appbuild"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/hosts"
@@ -174,7 +172,7 @@ func run(args []string, log *outputlog.Log) error {
 	}
 	extra := flags.Args()
 	if command == "release" {
-		return releaseCommand(log, args, subcommand, extra, releaseChoice)
+		return runRelease(log, args, subcommand, extra, releaseChoice)
 	}
 	if command == "root" {
 		return runRoot(subcommand, extra, rootChoice)
@@ -197,36 +195,14 @@ func run(args []string, log *outputlog.Log) error {
 		deployment.Host = deployTarget
 	}
 	if command == "version" {
-		return printVersion(*asJSON)
+		return runVersion(*asJSON)
 	}
 	dir, err := os.Getwd()
 	if err != nil {
 		return err
 	}
 	if command == "init" {
-		publicKey, makefile, err := initialize(dir, keys)
-		if err != nil {
-			return err
-		}
-		// Only now is dir an app's folder, to keep a log in.
-		log.Start(outputlog.AppFolder(dir), args)
-		if *asJSON {
-			created := map[string]string{"config": config.FileName, "public_key": publicKey}
-			if makefile {
-				created["makefile"] = makefileName
-			}
-			return json.NewEncoder(os.Stdout).Encode(created)
-		}
-		fmt.Println("Created", config.FileName)
-		if makefile {
-			fmt.Printf("Created %s, whose %s target builds a Go app to %s\n", makefileName, appbuild.Target, appbuild.Binary)
-		} else {
-			fmt.Printf("Kept %s: its %s target must write a static Linux executable to %s\n", makefileName, appbuild.Target, appbuild.Binary)
-		}
-		if keys {
-			fmt.Println("Deploy public key:", publicKey)
-		}
-		return nil
+		return runInit(log, args, dir, keys, *asJSON)
 	}
 
 	dir, app, err := config.Find(dir)
@@ -235,33 +211,30 @@ func run(args []string, log *outputlog.Log) error {
 	}
 	deployment.JSON, deployment.Verbose = *asJSON, *verbose
 	log.Start(outputlog.AppFolder(dir), args)
-	if command == "passphrase" && removeProtection {
-		return unprotectDeployKey(app.Secrets)
-	}
 	if command == "passphrase" {
-		return protectDeployKey(app.Secrets)
+		return runPassphrase(app.Secrets, removeProtection)
 	}
 	if command == "enrol" {
-		return enrol(dir, app, deployment, enrolment)
+		return runEnrol(dir, app, deployment, enrolment)
 	}
 	switch command {
 	case "deploy":
-		return deploy(dir, app, deployment, deployChoice)
+		return runDeploy(dir, app, deployment, deployChoice)
 	case "rollback":
-		return rollback(dir, app, deployment, rollbackTarget)
+		return runRollback(dir, app, deployment, rollbackTarget)
 	case "status":
-		return showStatus(dir, app, deployment)
+		return runStatus(dir, app, deployment)
 	case "remove":
-		return removeService(app, deployment)
+		return runRemove(app, deployment)
 	case "upgrade":
 		if component != "" {
 			return exit.Usage(fmt.Errorf("ghost upgrade sends the kernel and GoHost together, and takes no %q: use ghost upgrade --local, with --kernel or --initramfs to send another file in place of either", component))
 		}
-		return upgrade(dir, app, deployment, upgradeChoice)
+		return runUpgrade(dir, app, deployment, upgradeChoice)
 	case "restart":
-		return restart(app, deployment)
+		return runRestart(app, deployment)
 	case "unlock":
-		return unlockHost(app, deployment, unlockFor)
+		return runUnlock(app, deployment, unlockFor)
 	}
-	return build(dir, app, noSign, *verbose, *asJSON)
+	return runBuild(dir, app, noSign, *verbose, *asJSON)
 }

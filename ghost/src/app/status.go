@@ -23,9 +23,10 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/terminal"
 )
 
-// showStatus shows the status of each host in turn, and stops at the first
-// it cannot read.
-func showStatus(dir string, app config.App, options hosts.Options) error {
+// ghost status
+// Shows the status of each host in turn, and stops at the first it cannot
+// read.
+func runStatus(dir string, app config.App, options hosts.Options) error {
 	names, err := app.Targets(options.Host)
 	if err != nil {
 		return err

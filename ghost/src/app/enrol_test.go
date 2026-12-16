@@ -152,23 +152,23 @@ func TestEnrol(t *testing.T) {
 	// A host that cannot be verified is not enrolled on a wrong fingerprint,
 	// and with no terminal it needs one.
 	// A host is enrolled one at a time, so it must be named.
-	err = enrol(dir, app, hosts.Options{Timeout: 10 * time.Second}, enrolOptions{fingerprint: node.Fingerprint()})
+	err = runEnrol(dir, app, hosts.Options{Timeout: 10 * time.Second}, enrolOptions{fingerprint: node.Fingerprint()})
 	if exit.Code(err) != exit.CodeUsage {
 		t.Fatalf("enrol with no host named: %v", err)
 	}
-	err = enrol(dir, app, options, enrolOptions{fingerprint: "SHA256:someone else"})
+	err = runEnrol(dir, app, options, enrolOptions{fingerprint: "SHA256:someone else"})
 	if err == nil || node.Enrolled() {
 		t.Fatalf("enrolled a host presenting another key: %v", err)
 	}
 	originalAskLine := passphrase.AskLine
 	t.Cleanup(func() { passphrase.AskLine = originalAskLine })
 	passphrase.AskLine = func(string) (string, error) { return "", passphrase.ErrNoTerminal }
-	err = enrol(dir, app, options, enrolOptions{})
+	err = runEnrol(dir, app, options, enrolOptions{})
 	if err == nil || node.Enrolled() {
 		t.Fatalf("enrolled without a confirmed fingerprint: %v", err)
 	}
 	passphrase.AskLine = func(string) (string, error) { return "no", nil }
-	err = enrol(dir, app, options, enrolOptions{})
+	err = runEnrol(dir, app, options, enrolOptions{})
 	if err == nil || node.Enrolled() {
 		t.Fatalf("enrolled after the fingerprint was refused: %v", err)
 	}
@@ -181,7 +181,7 @@ func TestEnrol(t *testing.T) {
 
 	// Confirmed, it gets a certificate for its address and serves it, and
 	// takes its settings: the app, and its address as what it serves.
-	err = enrol(dir, app, options, enrolOptions{fingerprint: node.Fingerprint(), names: "node.example.com"})
+	err = runEnrol(dir, app, options, enrolOptions{fingerprint: node.Fingerprint(), names: "node.example.com"})
 	if err != nil || !node.Enrolled() {
 		t.Fatalf("enrol: %v", err)
 	}
@@ -198,14 +198,14 @@ func TestEnrol(t *testing.T) {
 		t.Fatalf("certificate names: %v %v", first.IPAddresses, first.DNSNames)
 	}
 	// Status and deploys now verify the host in the usual way.
-	err = showStatus(dir, app, options)
+	err = runStatus(dir, app, options)
 	if err != nil {
 		t.Fatalf("status after enrolment: %v", err)
 	}
 
 	// Enrolling again renews it, keeping its names, with no fingerprint. The
 	// same settings are not applied twice.
-	err = enrol(dir, app, options, enrolOptions{})
+	err = runEnrol(dir, app, options, enrolOptions{})
 	if err != nil || len(configured) != 1 {
 		t.Fatalf("renew: %v, configured %+v", err, configured)
 	}
@@ -221,14 +221,14 @@ func TestEnrol(t *testing.T) {
 	}
 
 	// --rekey is only for a host already enrolled, and takes no code.
-	err = enrol(dir, app, options, enrolOptions{rekey: true, fingerprint: node.Fingerprint()})
+	err = runEnrol(dir, app, options, enrolOptions{rekey: true, fingerprint: node.Fingerprint()})
 	if exit.Code(err) != exit.CodeUsage {
 		t.Fatalf("rekey with a fingerprint: %v", err)
 	}
 	// Rekeyed, the node switches to a new key with a certificate for it,
 	// keeping its names, and the old key is gone.
 	oldKey := node.Fingerprint()
-	err = enrol(dir, app, options, enrolOptions{rekey: true})
+	err = runEnrol(dir, app, options, enrolOptions{rekey: true})
 	if err != nil {
 		t.Fatalf("rekey: %v", err)
 	}
@@ -240,7 +240,7 @@ func TestEnrol(t *testing.T) {
 		len(served.Leaf.DNSNames) != 1 || served.Leaf.DNSNames[0] != "node.example.com" || len(configured) != 1 {
 		t.Fatalf("after a rekey: key %s was %s, names %v, configured %d", node.Fingerprint(), oldKey, served.Leaf.DNSNames, len(configured))
 	}
-	err = showStatus(dir, app, options)
+	err = runStatus(dir, app, options)
 	if err != nil {
 		t.Fatalf("status after a rekey: %v", err)
 	}
@@ -325,11 +325,11 @@ func TestEnrol(t *testing.T) {
 	write(filepath.Join(serviceDir, makefileName), []byte("ghost-build:\n\tmkdir -p bin\n\tcp agent.elf bin/app\n"))
 	service := config.App{Schema: 1, Name: "agent", Kind: config.KindService,
 		Secrets: filepath.Join(dir, "credentials"), Hosts: app.Hosts}
-	err = enrol(serviceDir, service, options, enrolOptions{})
+	err = runEnrol(serviceDir, service, options, enrolOptions{})
 	if err == nil || !strings.Contains(err.Error(), "background service") {
 		t.Fatalf("enrol from a service folder: %v", err)
 	}
-	err = deploy(serviceDir, service, options, deployOptions{})
+	err = runDeploy(serviceDir, service, options, deployOptions{})
 	if err != nil {
 		t.Fatalf("deploy a service: %v", err)
 	}
@@ -344,23 +344,23 @@ func TestEnrol(t *testing.T) {
 	if status.Services["agent"] != agent.started[0] {
 		t.Fatalf("the app's status does not name the service: %+v", status.Services)
 	}
-	err = showStatus(serviceDir, service, options)
+	err = runStatus(serviceDir, service, options)
 	if err != nil {
 		t.Fatalf("service status: %v", err)
 	}
 	// The app's folder cannot remove it, and its own can.
-	err = removeService(app, options)
+	err = runRemove(app, options)
 	if err == nil || agent.stopped {
 		t.Fatalf("remove from the app's folder: %v", err)
 	}
 	// It never removes a service from every host.
 	every := options
 	every.Host = ""
-	err = removeService(service, every)
+	err = runRemove(service, every)
 	if exit.Code(err) != exit.CodeUsage || agent.stopped {
 		t.Fatalf("remove with no host named: %v", err)
 	}
-	err = removeService(service, options)
+	err = runRemove(service, options)
 	if err != nil || !agent.stopped {
 		t.Fatalf("remove: %v", err)
 	}

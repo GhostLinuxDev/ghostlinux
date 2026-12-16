@@ -18,21 +18,10 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 )
 
-// restartResult is what ghost restart reports for one host.
-type restartResult struct {
-	Host  string                  `json:"host"`
-	Times nodeclient.RestartTimes `json:"times"`
-}
-
-// restartPoll is how often ghost asks a restarting node for its status,
-// each time on a new connection, of which the node allows one address a few
-// in a minute. The first question waits twice as long.
-var restartPoll = time.Second
-
-// restart restarts each host in turn, waits for it to come back running the
-// release it ran, and says how long it took. It stops at the first host
-// that fails.
-func restart(app config.App, options hosts.Options) error {
+// ghost restart
+// Restarts each host in turn, waits for it to come back running the release
+// it ran, and says how long it took. It stops at the first host that fails.
+func runRestart(app config.App, options hosts.Options) error {
 	if app.Background() {
 		return exit.Usage(fmt.Errorf("run ghost restart from the folder of the node's app, not of a %s", app.What()))
 	}
@@ -64,6 +53,17 @@ func restart(app config.App, options hosts.Options) error {
 	}
 	return restartErr
 }
+
+// restartResult is what ghost restart reports for one host.
+type restartResult struct {
+	Host  string                  `json:"host"`
+	Times nodeclient.RestartTimes `json:"times"`
+}
+
+// restartPoll is how often ghost asks a restarting node for its status,
+// each time on a new connection, of which the node allows one address a few
+// in a minute. The first question waits twice as long.
+var restartPoll = time.Second
 
 // restartHost restarts one host and waits for it to come back.
 func restartHost(app config.App, host string, options hosts.Options) (restartResult, error) {

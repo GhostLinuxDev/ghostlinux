@@ -25,7 +25,7 @@ func TestHelperIsBackground(t *testing.T) {
 	if err != nil || app.Health.Path != "" || app.Health.Timeout == "" {
 		t.Fatalf("a helper's health: %+v, %v", app.Health, err)
 	}
-	err = enrol("", helper, hosts.Options{}, enrolOptions{})
+	err = runEnrol("", helper, hosts.Options{}, enrolOptions{})
 	if exit.Code(err) != exit.CodeUsage || !strings.Contains(err.Error(), "git is a helper") {
 		t.Fatalf("enrol from a helper's folder: %v", err)
 	}

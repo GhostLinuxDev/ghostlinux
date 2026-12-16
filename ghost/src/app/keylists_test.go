@@ -85,7 +85,7 @@ func TestGiveKeyList(t *testing.T) {
 
 	// With no key list, ghost cannot sign the node's certificate.
 	answers(t)
-	err = enrol(dir, app, options, enrolOptions{fingerprint: node.Fingerprint()})
+	err = runEnrol(dir, app, options, enrolOptions{fingerprint: node.Fingerprint()})
 	if err == nil || node.Enrolled() {
 		t.Fatalf("enrolled with no key list: %v", err)
 	}
@@ -97,7 +97,7 @@ func TestGiveKeyList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = enrol(dir, app, options, enrolOptions{fingerprint: node.Fingerprint()})
+	err = runEnrol(dir, app, options, enrolOptions{fingerprint: node.Fingerprint()})
 	if err != nil {
 		t.Fatalf("enrol with the key list: %v", err)
 	}
@@ -109,7 +109,7 @@ func TestGiveKeyList(t *testing.T) {
 		t.Fatalf("the node did not store its key list: %v", err)
 	}
 
-	err = showStatus(dir, app, options)
+	err = runStatus(dir, app, options)
 	if err != nil {
 		t.Fatalf("status: %v", err)
 	}

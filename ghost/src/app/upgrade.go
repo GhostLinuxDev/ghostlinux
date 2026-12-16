@@ -27,66 +27,15 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
 )
 
-// The files make image builds, relative to the Go module root, which ghost
-// upgrade --local sends.
-var (
-	builtKernel    = filepath.Join("output", "bzImage")
-	builtInitramfs = filepath.Join("output", "initramfs-node.cpio.gz")
-)
-
-// projectReleases is where ghost upgrade fetches releases and channel files.
-// A test replaces it.
-var projectReleases systemrelease.Host = github.Releases{Repo: github.Project}
-
-// upgradePoll is how often ghost asks a restarting node for its status.
-var upgradePoll = time.Second
-
-// upgradeOptions are ghost upgrade's own options. With none, it sends the
-// release the hosts' channel names.
-type upgradeOptions struct {
-	// release is a project release to send, such as 2026.12.4.
-	release string
-	// local sends what make image built, as a local build. kernel and
-	// initramfs name other files to send in place of either.
-	local             bool
-	kernel, initramfs string
-}
-
-// upgradeResult is what ghost upgrade reports for one host.
-type upgradeResult struct {
-	Host string `json:"host"`
-	// Release names what was sent: release 2026.12.4, or build
-	// local-3f2a9c81d0e4.
-	Release string `json:"release"`
-	// GoHost is the SHA-256 of the GoHost executable the node runs, and
-	// Previous the one it ran before. They are equal when the initramfs
-	// changed something else, such as the CA bundle.
-	GoHost   string `json:"gohost"`
-	Previous string `json:"previous,omitempty"`
-	// Initramfs is the SHA-256 of the boot file the node started from.
-	Initramfs string `json:"initramfs"`
-	// Kernel is the SHA-256 of the kernel the node started from, and
-	// PreviousKernel the one it ran before.
-	Kernel         string `json:"kernel,omitempty"`
-	PreviousKernel string `json:"previous_kernel,omitempty"`
-	// KernelRelease is the release the running kernel gives, such as 7.3.7,
-	// and PreviousKernelRelease the one before.
-	KernelRelease         string `json:"kernel_release,omitempty"`
-	PreviousKernelRelease string `json:"previous_kernel_release,omitempty"`
-	// Restarted is false when the node already ran these files.
-	Restarted bool `json:"restarted"`
-	// Times says how long the restart took.
-	Times *nodeclient.RestartTimes `json:"times,omitempty"`
-}
-
-// upgrade replaces the kernel and GoHost's initramfs on each host in turn,
-// together, restarting the node, and stops at the first host that fails. A
-// node boots the new pair once, and falls back to the pair it had if the new
-// one does not come up. With no options it sends the release the hosts'
-// channel names; with choice.release a given release, from GitHub and checked
-// against its signed manifest; with choice.local what make image built, under
-// a manifest ghost signs for it.
-func upgrade(dir string, app config.App, options hosts.Options, choice upgradeOptions) error {
+// ghost upgrade
+// Replaces the kernel and GoHost's initramfs on each host in turn, together,
+// restarting the node, and stops at the first host that fails. A node boots
+// the new pair once, and falls back to the pair it had if the new one does
+// not come up. With no options it sends the release the hosts' channel
+// names; with choice.release a given release, from GitHub and checked
+// against its signed manifest; with choice.local what make image built,
+// under a manifest ghost signs for it.
+func runUpgrade(dir string, app config.App, options hosts.Options, choice upgradeOptions) error {
 	if choice.local && choice.release != "" {
 		return exit.Usage(fmt.Errorf("ghost upgrade takes --local or --release, not both"))
 	}
@@ -171,6 +120,58 @@ func upgrade(dir string, app config.App, options hosts.Options, choice upgradeOp
 		}
 	}
 	return upgradeErr
+}
+
+// The files make image builds, relative to the Go module root, which ghost
+// upgrade --local sends.
+var (
+	builtKernel    = filepath.Join("output", "bzImage")
+	builtInitramfs = filepath.Join("output", "initramfs-node.cpio.gz")
+)
+
+// projectReleases is where ghost upgrade fetches releases and channel files.
+// A test replaces it.
+var projectReleases systemrelease.Host = github.Releases{Repo: github.Project}
+
+// upgradePoll is how often ghost asks a restarting node for its status.
+var upgradePoll = time.Second
+
+// upgradeOptions are ghost upgrade's own options. With none, it sends the
+// release the hosts' channel names.
+type upgradeOptions struct {
+	// release is a project release to send, such as 2026.12.4.
+	release string
+	// local sends what make image built, as a local build. kernel and
+	// initramfs name other files to send in place of either.
+	local             bool
+	kernel, initramfs string
+}
+
+// upgradeResult is what ghost upgrade reports for one host.
+type upgradeResult struct {
+	Host string `json:"host"`
+	// Release names what was sent: release 2026.12.4, or build
+	// local-3f2a9c81d0e4.
+	Release string `json:"release"`
+	// GoHost is the SHA-256 of the GoHost executable the node runs, and
+	// Previous the one it ran before. They are equal when the initramfs
+	// changed something else, such as the CA bundle.
+	GoHost   string `json:"gohost"`
+	Previous string `json:"previous,omitempty"`
+	// Initramfs is the SHA-256 of the boot file the node started from.
+	Initramfs string `json:"initramfs"`
+	// Kernel is the SHA-256 of the kernel the node started from, and
+	// PreviousKernel the one it ran before.
+	Kernel         string `json:"kernel,omitempty"`
+	PreviousKernel string `json:"previous_kernel,omitempty"`
+	// KernelRelease is the release the running kernel gives, such as 7.3.7,
+	// and PreviousKernelRelease the one before.
+	KernelRelease         string `json:"kernel_release,omitempty"`
+	PreviousKernelRelease string `json:"previous_kernel_release,omitempty"`
+	// Restarted is false when the node already ran these files.
+	Restarted bool `json:"restarted"`
+	// Times says how long the restart took.
+	Times *nodeclient.RestartTimes `json:"times,omitempty"`
 }
 
 // localPair reads the kernel and initramfs make image built, or the files

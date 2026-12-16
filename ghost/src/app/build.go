@@ -10,9 +10,10 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/report"
 )
 
-// build builds the app and its signed release, and says what it built, or
-// prints its manifest as JSON.
-func build(dir string, app config.App, noSign, verbose, asJSON bool) error {
+// ghost build
+// Builds the app and its signed release, and says what it built, or prints
+// its manifest as JSON.
+func runBuild(dir string, app config.App, noSign, verbose, asJSON bool) error {
 	manifest, err := appbuild.Build(dir, app, noSign, verbose)
 	if err != nil {
 		return err

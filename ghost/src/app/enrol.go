@@ -27,29 +27,14 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
 )
 
-type enrolOptions struct {
-	// names are added to the certificate beside the host's address.
-	names string
-	// fingerprint is the node key the user read from the host's console.
-	fingerprint string
-	// code is the claim code the user read from the console of a node that
-	// holds no roots.
-	code string
-	// rekey has an enrolled node make a new key and switch to it with its
-	// new certificate.
-	rekey bool
-	// force has the node take settings whose deploy_from leaves out the
-	// address ghost connects from.
-	force bool
-}
-
-// enrol signs a certificate for a host's own key with the deploy key and
-// gives it to the host. Run again, it renews the certificate.
+// ghost enrol
+// Signs a certificate for a host's own key with the deploy key and gives it
+// to the host. Run again, it renews the certificate.
 //
 // A host that has no certificate from the deploy key cannot be verified, so the
 // first time ghost shows the fingerprint of the key the host presents. The
 // user checks it against the one on the host's console, as with SSH.
-func enrol(dir string, app config.App, options hosts.Options, enrolment enrolOptions) error {
+func runEnrol(dir string, app config.App, options hosts.Options, enrolment enrolOptions) error {
 	if app.Background() {
 		return exit.Usage(fmt.Errorf("%s is a %s; run ghost enrol in the folder of the node's app", app.Name, app.What()))
 	}
@@ -176,6 +161,22 @@ func enrol(dir string, app config.App, options hosts.Options, enrolment enrolOpt
 		fmt.Printf("%s has new settings, which it applies when it next restarts.\n", host)
 	}
 	return nil
+}
+
+type enrolOptions struct {
+	// names are added to the certificate beside the host's address.
+	names string
+	// fingerprint is the node key the user read from the host's console.
+	fingerprint string
+	// code is the claim code the user read from the console of a node that
+	// holds no roots.
+	code string
+	// rekey has an enrolled node make a new key and switch to it with its
+	// new certificate.
+	rekey bool
+	// force has the node take settings whose deploy_from leaves out the
+	// address ghost connects from.
+	force bool
 }
 
 // nodeSettings returns the encoded settings for a host: what ghost.json says

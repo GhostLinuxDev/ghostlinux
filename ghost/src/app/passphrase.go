@@ -7,6 +7,16 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 )
 
+// ghost passphrase
+// Sets or changes the passphrase on the deploy key, or with remove takes it
+// off.
+func runPassphrase(secrets string, remove bool) error {
+	if remove {
+		return unprotectDeployKey(secrets)
+	}
+	return protectDeployKey(secrets)
+}
+
 // protectDeployKey sets or changes the passphrase on the deploy key.
 func protectDeployKey(secrets string) error {
 	changed, err := signing.SetPassphrase(secrets)

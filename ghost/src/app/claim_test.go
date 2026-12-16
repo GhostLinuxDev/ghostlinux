@@ -94,11 +94,11 @@ func TestClaimEnrol(t *testing.T) {
 	options := hosts.Options{Host: "test", Timeout: 10 * time.Second, JSON: true}
 
 	// Without a code, ghost says the node waits for one.
-	err = enrol(dir, app, options, enrolOptions{})
+	err = runEnrol(dir, app, options, enrolOptions{})
 	if exit.Code(err) != exit.CodeUsage || !strings.Contains(err.Error(), "--code") || keyring.HasRoots() {
 		t.Fatalf("enrol an unclaimed node without a code: %v", err)
 	}
-	err = enrol(dir, app, options, enrolOptions{code: "7KQ2M-X9D4P"})
+	err = runEnrol(dir, app, options, enrolOptions{code: "7KQ2M-X9D4P"})
 	if exit.Code(err) != exit.CodeUsage {
 		t.Fatalf("enrol with the secret alone: %v", err)
 	}
@@ -110,12 +110,12 @@ func TestClaimEnrol(t *testing.T) {
 	if last == "0" {
 		other = "1"
 	}
-	err = enrol(dir, app, options, enrolOptions{code: code[:len(code)-1] + other})
+	err = runEnrol(dir, app, options, enrolOptions{code: code[:len(code)-1] + other})
 	if err == nil || !strings.Contains(err.Error(), "Nothing was sent") || keyring.HasRoots() {
 		t.Fatalf("enrol with a check of another key: %v", err)
 	}
 
-	err = enrol(dir, app, options, enrolOptions{code: strings.ToLower(code)})
+	err = runEnrol(dir, app, options, enrolOptions{code: strings.ToLower(code)})
 	if err != nil || !keyring.HasRoots() || !node.Enrolled() || len(configured) != 1 || configured[0].App != "demo" {
 		t.Fatalf("claim and enrol with the code: %v, configured %+v", err, configured)
 	}
@@ -124,7 +124,7 @@ func TestClaimEnrol(t *testing.T) {
 	}
 	// Claimed, the node takes the operator's key alone, and ghost verifies it
 	// as any enrolled node.
-	err = showStatus(dir, app, options)
+	err = runStatus(dir, app, options)
 	if err != nil {
 		t.Fatalf("status after claiming: %v", err)
 	}

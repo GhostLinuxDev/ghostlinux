@@ -27,26 +27,10 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/terminal"
 )
 
-// releaseFiles are a signed release: the path of its executable, which is
-// read as it is uploaded and never held in memory, and its manifest and
-// signature.
-type releaseFiles struct {
-	binary              string
-	manifest, signature []byte
-}
-
-// deployOptions are ghost deploy's own options.
-type deployOptions struct {
-	// noBuild deploys the signed release already built, in place of building
-	// one.
-	noBuild bool
-	// allowDirty deploys a build of an app folder with uncommitted changes.
-	allowDirty bool
-	// dryRun checks the release and the hosts without uploading.
-	dryRun bool
-}
-
-func deploy(dir string, app config.App, options hosts.Options, choice deployOptions) error {
+// ghost deploy
+// Builds the app's signed release, unless choice.noBuild, and deploys it to
+// each host in turn, waiting for it to start there.
+func runDeploy(dir string, app config.App, options hosts.Options, choice deployOptions) error {
 	names, err := app.Targets(options.Host)
 	if err != nil {
 		return err
@@ -142,6 +126,25 @@ func deploy(dir string, app config.App, options hosts.Options, choice deployOpti
 		}
 	}
 	return deployErr
+}
+
+// releaseFiles are a signed release: the path of its executable, which is
+// read as it is uploaded and never held in memory, and its manifest and
+// signature.
+type releaseFiles struct {
+	binary              string
+	manifest, signature []byte
+}
+
+// deployOptions are ghost deploy's own options.
+type deployOptions struct {
+	// noBuild deploys the signed release already built, in place of building
+	// one.
+	noBuild bool
+	// allowDirty deploys a build of an app folder with uncommitted changes.
+	allowDirty bool
+	// dryRun checks the release and the hosts without uploading.
+	dryRun bool
 }
 
 func deployTo(dir string, app config.App, host string, files releaseFiles, manifest appbuild.Manifest, options hosts.Options, choice deployOptions) (nodeclient.Status, error) {

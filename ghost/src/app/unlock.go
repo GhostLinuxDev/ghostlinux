@@ -17,14 +17,11 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/unlock"
 )
 
-// unlockAttempts is how many times ghost unlock sends its knock, which may
-// be lost, before it gives up.
-const unlockAttempts = 3
-
-// unlockHost sends a host a knock, signed with the deploy key, that lets this
-// machine's address reach its deploy API for duration past its deploy_from,
-// and checks that the host then answers.
-func unlockHost(app config.App, options hosts.Options, duration time.Duration) error {
+// ghost unlock
+// Sends a host a knock, signed with the deploy key, that lets this machine's
+// address reach its deploy API for duration past its deploy_from, and checks
+// that the host then answers.
+func runUnlock(app config.App, options hosts.Options, duration time.Duration) error {
 	if app.Background() {
 		return exit.Usage(fmt.Errorf("%s is a %s; run ghost unlock in the folder of the node's app", app.Name, app.What()))
 	}
@@ -80,3 +77,7 @@ func unlockHost(app config.App, options hosts.Options, duration time.Duration) e
 	fmt.Printf("To keep it, add the address to deploy_from in %s and run:\n  ghost enrol --host %s\n", config.FileName, host)
 	return nil
 }
+
+// unlockAttempts is how many times ghost unlock sends its knock, which may
+// be lost, before it gives up.
+const unlockAttempts = 3

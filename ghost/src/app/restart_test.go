@@ -89,13 +89,13 @@ func TestRestart(t *testing.T) {
 		Hosts: map[string]config.Host{"test": {Address: "127.0.0.1:44678"}}}
 	options := hosts.Options{Host: "test", Timeout: 10 * time.Second, JSON: true}
 	answers(t)
-	err = enrol(dir, app, options, enrolOptions{fingerprint: node.Fingerprint()})
+	err = runEnrol(dir, app, options, enrolOptions{fingerprint: node.Fingerprint()})
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	service := config.App{Name: "agent", Kind: config.KindService, Secrets: filepath.Join(dir, "credentials"), Hosts: app.Hosts}
-	err = restart(service, options)
+	err = runRestart(service, options)
 	if err == nil || restarts.Load() != 0 {
 		t.Fatalf("restarted from a service's folder: %v", err)
 	}
@@ -110,7 +110,7 @@ func TestRestart(t *testing.T) {
 		t.Fatalf("times: %+v", result.Times)
 	}
 	// A second restart takes a new one-time value, and works too.
-	err = restart(app, options)
+	err = runRestart(app, options)
 	if err != nil || restarts.Load() != 2 {
 		t.Fatalf("a second restart: %v, %d restarts", err, restarts.Load())
 	}
@@ -118,7 +118,7 @@ func TestRestart(t *testing.T) {
 	// A GoHost too old for this ghost is told to upgrade first.
 	oldGoHost.Store(true)
 	boot(time.Now(), &hostapi.BootTimes{})
-	err = restart(app, options)
+	err = runRestart(app, options)
 	if !errors.Is(err, nodeclient.ErrOldImage) || restarts.Load() != 2 {
 		t.Fatalf("restarted an old GoHost: %v", err)
 	}

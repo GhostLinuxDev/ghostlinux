@@ -18,9 +18,10 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/report"
 )
 
-// rollback selects the previous release, or the one target names, on each
-// host in turn, and stops at the first host to fail.
-func rollback(dir string, app config.App, options hosts.Options, target string) error {
+// ghost rollback
+// Selects the previous release, or the one target names, on each host in
+// turn, and stops at the first host to fail.
+func runRollback(dir string, app config.App, options hosts.Options, target string) error {
 	names, err := app.Targets(options.Host)
 	if err != nil {
 		return err
