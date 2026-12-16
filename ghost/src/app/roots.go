@@ -16,6 +16,7 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/passphrase"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/operator"
 )
@@ -24,10 +25,10 @@ import (
 // roots, when it is enrolled.
 const operatorList = "operator"
 
-var rootKey = sealedKey{"root key", "GHOST_ROOT_PASSPHRASE", false}
+var rootKey = passphrase.Key{Name: "root key", Variable: "GHOST_ROOT_PASSPHRASE"}
 
 // newRootKey asks for the passphrase of a root ghost is making.
-var newRootKey = sealedKey{"new root key", "GHOST_NEW_ROOT_PASSPHRASE", true}
+var newRootKey = passphrase.Key{Name: "new root key", Variable: "GHOST_NEW_ROOT_PASSPHRASE", Made: true}
 
 // validLabel is a root's label, which names its folder.
 var validLabel = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
@@ -388,10 +389,10 @@ func openRootFile(current *keys.List, path string) (labelledRoot, error) {
 
 // openRoot asks for the passphrase of the sealed root in data, from path.
 func openRoot(path string, data []byte) (*keys.HybridKey, error) {
-	if !isSealed(data) {
+	if !passphrase.IsSealed(data) {
 		return nil, fmt.Errorf("%s has no passphrase, and a root must have one", path)
 	}
-	seed, err := rootKey.open(data)
+	seed, err := rootKey.Open(data)
 	if err != nil {
 		return nil, err
 	}
@@ -400,7 +401,7 @@ func openRoot(path string, data []byte) (*keys.HybridKey, error) {
 
 // createRoot makes a hybrid root key, sealed with a new passphrase, and
 // writes it and its public key in a folder of its own.
-func createRoot(secrets, label string, sealed sealedKey) (*keys.HybridKey, error) {
+func createRoot(secrets, label string, sealed passphrase.Key) (*keys.HybridKey, error) {
 	if !validLabel.MatchString(label) {
 		return nil, fmt.Errorf("invalid root label %q: use up to 32 lowercase letters, digits and dashes", label)
 	}
@@ -412,7 +413,7 @@ func createRoot(secrets, label string, sealed sealedKey) (*keys.HybridKey, error
 	if exists(filepath.Dir(path)) {
 		return nil, fmt.Errorf("%s exists", filepath.Dir(path))
 	}
-	passphrase, err := sealed.fresh()
+	phrase, err := sealed.Fresh()
 	if err != nil {
 		return nil, err
 	}
@@ -430,7 +431,7 @@ func createRoot(secrets, label string, sealed sealedKey) (*keys.HybridKey, error
 	if err != nil {
 		return nil, err
 	}
-	sealedSeed, err := sealSeed(key.Seed(), passphrase)
+	sealedSeed, err := passphrase.Seal(key.Seed(), phrase)
 	if err != nil {
 		return nil, err
 	}

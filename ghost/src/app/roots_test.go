@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/passphrase"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
@@ -19,7 +20,7 @@ import (
 func rootAnswers(t *testing.T, signing, made string) {
 	t.Helper()
 	answers(t, made, made)
-	t.Setenv(rootKey.variable, signing)
+	t.Setenv(rootKey.Variable, signing)
 }
 
 func signedList(t *testing.T, secrets string) (keys.Envelope, *keys.List) {
@@ -70,7 +71,7 @@ func TestRootsAndKeyLists(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(rootKeyPath(secrets, "root"))
-	if err != nil || !isSealed(data) {
+	if err != nil || !passphrase.IsSealed(data) {
 		t.Fatalf("the root is not sealed: %v", err)
 	}
 	err = makeRoot(secrets, "other", &out)
@@ -234,7 +235,7 @@ func TestRootFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	asked := answers(t)
-	t.Setenv(rootKey.variable, "")
+	t.Setenv(rootKey.Variable, "")
 	err = removeKey(secrets, "ci", false, keyOptions{rootFile: rootKeyPath(other, "other")}, &bytes.Buffer{})
 	if err == nil || *asked != 0 {
 		t.Fatalf("a root not in the list: %v, asked %d times", err, *asked)
@@ -244,7 +245,7 @@ func TestRootFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv(rootKey.variable, "other passphrase")
+	t.Setenv(rootKey.Variable, "other passphrase")
 	err = removeKey(secrets, "ci", false, keyOptions{rootFile: rootKeyPath(other, "other")}, &bytes.Buffer{})
 	if err == nil {
 		t.Fatal("a root not in the list signed")
@@ -309,19 +310,19 @@ func TestRootNeedsGoodDeployKey(t *testing.T) {
 func TestNewRootPassphraseFromEnvironment(t *testing.T) {
 	secrets := filepath.Join(t.TempDir(), "secrets")
 	answers(t)
-	t.Setenv(newRootKey.variable, "new root passphrase")
+	t.Setenv(newRootKey.Variable, "new root passphrase")
 	err := makeRoot(secrets, "root", &bytes.Buffer{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv(rootKey.variable, "new root passphrase")
+	t.Setenv(rootKey.Variable, "new root passphrase")
 	_, err = openSigningRoot(secrets, mustOwnList(t, secrets), keyOptions{})
 	if err != nil {
 		t.Fatalf("the root does not open with the passphrase it was made with: %v", err)
 	}
-	t.Setenv(deployKey.variable, "deploy passphrase")
-	_, err = deployKey.fresh()
-	if !errors.Is(err, errNoTerminal) {
+	t.Setenv(deployKey.Variable, "deploy passphrase")
+	_, err = deployKey.Fresh()
+	if !errors.Is(err, passphrase.ErrNoTerminal) {
 		t.Fatalf("a new deploy key passphrase came from the environment: %v", err)
 	}
 }

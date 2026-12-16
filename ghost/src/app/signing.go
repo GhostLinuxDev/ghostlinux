@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/passphrase"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
@@ -52,6 +53,9 @@ func generateDeployKey(secrets string) (string, error) {
 	return encoded, nil
 }
 
+// deployKey is the passphrase that protects the deploy key.
+var deployKey = passphrase.Key{Name: "deploy key", Variable: "GHOST_PASSPHRASE"}
+
 // deployKeys holds keys already opened in this run, by path, so that a
 // command asks for the passphrase once.
 var deployKeys = map[string]ed25519.PrivateKey{}
@@ -69,8 +73,8 @@ func loadDeployKey(secrets string) (ed25519.PrivateKey, error) {
 		return nil, err
 	}
 	seed := data
-	if isSealed(data) {
-		seed, err = deployKey.open(data)
+	if passphrase.IsSealed(data) {
+		seed, err = deployKey.Open(data)
 		if err != nil {
 			return nil, err
 		}
@@ -105,7 +109,7 @@ func readDeployKeyFile(secrets string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(data) != ed25519.SeedSize && !isSealed(data) {
+	if len(data) != ed25519.SeedSize && !passphrase.IsSealed(data) {
 		return nil, fmt.Errorf("%s is neither an Ed25519 seed nor a deploy key sealed by ghost", path)
 	}
 	return data, nil
@@ -119,18 +123,18 @@ func setPassphrase(secrets string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	seed, sealed := data, isSealed(data)
+	seed, sealed := data, passphrase.IsSealed(data)
 	if sealed {
-		seed, err = deployKey.open(data)
+		seed, err = deployKey.Open(data)
 		if err != nil {
 			return sealed, err
 		}
 	}
-	passphrase, err := deployKey.fresh()
+	phrase, err := deployKey.Fresh()
 	if err != nil {
 		return sealed, err
 	}
-	replacement, err := sealSeed(seed, passphrase)
+	replacement, err := passphrase.Seal(seed, phrase)
 	if err != nil {
 		return sealed, err
 	}
@@ -145,10 +149,10 @@ func removePassphrase(secrets string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if !isSealed(data) {
+	if !passphrase.IsSealed(data) {
 		return false, nil
 	}
-	seed, err := deployKey.open(data)
+	seed, err := deployKey.Open(data)
 	if err != nil {
 		return true, err
 	}

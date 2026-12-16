@@ -1,4 +1,7 @@
-package app
+// Package passphrase keeps ghost's private keys encrypted with a passphrase,
+// and asks for the passphrase on the terminal or takes it from the
+// environment.
+package passphrase
 
 import (
 	"errors"
@@ -10,53 +13,51 @@ import (
 	"unsafe"
 )
 
-// A sealedKey names a key that ghost keeps encrypted with a passphrase.
-type sealedKey struct {
-	// name completes "passphrase for the ...".
-	name string
-	// variable supplies the passphrase when no one is there to type it, as
+// A Key names a key that ghost keeps encrypted with a passphrase.
+type Key struct {
+	// Name completes "passphrase for the ...".
+	Name string
+	// Variable supplies the passphrase when no one is there to type it, as
 	// in make check-deploy. Other programs run by the same user can read a
 	// process's environment, so prefer the prompt.
-	variable string
-	// made says the key is one ghost is making, so variable gives the
+	Variable string
+	// Made says the key is one ghost is making, so Variable gives the
 	// passphrase to seal it with, which is not asked for twice.
-	made bool
+	Made bool
 }
 
-var deployKey = sealedKey{"deploy key", "GHOST_PASSPHRASE", false}
+// ErrNoTerminal means there is nowhere to ask for a passphrase.
+var ErrNoTerminal = errors.New("there is no terminal to ask for a passphrase on")
 
-// errNoTerminal means there is nowhere to ask for a passphrase.
-var errNoTerminal = errors.New("there is no terminal to ask for a passphrase on")
+// Ask is how ghost asks for a passphrase. Tests replace it.
+var Ask = prompt
 
-// askPassphrase is how ghost asks for a passphrase. Tests replace it.
-var askPassphrase = promptPassphrase
-
-// current returns the key's passphrase, from the environment or by asking.
-func (k sealedKey) current() (string, error) {
-	if value := os.Getenv(k.variable); value != "" {
+// Current returns the key's passphrase, from the environment or by asking.
+func (k Key) Current() (string, error) {
+	if value := os.Getenv(k.Variable); value != "" {
 		return value, nil
 	}
-	passphrase, err := askPassphrase("Passphrase for the " + k.name + ": ")
-	if errors.Is(err, errNoTerminal) {
-		return "", fmt.Errorf("the %s needs a passphrase: run ghost in a terminal or set %s: %w", k.name, k.variable, err)
+	passphrase, err := Ask("Passphrase for the " + k.Name + ": ")
+	if errors.Is(err, ErrNoTerminal) {
+		return "", fmt.Errorf("the %s needs a passphrase: run ghost in a terminal or set %s: %w", k.Name, k.Variable, err)
 	}
 	return passphrase, err
 }
 
-// fresh asks twice for a passphrase to protect the key with. A key being made
+// Fresh asks twice for a passphrase to protect the key with. A key being made
 // takes it from its variable, if that is set.
-func (k sealedKey) fresh() (string, error) {
-	if value := os.Getenv(k.variable); k.made && value != "" {
+func (k Key) Fresh() (string, error) {
+	if value := os.Getenv(k.Variable); k.Made && value != "" {
 		return value, nil
 	}
-	first, err := askPassphrase("New passphrase for the " + k.name + ": ")
+	first, err := Ask("New passphrase for the " + k.Name + ": ")
 	if err != nil {
 		return "", err
 	}
 	if first == "" {
 		return "", errors.New("the passphrase must not be empty")
 	}
-	second, err := askPassphrase("Repeat the passphrase: ")
+	second, err := Ask("Repeat the passphrase: ")
 	if err != nil {
 		return "", err
 	}
@@ -66,35 +67,35 @@ func (k sealedKey) fresh() (string, error) {
 	return first, nil
 }
 
-// passphraseAttempts is how many times ghost asks before giving up.
-const passphraseAttempts = 3
+// Attempts is how many times ghost asks before giving up.
+const Attempts = 3
 
-// open returns the contents of a sealed key file. Someone typing gets
+// Open returns the contents of a sealed key file. Someone typing gets
 // another try after a wrong passphrase. A passphrase from the environment
 // does not.
-func (k sealedKey) open(sealed []byte) ([]byte, error) {
+func (k Key) Open(sealed []byte) ([]byte, error) {
 	for attempt := 1; ; attempt++ {
-		passphrase, err := k.current()
+		passphrase, err := k.Current()
 		if err != nil {
 			return nil, err
 		}
-		seed, err := openSeed(sealed, passphrase)
+		seed, err := unseal(sealed, passphrase)
 		if err == nil {
 			return seed, nil
 		}
-		if !errors.Is(err, errWrongPassphrase) || attempt == passphraseAttempts || os.Getenv(k.variable) != "" {
-			return nil, fmt.Errorf("%s: %w", k.name, err)
+		if !errors.Is(err, ErrWrong) || attempt == Attempts || os.Getenv(k.Variable) != "" {
+			return nil, fmt.Errorf("%s: %w", k.Name, err)
 		}
 		fmt.Fprintln(os.Stderr, "ghost: wrong passphrase, try again")
 	}
 }
 
-// askLine writes prompt on the terminal and reads a line from it. Tests
+// AskLine writes prompt on the terminal and reads a line from it. Tests
 // replace it.
-var askLine = func(prompt string) (string, error) {
+var AskLine = func(prompt string) (string, error) {
 	terminal, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
 	if err != nil {
-		return "", errNoTerminal
+		return "", ErrNoTerminal
 	}
 	defer terminal.Close()
 	fmt.Fprint(terminal, prompt)
@@ -118,19 +119,19 @@ func readLine(terminal *os.File) (string, error) {
 	}
 }
 
-// promptPassphrase writes prompt on the terminal and reads a line from it
+// prompt writes text on the terminal and reads a line from it
 // without showing what is typed. It uses the terminal directly, so it works
 // when output is piped, as with --json.
-func promptPassphrase(prompt string) (string, error) {
+func prompt(text string) (string, error) {
 	terminal, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
 	if err != nil {
-		return "", errNoTerminal
+		return "", ErrNoTerminal
 	}
 	defer terminal.Close()
 	var saved syscall.Termios
 	err = terminalSettings(terminal, getTermios, &saved)
 	if err != nil {
-		return "", errNoTerminal
+		return "", ErrNoTerminal
 	}
 	hidden := saved
 	hidden.Lflag &^= syscall.ECHO
@@ -158,7 +159,7 @@ func promptPassphrase(prompt string) (string, error) {
 	}()
 	defer restore()
 
-	fmt.Fprint(terminal, prompt)
+	fmt.Fprint(terminal, text)
 	return readLine(terminal)
 }
 

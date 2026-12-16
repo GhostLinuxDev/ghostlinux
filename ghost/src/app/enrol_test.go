@@ -23,6 +23,7 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/passphrase"
 	hostapi "github.com/ghostlinuxdev/ghostlinux/gohost/src/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/identity"
@@ -274,14 +275,14 @@ func TestEnrol(t *testing.T) {
 	if err == nil || node.Enrolled() {
 		t.Fatalf("enrolled a host presenting another key: %v", err)
 	}
-	originalAskLine := askLine
-	t.Cleanup(func() { askLine = originalAskLine })
-	askLine = func(string) (string, error) { return "", errNoTerminal }
+	originalAskLine := passphrase.AskLine
+	t.Cleanup(func() { passphrase.AskLine = originalAskLine })
+	passphrase.AskLine = func(string) (string, error) { return "", passphrase.ErrNoTerminal }
 	err = enrol(dir, app, options, enrolOptions{})
 	if err == nil || node.Enrolled() {
 		t.Fatalf("enrolled without a confirmed fingerprint: %v", err)
 	}
-	askLine = func(string) (string, error) { return "no", nil }
+	passphrase.AskLine = func(string) (string, error) { return "no", nil }
 	err = enrol(dir, app, options, enrolOptions{})
 	if err == nil || node.Enrolled() {
 		t.Fatalf("enrolled after the fingerprint was refused: %v", err)

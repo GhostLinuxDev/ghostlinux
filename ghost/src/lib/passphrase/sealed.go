@@ -1,4 +1,4 @@
-package app
+package passphrase
 
 import (
 	"bytes"
@@ -23,30 +23,31 @@ const (
 	maxSealRounds = 50_000_000
 )
 
-// sealRounds is the PBKDF2-SHA256 round count for new files. Tests lower it.
-var sealRounds uint32 = 600_000
+// Rounds is the PBKDF2-SHA256 round count for new files. Tests lower it.
+var Rounds uint32 = 600_000
 
-var errWrongPassphrase = errors.New("wrong passphrase")
+// ErrWrong means a passphrase does not open a sealed key.
+var ErrWrong = errors.New("wrong passphrase")
 
-// isSealed reports whether data is a deploy key protected by a passphrase.
-func isSealed(data []byte) bool {
+// IsSealed reports whether data is a key file protected by a passphrase.
+func IsSealed(data []byte) bool {
 	return bytes.HasPrefix(data, []byte(sealedMagic))
 }
 
-// sealSeed encrypts an Ed25519 seed with a key made from passphrase.
-func sealSeed(seed []byte, passphrase string) ([]byte, error) {
+// Seal encrypts an Ed25519 seed with a key made from passphrase.
+func Seal(seed []byte, passphrase string) ([]byte, error) {
 	if len(seed) != ed25519.SeedSize {
 		return nil, errors.New("invalid Ed25519 seed length")
 	}
 	if passphrase == "" {
 		return nil, errors.New("the passphrase must not be empty")
 	}
-	header := binary.BigEndian.AppendUint32([]byte(sealedMagic), sealRounds)
+	header := binary.BigEndian.AppendUint32([]byte(sealedMagic), Rounds)
 	salt := make([]byte, sealedSaltSize)
 	// rand.Read never fails.
 	rand.Read(salt)
 	header = append(header, salt...)
-	aead, err := sealCipher(passphrase, salt, sealRounds)
+	aead, err := sealCipher(passphrase, salt, Rounds)
 	if err != nil {
 		return nil, err
 	}
@@ -56,11 +57,11 @@ func sealSeed(seed []byte, passphrase string) ([]byte, error) {
 	return aead.Seal(append(header, nonce...), nonce, seed, header), nil
 }
 
-// openSeed returns the seed in a sealed file. It returns errWrongPassphrase
-// when the passphrase does not open it.
-func openSeed(data []byte, passphrase string) ([]byte, error) {
+// unseal returns the seed in a sealed file. It returns ErrWrong when the
+// passphrase does not open it.
+func unseal(data []byte, passphrase string) ([]byte, error) {
 	headerSize := len(sealedMagic) + 4 + sealedSaltSize
-	if !isSealed(data) || len(data) < headerSize {
+	if !IsSealed(data) || len(data) < headerSize {
 		return nil, errors.New("not a sealed key")
 	}
 	header := data[:headerSize]
@@ -78,7 +79,7 @@ func openSeed(data []byte, passphrase string) ([]byte, error) {
 	}
 	seed, err := aead.Open(nil, rest[:aead.NonceSize()], rest[aead.NonceSize():], header)
 	if err != nil {
-		return nil, errWrongPassphrase
+		return nil, ErrWrong
 	}
 	return seed, nil
 }

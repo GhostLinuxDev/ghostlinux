@@ -19,6 +19,7 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/passphrase"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/claim"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/identity"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
@@ -340,10 +341,10 @@ func confirmFingerprint(fingerprint, expected string) error {
 	if expected != "" {
 		return nil
 	}
-	answer, err := askLine(fmt.Sprintf("This host has no certificate from the deploy key. It presents the key\n  %s\n"+
+	answer, err := passphrase.AskLine(fmt.Sprintf("This host has no certificate from the deploy key. It presents the key\n  %s\n"+
 		"Its console shows the node's key on a line starting \"GoHost identity: node key\".\n"+
 		"Do they match? Type yes to enrol it: ", fingerprint))
-	if errors.Is(err, errNoTerminal) {
+	if errors.Is(err, passphrase.ErrNoTerminal) {
 		return fmt.Errorf("the host is not enrolled; pass the fingerprint from its console with --fingerprint: %w", err)
 	}
 	if err != nil {

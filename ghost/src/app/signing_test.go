@@ -9,60 +9,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/passphrase"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
 func init() {
 	// The real round count takes a noticeable time on every open.
-	sealRounds = 1000
-}
-
-func TestSealSeed(t *testing.T) {
-	seed := bytes.Repeat([]byte{7}, ed25519.SeedSize)
-	sealed, err := sealSeed(seed, "correct horse")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !isSealed(sealed) || bytes.Contains(sealed, seed) || len(sealed) == ed25519.SeedSize {
-		t.Fatal("sealed file is not sealed")
-	}
-	opened, err := openSeed(sealed, "correct horse")
-	if err != nil || !bytes.Equal(opened, seed) {
-		t.Fatalf("open: %x, %v", opened, err)
-	}
-	_, err = openSeed(sealed, "wrong")
-	if !errors.Is(err, errWrongPassphrase) {
-		t.Fatalf("wrong passphrase: %v", err)
-	}
-	again, err := sealSeed(seed, "correct horse")
-	if err != nil || bytes.Equal(again, sealed) {
-		t.Fatalf("sealing twice gave the same file: %v", err)
-	}
-
-	// The round count is authenticated, so a file cannot be weakened.
-	fewer := bytes.Clone(sealed)
-	fewer[len(sealedMagic)+3]--
-	lastByte := bytes.Clone(sealed)
-	lastByte[len(lastByte)-1] ^= 1
-	noRounds := bytes.Clone(sealed)
-	copy(noRounds[len(sealedMagic):], []byte{0, 0, 0, 0})
-	for name, data := range map[string][]byte{
-		"fewer rounds": fewer, "changed seed": lastByte, "no rounds": noRounds,
-		"cut short": sealed[:len(sealed)-1], "header only": sealed[:len(sealedMagic)], "plain seed": seed,
-	} {
-		_, err := openSeed(data, "correct horse")
-		if err == nil {
-			t.Errorf("%s: opened", name)
-		}
-	}
-	_, err = sealSeed(seed, "")
-	if err == nil {
-		t.Error("sealed with an empty passphrase")
-	}
-	_, err = sealSeed(seed[:10], "correct horse")
-	if err == nil {
-		t.Error("sealed a short seed")
-	}
+	passphrase.Rounds = 1000
 }
 
 // answers replaces the passphrase prompt with replies given in turn, and
@@ -70,16 +23,16 @@ func TestSealSeed(t *testing.T) {
 func answers(t *testing.T, replies ...string) *int {
 	t.Helper()
 	asked := new(int)
-	original := askPassphrase
-	askPassphrase = func(string) (string, error) {
+	original := passphrase.Ask
+	passphrase.Ask = func(string) (string, error) {
 		if *asked >= len(replies) {
-			return "", errNoTerminal
+			return "", passphrase.ErrNoTerminal
 		}
 		*asked++
 		return replies[*asked-1], nil
 	}
-	t.Cleanup(func() { askPassphrase = original })
-	t.Setenv(deployKey.variable, "")
+	t.Cleanup(func() { passphrase.Ask = original })
+	t.Setenv(deployKey.Variable, "")
 	return asked
 }
 
@@ -101,8 +54,8 @@ func TestDeployKeyPassphrase(t *testing.T) {
 	}
 	data, err := os.ReadFile(path)
 	info, statErr := os.Stat(path)
-	if err != nil || statErr != nil || !isSealed(data) || info.Mode().Perm() != 0600 {
-		t.Fatalf("generated key file: sealed %v, %v, %v, %v", isSealed(data), info, err, statErr)
+	if err != nil || statErr != nil || !passphrase.IsSealed(data) || info.Mode().Perm() != 0600 {
+		t.Fatalf("generated key file: sealed %v, %v, %v, %v", passphrase.IsSealed(data), info, err, statErr)
 	}
 	matches := func(key ed25519.PrivateKey) bool {
 		return keys.Ed25519Key(key.Public().(ed25519.PublicKey)).String() == public
@@ -123,22 +76,22 @@ func TestDeployKeyPassphrase(t *testing.T) {
 	delete(deployKeys, path)
 	asked = answers(t, "a", "b", "c", "first passphrase")
 	_, err = loadDeployKey(secrets)
-	if !errors.Is(err, errWrongPassphrase) || *asked != passphraseAttempts {
+	if !errors.Is(err, passphrase.ErrWrong) || *asked != passphrase.Attempts {
 		t.Fatalf("three wrong tries: %v, asked %d times", err, *asked)
 	}
 
 	// With nowhere to ask, the environment supplies it, once.
 	asked = answers(t)
 	_, err = loadDeployKey(secrets)
-	if !errors.Is(err, errNoTerminal) {
+	if !errors.Is(err, passphrase.ErrNoTerminal) {
 		t.Fatalf("no terminal and no variable: %v", err)
 	}
-	t.Setenv(deployKey.variable, "wrong")
+	t.Setenv(deployKey.Variable, "wrong")
 	_, err = loadDeployKey(secrets)
-	if !errors.Is(err, errWrongPassphrase) {
+	if !errors.Is(err, passphrase.ErrWrong) {
 		t.Fatalf("wrong passphrase in the environment: %v", err)
 	}
-	t.Setenv(deployKey.variable, "first passphrase")
+	t.Setenv(deployKey.Variable, "first passphrase")
 	key, err = loadDeployKey(secrets)
 	if err != nil || !matches(key) || *asked != 0 {
 		t.Fatalf("passphrase from the environment: %v, asked %d times", err, *asked)
@@ -158,14 +111,14 @@ func TestDeployKeyPassphrase(t *testing.T) {
 	delete(deployKeys, path)
 	answers(t, "first passphrase", "first passphrase", "first passphrase")
 	_, err = loadDeployKey(secrets)
-	if !errors.Is(err, errWrongPassphrase) {
+	if !errors.Is(err, passphrase.ErrWrong) {
 		t.Fatalf("the old passphrase still works: %v", err)
 	}
 
 	// So does removing it, which needs the passphrase.
 	answers(t, "wrong", "wrong", "wrong")
 	_, err = removePassphrase(secrets)
-	if !errors.Is(err, errWrongPassphrase) {
+	if !errors.Is(err, passphrase.ErrWrong) {
 		t.Fatalf("removed with a wrong passphrase: %v", err)
 	}
 	answers(t, "second passphrase")
@@ -226,8 +179,8 @@ func TestProtectExistingKey(t *testing.T) {
 	}
 	data, err = os.ReadFile(path)
 	info, statErr := os.Stat(path)
-	if err != nil || statErr != nil || !isSealed(data) || info.Mode().Perm() != 0600 {
-		t.Fatalf("protected key file: sealed %v, %v, %v, %v", isSealed(data), info, err, statErr)
+	if err != nil || statErr != nil || !passphrase.IsSealed(data) || info.Mode().Perm() != 0600 {
+		t.Fatalf("protected key file: sealed %v, %v, %v, %v", passphrase.IsSealed(data), info, err, statErr)
 	}
 	answers(t, "a passphrase")
 	sealed, err := loadDeployKey(secrets)

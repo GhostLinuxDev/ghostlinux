@@ -14,6 +14,7 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/passphrase"
 	hostapi "github.com/ghostlinuxdev/ghostlinux/gohost/src/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/claim"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
@@ -78,9 +79,9 @@ func TestClaimEnrol(t *testing.T) {
 	originalDial := dialHost
 	dialHost = pipes.dial
 	t.Cleanup(func() { dialHost = originalDial })
-	originalAskLine := askLine
-	t.Cleanup(func() { askLine = originalAskLine })
-	askLine = func(string) (string, error) {
+	originalAskLine := passphrase.AskLine
+	t.Cleanup(func() { passphrase.AskLine = originalAskLine })
+	passphrase.AskLine = func(string) (string, error) {
 		t.Fatal("ghost asked to compare fingerprints when claiming with a code")
 		return "", nil
 	}
