@@ -17,6 +17,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/report"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/terminal"
 )
@@ -31,7 +32,7 @@ func showStatus(dir string, app config.App, options deployOptions) error {
 	if options.timeout <= 0 {
 		return exit.Usage(fmt.Errorf("--timeout must be positive"))
 	}
-	var results []hostStatus
+	var results []report.HostStatus
 	var statusErr error
 	for _, name := range names {
 		status, err := hostStatusOf(dir, app, name, options)
@@ -42,7 +43,7 @@ func showStatus(dir string, app config.App, options deployOptions) error {
 			}
 			break
 		}
-		results = append(results, hostStatus{name, status})
+		results = append(results, report.HostStatus{Host: name, Status: status})
 	}
 	if options.asJSON && len(results) != 0 {
 		var output any = results
@@ -142,7 +143,7 @@ func printStatus(w io.Writer, v statusView) {
 	if status.Activation.Error != "" {
 		fmt.Fprintf(w, "  Detail:    %s\n", status.Activation.Error)
 	}
-	running := shortRelease(status.Current)
+	running := report.ShortRelease(status.Current)
 	if v.local != "" && v.local == status.Current {
 		running += " (local build)"
 	}
@@ -154,14 +155,14 @@ func printStatus(w io.Writer, v statusView) {
 	}
 	if status.Selected != "" && status.Selected != status.Current {
 		if status.Activation.State == "pending_restart" {
-			fmt.Fprintf(w, "  Pending reboot: %s\n", shortRelease(status.Selected))
+			fmt.Fprintf(w, "  Pending reboot: %s\n", report.ShortRelease(status.Selected))
 		} else {
-			fmt.Fprintf(w, "  Selected:  %s\n", shortRelease(status.Selected))
+			fmt.Fprintf(w, "  Selected:  %s\n", report.ShortRelease(status.Selected))
 		}
 	}
-	fmt.Fprintf(w, "  Previous:  %s\n", shortRelease(status.Previous))
+	fmt.Fprintf(w, "  Previous:  %s\n", report.ShortRelease(status.Previous))
 	if v.local != "" && v.local != status.Current {
-		fmt.Fprintf(w, "  Local:     %s (%s)\n", shortRelease(v.local), localPlace(v.local, status))
+		fmt.Fprintf(w, "  Local:     %s (%s)\n", report.ShortRelease(v.local), localPlace(v.local, status))
 	}
 	if v.peer != nil && nodeclient.RenewalDue(v.peer, v.now) {
 		fmt.Fprintf(w, "  Cert:      expires %s, in %d days; the next ghost deploy renews it\n", v.peer.NotAfter.Format("2 January 2006"), nodeclient.DaysLeft(v.peer, v.now))
@@ -182,7 +183,7 @@ func printStatus(w io.Writer, v statusView) {
 	if status.Volume != nil {
 		fmt.Fprintf(w, "  Volume:    %s\n", volumeLine(*status.Volume))
 	}
-	printLogs(w, status.Logs, resultLogLines)
+	report.Logs(w, status.Logs, report.LogLines)
 }
 
 // volumeLine is a volume's name, with its free space and size once the node
@@ -202,9 +203,9 @@ func printFullStatus(w io.Writer, v statusView) {
 	fmt.Fprintln(w, statusTitle(v))
 	if status.Kind == config.KindHelper {
 		// A helper never runs: this is the release an app that lists it gets.
-		fmt.Fprintf(w, "  Selected:  %s\n", orNone(status.Current))
+		fmt.Fprintf(w, "  Selected:  %s\n", report.OrNone(status.Current))
 	} else {
-		fmt.Fprintf(w, "  Running:   %s\n", orNone(status.Current))
+		fmt.Fprintf(w, "  Running:   %s\n", report.OrNone(status.Current))
 	}
 	if status.StartupError != "" {
 		fmt.Fprintf(w, "  Startup:   %s\n", terminal.Clean(status.StartupError))
@@ -216,7 +217,7 @@ func printFullStatus(w io.Writer, v statusView) {
 			fmt.Fprintf(w, "  Selected:  %s\n", status.Selected)
 		}
 	}
-	fmt.Fprintf(w, "  Previous:  %s\n", orNone(status.Previous))
+	fmt.Fprintf(w, "  Previous:  %s\n", report.OrNone(status.Previous))
 	others := otherReleases(status)
 	if len(others) != 0 {
 		fmt.Fprintf(w, "  Kept:      %s\n", strings.Join(others, ", "))
@@ -256,7 +257,7 @@ func printFullStatus(w io.Writer, v statusView) {
 		fmt.Fprintf(w, "  GoHost:    %s\n", status.GoHost)
 	}
 	if status.Kernel != "" {
-		fmt.Fprintf(w, "  Kernel:    %s\n", kernelName(status.KernelRelease, status.Kernel))
+		fmt.Fprintf(w, "  Kernel:    %s\n", report.KernelName(status.KernelRelease, status.Kernel))
 	}
 	if status.Updates != nil {
 		fmt.Fprintf(w, "  Updates:   %s\n", updatesLine(*status.Updates))
@@ -289,16 +290,7 @@ func printFullStatus(w io.Writer, v statusView) {
 	for _, name := range names {
 		fmt.Fprintf(w, "  Helper:    %s %s\n", name, status.Helpers[name])
 	}
-	printLogs(w, status.Logs, resultLogLines)
-}
-
-// shortRelease gives a release ID by its first 12 characters, which ghost
-// rollback -to accepts, or none. A name that is not a full ID is kept.
-func shortRelease(id string) string {
-	if len(id) == 64 {
-		return id[:12]
-	}
-	return orNone(id)
+	report.Logs(w, status.Logs, report.LogLines)
 }
 
 // systemLine names the Ghost Linux release and the kernel a node runs, such
@@ -311,7 +303,7 @@ func systemLine(status nodeclient.Status) string {
 	case status.Updates != nil && status.Updates.Build != "":
 		parts = append(parts, "build "+status.Updates.Build)
 	case status.GoHost != "":
-		parts = append(parts, "GoHost "+short(status.GoHost))
+		parts = append(parts, "GoHost "+report.Short(status.GoHost))
 	}
 	if status.KernelRelease != "" {
 		parts = append(parts, "Linux "+status.KernelRelease)

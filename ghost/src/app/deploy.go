@@ -22,6 +22,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodecert"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/report"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/terminal"
 )
 
@@ -41,13 +42,6 @@ type deployOptions struct {
 type releaseFiles struct {
 	binary              string
 	manifest, signature []byte
-}
-
-// hostStatus is one host's status in the JSON of a command that acted on
-// every host. A command given --host prints that host's status alone.
-type hostStatus struct {
-	Host string `json:"host"`
-	nodeclient.Status
 }
 
 func deploy(dir string, app config.App, options deployOptions) error {
@@ -87,7 +81,7 @@ func deploy(dir string, app config.App, options deployOptions) error {
 		return fmt.Errorf("release was built with uncommitted changes in the app folder; commit them or use --allow-dirty")
 	}
 
-	var results []hostStatus
+	var results []report.HostStatus
 	var deployErr error
 	// A release is tagged once, when every host named is running it. A deploy
 	// only to nodes on this machine is a test, and is not tagged.
@@ -98,12 +92,12 @@ func deploy(dir string, app config.App, options deployOptions) error {
 			live = false
 		}
 		if status.App == app.Name {
-			results = append(results, hostStatus{name, status})
+			results = append(results, report.HostStatus{Host: name, Status: status})
 			if !options.asJSON {
 				if status.Activation.State == "pending_restart" {
-					fmt.Printf("%s: release %s staged. Restart GoHost to activate it.\n", name, shortRelease(manifest.SHA256))
+					fmt.Printf("%s: release %s staged. Restart GoHost to activate it.\n", name, report.ShortRelease(manifest.SHA256))
 				}
-				if err := printDeployStatus(status, false); err != nil {
+				if err := report.Print(status, false); err != nil {
 					return err
 				}
 			}
@@ -178,7 +172,7 @@ func deployTo(dir string, app config.App, host string, files releaseFiles, manif
 		client.UpdateKeyList(ctx, app.Secrets, host, status, options.asJSON)
 	}
 	if !options.asJSON {
-		fmt.Printf("%s current release: %s\n", host, shortRelease(status.Current))
+		fmt.Printf("%s current release: %s\n", host, report.ShortRelease(status.Current))
 		if status.StartupError != "" {
 			what := "app"
 			if app.Background() {
@@ -215,9 +209,9 @@ func deployTo(dir string, app config.App, host string, files releaseFiles, manif
 	if running && !configPending && !volumeChanged {
 		if !options.asJSON {
 			if app.Kind == config.KindHelper {
-				fmt.Printf("%s: release %s is already selected. Nothing to deploy.\n", host, shortRelease(release))
+				fmt.Printf("%s: release %s is already selected. Nothing to deploy.\n", host, report.ShortRelease(release))
 			} else {
-				fmt.Printf("%s: release %s is already running. Nothing to deploy.\n", host, shortRelease(release))
+				fmt.Printf("%s: release %s is already running. Nothing to deploy.\n", host, report.ShortRelease(release))
 			}
 		}
 		return status, nil
@@ -227,9 +221,9 @@ func deployTo(dir string, app config.App, host string, files releaseFiles, manif
 	}
 	if running && !options.asJSON {
 		if configPending {
-			fmt.Printf("%s: config changed. Restarting release %s to apply it.\n", host, shortRelease(release))
+			fmt.Printf("%s: config changed. Restarting release %s to apply it.\n", host, report.ShortRelease(release))
 		} else {
-			fmt.Printf("%s: volume changed to %s. Restarting release %s to use it.\n", host, orNone(volume), shortRelease(release))
+			fmt.Printf("%s: volume changed to %s. Restarting release %s to use it.\n", host, report.OrNone(volume), report.ShortRelease(release))
 		}
 	}
 
@@ -254,7 +248,7 @@ func deployTo(dir string, app config.App, host string, files releaseFiles, manif
 			return status, err
 		}
 		if !options.asJSON {
-			fmt.Printf("%s: uploaded release %s\n", host, shortRelease(release))
+			fmt.Printf("%s: uploaded release %s\n", host, report.ShortRelease(release))
 		}
 	}
 	request, err := appbuild.Authorize(app, host, nonce, release, serviceConfig)
@@ -290,18 +284,18 @@ func deployTo(dir string, app config.App, host string, files releaseFiles, manif
 			case "active":
 				// A GoHost from before volumes were per host ignores one.
 				if status.VolumeName() != volume {
-					return status, fmt.Errorf("release %s is running, but not with the volume %s: upgrade the node", shortRelease(release), orNone(volume))
+					return status, fmt.Errorf("release %s is running, but not with the volume %s: upgrade the node", report.ShortRelease(release), report.OrNone(volume))
 				}
 				return status, nil
 			case "pending_restart":
 				return status, nil
 			case "rolled_back":
-				return status, fmt.Errorf("release %s rolled back: %s", shortRelease(release), status.Activation.Error)
+				return status, fmt.Errorf("release %s rolled back: %s", report.ShortRelease(release), status.Activation.Error)
 			}
 		}
 		select {
 		case <-ctx.Done():
-			return status, exit.Timeout(fmt.Errorf("waiting for activation of %s: %w", shortRelease(release), ctx.Err()))
+			return status, exit.Timeout(fmt.Errorf("waiting for activation of %s: %w", report.ShortRelease(release), ctx.Err()))
 		case <-wait.C:
 		}
 		wait.Reset(activationPoll)
@@ -420,39 +414,4 @@ func releaseBody(files releaseFiles) (*nodeclient.FileBody, string, error) {
 		return nil, "", err
 	}
 	return body, writer.FormDataContentType(), nil
-}
-
-func printDeployStatus(status nodeclient.Status, asJSON bool) error {
-	if asJSON {
-		return json.NewEncoder(os.Stdout).Encode(status)
-	}
-	fmt.Printf("Current: %s; previous: %s\n", shortRelease(status.Current), shortRelease(status.Previous))
-	printLogs(os.Stdout, status.Logs, resultLogLines)
-	return nil
-}
-
-// orNone names a release that a status leaves empty.
-func orNone(release string) string {
-	if release == "" {
-		return "none"
-	}
-	return release
-}
-
-// resultLogLines is how many log lines deploy, rollback and status show.
-const resultLogLines = 20
-
-// printLogs writes the last limit lines, or all of them when limit is zero.
-// App output is untrusted, so control characters are removed.
-func printLogs(w io.Writer, lines []string, limit int) {
-	if len(lines) == 0 {
-		return
-	}
-	if limit > 0 && len(lines) > limit {
-		lines = lines[len(lines)-limit:]
-	}
-	fmt.Fprintln(w, "Recent logs:")
-	for _, line := range lines {
-		fmt.Fprintf(w, "  %s\n", terminal.Clean(line))
-	}
 }

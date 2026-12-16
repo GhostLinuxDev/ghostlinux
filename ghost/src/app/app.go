@@ -14,6 +14,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/appbuild"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/report"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
 )
@@ -267,7 +268,7 @@ func run(args []string, log *outputLog) error {
 			Release string `json:"release"`
 		}{manifest, manifest.ID()})
 	}
-	fmt.Printf("Built %s (release %s, %d bytes)\n", binaryName, shortRelease(manifest.ID()), manifest.Size)
+	fmt.Printf("Built %s (release %s, %d bytes)\n", binaryName, report.ShortRelease(manifest.ID()), manifest.Size)
 	return nil
 }
 

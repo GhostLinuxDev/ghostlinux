@@ -14,6 +14,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/report"
 )
 
 // rollback selects the previous release, or the one target names, on each
@@ -26,7 +27,7 @@ func rollback(dir string, app config.App, options deployOptions, target string) 
 	if options.timeout <= 0 {
 		return exit.Usage(fmt.Errorf("--timeout must be positive"))
 	}
-	var results []hostStatus
+	var results []report.HostStatus
 	var rollbackErr error
 	for _, name := range names {
 		if !options.asJSON && len(names) > 1 {
@@ -40,9 +41,9 @@ func rollback(dir string, app config.App, options deployOptions, target string) 
 			}
 			break
 		}
-		results = append(results, hostStatus{name, status})
+		results = append(results, report.HostStatus{Host: name, Status: status})
 		if !options.asJSON {
-			err = printDeployStatus(status, false)
+			err = report.Print(status, false)
 			if err != nil {
 				return err
 			}
@@ -97,7 +98,7 @@ func rollbackHost(dir string, app config.App, host string, options deployOptions
 			return none, err
 		}
 		if !options.asJSON {
-			fmt.Printf("Rolling back %s to %s\n", host, shortRelease(target))
+			fmt.Printf("Rolling back %s to %s\n", host, report.ShortRelease(target))
 		}
 	}
 	if before.Current == target && before.Selected == target {
@@ -146,19 +147,19 @@ func rollbackHost(dir string, app config.App, host string, options deployOptions
 				return after, nil
 			case "pending_restart":
 				if !options.asJSON {
-					fmt.Printf("Release %s selected on %s. Restart GoHost to activate it.\n", shortRelease(target), host)
+					fmt.Printf("Release %s selected on %s. Restart GoHost to activate it.\n", report.ShortRelease(target), host)
 				}
 				return after, nil
 			case "rolled_back":
 				if !options.asJSON {
-					printLogs(os.Stdout, after.Logs, resultLogLines)
+					report.Logs(os.Stdout, after.Logs, report.LogLines)
 				}
-				return none, fmt.Errorf("rollback target %s did not activate: %s", shortRelease(target), after.Activation.Error)
+				return none, fmt.Errorf("rollback target %s did not activate: %s", report.ShortRelease(target), after.Activation.Error)
 			}
 		}
 		select {
 		case <-ctx.Done():
-			return none, exit.Timeout(fmt.Errorf("waiting for rollback to %s: %w", shortRelease(target), ctx.Err()))
+			return none, exit.Timeout(fmt.Errorf("waiting for rollback to %s: %w", report.ShortRelease(target), ctx.Err()))
 		case <-wait.C:
 		}
 		wait.Reset(activationPoll)

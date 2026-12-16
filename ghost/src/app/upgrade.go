@@ -17,6 +17,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/report"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/systemrelease"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
@@ -145,8 +146,8 @@ func upgrade(dir string, app config.App, options deployOptions, choice upgradeOp
 	}
 	if !options.asJSON {
 		fmt.Printf("GoHost %s: kernel %s (%s, %d bytes), boot file %s (%s, %d bytes)\n", pair.Name,
-			pair.Kernel.Path, short(pair.Kernel.Hash), len(pair.Kernel.Data),
-			pair.Initramfs.Path, short(pair.Initramfs.Hash), len(pair.Initramfs.Data))
+			pair.Kernel.Path, report.Short(pair.Kernel.Hash), len(pair.Kernel.Data),
+			pair.Initramfs.Path, report.Short(pair.Initramfs.Hash), len(pair.Initramfs.Data))
 	}
 
 	var results []upgradeResult
@@ -293,36 +294,19 @@ func printUpgrade(host string, result upgradeResult) {
 		fmt.Printf("%s: already runs %s. Nothing to upgrade.\n", host, result.Release)
 		return
 	}
-	gohost := fmt.Sprintf("GoHost %s, which was %s", short(result.GoHost), short(result.Previous))
+	gohost := fmt.Sprintf("GoHost %s, which was %s", report.Short(result.GoHost), report.Short(result.Previous))
 	if result.GoHost == result.Previous {
-		gohost = fmt.Sprintf("GoHost unchanged at %s", short(result.GoHost))
+		gohost = fmt.Sprintf("GoHost unchanged at %s", report.Short(result.GoHost))
 	}
-	kernel := fmt.Sprintf("kernel %s, which was %s", kernelName(result.KernelRelease, short(result.Kernel)),
-		kernelName(result.PreviousKernelRelease, short(result.PreviousKernel)))
+	kernel := fmt.Sprintf("kernel %s, which was %s", report.KernelName(result.KernelRelease, report.Short(result.Kernel)),
+		report.KernelName(result.PreviousKernelRelease, report.Short(result.PreviousKernel)))
 	if result.Kernel == result.PreviousKernel {
-		kernel = fmt.Sprintf("kernel unchanged at %s", kernelName(result.KernelRelease, short(result.Kernel)))
+		kernel = fmt.Sprintf("kernel unchanged at %s", report.KernelName(result.KernelRelease, report.Short(result.Kernel)))
 	}
 	fmt.Printf("%s: restarted with %s: %s, and %s.\n", host, result.Release, gohost, kernel)
 	if result.Times != nil {
 		fmt.Printf("%s: %s.\n", host, result.Times)
 	}
-}
-
-// kernelName names a kernel by its release, where the node gave one, and
-// its hash.
-func kernelName(release, hash string) string {
-	if release == "" {
-		return hash
-	}
-	return "Linux " + release + ", " + hash
-}
-
-// short shortens a hash for a person to read.
-func short(hash string) string {
-	if len(hash) > 12 {
-		return hash[:12]
-	}
-	return orNone(hash)
 }
 
 // upgradeHost sends pair's manifest, kernel and initramfs to one host, which
@@ -407,7 +391,7 @@ func upgradeHost(app config.App, host string, pair systemrelease.Pair, options d
 	result.Times = &times
 	if after.Current != before.Current {
 		return result, fmt.Errorf("the node restarted with %s, but runs app release %s where it ran %s: %s",
-			pair.Name, orNone(after.Current), orNone(before.Current), after.StartupError)
+			pair.Name, report.OrNone(after.Current), report.OrNone(before.Current), after.StartupError)
 	}
 	return result, nil
 }

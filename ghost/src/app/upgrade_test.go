@@ -21,6 +21,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github/githubtest"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/report"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/systemrelease"
 	hostapi "github.com/ghostlinuxdev/ghostlinux/gohost/src/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/update"
@@ -342,10 +343,10 @@ func bzImage(content string) []byte {
 }
 
 func TestKernelName(t *testing.T) {
-	if got := kernelName("7.3.7", "903af9ff638e"); got != "Linux 7.3.7, 903af9ff638e" {
+	if got := report.KernelName("7.3.7", "903af9ff638e"); got != "Linux 7.3.7, 903af9ff638e" {
 		t.Errorf("with a release: %q", got)
 	}
-	if got := kernelName("", "903af9ff638e"); got != "903af9ff638e" {
+	if got := report.KernelName("", "903af9ff638e"); got != "903af9ff638e" {
 		t.Errorf("without a release: %q", got)
 	}
 }

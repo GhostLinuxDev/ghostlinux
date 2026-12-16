@@ -14,6 +14,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/report"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 )
@@ -152,7 +153,7 @@ func restartHost(app config.App, host string, options deployOptions) (restartRes
 	result.Times = measureRestart(time.Since(agreed), after)
 	if after.Current != before.Current {
 		return result, fmt.Errorf("the node restarted, but runs release %s where it ran %s: %s",
-			orNone(after.Current), orNone(before.Current), after.StartupError)
+			report.OrNone(after.Current), report.OrNone(before.Current), after.StartupError)
 	}
 	return result, nil
 }
