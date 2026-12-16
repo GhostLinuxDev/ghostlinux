@@ -20,6 +20,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/appbuild"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/hosts"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodecert"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/report"
@@ -34,12 +35,23 @@ type releaseFiles struct {
 	manifest, signature []byte
 }
 
-func deploy(dir string, app config.App, options deployOptions) error {
-	names, err := app.Targets(options.host)
+// deployOptions are ghost deploy's own options.
+type deployOptions struct {
+	// noBuild deploys the signed release already built, in place of building
+	// one.
+	noBuild bool
+	// allowDirty deploys a build of an app folder with uncommitted changes.
+	allowDirty bool
+	// dryRun checks the release and the hosts without uploading.
+	dryRun bool
+}
+
+func deploy(dir string, app config.App, options hosts.Options, choice deployOptions) error {
+	names, err := app.Targets(options.Host)
 	if err != nil {
 		return err
 	}
-	if options.timeout <= 0 {
+	if options.Timeout <= 0 {
 		return exit.Usage(fmt.Errorf("--timeout must be positive"))
 	}
 	app, err = appbuild.WithHealth(app)
@@ -58,8 +70,8 @@ func deploy(dir string, app config.App, options deployOptions) error {
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		return fmt.Errorf("lock deploy: %w", err)
 	}
-	if !options.noBuild {
-		if _, err := appbuild.Build(dir, app, false, options.verbose); err != nil {
+	if !choice.noBuild {
+		if _, err := appbuild.Build(dir, app, false, options.Verbose); err != nil {
 			return err
 		}
 	}
@@ -67,7 +79,7 @@ func deploy(dir string, app config.App, options deployOptions) error {
 	if err != nil {
 		return err
 	}
-	if manifest.VCSDirty && !options.allowDirty {
+	if manifest.VCSDirty && !choice.allowDirty {
 		return fmt.Errorf("release was built with uncommitted changes in the app folder; commit them or use --allow-dirty")
 	}
 
@@ -75,15 +87,15 @@ func deploy(dir string, app config.App, options deployOptions) error {
 	var deployErr error
 	// A release is tagged once, when every host named is running it. A deploy
 	// only to nodes on this machine is a test, and is not tagged.
-	live := !options.dryRun && !app.Background() && manifest.VCSRevision != "" && !appbuild.OnThisMachine(app, names)
+	live := !choice.dryRun && !app.Background() && manifest.VCSRevision != "" && !appbuild.OnThisMachine(app, names)
 	for i, name := range names {
-		status, err := deployTo(dir, app, name, files, manifest, options)
+		status, err := deployTo(dir, app, name, files, manifest, options, choice)
 		if status.Current != manifest.IDOn(status) || status.Activation.State == "pending_restart" {
 			live = false
 		}
 		if status.App == app.Name {
 			results = append(results, report.HostStatus{Host: name, Status: status})
-			if !options.asJSON {
+			if !options.JSON {
 				if status.Activation.State == "pending_restart" {
 					fmt.Printf("%s: release %s staged. Restart GoHost to activate it.\n", name, report.ShortRelease(manifest.SHA256))
 				}
@@ -96,14 +108,14 @@ func deploy(dir string, app config.App, options deployOptions) error {
 			deployErr = fmt.Errorf("%s: %w", name, err)
 			break
 		}
-		if !options.dryRun && status.Activation.State == "pending_restart" && i+1 < len(names) {
+		if !choice.dryRun && status.Activation.State == "pending_restart" && i+1 < len(names) {
 			deployErr = fmt.Errorf("%s: restart and verify this host before deploying to the remaining hosts", name)
 			break
 		}
 	}
-	if options.asJSON && len(results) != 0 {
+	if options.JSON && len(results) != 0 {
 		var output any = results
-		if options.host != "" {
+		if options.Host != "" {
 			output = results[0].Status
 		}
 		if err := json.NewEncoder(os.Stdout).Encode(output); err != nil {
@@ -113,7 +125,7 @@ func deploy(dir string, app config.App, options deployOptions) error {
 	if deployErr == nil && live {
 		// With --json, standard output holds only the JSON.
 		out := os.Stdout
-		if options.asJSON {
+		if options.JSON {
 			out = os.Stderr
 		}
 		tag, created, err := appbuild.Tag(dir, manifest)
@@ -132,14 +144,14 @@ func deploy(dir string, app config.App, options deployOptions) error {
 	return deployErr
 }
 
-func deployTo(dir string, app config.App, host string, files releaseFiles, manifest appbuild.Manifest, options deployOptions) (nodeclient.Status, error) {
+func deployTo(dir string, app config.App, host string, files releaseFiles, manifest appbuild.Manifest, options hosts.Options, choice deployOptions) (nodeclient.Status, error) {
 	var status nodeclient.Status
-	client, err := nodeclient.New(app, host, app.Hosts[host].Address, options.verbose)
+	client, err := nodeclient.New(app, host, app.Hosts[host].Address, options.Verbose)
 	if err != nil {
 		return status, err
 	}
 	defer client.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), options.timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), options.Timeout)
 	defer cancel()
 	status, err = client.Status(ctx)
 	if err != nil {
@@ -150,18 +162,18 @@ func deployTo(dir string, app config.App, host string, files releaseFiles, manif
 		return status, err
 	}
 	// A renewal sends the node's settings, which only the app's folder has.
-	if options.dryRun || app.Background() {
+	if choice.dryRun || app.Background() {
 		client.WarnBeforeExpiry(host)
 	} else {
-		status, err = nodecert.Renew(ctx, client, app, host, status, options.asJSON)
+		status, err = nodecert.Renew(ctx, client, app, host, status, options.JSON)
 		if err != nil {
 			return status, err
 		}
 	}
-	if !options.dryRun {
-		client.UpdateKeyList(ctx, app.Secrets, host, status, options.asJSON)
+	if !choice.dryRun {
+		client.UpdateKeyList(ctx, app.Secrets, host, status, options.JSON)
 	}
-	if !options.asJSON {
+	if !options.JSON {
 		fmt.Printf("%s current release: %s\n", host, report.ShortRelease(status.Current))
 		if status.StartupError != "" {
 			what := "app"
@@ -184,7 +196,7 @@ func deployTo(dir string, app config.App, host string, files releaseFiles, manif
 	}
 	configPending := false
 	var serviceConfig []byte
-	if !options.dryRun && !app.Background() {
+	if !choice.dryRun && !app.Background() {
 		serviceConfig, configPending, err = appbuild.SendConfig(ctx, client, dir)
 		if err != nil {
 			return status, err
@@ -197,7 +209,7 @@ func deployTo(dir string, app config.App, host string, files releaseFiles, manif
 	volume := app.Hosts[host].Volume
 	volumeChanged := status.VolumeName() != volume
 	if running && !configPending && !volumeChanged {
-		if !options.asJSON {
+		if !options.JSON {
 			if app.Kind == config.KindHelper {
 				fmt.Printf("%s: release %s is already selected. Nothing to deploy.\n", host, report.ShortRelease(release))
 			} else {
@@ -206,10 +218,10 @@ func deployTo(dir string, app config.App, host string, files releaseFiles, manif
 		}
 		return status, nil
 	}
-	if options.dryRun {
+	if choice.dryRun {
 		return status, nil
 	}
-	if running && !options.asJSON {
+	if running && !options.JSON {
 		if configPending {
 			fmt.Printf("%s: config changed. Restarting release %s to apply it.\n", host, report.ShortRelease(release))
 		} else {
@@ -237,7 +249,7 @@ func deployTo(dir string, app config.App, host string, files releaseFiles, manif
 		if err := upload(ctx, client, path, files); err != nil {
 			return status, err
 		}
-		if !options.asJSON {
+		if !options.JSON {
 			fmt.Printf("%s: uploaded release %s\n", host, report.ShortRelease(release))
 		}
 	}
@@ -252,7 +264,7 @@ func deployTo(dir string, app config.App, host string, files releaseFiles, manif
 	if err := client.Request(ctx, http.MethodPost, path+"/activate", "application/json", bytes.NewReader(payload), nil); err != nil {
 		return status, err
 	}
-	if !options.asJSON {
+	if !options.JSON {
 		if app.Kind == config.KindHelper {
 			fmt.Printf("%s: selecting helper %s, which restarts an app that lists it\n", host, app.Name)
 		} else if app.Kind == config.KindService {

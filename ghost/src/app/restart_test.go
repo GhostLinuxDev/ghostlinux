@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/hosts"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	hostapi "github.com/ghostlinuxdev/ghostlinux/gohost/src/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
@@ -86,7 +87,7 @@ func TestRestart(t *testing.T) {
 
 	app := config.App{Name: "demo", Secrets: filepath.Join(dir, "credentials"),
 		Hosts: map[string]config.Host{"test": {Address: "127.0.0.1:44678"}}}
-	options := deployOptions{host: "test", timeout: 10 * time.Second, asJSON: true}
+	options := hosts.Options{Host: "test", Timeout: 10 * time.Second, JSON: true}
 	answers(t)
 	err = enrol(dir, app, options, enrolOptions{fingerprint: node.Fingerprint()})
 	if err != nil {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/hosts"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/passphrase"
@@ -90,7 +91,7 @@ func TestClaimEnrol(t *testing.T) {
 
 	app := config.App{Name: "demo", Secrets: filepath.Join(dir, "credentials"),
 		Hosts: map[string]config.Host{"test": {Address: "127.0.0.1:44678", Name: "node-a"}}}
-	options := deployOptions{host: "test", timeout: 10 * time.Second, asJSON: true}
+	options := hosts.Options{Host: "test", Timeout: 10 * time.Second, JSON: true}
 
 	// Without a code, ghost says the node waits for one.
 	err = enrol(dir, app, options, enrolOptions{})

@@ -24,6 +24,7 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/hosts"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodecert"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/passphrase"
@@ -145,13 +146,13 @@ func TestEnrol(t *testing.T) {
 
 	app := config.App{Name: "demo", Secrets: filepath.Join(dir, "credentials"),
 		Hosts: map[string]config.Host{"test": {Address: address, Name: "node-a"}}}
-	options := deployOptions{host: "test", timeout: 10 * time.Second, asJSON: true}
+	options := hosts.Options{Host: "test", Timeout: 10 * time.Second, JSON: true}
 	asked := answers(t)
 
 	// A host that cannot be verified is not enrolled on a wrong fingerprint,
 	// and with no terminal it needs one.
 	// A host is enrolled one at a time, so it must be named.
-	err = enrol(dir, app, deployOptions{timeout: 10 * time.Second}, enrolOptions{fingerprint: node.Fingerprint()})
+	err = enrol(dir, app, hosts.Options{Timeout: 10 * time.Second}, enrolOptions{fingerprint: node.Fingerprint()})
 	if exit.Code(err) != exit.CodeUsage {
 		t.Fatalf("enrol with no host named: %v", err)
 	}
@@ -328,7 +329,7 @@ func TestEnrol(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "background service") {
 		t.Fatalf("enrol from a service folder: %v", err)
 	}
-	err = deploy(serviceDir, service, options)
+	err = deploy(serviceDir, service, options, deployOptions{})
 	if err != nil {
 		t.Fatalf("deploy a service: %v", err)
 	}
@@ -354,7 +355,7 @@ func TestEnrol(t *testing.T) {
 	}
 	// It never removes a service from every host.
 	every := options
-	every.host = ""
+	every.Host = ""
 	err = removeService(service, every)
 	if exit.Code(err) != exit.CodeUsage || agent.stopped {
 		t.Fatalf("remove with no host named: %v", err)

@@ -7,6 +7,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/appbuild"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/hosts"
 )
 
 // A helper is deployed as a service is: to a store of its own, with no
@@ -24,7 +25,7 @@ func TestHelperIsBackground(t *testing.T) {
 	if err != nil || app.Health.Path != "" || app.Health.Timeout == "" {
 		t.Fatalf("a helper's health: %+v, %v", app.Health, err)
 	}
-	err = enrol("", helper, deployOptions{}, enrolOptions{})
+	err = enrol("", helper, hosts.Options{}, enrolOptions{})
 	if exit.Code(err) != exit.CodeUsage || !strings.Contains(err.Error(), "git is a helper") {
 		t.Fatalf("enrol from a helper's folder: %v", err)
 	}

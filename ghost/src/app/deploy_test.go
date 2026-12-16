@@ -23,6 +23,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/appbuild"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/hosts"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
@@ -168,28 +169,28 @@ func TestDeployOverMTLS(t *testing.T) {
 			"local": {Address: "invalid test address", Manual: true},
 		},
 	}
-	if err := deploy(dir, app, deployOptions{noBuild: true, dryRun: true, timeout: 5 * time.Second}); err != nil {
+	if err := deploy(dir, app, hosts.Options{Timeout: 5 * time.Second}, deployOptions{noBuild: true, dryRun: true}); err != nil {
 		t.Fatal(err)
 	}
 	if uploaded.Load() || activated.Load() || configSent.Load() || statusRequests.Load() != 2 {
 		t.Fatal("dry run must check each host not marked manual, without mutating any")
 	}
-	if err := deploy(dir, app, deployOptions{host: "other", noBuild: true, dryRun: true, timeout: 5 * time.Second}); err != nil {
+	if err := deploy(dir, app, hosts.Options{Host: "other", Timeout: 5 * time.Second}, deployOptions{noBuild: true, dryRun: true}); err != nil {
 		t.Fatal(err)
 	}
 	if statusRequests.Load() != 3 {
 		t.Fatal("dry run must check only the host named")
 	}
-	if err := deploy(dir, app, deployOptions{host: "missing", noBuild: true, dryRun: true, timeout: 5 * time.Second}); err == nil {
+	if err := deploy(dir, app, hosts.Options{Host: "missing", Timeout: 5 * time.Second}, deployOptions{noBuild: true, dryRun: true}); err == nil {
 		t.Fatal("deploy to a host not in the config must fail")
 	}
-	if err := deploy(dir, app, deployOptions{noBuild: true, timeout: 5 * time.Second}); err != nil {
+	if err := deploy(dir, app, hosts.Options{Timeout: 5 * time.Second}, deployOptions{noBuild: true}); err != nil {
 		t.Fatal(err)
 	}
 	if !uploaded.Load() || !activated.Load() {
 		t.Fatal("release was not uploaded and activated")
 	}
-	if err := rollback(dir, app, deployOptions{timeout: 5 * time.Second}, ""); err != nil {
+	if err := rollback(dir, app, hosts.Options{Timeout: 5 * time.Second}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if !rolledBack.Load() {

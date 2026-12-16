@@ -13,24 +13,25 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/appbuild"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/hosts"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/report"
 )
 
 // rollback selects the previous release, or the one target names, on each
 // host in turn, and stops at the first host to fail.
-func rollback(dir string, app config.App, options deployOptions, target string) error {
-	names, err := app.Targets(options.host)
+func rollback(dir string, app config.App, options hosts.Options, target string) error {
+	names, err := app.Targets(options.Host)
 	if err != nil {
 		return err
 	}
-	if options.timeout <= 0 {
+	if options.Timeout <= 0 {
 		return exit.Usage(fmt.Errorf("--timeout must be positive"))
 	}
 	var results []report.HostStatus
 	var rollbackErr error
 	for _, name := range names {
-		if !options.asJSON && len(names) > 1 {
+		if !options.JSON && len(names) > 1 {
 			fmt.Printf("%s:\n", name)
 		}
 		status, err := rollbackHost(dir, app, name, options, target)
@@ -42,16 +43,16 @@ func rollback(dir string, app config.App, options deployOptions, target string) 
 			break
 		}
 		results = append(results, report.HostStatus{Host: name, Status: status})
-		if !options.asJSON {
+		if !options.JSON {
 			err = report.Print(status, false)
 			if err != nil {
 				return err
 			}
 		}
 	}
-	if options.asJSON && len(results) != 0 {
+	if options.JSON && len(results) != 0 {
 		var output any = results
-		if options.host != "" {
+		if options.Host != "" {
 			output = results[0].Status
 		}
 		err = json.NewEncoder(os.Stdout).Encode(output)
@@ -64,14 +65,14 @@ func rollback(dir string, app config.App, options deployOptions, target string) 
 
 // rollbackHost rolls one host back and waits for the release to be active.
 // It returns the host's status afterwards.
-func rollbackHost(dir string, app config.App, host string, options deployOptions, target string) (nodeclient.Status, error) {
+func rollbackHost(dir string, app config.App, host string, options hosts.Options, target string) (nodeclient.Status, error) {
 	var none nodeclient.Status
-	client, err := nodeclient.New(app, host, app.Hosts[host].Address, options.verbose)
+	client, err := nodeclient.New(app, host, app.Hosts[host].Address, options.Verbose)
 	if err != nil {
 		return none, err
 	}
 	defer client.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), options.timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), options.Timeout)
 	defer cancel()
 
 	before, err := client.Status(ctx)
@@ -97,7 +98,7 @@ func rollbackHost(dir string, app config.App, host string, options deployOptions
 		if err != nil {
 			return none, err
 		}
-		if !options.asJSON {
+		if !options.JSON {
 			fmt.Printf("Rolling back %s to %s\n", host, report.ShortRelease(target))
 		}
 	}
@@ -146,12 +147,12 @@ func rollbackHost(dir string, app config.App, host string, options deployOptions
 			case "active":
 				return after, nil
 			case "pending_restart":
-				if !options.asJSON {
+				if !options.JSON {
 					fmt.Printf("Release %s selected on %s. Restart GoHost to activate it.\n", report.ShortRelease(target), host)
 				}
 				return after, nil
 			case "rolled_back":
-				if !options.asJSON {
+				if !options.JSON {
 					report.Logs(os.Stdout, after.Logs, report.LogLines)
 				}
 				return none, fmt.Errorf("rollback target %s did not activate: %s", report.ShortRelease(target), after.Activation.Error)

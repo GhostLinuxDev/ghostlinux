@@ -11,6 +11,7 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/hosts"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/unlock"
@@ -23,14 +24,14 @@ const unlockAttempts = 3
 // unlockHost sends a host a knock, signed with the deploy key, that lets this
 // machine's address reach its deploy API for duration past its deploy_from,
 // and checks that the host then answers.
-func unlockHost(app config.App, options deployOptions, duration time.Duration) error {
+func unlockHost(app config.App, options hosts.Options, duration time.Duration) error {
 	if app.Background() {
 		return exit.Usage(fmt.Errorf("%s is a %s; run ghost unlock in the folder of the node's app", app.Name, app.What()))
 	}
-	if options.host == "" {
+	if options.Host == "" {
 		return exit.Usage(errors.New("ghost unlock needs --host: it unlocks one host at a time"))
 	}
-	host := options.host
+	host := options.Host
 	target, err := app.Host(host)
 	if err != nil {
 		return err
@@ -49,7 +50,7 @@ func unlockHost(app config.App, options deployOptions, duration time.Duration) e
 		return err
 	}
 	defer conn.Close()
-	client, err := nodeclient.New(app, host, target.Address, options.verbose)
+	client, err := nodeclient.New(app, host, target.Address, options.Verbose)
 	if err != nil {
 		return err
 	}
@@ -61,7 +62,7 @@ func unlockHost(app config.App, options deployOptions, duration time.Duration) e
 			return err
 		}
 		time.Sleep(500 * time.Millisecond)
-		ctx, cancel := context.WithTimeout(context.Background(), options.timeout)
+		ctx, cancel := context.WithTimeout(context.Background(), options.Timeout)
 		_, err = client.Status(ctx)
 		cancel()
 		if err == nil {
@@ -72,7 +73,7 @@ func unlockHost(app config.App, options deployOptions, duration time.Duration) e
 		}
 		client.Close()
 	}
-	if options.asJSON {
+	if options.JSON {
 		return json.NewEncoder(os.Stdout).Encode(map[string]any{"host": host, "until": until})
 	}
 	fmt.Printf("%s accepts connections from this machine's address until %s.\n", host, until.Format("15:04"))

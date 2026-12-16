@@ -16,6 +16,7 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/hosts"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodecert"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
@@ -48,20 +49,20 @@ type enrolOptions struct {
 // A host that has no certificate from the deploy key cannot be verified, so the
 // first time ghost shows the fingerprint of the key the host presents. The
 // user checks it against the one on the host's console, as with SSH.
-func enrol(dir string, app config.App, options deployOptions, enrolment enrolOptions) error {
+func enrol(dir string, app config.App, options hosts.Options, enrolment enrolOptions) error {
 	if app.Background() {
 		return exit.Usage(fmt.Errorf("%s is a %s; run ghost enrol in the folder of the node's app", app.Name, app.What()))
 	}
 	// Each host has its own key to check and its own settings.
-	if options.host == "" {
+	if options.Host == "" {
 		return exit.Usage(fmt.Errorf("ghost enrol needs --host: it enrols one host at a time"))
 	}
-	host := options.host
+	host := options.Host
 	target, err := app.Host(host)
 	if err != nil {
 		return err
 	}
-	if options.timeout <= 0 {
+	if options.Timeout <= 0 {
 		return exit.Usage(fmt.Errorf("--timeout must be positive"))
 	}
 	if enrolment.rekey && (enrolment.code != "" || enrolment.fingerprint != "") {
@@ -77,10 +78,10 @@ func enrol(dir string, app config.App, options deployOptions, enrolment enrolOpt
 	if err != nil {
 		return exit.Failed(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), options.timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), options.Timeout)
 	defer cancel()
 
-	client, err := nodeclient.New(app, host, target.Address, options.verbose)
+	client, err := nodeclient.New(app, host, target.Address, options.Verbose)
 	if err != nil {
 		return err
 	}
@@ -135,7 +136,7 @@ func enrol(dir string, app config.App, options deployOptions, enrolment enrolOpt
 
 	// Connect again with the usual checks, to see the host serve it.
 	client.Close()
-	verified, err := nodeclient.New(app, host, target.Address, options.verbose)
+	verified, err := nodeclient.New(app, host, target.Address, options.Verbose)
 	if err != nil {
 		return err
 	}
@@ -147,7 +148,7 @@ func enrol(dir string, app config.App, options deployOptions, enrolment enrolOpt
 	if verified.Peer == nil || !verified.Peer.Equal(certificate) {
 		return errors.New("the host took the certificate but is serving another")
 	}
-	if options.asJSON {
+	if options.JSON {
 		result := map[string]any{
 			"host": host, "fingerprint": requested, "names": names, "expires": certificate.NotAfter, "settings": outcome,
 		}

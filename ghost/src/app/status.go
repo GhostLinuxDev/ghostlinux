@@ -16,6 +16,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/appbuild"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/hosts"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/report"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
@@ -24,12 +25,12 @@ import (
 
 // showStatus shows the status of each host in turn, and stops at the first
 // it cannot read.
-func showStatus(dir string, app config.App, options deployOptions) error {
-	names, err := app.Targets(options.host)
+func showStatus(dir string, app config.App, options hosts.Options) error {
+	names, err := app.Targets(options.Host)
 	if err != nil {
 		return err
 	}
-	if options.timeout <= 0 {
+	if options.Timeout <= 0 {
 		return exit.Usage(fmt.Errorf("--timeout must be positive"))
 	}
 	var results []report.HostStatus
@@ -45,9 +46,9 @@ func showStatus(dir string, app config.App, options deployOptions) error {
 		}
 		results = append(results, report.HostStatus{Host: name, Status: status})
 	}
-	if options.asJSON && len(results) != 0 {
+	if options.JSON && len(results) != 0 {
 		var output any = results
-		if options.host != "" {
+		if options.Host != "" {
 			output = results[0].Status
 		}
 		err = json.NewEncoder(os.Stdout).Encode(output)
@@ -60,15 +61,15 @@ func showStatus(dir string, app config.App, options deployOptions) error {
 
 // hostStatusOf reads one host's status, and prints it unless the output is
 // JSON, which the caller prints for every host together.
-func hostStatusOf(dir string, app config.App, host string, options deployOptions) (nodeclient.Status, error) {
+func hostStatusOf(dir string, app config.App, host string, options hosts.Options) (nodeclient.Status, error) {
 	var status nodeclient.Status
 	target := app.Hosts[host]
-	client, err := nodeclient.New(app, host, target.Address, options.verbose)
+	client, err := nodeclient.New(app, host, target.Address, options.Verbose)
 	if err != nil {
 		return status, err
 	}
 	defer client.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), options.timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), options.Timeout)
 	defer cancel()
 
 	err = client.Request(ctx, http.MethodGet, "/v1/status", "", nil, &status)
@@ -88,7 +89,7 @@ func hostStatusOf(dir string, app config.App, host string, options deployOptions
 	if client.Peer != nil {
 		status.CertificateExpires = &client.Peer.NotAfter
 	}
-	if options.asJSON {
+	if options.JSON {
 		return status, nil
 	}
 	local, err := localBuild(dir, status)
@@ -96,7 +97,7 @@ func hostStatusOf(dir string, app config.App, host string, options deployOptions
 		return status, err
 	}
 	view := statusView{host: host, address: target.Address, status: status, local: local, peer: client.Peer, now: now}
-	if options.verbose {
+	if options.Verbose {
 		printFullStatus(os.Stdout, view)
 	} else {
 		printStatus(os.Stdout, view)

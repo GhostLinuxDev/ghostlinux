@@ -14,6 +14,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/appbuild"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/hosts"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/outputlog"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
 )
@@ -63,17 +64,6 @@ not marked manual, in name order, and stop at the first to fail. --host names on
 
 Run ghost <command> --help for command options.`
 
-// deployOptions are the options of every command that acts on hosts.
-type deployOptions struct {
-	host       string
-	noBuild    bool
-	allowDirty bool
-	dryRun     bool
-	asJSON     bool
-	verbose    bool
-	timeout    time.Duration
-}
-
 // Run runs the command in args and returns the process's exit code.
 func Run(args []string) int {
 	var log outputlog.Log
@@ -97,7 +87,8 @@ func run(args []string, log *outputlog.Log) error {
 	asJSON := flags.Bool("json", false, "print machine-readable output")
 	verbose := flags.Bool("v", false, "show diagnostic details")
 	var keys, noSign, removeProtection bool
-	var deployment deployOptions
+	var deployment hosts.Options
+	var deployChoice deployOptions
 	var rollbackTarget, component string
 	var upgradeChoice upgradeOptions
 	var enrolment enrolOptions
@@ -126,7 +117,7 @@ func run(args []string, log *outputlog.Log) error {
 	case "build":
 		flags.BoolVar(&noSign, "no-sign", false, "build without signing the release")
 	case "deploy", "rollback", "status", "enrol", "remove", "upgrade", "restart", "unlock":
-		flags.StringVar(&deployment.host, "host", "", "the one host in ghost.json to act on, in place of every host not marked manual")
+		flags.StringVar(&deployment.Host, "host", "", "the one host in ghost.json to act on, in place of every host not marked manual")
 		timeout := time.Minute
 		if command == "deploy" || command == "upgrade" || command == "restart" {
 			// A deploy includes a slow upload and the health check, an
@@ -134,11 +125,11 @@ func run(args []string, log *outputlog.Log) error {
 			// node takes to stop and boot.
 			timeout = 3 * time.Minute
 		}
-		flags.DurationVar(&deployment.timeout, "timeout", timeout, "timeout for remote operations")
+		flags.DurationVar(&deployment.Timeout, "timeout", timeout, "timeout for remote operations")
 		if command == "deploy" {
-			flags.BoolVar(&deployment.noBuild, "no-build", false, "use the existing signed artifacts")
-			flags.BoolVar(&deployment.allowDirty, "allow-dirty", false, "allow uncommitted changes in the app folder")
-			flags.BoolVar(&deployment.dryRun, "dry-run", false, "check release and target without uploading")
+			flags.BoolVar(&deployChoice.noBuild, "no-build", false, "use the existing signed artifacts")
+			flags.BoolVar(&deployChoice.allowDirty, "allow-dirty", false, "allow uncommitted changes in the app folder")
+			flags.BoolVar(&deployChoice.dryRun, "dry-run", false, "check release and target without uploading")
 		} else if command == "rollback" {
 			flags.StringVar(&rollbackTarget, "to", "", "release ID, or at least its first 12 characters")
 		} else if command == "upgrade" {
@@ -195,10 +186,10 @@ func run(args []string, log *outputlog.Log) error {
 		return exit.Usage(fmt.Errorf("unexpected argument %q", extra[0]))
 	}
 	if deployTarget != "" {
-		if deployment.host != "" && deployment.host != deployTarget {
-			return exit.Usage(fmt.Errorf("host named twice: %q and --host %q", deployTarget, deployment.host))
+		if deployment.Host != "" && deployment.Host != deployTarget {
+			return exit.Usage(fmt.Errorf("host named twice: %q and --host %q", deployTarget, deployment.Host))
 		}
-		deployment.host = deployTarget
+		deployment.Host = deployTarget
 	}
 	if command == "version" {
 		return printVersion(*asJSON)
@@ -237,7 +228,7 @@ func run(args []string, log *outputlog.Log) error {
 	if err != nil {
 		return exit.Usage(err)
 	}
-	deployment.asJSON, deployment.verbose = *asJSON, *verbose
+	deployment.JSON, deployment.Verbose = *asJSON, *verbose
 	log.Start(outputlog.AppFolder(dir), args)
 	if command == "passphrase" && removeProtection {
 		return unprotectDeployKey(app.Secrets)
@@ -250,7 +241,7 @@ func run(args []string, log *outputlog.Log) error {
 	}
 	switch command {
 	case "deploy":
-		return deploy(dir, app, deployment)
+		return deploy(dir, app, deployment, deployChoice)
 	case "rollback":
 		return rollback(dir, app, deployment, rollbackTarget)
 	case "status":

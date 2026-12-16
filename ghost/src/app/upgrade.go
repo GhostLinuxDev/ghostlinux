@@ -15,6 +15,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/hosts"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/report"
@@ -85,7 +86,7 @@ type upgradeResult struct {
 // channel names; with choice.release a given release, from GitHub and checked
 // against its signed manifest; with choice.local what make image built, under
 // a manifest ghost signs for it.
-func upgrade(dir string, app config.App, options deployOptions, choice upgradeOptions) error {
+func upgrade(dir string, app config.App, options hosts.Options, choice upgradeOptions) error {
 	if choice.local && choice.release != "" {
 		return exit.Usage(fmt.Errorf("ghost upgrade takes --local or --release, not both"))
 	}
@@ -103,11 +104,11 @@ func upgrade(dir string, app config.App, options deployOptions, choice upgradeOp
 	if app.Background() {
 		return exit.Usage(fmt.Errorf("run ghost upgrade from the folder of the node's app, not of a %s", app.What()))
 	}
-	hosts, err := app.Targets(options.host)
+	hosts, err := app.Targets(options.Host)
 	if err != nil {
 		return err
 	}
-	if options.timeout <= 0 {
+	if options.Timeout <= 0 {
 		return exit.Usage(fmt.Errorf("--timeout must be positive"))
 	}
 	err = keylist.CheckReleaseKey(app.Secrets)
@@ -144,7 +145,7 @@ func upgrade(dir string, app config.App, options deployOptions, choice upgradeOp
 			return exit.Failed(fmt.Errorf("the manifest of release %s is not the one its channel names", version))
 		}
 	}
-	if !options.asJSON {
+	if !options.JSON {
 		fmt.Printf("GoHost %s: kernel %s (%s, %d bytes), boot file %s (%s, %d bytes)\n", pair.Name,
 			pair.Kernel.Path, report.Short(pair.Kernel.Hash), len(pair.Kernel.Data),
 			pair.Initramfs.Path, report.Short(pair.Initramfs.Hash), len(pair.Initramfs.Data))
@@ -159,11 +160,11 @@ func upgrade(dir string, app config.App, options deployOptions, choice upgradeOp
 			break
 		}
 		results = append(results, result)
-		if !options.asJSON {
+		if !options.JSON {
 			printUpgrade(host, result)
 		}
 	}
-	if options.asJSON && len(results) != 0 {
+	if options.JSON && len(results) != 0 {
 		err := json.NewEncoder(os.Stdout).Encode(results)
 		if err != nil {
 			return err
@@ -206,7 +207,7 @@ func localPair(dir, secrets string, choice upgradeOptions) (systemrelease.Pair, 
 // channelRelease returns the release the channel of every host names, and
 // the SHA-256 of its manifest, from the channel's file, signed. The hosts
 // must follow one channel.
-func channelRelease(app config.App, hosts []string, options deployOptions, fetched string) (release.Version, string, error) {
+func channelRelease(app config.App, hosts []string, options hosts.Options, fetched string) (release.Version, string, error) {
 	channel := ""
 	for _, host := range hosts {
 		status, err := readHostStatus(app, host, options)
@@ -245,20 +246,20 @@ func channelRelease(app config.App, hosts []string, options deployOptions, fetch
 	if named.Channel != channel {
 		return release.Version{}, "", exit.Failed(fmt.Errorf("the published %s is for the %s channel", name, named.Channel))
 	}
-	if !options.asJSON {
+	if !options.JSON {
 		fmt.Printf("The %s channel names release %s.\n", channel, named.Version)
 	}
 	return named.Version, named.Manifest, nil
 }
 
 // readHostStatus reads one host's status.
-func readHostStatus(app config.App, host string, options deployOptions) (nodeclient.Status, error) {
-	client, err := nodeclient.New(app, host, app.Hosts[host].Address, options.verbose)
+func readHostStatus(app config.App, host string, options hosts.Options) (nodeclient.Status, error) {
+	client, err := nodeclient.New(app, host, app.Hosts[host].Address, options.Verbose)
 	if err != nil {
 		return nodeclient.Status{}, err
 	}
 	defer client.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), options.timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), options.Timeout)
 	defer cancel()
 	return client.Status(ctx)
 }
@@ -311,14 +312,14 @@ func printUpgrade(host string, result upgradeResult) {
 
 // upgradeHost sends pair's manifest, kernel and initramfs to one host, which
 // boots them once together, and waits for it to come back running both.
-func upgradeHost(app config.App, host string, pair systemrelease.Pair, options deployOptions) (upgradeResult, error) {
+func upgradeHost(app config.App, host string, pair systemrelease.Pair, options hosts.Options) (upgradeResult, error) {
 	result := upgradeResult{Host: host, Release: pair.Name}
-	client, err := nodeclient.New(app, host, app.Hosts[host].Address, options.verbose)
+	client, err := nodeclient.New(app, host, app.Hosts[host].Address, options.Verbose)
 	if err != nil {
 		return result, err
 	}
 	defer client.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), options.timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), options.Timeout)
 	defer cancel()
 	before, err := client.Status(ctx)
 	if err != nil {
@@ -364,7 +365,7 @@ func upgradeHost(app config.App, host string, pair systemrelease.Pair, options d
 	if err != nil {
 		return result, err
 	}
-	if !options.asJSON {
+	if !options.JSON {
 		fmt.Printf("%s: sending %s. The node restarts when it has it.\n", host, pair.Name)
 	}
 	err = client.Request(ctx, http.MethodPut, "/v1/system/release", writer.FormDataContentType(), &body, nil)
@@ -381,7 +382,7 @@ func upgradeHost(app config.App, host string, pair systemrelease.Pair, options d
 	// answers from a new boot and reports either old file fell back.
 	after, err := client.WaitForRestart(ctx, agreed, upgradePoll)
 	if err != nil {
-		return result, exit.Timeout(fmt.Errorf("the node took %s, but did not come back running it within %s: %w", pair.Name, options.timeout, err))
+		return result, exit.Timeout(fmt.Errorf("the node took %s, but did not come back running it within %s: %w", pair.Name, options.Timeout, err))
 	}
 	if after.Kernel != pair.Kernel.Hash || after.Initramfs != pair.Initramfs.Hash {
 		return result, exit.Timeout(fmt.Errorf("%s did not run, or the app did not start on it, so the node fell back to the files it had", pair.Name))

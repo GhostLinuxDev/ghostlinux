@@ -19,6 +19,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github/githubtest"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/hosts"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/report"
@@ -149,7 +150,7 @@ func TestUpgrade(t *testing.T) {
 
 	app := config.App{Name: "demo", Secrets: filepath.Join(dir, "credentials"),
 		Hosts: map[string]config.Host{"test": {Address: "127.0.0.1:44678"}}}
-	options := deployOptions{host: "test", timeout: 10 * time.Second, asJSON: true}
+	options := hosts.Options{Host: "test", Timeout: 10 * time.Second, JSON: true}
 	local := upgradeOptions{local: true}
 	// What make image built, in output/ at the module root.
 	write(filepath.Join(dir, "go.mod"), []byte("module demo\n"))
@@ -316,7 +317,7 @@ func TestUpgrade(t *testing.T) {
 	// A node that takes the pair and never answers again is a failure.
 	broken.Store(true)
 	// Long enough for the node's pause before it restarts.
-	options.timeout = time.Second
+	options.Timeout = time.Second
 	err = upgrade(dir, app, options, local)
 	if err == nil || !strings.Contains(err.Error(), "did not come back") || restarts.Load() != 6 {
 		t.Fatalf("a node that did not come back: %v, %d restarts", err, restarts.Load())
@@ -325,7 +326,7 @@ func TestUpgrade(t *testing.T) {
 
 	// A GoHost with no update client is too old for this ghost, and is sent
 	// nothing.
-	options.timeout = 10 * time.Second
+	options.Timeout = 10 * time.Second
 	old.Store(true)
 	boot()
 	err = upgrade(dir, app, options, upgradeOptions{release: "2026.12.4"})
@@ -412,7 +413,7 @@ func TestUpgradeNeedsReleaseKey(t *testing.T) {
 	t.Cleanup(func() { nodeclient.Dial = originalDial })
 	app := config.App{Name: "demo", Secrets: filepath.Join(dir, "credentials"),
 		Hosts: map[string]config.Host{"test": {Address: "127.0.0.1:44678"}}}
-	options := deployOptions{timeout: time.Second, asJSON: true}
+	options := hosts.Options{Timeout: time.Second, JSON: true}
 
 	// Without a key list the node trusts its image's key, so ghost goes on
 	// to the host.

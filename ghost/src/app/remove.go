@@ -10,6 +10,7 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/hosts"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
@@ -18,28 +19,28 @@ import (
 // removeService stops a background service on a host and deletes its
 // releases. The host needs a deploy intent, signed with the release signing
 // key, that names the service and asks for its removal.
-func removeService(app config.App, options deployOptions) error {
+func removeService(app config.App, options hosts.Options) error {
 	if !app.Background() {
 		return exit.Usage(fmt.Errorf("ghost remove is for background services and helpers; %s is the node's app", app.Name))
 	}
 	// Removing deletes a service's releases, so it never acts on every host.
-	if options.host == "" {
+	if options.Host == "" {
 		return exit.Usage(fmt.Errorf("ghost remove needs --host: it removes the service from one host at a time"))
 	}
-	host := options.host
+	host := options.Host
 	target, err := app.Host(host)
 	if err != nil {
 		return err
 	}
-	if options.timeout <= 0 {
+	if options.Timeout <= 0 {
 		return exit.Usage(fmt.Errorf("--timeout must be positive"))
 	}
-	client, err := nodeclient.New(app, host, target.Address, options.verbose)
+	client, err := nodeclient.New(app, host, target.Address, options.Verbose)
 	if err != nil {
 		return err
 	}
 	defer client.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), options.timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), options.Timeout)
 	defer cancel()
 
 	status, err := client.Status(ctx)
@@ -69,7 +70,7 @@ func removeService(app config.App, options deployOptions) error {
 	if err != nil {
 		return err
 	}
-	if options.asJSON {
+	if options.JSON {
 		return json.NewEncoder(os.Stdout).Encode(map[string]any{"host": host, "service": app.Name, "removed": true})
 	}
 	if app.Kind == config.KindHelper {
