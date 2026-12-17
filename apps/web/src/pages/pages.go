@@ -1,4 +1,4 @@
-// Package pages serves the website's pages and sitemap.
+// Package pages serves the website's pages, sitemap, robots.txt and llms.txt.
 package pages
 
 import (
@@ -28,15 +28,29 @@ var dirtyWrapPage []byte
 //go:embed views/sitemap.xml
 var sitemap []byte
 
+// robots tells crawlers that they may read every page, and where the sitemap
+// is.
+//
+//go:embed views/robots.txt
+var robots []byte
+
+// llms describes the site in markdown for language models, as llmstxt.org
+// sets out. Add a page here when Register gains one.
+//
+//go:embed views/llms.txt
+var llms []byte
+
 // pagePolicy is the Content-Security-Policy of the site's pages.
 const pagePolicy = "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 var homeTemplate = template.Must(template.New("home").Parse(homeSource))
 
-// Register adds the pages and the sitemap to mux.
+// Register adds the pages, the sitemap, robots.txt and llms.txt to mux.
 func Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /{$}", HandleHome)
 	mux.HandleFunc("GET /sitemap.xml", HandleSitemap)
+	mux.HandleFunc("GET /robots.txt", HandleRobots)
+	mux.HandleFunc("GET /llms.txt", HandleLLMs)
 	mux.HandleFunc("GET /blog/recent-linux-cves", HandleLinuxCVEs)
 	mux.HandleFunc("GET /blog/recent-go-cves", HandleGoCVEs)
 	mux.HandleFunc("GET /blog/dirty-wrap", HandleDirtyWrap)
@@ -102,4 +116,18 @@ func HandleSitemap(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
 	w.Header().Set("Cache-Control", "public, max-age=3600")
 	w.Write(sitemap)
+}
+
+// HandleRobots serves robots.txt, which lets crawlers read every page.
+func HandleRobots(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	w.Write(robots)
+}
+
+// HandleLLMs serves llms.txt, which describes the site for language models.
+func HandleLLMs(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	w.Write(llms)
 }

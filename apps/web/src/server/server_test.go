@@ -26,6 +26,8 @@ func TestRoutes(t *testing.T) {
 		"/assets/ghost.svg":           "<svg",
 		"/assets/favicon.svg":         "<svg",
 		"/sitemap.xml":                "https://ghostlinux.dev/blog/dirty-wrap",
+		"/robots.txt":                 "Sitemap: https://ghostlinux.dev/sitemap.xml",
+		"/llms.txt":                   "# Ghost Linux",
 	} {
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))

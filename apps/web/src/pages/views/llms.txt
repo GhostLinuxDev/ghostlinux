@@ -1,0 +1,25 @@
+# Ghost Linux
+
+> Ghost Linux is a small Linux server distribution. It has no userland shell, no package manager, no systemd and no ssh: a cut-down kernel and one PID 1 supervisor written in Go, which runs your app and updates the node from signed releases.
+
+- The distribution image is 32MB.
+- The kernel is built with only the options a virtual server needs, each listed with its reason in kernel.config.
+- GoHost, the PID 1 supervisor, runs your app and its services, installs new releases of the app, and rolls back if one fails to start. It updates itself and the kernel automatically from signed releases.
+- Apps run with a read-only file system and have 10 seconds to load their secrets when they start. Logs are sent off the node.
+- A node has two ports open by default: 443, where the app is served over HTTPS, and 44678, where the ghost command line app deploys over mutual TLS with keys that stay on your device.
+- Idle on a 512MB DigitalOcean Droplet with a small Go app and the metrics agent, CPU usage is under 1% and memory usage is around 50MB, about a quarter of the 200MB a stock Ubuntu Droplet uses.
+- An app is any static Linux executable, such as one built with Go or Rust.
+- Install the ghost command line app with `go install github.com/ghostlinuxdev/ghostlinux/ghost@latest`.
+
+## Pages
+
+- [Ghost Linux](https://ghostlinux.dev/): what it is, and the current releases
+- [Recent Linux CVEs](https://ghostlinux.dev/blog/recent-linux-cves): the CVEs that apply to Ghost Linux compared with Ubuntu 26.04 and Debian 13 servers
+- [Recent Go CVEs](https://ghostlinux.dev/blog/recent-go-cves): the Go CVEs that apply to Ghost Linux compared with the same code built with an older Go
+- [Dirty Wrap](https://ghostlinux.dev/blog/dirty-wrap): CVE-2026-145930, and why Ghost Linux is not affected
+
+## Source
+
+- [README](https://github.com/GhostLinuxDev/ghostlinux/blob/main/README.md): how to claim a node, deploy an app and manage keys
+- [kernel.config](https://github.com/GhostLinuxDev/ghostlinux/blob/main/src/build/kernel.config): every kernel option Ghost Linux enables, with the reason for each
+- [SECURITY.md](https://github.com/GhostLinuxDev/ghostlinux/blob/main/SECURITY.md): how to report a security problem
