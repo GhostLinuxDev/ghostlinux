@@ -22,6 +22,7 @@ func TestRoutes(t *testing.T) {
 		"/blog/recent-linux-cves":     "Total still open",
 		"/blog/recent-go-cves":        "Keep Go up to date",
 		"/blog/dirty-wrap":            "CVE-2026-145930",
+		"/blog/why-no-ssh":            "What you give up",
 		"/assets/raleway-latin.woff2": "wOF2",
 		"/assets/ghost.svg":           "<svg",
 		"/assets/favicon.svg":         "<svg",

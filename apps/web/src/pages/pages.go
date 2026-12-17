@@ -22,6 +22,9 @@ var goCVEsPage []byte
 //go:embed views/dirty-wrap.html
 var dirtyWrapPage []byte
 
+//go:embed views/why-no-ssh.html
+var whyNoSSHPage []byte
+
 // sitemap lists the site's pages for search engines. Add a page here when
 // Register gains one.
 //
@@ -54,6 +57,7 @@ func Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /blog/recent-linux-cves", HandleLinuxCVEs)
 	mux.HandleFunc("GET /blog/recent-go-cves", HandleGoCVEs)
 	mux.HandleFunc("GET /blog/dirty-wrap", HandleDirtyWrap)
+	mux.HandleFunc("GET /blog/why-no-ssh", HandleWhyNoSSH)
 }
 
 // homePage is what the home page shows.
@@ -109,6 +113,15 @@ func HandleDirtyWrap(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "public, max-age=3600")
 	w.Header().Set("Content-Security-Policy", pagePolicy)
 	w.Write(dirtyWrapPage)
+}
+
+// HandleWhyNoSSH serves the post on why a node has no ssh and no shell, and
+// what does their jobs.
+func HandleWhyNoSSH(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	w.Header().Set("Content-Security-Policy", pagePolicy)
+	w.Write(whyNoSSHPage)
 }
 
 // HandleSitemap serves the sitemap, which lists the site's pages.

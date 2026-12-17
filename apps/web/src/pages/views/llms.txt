@@ -17,6 +17,7 @@
 - [Recent Linux CVEs](https://ghostlinux.dev/blog/recent-linux-cves): the CVEs that apply to Ghost Linux compared with Ubuntu 26.04 and Debian 13 servers
 - [Recent Go CVEs](https://ghostlinux.dev/blog/recent-go-cves): the Go CVEs that apply to Ghost Linux compared with the same code built with an older Go
 - [Dirty Wrap](https://ghostlinux.dev/blog/dirty-wrap): CVE-2026-145930, and why Ghost Linux is not affected
+- [Why no ssh?](https://ghostlinux.dev/blog/why-no-ssh): what ssh is for on a server, what does each of those jobs on a Ghost Linux node, and what you give up
 
 ## Source
 

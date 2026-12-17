@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Why no ssh? - Ghost Linux</title>
+<meta name="description" content="Ghost Linux has no ssh and no shell. What ssh is for on a server, what does each of those jobs on a Ghost node, and what you give up.">
+<link rel="canonical" href="https://ghostlinux.dev/blog/why-no-ssh">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Ghost Linux">
+<meta property="og:title" content="Why no ssh?">
+<meta property="og:description" content="Ghost Linux has no ssh and no shell. What ssh is for on a server, what does each of those jobs on a Ghost node, and what you give up.">
+<meta property="og:url" content="https://ghostlinux.dev/blog/why-no-ssh">
+<link rel="stylesheet" href="/assets/style.css">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+</head>
+<body>
+<main>
+<p><a href="/">Ghost Linux</a></p>
+<h1>Why no ssh?</h1>
+
+<p>December 17, 2026</p>
+
+<p>A Ghost Linux node has no ssh. This is the first thing people ask about, and usually the question is: what do you do when something goes wrong?</p>
+
+<p>The short answer is that ssh is a way to reach a shell, and a node has no shell to reach. There is no <code>sh</code>, no <code>ls</code>, no <code>ps</code> and no package manager. The initramfs holds GoHost, its proxy, the CA certificates and GRUB's files. If you added sshd to that and logged in, there would be nothing to run.</p>
+
+<p>So the real question is why there is no shell, and whether a server can do without one.</p>
+
+<h2>What ssh is for</h2>
+
+<p>On an ordinary server you log in to do a handful of jobs. On a Ghost node each of them is done another way, or isn't needed.</p>
+
+<ul>
+<li>Updating the system. A node checks for a signed release of the kernel and GoHost every day and installs it in its update window. If the app doesn't start on the new release, the node goes back to the one it had.</li>
+<li>Deploying your app. <code>ghost deploy</code> uploads a signed release, and GoHost starts it and rolls back if it fails to start. <code>ghost rollback</code> goes back to an earlier one.</li>
+<li>Changing settings. A node's settings are in <code>ghost.json</code> in your app's checkout, and <code>ghost enrol</code> sends them. They are in version control, and no node has a setting that somebody changed by hand a year ago.</li>
+<li>Reading logs. GoHost posts its events to the log service you name, and your app sends its own. A node may be replaced at any time, so logs kept on it would be lost when you most want them.</li>
+<li>Seeing what a node is doing. <code>ghost status</code> shows the release it is running, its rollback history and whether an activation is under way. It also shows the newest 20 lines of GoHost's own log, of which the node keeps the last 200 in memory. If your app stopped unexpectedly or its release was rejected, its last 12 lines of output are among them. <code>ghost restart</code> restarts the node.</li>
+<li>Installing things. There is nothing to install. A node runs your app and the services you deploy beside it, each a static executable.</li>
+</ul>
+
+<h2>What you give up</h2>
+
+<p>You can't look around a live machine. There is no <code>top</code>, no <code>strace</code>, no <code>tcpdump</code>, and no way to edit a file to see whether that fixes it. If your way of working depends on those, Ghost Linux will get in your way, and Debian is a fine choice.</p>
+
+<p>Much of what <code>top</code> would tell you is there without logging in. On DigitalOcean, the <a href="https://github.com/GhostLinuxDev/ghostlinux/tree/main/services/do-agent">metrics agent in the Ghost Linux repository</a> deploys as a service beside your app, and reports the node's CPU, memory, disk and network use to DigitalOcean's graphs and alerts.</p>
+
+<p>In practice there is little left for a shell to do. The logs are somewhere else, the system updates itself, and a new build of your app goes out with <code>ghost deploy</code>. What you know about a running app is what it logs, so it has to log enough to explain a failure. That is also the only thing that works once you have more than a few nodes, or when the node that failed has already gone.</p>
+
+<p>Nodes are disposable. A node is designed to have no data building up on it that you would miss: a release is read-only, and an app that writes data writes it to a volume, which can be detached and attached to another node. So when a node seems wrong, replace it. Start a new one, claim it with <code>ghost enrol</code> and deploy to it.</p>
+
+<h2>What you get</h2>
+
+<ul>
+<li>One less server on the internet. sshd is careful code, and it still had <a href="https://www.cve.org/CVERecord?id=CVE-2024-6387">regreSSHion</a> in 2024, a race that someone who never logged in could set off, to run code or stop the server. The <a href="https://www.cve.org/CVERecord?id=CVE-2024-3094">xz backdoor</a> of the same year was hidden in a compression library, and the <a href="https://www.openwall.com/lists/oss-security/2024/03/29/4">report that found it</a> showed it only acted inside sshd, which loaded the library through systemd. Code that isn't on the node needs no patch.</li>
+<li>No logins to guard. There are no passwords to guess, no <code>authorized_keys</code> file to keep in step with who has left, and no users.</li>
+<li>Nothing for an intruder to use. Someone who finds a bug in your app and runs code in it is in a read-only file system, as an unprivileged user, with no shell, no <code>curl</code>, no compiler and no setuid file. Most of what an attacker does next on a server is done with tools the server already had.</li>
+<li>Nodes that match. Nobody can change a node by hand, so a node is its release and its settings, and nothing else.</li>
+</ul>
+
+<h2>Port 44678 is remote access too</h2>
+
+<p>It is, and it would be wrong to pretend otherwise. The <code>ghost</code> command talks to GoHost on port 44678, and someone who holds your deploy key can deploy an app to your node, as someone who holds your ssh key can log in to your server. The keys control access, and nothing else does. If one is stolen, whoever has it can deploy. If you lose them, there is no other way in, and you start again with new nodes.</p>
+
+<p>The difference is in what listens there and what it will do. GoHost accepts a fixed list of requests: report status and list releases, upload a release, activate one or roll back, for the app and for each service, remove a service, take new settings, a new key list or a new certificate, claim the node, restart and upgrade. None of them is "run this command". The connection is mutual TLS, so the node refuses a client that has no key on your key list, and that list is signed by a root key which is sealed with a passphrase and never on the node. With <code>deploy_from</code> set, the node resets a connection from any other address before the TLS handshake. And what a deploy key can put on the node is an app, which runs unprivileged and can't change the system under it.</p>
+
+<h2>Is it for you?</h2>
+
+<p>This is how we run our own servers. <a href="https://louderlogs.com/">Louder Logs</a>, a hosted log service, has run on Ghost Linux from the start, and nobody has ever logged in to one of its servers.</p>
+
+<p>If you run a web service as one static executable, send your logs somewhere, and would rather replace a server than repair it, then you were not using ssh for much, and you can stop keeping it safe. If you want a machine you can log in to, there are good distributions for that.</p>
+</main>
+</body>
+</html>
