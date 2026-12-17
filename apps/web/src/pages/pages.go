@@ -19,6 +19,9 @@ var cvesPage []byte
 //go:embed views/go-cves.html
 var goCVEsPage []byte
 
+//go:embed views/dirty-wrap.html
+var dirtyWrapPage []byte
+
 // sitemap lists the site's pages for search engines. Add a page here when
 // Register gains one.
 //
@@ -36,6 +39,7 @@ func Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /sitemap.xml", HandleSitemap)
 	mux.HandleFunc("GET /blog/recent-linux-cves", HandleLinuxCVEs)
 	mux.HandleFunc("GET /blog/recent-go-cves", HandleGoCVEs)
+	mux.HandleFunc("GET /blog/dirty-wrap", HandleDirtyWrap)
 }
 
 // homePage is what the home page shows.
@@ -82,6 +86,15 @@ func HandleGoCVEs(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "public, max-age=3600")
 	w.Header().Set("Content-Security-Policy", pagePolicy)
 	w.Write(goCVEsPage)
+}
+
+// HandleDirtyWrap serves the post on Dirty Wrap, CVE-2026-145930, and why
+// Ghost Linux is not affected.
+func HandleDirtyWrap(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	w.Header().Set("Content-Security-Policy", pagePolicy)
+	w.Write(dirtyWrapPage)
 }
 
 // HandleSitemap serves the sitemap, which lists the site's pages.

@@ -21,10 +21,11 @@ func TestRoutes(t *testing.T) {
 		"/health":                     "ok",
 		"/blog/recent-linux-cves":     "Total still open",
 		"/blog/recent-go-cves":        "Keep Go up to date",
+		"/blog/dirty-wrap":            "CVE-2026-145930",
 		"/assets/raleway-latin.woff2": "wOF2",
 		"/assets/ghost.svg":           "<svg",
 		"/assets/favicon.svg":         "<svg",
-		"/sitemap.xml":                "https://ghostlinux.dev/blog/recent-linux-cves",
+		"/sitemap.xml":                "https://ghostlinux.dev/blog/dirty-wrap",
 	} {
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
