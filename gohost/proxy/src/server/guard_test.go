@@ -299,7 +299,7 @@ func TestGuardUsesTheLimitsOfTheRelease(t *testing.T) {
 
 	// A release may also ask for less.
 	SetLimits(contact.Limits{MaxRequestBytes: 4})
-	w, code = send(5)
+	_, code = send(5)
 	if code != http.StatusRequestEntityTooLarge || reached {
 		t.Fatalf("a body past a lower limit: got %d, reached %v", code, reached)
 	}
