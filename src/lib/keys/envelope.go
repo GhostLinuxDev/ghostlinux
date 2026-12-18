@@ -185,7 +185,7 @@ func signedBytes(prefix string, payload []byte) ([]byte, error) {
 	if prefix == "" || strings.Contains(prefix, "\n") {
 		return nil, errors.New("invalid signed type prefix")
 	}
-	message := make([]byte, 0, len(prefix)+1+len(payload))
+	message := make([]byte, 0, int64(len(prefix))+1+int64(len(payload)))
 	message = append(message, prefix...)
 	message = append(message, '\n')
 	return append(message, payload...), nil

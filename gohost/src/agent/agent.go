@@ -137,7 +137,7 @@ func (w *lineWriter) flush() {
 }
 
 func (w *lineWriter) end() {
-	line := make([]byte, 0, len(w.prefix)+len(w.partial)+1)
+	line := make([]byte, 0, int64(len(w.prefix))+int64(len(w.partial))+1)
 	line = append(line, w.prefix...)
 	line = append(line, w.partial...)
 	line = append(line, '\n')
