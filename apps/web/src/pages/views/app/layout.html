@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.TabTitle}}</title>
+<meta name="description" content="{{.Description}}">
+<link rel="canonical" href="https://ghostlinux.dev{{.Path}}">
+<meta property="og:type" content="{{if .Date}}article{{else}}website{{end}}">
+<meta property="og:site_name" content="Ghost Linux">
+<meta property="og:title" content="{{.Title}}">
+<meta property="og:description" content="{{.Description}}">
+<meta property="og:url" content="https://ghostlinux.dev{{.Path}}">
+<link rel="stylesheet" href="/assets/style.css">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+</head>
+<body{{if .Home}} class="home"{{end}}>
+<main>
+{{if not .Home}}<p><a href="/">Ghost Linux</a></p>
+{{end}}<h1>{{.Title}}</h1>
+{{if .Date}}
+<p>{{.Date}}</p>
+{{end}}
+{{.Content}}</main>
+</body>
+</html>

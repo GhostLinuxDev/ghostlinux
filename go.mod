@@ -4,7 +4,10 @@ go 1.27.0
 
 toolchain go1.27.5
 
-require golang.org/x/crypto v0.60.0
+require (
+	github.com/yuin/goldmark v1.8.8
+	golang.org/x/crypto v0.60.0
+)
 
 require (
 	golang.org/x/net v0.64.0 // indirect

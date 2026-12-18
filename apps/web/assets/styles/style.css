@@ -64,6 +64,16 @@ h2 {
 	margin: 2.5rem 0 0.5rem;
 }
 
+.home h2 {
+	font-size: 1.4rem;
+	font-weight: 300;
+}
+
+/* The day of a post, beside its link. */
+.date {
+	color: var(--muted);
+}
+
 .tagline {
 	color: var(--muted);
 	margin-top: 0.25rem;
@@ -108,40 +118,40 @@ pre code {
 	font-variant-numeric: tabular-nums;
 }
 
-.cves {
+table {
 	width: 100%;
 	border-collapse: collapse;
 	margin: 1.5rem 0;
 	font-variant-numeric: tabular-nums;
 }
 
-.cves th,
-.cves td {
+th,
+td {
 	padding: 0.35rem 0.5rem;
 	border-bottom: 1px solid var(--code);
 	text-align: right;
 }
 
-.cves th:first-child,
-.cves td:first-child {
+th:first-child,
+td:first-child {
 	text-align: left;
 	padding-left: 0;
 }
 
-.cves th {
+th {
 	color: var(--muted);
 	font-weight: 600;
 }
 
-.cves tfoot td {
+td strong {
 	font-weight: 600;
 }
 
-.terms dt {
+dl:not([class]) dt {
 	font-weight: 600;
 }
 
-.terms dd {
+dl:not([class]) dd {
 	margin: 0 0 0.75rem;
 }
 

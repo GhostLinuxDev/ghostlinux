@@ -10,7 +10,7 @@ import (
 )
 
 func main() {
-	srv, err := server.Setup()
+	srv, err := server.Setup(files)
 	if err != nil {
 		log.Fatal(err)
 	}

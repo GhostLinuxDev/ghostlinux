@@ -4,25 +4,39 @@ import (
 	"encoding/xml"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
+	"github.com/ghostlinuxdev/ghostlinux/apps/web/src/pages"
 	"github.com/ghostlinuxdev/ghostlinux/apps/web/src/updates"
 )
+
+// testRoutes returns the site's routes, serving the files in the web app's
+// folder and a feed that has checked no channel.
+func testRoutes(t *testing.T) http.Handler {
+	t.Helper()
+	err := pages.Configure(os.DirFS("../.."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	updates.Configure(updates.NewFeed(updates.DefaultUpstream, http.DefaultClient, nil))
+	return routes()
+}
 
 // TestRoutes checks that the home page, its stylesheet and the update paths
 // share one mux, and that the home page says when a channel names nothing.
 func TestRoutes(t *testing.T) {
-	updates.Configure(updates.NewFeed(updates.DefaultUpstream, http.DefaultClient, nil))
-	handler := routes()
+	handler := testRoutes(t)
 	for path, want := range map[string]string{
 		"/":                           "none yet",
 		"/assets/style.css":           "--accent",
 		"/health":                     "ok",
+		"/blog":                       "/blog/why-no-ssh",
 		"/blog/recent-linux-cves":     "Total still open",
 		"/blog/recent-go-cves":        "Keep Go up to date",
 		"/blog/dirty-wrap":            "CVE-2026-145930",
-		"/blog/why-no-ssh":            "What you give up",
+		"/blog/why-no-ssh":            "What is ssh used for?",
 		"/assets/raleway-latin.woff2": "wOF2",
 		"/assets/ghost.svg":           "<svg",
 		"/assets/favicon.svg":         "<svg",
@@ -46,8 +60,7 @@ func TestRoutes(t *testing.T) {
 // TestSitemap checks that the sitemap parses and that each page it lists is
 // served.
 func TestSitemap(t *testing.T) {
-	updates.Configure(updates.NewFeed(updates.DefaultUpstream, http.DefaultClient, nil))
-	handler := routes()
+	handler := testRoutes(t)
 	var set struct {
 		URLs []struct {
 			Loc string `xml:"loc"`

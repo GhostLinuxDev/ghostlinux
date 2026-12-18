@@ -4,6 +4,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"log"
 	"log/slog"
 	"net"
@@ -13,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/apps/web/src/pages"
 	"github.com/ghostlinuxdev/ghostlinux/apps/web/src/updates"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/config"
 )
@@ -24,12 +26,23 @@ type Server struct {
 	feed     *updates.Feed
 }
 
-// Setup reads the config, and prepares the feed and the server.
-func Setup() (*Server, error) {
+// Setup reads the config, and prepares the pages in files, the feed and the
+// server.
+func Setup(files fs.FS) (*Server, error) {
 	// Log lines go to stdout as JSON.
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 	if os.Geteuid() == 0 || os.Getegid() == 0 {
 		return nil, fmt.Errorf("the website must run without root privileges")
+	}
+	// make run names the web app's folder in LIVE_FILES, to serve the files
+	// in it as they are edited. A node never sets it.
+	live := os.Getenv("LIVE_FILES")
+	if live != "" {
+		files = os.DirFS(live)
+	}
+	err := pages.Configure(files)
+	if err != nil {
+		return nil, err
 	}
 	keyring, err := updates.LoadKeyring()
 	if err != nil {
@@ -45,12 +58,16 @@ func Setup() (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Server{http: newHTTPServer(), listener: listener, feed: feed}, nil
+	handler := routes()
+	if live != "" {
+		handler = pages.Live(files, handler)
+	}
+	return &Server{http: newHTTPServer(handler), listener: listener, feed: feed}, nil
 }
 
-func newHTTPServer() *http.Server {
+func newHTTPServer(handler http.Handler) *http.Server {
 	return &http.Server{
-		Handler:           routes(),
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,

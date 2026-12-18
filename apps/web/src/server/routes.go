@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/ghostlinuxdev/ghostlinux/apps/web/assets"
 	"github.com/ghostlinuxdev/ghostlinux/apps/web/src/pages"
 	"github.com/ghostlinuxdev/ghostlinux/apps/web/src/updates"
 )
@@ -14,7 +13,6 @@ import (
 func routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", HandleHealth)
-	assets.Register(mux)
 	pages.Register(mux)
 	updates.Register(mux)
 	return logRequests(mux)
