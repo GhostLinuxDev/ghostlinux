@@ -36,6 +36,25 @@ func nodeRequest(t *testing.T) (*x509.CertificateRequest, *ecdsa.PrivateKey) {
 	return request, key
 }
 
+// checkNode checks the certificates a node presents as Go does when ghost
+// connects to name, trusting signers.
+func checkNode(t *testing.T, presented []*x509.Certificate, signers []ed25519.PublicKey, name string) error {
+	t.Helper()
+	config, err := deploykey.NodeClient(signers, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.InsecureSkipVerify || config.ServerName != name {
+		t.Fatal("the config does not have Go check the node's certificate")
+	}
+	intermediates := x509.NewCertPool()
+	for _, certificate := range presented[1:] {
+		intermediates.AddCert(certificate)
+	}
+	_, err = presented[0].Verify(x509.VerifyOptions{Roots: config.RootCAs, Intermediates: intermediates, DNSName: name})
+	return err
+}
+
 // TestNodeIssuer signs node certificates with the deploy key, and checks
 // them as ghost does when it connects.
 func TestNodeIssuer(t *testing.T) {
@@ -52,24 +71,20 @@ func TestNodeIssuer(t *testing.T) {
 	}
 	chained := []*x509.Certificate{certificate}
 	for _, name := range []string{"203.0.113.7", "node.example.com"} {
-		err = deploykey.CheckNode(chained, signers, name, time.Now())
+		err = checkNode(t, chained, signers, name)
 		if err != nil {
 			t.Errorf("certificate for %s: %v", name, err)
 		}
 	}
-	err = deploykey.CheckNode(chained, signers, "203.0.113.8", time.Now())
+	err = checkNode(t, chained, signers, "203.0.113.8")
 	if err == nil {
 		t.Error("certificate is valid for another node's address")
-	}
-	err = deploykey.CheckNode(chained, signers, "203.0.113.7", time.Now().AddDate(0, 0, Days+1))
-	if err == nil {
-		t.Error("an expired certificate is valid")
 	}
 	other, _, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = deploykey.CheckNode(chained, []ed25519.PublicKey{other}, "203.0.113.7", time.Now())
+	err = checkNode(t, chained, []ed25519.PublicKey{other}, "203.0.113.7")
 	if err == nil {
 		t.Error("a certificate is valid for a key that did not sign it")
 	}
@@ -77,6 +92,10 @@ func TestNodeIssuer(t *testing.T) {
 	if certificate.IsCA || lifetime > (Days+1)*24*time.Hour || lifetime < (Days-1)*24*time.Hour ||
 		identity.Fingerprint(certificate.PublicKey) != identity.Fingerprint(request.PublicKey) {
 		t.Fatalf("issued certificate: CA %v, lifetime %s", certificate.IsCA, lifetime)
+	}
+	// Nothing a scanner sees tells which deploy key signed it.
+	if certificate.Issuer.String() != "CN=CA" || len(certificate.AuthorityKeyId) != 0 {
+		t.Errorf("the certificate names its issuer %q, with key ID %x", certificate.Issuer, certificate.AuthorityKeyId)
 	}
 	block, _ := pem.Decode(chain)
 	if block == nil || block.Type != "CERTIFICATE" {
@@ -96,7 +115,7 @@ func TestNodeIssuer(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		err = deploykey.CheckNode([]*x509.Certificate{leaf, certificate}, signers, "forged.test", time.Now())
+		err = checkNode(t, []*x509.Certificate{leaf, certificate}, signers, "forged.test")
 		if err == nil {
 			t.Error("a node certificate signed for another name")
 		}

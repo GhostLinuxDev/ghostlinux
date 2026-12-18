@@ -9,7 +9,6 @@ import (
 	"crypto"
 	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/json"
@@ -29,6 +28,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/identity"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
@@ -39,25 +39,10 @@ type Issuer struct {
 	Key ed25519.PrivateKey
 }
 
-// IssuerCertificate describes a deploy key as the issuer of node
-// certificates. It is no CA certificate: ghost checks a node's certificate
-// against the key itself, so nothing else in it is trusted. Its name, the
-// issuer on every node certificate, says nothing of GoHost, as a scanner sees
-// it on the certificate a node serves.
-func IssuerCertificate(key ed25519.PublicKey) *x509.Certificate {
-	sum := sha256.Sum256(key)
-	return &x509.Certificate{
-		Subject:            pkix.Name{CommonName: "deploy key " + keys.Ed25519Key(key).Fingerprint()},
-		SubjectKeyId:       sum[:20],
-		PublicKey:          key,
-		PublicKeyAlgorithm: x509.Ed25519,
-	}
-}
-
 // Issue signs a certificate for the key in a node's request, for names,
 // and returns it as PEM and parsed.
 func (d Issuer) Issue(request *x509.CertificateRequest, names []string) ([]byte, *x509.Certificate, error) {
-	return issueNodeCertificate(request, names, IssuerCertificate(d.Key.Public().(ed25519.PublicKey)), d.Key)
+	return issueNodeCertificate(request, names, deploykey.IssuerCertificate(d.Key.Public().(ed25519.PublicKey)), d.Key)
 }
 
 // NewIssuer returns the deploy key as the issuer of node certificates, if

@@ -190,7 +190,11 @@ func (c *checker) gitRequest(method, path, secret, body string, want int) error 
 	if err != nil {
 		return err
 	}
-	transport := &http.Transport{TLSClientConfig: deploykey.NodeClient([]ed25519.PublicKey{public}, "127.0.0.1")}
+	config, err := deploykey.NodeClient([]ed25519.PublicKey{public}, "127.0.0.1")
+	if err != nil {
+		return err
+	}
+	transport := &http.Transport{TLSClientConfig: config}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Timeout: 30 * time.Second, Transport: transport}
 	request, err := http.NewRequestWithContext(c.ctx, method, fmt.Sprintf("https://127.0.0.1:%d%s", c.httpsPort, path), strings.NewReader(body))

@@ -50,7 +50,10 @@ func (c *checker) request(n *node, method, path string) (int, []byte, error) {
 	if len(seed) != ed25519.SeedSize {
 		return 0, nil, errors.New("the check needs a deploy key with no passphrase")
 	}
-	config := deploykey.NodeClient([]ed25519.PublicKey{ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)}, "127.0.0.1")
+	config, err := deploykey.NodeClient([]ed25519.PublicKey{ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)}, "127.0.0.1")
+	if err != nil {
+		return 0, nil, err
+	}
 	// A new connection each time, so every request meets the node as it is now.
 	transport := &http.Transport{TLSClientConfig: config, DisableKeepAlives: true}
 	client := &http.Client{Timeout: 5 * time.Second, Transport: transport}

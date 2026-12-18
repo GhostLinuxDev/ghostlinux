@@ -11,9 +11,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"errors"
-	"fmt"
 	"math/big"
-	"slices"
 	"time"
 )
 
@@ -75,42 +73,64 @@ func SignedBy(certificate *x509.Certificate, key ed25519.PublicKey) bool {
 	return parent.CheckSignature(certificate.SignatureAlgorithm, certificate.RawTBSCertificate, certificate.Signature) == nil
 }
 
-// CheckNode checks the certificate chain a node presents: its first
-// certificate must be signed by one of keys, valid at now, for a server and
-// not a CA, and for name.
-func CheckNode(certificates []*x509.Certificate, keys []ed25519.PublicKey, name string, now time.Time) error {
-	if len(certificates) == 0 {
-		return errors.New("the node presented no certificate")
+// IssuerCertificate describes a deploy key as the issuer of node
+// certificates, to sign one with. A scanner sees the issuer's name on the
+// certificate a node serves, so it is the same for every key, and there is no
+// key ID, which would tell that two nodes share a deploy key. Go finds the
+// keys to try by this name and then checks the signature. Changing the name
+// has ghost refuse every node until it is enrolled again.
+func IssuerCertificate(key ed25519.PublicKey) *x509.Certificate {
+	return &x509.Certificate{
+		Subject:            pkix.Name{CommonName: "CA"},
+		PublicKey:          key,
+		PublicKeyAlgorithm: x509.Ed25519,
 	}
-	leaf := certificates[0]
-	signed := false
-	for _, key := range keys {
-		if SignedBy(leaf, key) {
-			signed = true
-			break
-		}
-	}
-	if !signed {
-		return errors.New("the node's certificate is not signed by a deploy key that may enrol")
-	}
-	if now.Before(leaf.NotBefore) || now.After(leaf.NotAfter) {
-		return fmt.Errorf("the node's certificate is valid only from %s to %s", leaf.NotBefore.Format(time.RFC3339), leaf.NotAfter.Format(time.RFC3339))
-	}
-	if leaf.IsCA || !slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageServerAuth) {
-		return errors.New("the node's certificate is not one for a server")
-	}
-	return leaf.VerifyHostname(name)
 }
 
 // NodeClient returns a TLS config that accepts a node whose certificate one
-// of keys signed, for name. Go's own checks know no deploy key, so they are
-// replaced by CheckNode.
-func NodeClient(keys []ed25519.PublicKey, name string) *tls.Config {
-	return &tls.Config{
-		MinVersion:         tls.VersionTLS13,
-		InsecureSkipVerify: true,
-		VerifyConnection: func(state tls.ConnectionState) error {
-			return CheckNode(state.PeerCertificates, keys, name, time.Now())
-		},
+// of signers signed, for name. Go checks the certificate, with the deploy
+// keys as its only roots.
+func NodeClient(signers []ed25519.PublicKey, name string) (*tls.Config, error) {
+	roots, err := nodeRoots(signers)
+	if err != nil {
+		return nil, err
 	}
+	return &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, ServerName: name}, nil
+}
+
+// nodeRoots returns a pool that holds each of signers as a CA, which is how
+// Go takes the keys it is to trust. The CA certificates are made here, for
+// this run, and need only the public keys: Go trusts a root for being in the
+// pool and does not check its signature, so a key made for the purpose and
+// then dropped signs them.
+func nodeRoots(signers []ed25519.PublicKey) (*x509.CertPool, error) {
+	_, throwaway, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	roots := x509.NewCertPool()
+	for _, key := range signers {
+		template := &x509.Certificate{
+			SerialNumber:          big.NewInt(1),
+			Subject:               IssuerCertificate(key).Subject,
+			NotBefore:             now.Add(-time.Hour),
+			NotAfter:              now.Add(24 * time.Hour),
+			KeyUsage:              x509.KeyUsageCertSign,
+			BasicConstraintsValid: true,
+			IsCA:                  true,
+			// It signs node certificates only, and no other CA.
+			MaxPathLenZero: true,
+		}
+		der, err := x509.CreateCertificate(rand.Reader, template, template, key, throwaway)
+		if err != nil {
+			return nil, err
+		}
+		root, err := x509.ParseCertificate(der)
+		if err != nil {
+			return nil, err
+		}
+		roots.AddCert(root)
+	}
+	return roots, nil
 }

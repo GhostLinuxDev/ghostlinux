@@ -154,7 +154,10 @@ func deployTLS(dir string) (*tls.Config, error) {
 		return nil, err
 	}
 	key := ed25519.NewKeyFromSeed(seed)
-	config := deploykey.NodeClient([]ed25519.PublicKey{key.Public().(ed25519.PublicKey)}, "127.0.0.1")
+	config, err := deploykey.NodeClient([]ed25519.PublicKey{key.Public().(ed25519.PublicKey)}, "127.0.0.1")
+	if err != nil {
+		return nil, err
+	}
 	config.Certificates = []tls.Certificate{identity}
 	return config, nil
 }

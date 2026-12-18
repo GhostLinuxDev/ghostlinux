@@ -960,7 +960,11 @@ func (c *checker) appHomeOn(port int) (appHome, error) {
 	if err != nil {
 		return home, err
 	}
-	transport := &http.Transport{TLSClientConfig: deploykey.NodeClient([]ed25519.PublicKey{public}, "127.0.0.1")}
+	config, err := deploykey.NodeClient([]ed25519.PublicKey{public}, "127.0.0.1")
+	if err != nil {
+		return home, err
+	}
+	transport := &http.Transport{TLSClientConfig: config}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Timeout: 3 * time.Second, Transport: transport}
 	request, err := http.NewRequestWithContext(c.ctx, http.MethodGet, fmt.Sprintf("https://127.0.0.1:%d/info", port), nil)

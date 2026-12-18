@@ -59,7 +59,7 @@ func New(app config.App, host, address string, verbose bool) (*Client, error) {
 	if err != nil || urlErr != nil || name == "" || port == "" || parsed.Host != address || parsed.User != nil {
 		return nil, exit.Usage(fmt.Errorf("host %q requires an address in host:port form", host))
 	}
-	config, verifier, err := tlsConfig(app.Secrets)
+	config, err := tlsConfig(app.Secrets, name)
 	if err != nil {
 		return nil, exit.Failed(err)
 	}
@@ -78,14 +78,8 @@ func New(app config.App, host, address string, verbose bool) (*Client, error) {
 	if app.Background() {
 		client.service, client.kind = app.Name, app.Kind
 	}
-	// ghost checks the host's certificate itself, since a deploy key that
-	// signs one is no CA that Go's checks know.
-	config.InsecureSkipVerify = true
+	// This runs once Go has accepted the host's certificate.
 	config.VerifyConnection = func(state tls.ConnectionState) error {
-		err := verifier.verify(state, name)
-		if err != nil {
-			return err
-		}
 		client.Peer = state.PeerCertificates[0]
 		return nil
 	}

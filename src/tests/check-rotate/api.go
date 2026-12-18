@@ -24,7 +24,10 @@ func (c *checker) call(n *node, key *deployKey, method, path string, body []byte
 	if err != nil {
 		return 0, nil, err
 	}
-	config := deploykey.NodeClient([]ed25519.PublicKey{c.keyA.public, c.keyB.public}, "127.0.0.1")
+	config, err := deploykey.NodeClient([]ed25519.PublicKey{c.keyA.public, c.keyB.public}, "127.0.0.1")
+	if err != nil {
+		return 0, nil, err
+	}
 	config.Certificates = []tls.Certificate{certificate}
 	// A new connection each time, so every request meets the node as it is now.
 	transport := &http.Transport{TLSClientConfig: config, DisableKeepAlives: true}

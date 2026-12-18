@@ -17,72 +17,57 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
-// tlsConfig returns the TLS config for a host's deploy API, and what checks
-// the certificate the host presents.
-func tlsConfig(secrets string) (*tls.Config, *hostVerifier, error) {
+// tlsConfig returns the TLS config for a host's deploy API, at name. It
+// presents the deploy key of secrets, and accepts a host whose certificate is
+// signed by a deploy key in the key list that may enrol.
+func tlsConfig(secrets, name string) (*tls.Config, error) {
 	err := config.CheckPrivateDir(secrets)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	err = config.CheckPrivateDir(filepath.Join(secrets, "deploy"))
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	key, err := signing.Load(secrets)
 	if err != nil {
-		return nil, nil, fmt.Errorf("load the deploy key: %w", err)
+		return nil, fmt.Errorf("load the deploy key: %w", err)
 	}
 	cert, err := deploykey.ClientCertificate(key)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	verifier, err := newHostVerifier(secrets)
+	signers, err := nodeSigners(secrets)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	return &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}, verifier, nil
+	node, err := deploykey.NodeClient(signers, name)
+	if err != nil {
+		return nil, err
+	}
+	node.Certificates = []tls.Certificate{cert}
+	return node, nil
 }
 
-// A hostVerifier checks the certificate a host presents: it must be signed
-// by a deploy key in the operator's key list that may enrol.
-type hostVerifier struct {
-	signers []ed25519.PublicKey
-}
-
-// newHostVerifier returns the verifier for the hosts of secrets, from the
-// key list.
-func newHostVerifier(secrets string) (*hostVerifier, error) {
+// nodeSigners returns the deploy keys in the key list of secrets that may
+// enrol, and so sign node certificates.
+func nodeSigners(secrets string) ([]ed25519.PublicKey, error) {
 	_, list, err := keylist.Read(secrets)
 	if err != nil {
 		return nil, err
 	}
-	verifier := &hostVerifier{}
+	var signers []ed25519.PublicKey
 	for _, entry := range list.Keys {
 		key, ok := entry.Key.Ed25519()
 		if ok && list.Allows(entry.Key, keys.ScopeEnrol, "", keylist.Clock()) == nil {
-			verifier.signers = append(verifier.signers, key)
+			signers = append(signers, key)
 		}
 	}
-	if len(verifier.signers) == 0 {
+	if len(signers) == 0 {
 		return nil, errors.New("no key in the key list may sign node certificates")
 	}
-	return verifier, nil
-}
-
-// verify checks the certificate a host presented for name. A failure is a
-// tls.CertificateVerificationError, as Go's own checks give, so that ghost
-// enrol can offer to check a new node's fingerprint.
-func (v *hostVerifier) verify(state tls.ConnectionState, name string) error {
-	certificates := state.PeerCertificates
-	if len(certificates) == 0 {
-		return errors.New("the host presented no certificate")
-	}
-	err := deploykey.CheckNode(certificates, v.signers, name, time.Now())
-	if err != nil {
-		return &tls.CertificateVerificationError{UnverifiedCertificates: certificates, Err: err}
-	}
-	return nil
+	return signers, nil
 }
 
 // ReissueDue reports whether the host's certificate should be replaced at

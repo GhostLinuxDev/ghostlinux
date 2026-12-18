@@ -287,7 +287,7 @@ func TestEnrol(t *testing.T) {
 				NotBefore: time.Now().AddDate(0, 0, -300), NotAfter: time.Now().AddDate(0, 0, 65),
 				KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 				BasicConstraintsValid: true, IPAddresses: fresh.IPAddresses, DNSNames: fresh.DNSNames,
-			}, nodecert.IssuerCertificate(public), request.PublicKey, private)
+			}, deploykey.IssuerCertificate(public), request.PublicKey, private)
 			if err != nil {
 				t.Fatal(err)
 			}
