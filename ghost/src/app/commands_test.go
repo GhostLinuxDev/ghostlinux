@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1102,6 +1103,15 @@ func TestUpgrade(t *testing.T) {
 		var channel atomic.Value
 		channel.Store(settings.ChannelNone)
 		grubEnv := filepath.Join(store, "boot", "grub", "grubenv")
+		// A node restarts a moment after it agrees to, which may be after a
+		// test that failed has ended and its files are gone: it stays off then.
+		var power sync.Mutex
+		off := false
+		t.Cleanup(func() {
+			power.Lock()
+			defer power.Unlock()
+			off = true
+		})
 		var boot func()
 		boot = func() {
 			started := time.Now()
@@ -1115,6 +1125,11 @@ func TestUpgrade(t *testing.T) {
 			api := &hostapi.Server{Root: store, Keyring: keyring, Identity: node, GoHost: "gohost",
 				Configure: func(settings.Node) error { return nil }, Uptime: func() time.Duration { return time.Since(started) },
 				Restart: func() {
+					power.Lock()
+					defer power.Unlock()
+					if off {
+						return
+					}
 					restarts.Add(1)
 					boot()
 				}}
@@ -1335,8 +1350,9 @@ func TestUpgrade(t *testing.T) {
 
 		// A node that takes the pair and never answers again is a failure.
 		broken.Store(true)
-		// Long enough for the node to take the pair, and no longer.
-		options.Timeout = 100 * time.Millisecond
+		// All of this is spent waiting, so it is only long enough for a busy
+		// machine to take the pair and restart.
+		options.Timeout = time.Second
 		err = runUpgrade(dir, app, options, local)
 		if err == nil || !strings.Contains(err.Error(), "did not come back") || restarts.Load() != 6 {
 			t.Fatalf("a node that did not come back: %v, %d restarts", err, restarts.Load())
@@ -1344,9 +1360,11 @@ func TestUpgrade(t *testing.T) {
 		broken.Store(false)
 
 		// A GoHost with no update client is too old for this ghost, and is sent
-		// nothing.
+		// nothing. The last restart may still be under way, so it ends first.
 		options.Timeout = 10 * time.Second
+		power.Lock()
 		old.Store(true)
+		power.Unlock()
 		boot()
 		err = runUpgrade(dir, app, options, upgradeOptions{release: "2026.12.4"})
 		if !errors.Is(err, nodeclient.ErrOldImage) {
