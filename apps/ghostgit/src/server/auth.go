@@ -14,7 +14,7 @@ import (
 )
 
 // identify finds the token a request signs in with. signedIn is false when
-// it sends no Authorization header. When it sends a wrong password, or its
+// it sends no Authorization header. When it sends a wrong token, or its
 // client has got too many wrong, identify answers the request itself and
 // returns ok false.
 func identify(w http.ResponseWriter, r *http.Request) (token tokens.Token, signedIn, ok bool) {
@@ -29,9 +29,11 @@ func identify(w http.ResponseWriter, r *http.Request) (token tokens.Token, signe
 		http.Error(w, "too many failed logins", http.StatusTooManyRequests)
 		return token, false, false
 	}
-	_, password, found := r.BasicAuth()
+	// Git sends the token, which tokens.New made from 256 random bits, where
+	// HTTP Basic has a password.
+	_, secret, found := r.BasicAuth()
 	if found {
-		token, found = tokens.Find(accounts, password, now)
+		token, found = tokens.Find(accounts, secret, now)
 	}
 	if !found {
 		failedLogins.Check(client, now)

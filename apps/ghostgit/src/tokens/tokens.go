@@ -115,6 +115,9 @@ func parseLine(name, value string) (Token, error) {
 
 // Find returns the token whose hash is that of secret, if one is there and
 // has not expired at now. It compares every hash in constant time.
+//
+// A secret is 256 random bits from New, not a password someone chose, so it
+// cannot be guessed from its hash and needs no slow one such as argon2.
 func Find(tokens []Token, secret string, now time.Time) (Token, bool) {
 	hash := sha256.Sum256([]byte(secret))
 	found := -1
