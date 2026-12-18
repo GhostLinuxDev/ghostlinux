@@ -74,12 +74,12 @@ func runEnrol(dir string, app config.App, options hosts.Options, enrolment enrol
 		return fmt.Errorf("%s cannot be verified, so it cannot be rekeyed: run ghost enrol without --rekey first: %w", host, err)
 	}
 	if errors.As(err, &unverified) {
-		pinned, err = client.PresentedFingerprint(ctx, target.Address, enrolment.fingerprint)
+		pinned, err = presentedFingerprint(unverified, enrolment.fingerprint)
 		if err != nil {
 			return err
 		}
 		client.Close()
-		client.Pin(pinned)
+		client.TrustKey(pinned)
 		err = claimOrConfirm(ctx, client, host, app.Secrets, pinned, enrolment)
 		if err != nil {
 			return err
@@ -173,6 +173,21 @@ type enrolOptions struct {
 	// force has the node take settings whose deploy_from leaves out the
 	// address ghost connects from.
 	force bool
+}
+
+// presentedFingerprint returns the fingerprint of the key a host presented
+// in the certificate that could not be verified, which must be expected if
+// that is not empty. The host has not proved yet that it holds the key: it
+// does when ghost connects again, trusting only that key.
+func presentedFingerprint(unverified *tls.CertificateVerificationError, expected string) (string, error) {
+	if len(unverified.UnverifiedCertificates) == 0 {
+		return "", errors.New("the host presented no certificate")
+	}
+	fingerprint := identity.Fingerprint(unverified.UnverifiedCertificates[0].PublicKey)
+	if expected != "" && fingerprint != expected {
+		return "", fmt.Errorf("the host presents key %s, not %s", fingerprint, expected)
+	}
+	return fingerprint, nil
 }
 
 // confirmFingerprint returns nil once the key a host presents, with this

@@ -2,8 +2,13 @@ package nodeclient
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"os"
@@ -12,6 +17,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/identity"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -112,5 +119,53 @@ func TestMeasureRestart(t *testing.T) {
 	times = MeasureRestart(10500*time.Millisecond, Status{Boot: boot, UptimeMS: uptime})
 	if times.String() != "back in 10.0s: kernel and DHCP 0.9s, disk 0.1s, settings and app 2.2s, deploy API 0.1s" {
 		t.Errorf("without stopping: %s", times)
+	}
+}
+
+// A node with no certificate from the deploy key is trusted by its key alone,
+// and a host presenting any other key is refused.
+func TestTrustKey(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	connect := func(fingerprint string) (*Client, error) {
+		config := &tls.Config{MinVersion: tls.VersionTLS13}
+		client := &Client{http: &http.Client{Transport: &http.Transport{TLSClientConfig: config}}}
+		client.TrustKey(fingerprint)
+		near, far := net.Pipe()
+		defer near.Close()
+		defer far.Close()
+		server := tls.Server(far, &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}})
+		go func() {
+			_ = server.Handshake()
+			// Read the alert a client sends when it refuses the key.
+			_, _ = io.Copy(io.Discard, far)
+		}()
+		return client, tls.Client(near, config).Handshake()
+	}
+
+	client, err := connect(identity.Fingerprint(key.Public()))
+	if err != nil {
+		t.Fatalf("refused the trusted key: %v", err)
+	}
+	if client.Peer == nil || identity.Fingerprint(client.Peer.PublicKey) != identity.Fingerprint(key.Public()) {
+		t.Error("the client did not keep the certificate the host presented")
+	}
+	client, err = connect(identity.Fingerprint(other.Public()))
+	if err == nil || !strings.Contains(err.Error(), "another key") {
+		t.Errorf("a host presenting another key gave %v", err)
+	}
+	if client.Peer != nil {
+		t.Error("the client kept the certificate of a host it refused")
 	}
 }

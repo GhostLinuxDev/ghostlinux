@@ -98,10 +98,11 @@ func (client *Client) Close() {
 	client.http.CloseIdleConnections()
 }
 
-// Pin makes the client accept only a host presenting the public key with
+// TrustKey makes the client accept only a host presenting the public key with
 // this fingerprint, whoever signed its certificate. It is for a node that has
-// no certificate from the deploy key yet.
-func (client *Client) Pin(fingerprint string) {
+// no certificate from the deploy key yet: it signs its own, with no address
+// in it, so Go's checks would always refuse it.
+func (client *Client) TrustKey(fingerprint string) {
 	config := client.http.Transport.(*http.Transport).TLSClientConfig
 	config.InsecureSkipVerify = true
 	config.VerifyConnection = func(state tls.ConnectionState) error {
@@ -112,34 +113,6 @@ func (client *Client) Pin(fingerprint string) {
 		client.Peer = leaf
 		return nil
 	}
-}
-
-// PresentedFingerprint returns the fingerprint of the key the host at
-// address presents, which must be expected if it is not empty. It checks
-// nothing else of the host's certificate.
-func (client *Client) PresentedFingerprint(ctx context.Context, address, expected string) (string, error) {
-	config := client.http.Transport.(*http.Transport).TLSClientConfig.Clone()
-	config.InsecureSkipVerify = true
-	config.VerifyConnection = nil
-	raw, err := Dial(ctx, "tcp", address)
-	if err != nil {
-		return "", exit.Unreachable(fmt.Errorf("connect to %s: %w", address, err))
-	}
-	conn := tls.Client(raw, config)
-	defer conn.Close()
-	err = conn.HandshakeContext(ctx)
-	if err != nil {
-		return "", exit.Unreachable(fmt.Errorf("connect to %s: %w", address, err))
-	}
-	presented := conn.ConnectionState().PeerCertificates
-	if len(presented) == 0 {
-		return "", errors.New("the host presented no certificate")
-	}
-	fingerprint := identity.Fingerprint(presented[0].PublicKey)
-	if expected != "" && fingerprint != expected {
-		return "", fmt.Errorf("the host presents key %s, not %s", fingerprint, expected)
-	}
-	return fingerprint, nil
 }
 
 // WarnBeforeExpiry tells the user when the host's certificate is close to
