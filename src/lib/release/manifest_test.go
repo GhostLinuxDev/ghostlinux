@@ -19,8 +19,31 @@ func TestParseVersion(t *testing.T) {
 	}
 }
 
+// TestPaddedVersions checks that N has two digits from 2027, and that 2026's
+// releases keep their names.
+func TestPaddedVersions(t *testing.T) {
+	for text, want := range map[string]Version{
+		"2026.12.9":   {2026, 12, 9},
+		"2026.12.11":  {2026, 12, 11},
+		"2027.01.01":  {2027, 1, 1},
+		"2027.01.10":  {2027, 1, 10},
+		"2027.01.100": {2027, 1, 100},
+	} {
+		version, err := ParseVersion(text)
+		if err != nil || version != want || version.String() != text || version.Tag() != "r"+text {
+			t.Errorf("%s: got %v, %v", text, version, err)
+		}
+	}
+	for _, text := range []string{"2026.12.09", "2027.01.1", "2027.01.00", "2027.01.001", "2027.01.010"} {
+		_, err := ParseVersion(text)
+		if err == nil {
+			t.Errorf("read %q", text)
+		}
+	}
+}
+
 func TestCompareVersions(t *testing.T) {
-	ordered := []string{"2025.12.9", "2026.01.1", "2026.04.2", "2026.04.10", "2026.10.1", "2027.01.1"}
+	ordered := []string{"2025.12.9", "2026.01.1", "2026.04.2", "2026.04.10", "2026.10.1", "2027.01.01", "2027.01.10"}
 	for i := range ordered {
 		for j := range ordered {
 			want := 0

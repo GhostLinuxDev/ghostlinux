@@ -10,7 +10,8 @@ import (
 
 // A Version is a release's version, YYYY.MM.N, such as 2026.04.3, the third
 // release of April 2026. Versions compare as numbers: year, then month, then
-// N, never as text.
+// N, never as text. From 2027 N has at least two digits, as in 2027.01.03, so
+// that lists sorted as text are in order too.
 type Version struct {
 	Year  int
 	Month int
@@ -18,8 +19,10 @@ type Version struct {
 }
 
 // ParseVersion reads a version written YYYY.MM.N: a four-digit year, a
-// two-digit month and N from 1, with no leading zeros. Its Git tag, such as
-// r2026.04.3, is refused: everything but the tag writes it without the r.
+// two-digit month and N from 1, padded to two digits from 2027 and with no
+// leading zeros before. Only the form String writes is read, so a version has
+// one name. Its Git tag, such as r2026.04.3, is refused: everything but the tag
+// writes it without the r.
 func ParseVersion(text string) (Version, error) {
 	invalid := fmt.Errorf("invalid release version %q: want YYYY.MM.N", text)
 	parts := strings.Split(text, ".")
@@ -35,10 +38,14 @@ func ParseVersion(text string) (Version, error) {
 		return Version{}, invalid
 	}
 	n, err := digits(parts[2])
-	if err != nil || n < 1 || parts[2][0] == '0' {
+	if err != nil || n < 1 {
 		return Version{}, invalid
 	}
-	return Version{Year: year, Month: month, N: n}, nil
+	version := Version{Year: year, Month: month, N: n}
+	if version.String() != text {
+		return Version{}, fmt.Errorf("invalid release version %q: want %s", text, version)
+	}
+	return version, nil
 }
 
 // digits reads a number written only in the digits 0 to 9, so that no sign
@@ -58,8 +65,16 @@ func digits(text string) (int, error) {
 // IsZero reports whether v is no version.
 func (v Version) IsZero() bool { return v == Version{} }
 
-// String returns the version as YYYY.MM.N.
+// paddedFrom is the first year whose versions pad N to two digits. Releases
+// before it keep the names they were tagged and signed with.
+const paddedFrom = 2027
+
+// String returns the version as YYYY.MM.N, with N padded to two digits from
+// 2027.
 func (v Version) String() string {
+	if v.Year >= paddedFrom {
+		return fmt.Sprintf("%04d.%02d.%02d", v.Year, v.Month, v.N)
+	}
 	return fmt.Sprintf("%04d.%02d.%d", v.Year, v.Month, v.N)
 }
 

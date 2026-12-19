@@ -83,7 +83,7 @@ If you wish you can force an upgrade locally with this command:
 
 ### Release process
 
-This section is for the project's own releases of the kernel and GoHost, which nodes upgrade to. A release is named by its month and its number in it, such as 2026.12.9, and tagged with an `r`, as `r2026.12.9`. The `v` tags are ghost's own, for `go install`, and build no image.
+This section is for the project's own releases of the kernel and GoHost, which nodes upgrade to. A release is named by its month and its number in it, such as 2026.12.9, and tagged with an `r`, as `r2026.12.9`. From 2027 the number has two digits, as in 2027.01.01, so that releases sort in order by name. Nodes older than 2026.12.11 cannot read those names, so upgrade them to 2026.12.11 first. The `v` tags are ghost's own, for `go install`, and build no image.
 
 1. Run the checks on `main`: `make image` and `make check-deploy`, and the others the change calls for, such as `make check-upgrade`.
 2. Tag the commit and push the tag with `main`. The push starts CI's `release-hashes` workflow, which builds the release's files at the tag and records their SHA-256.

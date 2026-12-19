@@ -221,7 +221,7 @@ func TestReleaseRefused(t *testing.T) {
 func TestReleaseFieldsFromNewerReleases(t *testing.T) {
 	root, alice := hybrid(t, "r"), hybrid(t, "a")
 	keyring := projectNode(t, root, alice)
-	payload := `{"version":"2027.01.1","ghost":"v0.5.0","files":[{"name":"bzImage","sha256":"` + HashFile(kernel) + `","size":8,"arch":"amd64"}],"notes":"new"}`
+	payload := `{"version":"2027.01.01","ghost":"v0.5.0","files":[{"name":"bzImage","sha256":"` + HashFile(kernel) + `","size":8,"arch":"amd64"}],"notes":"new"}`
 	envelope, err := keys.Seal(keys.ReleasePrefix, []byte(payload), alice)
 	if err != nil {
 		t.Fatal(err)
