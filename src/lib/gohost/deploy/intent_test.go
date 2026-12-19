@@ -66,7 +66,7 @@ func TestActivationRequiresIntent(t *testing.T) {
 	root := brokenStore(t, goodRelease+"\n\n")
 	var activated []string
 	s := &Server{Root: root, App: "demo", Keys: []ed25519.PublicKey{testKey.Public().(ed25519.PublicKey)},
-		Activate: func(id, path string, _ time.Duration, persist func() error) error {
+		Activate: func(id, path string, _ time.Duration, _ Signer, persist func() error) error {
 			activated = append(activated, id+" "+path)
 			return persist()
 		}}

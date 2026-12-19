@@ -5,8 +5,10 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
 // An image can carry the next deploy key beside the current one.
@@ -51,5 +53,54 @@ func TestOneUploadAtATime(t *testing.T) {
 	w = call(t, handler, http.MethodPut, "/v1/releases/"+newRelease, "")
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("upload after another finished: %d %s", w.Code, w.Body)
+	}
+}
+
+// An activation is told which key signed for it, and what the node's key list
+// calls that key.
+func TestActivationNamesTheSigner(t *testing.T) {
+	root := testRoot(t)
+	key := keys.Ed25519Key(testKey.Public().(ed25519.PublicKey))
+	listed, err := keys.NewKeyring(nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := keys.List{Name: "operator", Version: 1, Keys: []keys.Entry{
+		{Key: root.Public(), Label: "root", Scopes: []string{keys.ScopeRoot}},
+		{Key: key, Label: "laptop", Scopes: keys.DeployScopes}}}
+	_, err = listed.Install(keys.OperatorScopes, []keys.PublicKey{root.Public()}, signList(t, list, root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name    string
+		keyring *keys.Keyring
+		want    Signer
+	}{
+		{"a key in a list", listed, Signer{Key: key.Fingerprint(), Label: "laptop"}},
+		{"a key the image carries", nil, Signer{Key: key.Fingerprint()}},
+	} {
+		var got []Signer
+		s := &Server{Root: brokenStore(t, goodRelease+"\n\n"), App: "demo", Keyring: test.keyring,
+			Keys: []ed25519.PublicKey{testKey.Public().(ed25519.PublicKey)},
+			Activate: func(_, _ string, _ time.Duration, signer Signer, persist func() error) error {
+				got = append(got, signer)
+				return persist()
+			}}
+		handler := s.Handler()
+		for path, release := range map[string]string{"/v1/releases/" + newRelease + "/activate": newRelease, "/v1/rollback": newRelease} {
+			got = nil
+			s.mu.Lock()
+			s.running = goodRelease
+			s.mu.Unlock()
+			w := call(t, handler, http.MethodPost, path, signedIntent(t, s, release))
+			if w.Code != http.StatusAccepted {
+				t.Fatalf("%s, %s: %d %s", test.name, path, w.Code, w.Body)
+			}
+			settled(t, handler)
+			if len(got) != 1 || got[0] != test.want {
+				t.Errorf("%s, %s: signers %+v, want %+v", test.name, path, got, test.want)
+			}
+		}
 	}
 }

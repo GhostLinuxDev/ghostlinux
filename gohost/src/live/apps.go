@@ -6,9 +6,11 @@ package live
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -138,8 +140,9 @@ func (m *Apps) activeAddress() (string, contact.Limits) {
 
 // Activate starts a release and switches requests to it once it passes the
 // health check and persist has saved the selection. The active release keeps
-// serving, and restarting if it exits, until then.
-func (m *Apps) Activate(id, healthPath string, timeout time.Duration, persist func() error) error {
+// serving, and restarting if it exits, until then. The events it sends name
+// signer, the key that asked for the release.
+func (m *Apps) Activate(id, healthPath string, timeout time.Duration, signer deploy.Signer, persist func() error) error {
 	m.activation.Lock()
 	defer m.activation.Unlock()
 	ctx, cancel := context.WithTimeout(m.ctx, timeout)
@@ -148,24 +151,25 @@ func (m *Apps) Activate(id, healthPath string, timeout time.Duration, persist fu
 	if err != nil {
 		return err
 	}
-	events.Send(events.Event{Level: events.LevelInfo, Event: "deploy.started", Message: "Checking release", Release: id})
+	events.Send(events.Event{Level: events.LevelInfo, Event: "deploy.started", Message: "Checking release",
+		Release: id, Attributes: withSigner(nil, signer)})
 	candidate, err := m.launch(id, true)
 	if err != nil {
-		reportFailedActivation(id, 0, err, nil)
+		reportFailedActivation(id, signer, 0, err, nil)
 		return err
 	}
 	err = candidate.checkHealth(ctx, healthPath)
 	if err != nil {
 		output := candidate.reportOutput()
 		go candidate.Stop()
-		reportFailedActivation(id, events.StatusCandidateHealthFailed, err, output)
+		reportFailedActivation(id, signer, events.StatusCandidateHealthFailed, err, output)
 		return err
 	}
 	old, err := m.promote(candidate, persist)
 	if err != nil {
 		output := candidate.reportOutput()
 		go candidate.Stop()
-		reportFailedActivation(id, 0, err, output)
+		reportFailedActivation(id, signer, 0, err, output)
 		return err
 	}
 	if old != nil {
@@ -173,7 +177,7 @@ func (m *Apps) Activate(id, healthPath string, timeout time.Duration, persist fu
 	}
 	log.Printf("GoHost deploy: activated release %s", id)
 	events.Send(events.Event{Level: events.LevelInfo, Event: "deploy.activated", Message: "Release activated",
-		Release: id, Status: events.StatusDeploymentActivated})
+		Release: id, Status: events.StatusDeploymentActivated, Attributes: withSigner(nil, signer)})
 	return nil
 }
 
@@ -218,9 +222,24 @@ func (m *Apps) Shutdown() {
 	}
 }
 
-func reportFailedActivation(id string, status int, err error, output []string) {
+func reportFailedActivation(id string, signer deploy.Signer, status int, err error, output []string) {
 	events.Send(events.Event{Level: events.LevelError, Event: "deploy.failed", Message: "Release was not activated",
-		Release: id, Status: status, Attributes: withOutput(events.ErrorAttributes(err), output)})
+		Release: id, Status: status, Attributes: withOutput(withSigner(events.ErrorAttributes(err), signer), output)})
+}
+
+// withSigner adds the key that signed a deploy to an event's attributes. A
+// switch the node makes by itself has none.
+func withSigner(attributes map[string]json.RawMessage, signer deploy.Signer) map[string]json.RawMessage {
+	values := map[string]any{}
+	if signer.Key != "" {
+		values["key"] = signer.Key
+	}
+	if signer.Label != "" {
+		values["key_label"] = signer.Label
+	}
+	encoded := events.Attributes(values)
+	maps.Copy(encoded, attributes)
+	return encoded
 }
 
 // reportOutput writes the last lines the app printed to GoHost's own log, and

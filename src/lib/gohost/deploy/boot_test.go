@@ -96,7 +96,7 @@ func settled(t *testing.T, handler http.Handler) reply {
 	return reply{}
 }
 
-func succeed(_, _ string, _ time.Duration, persist func() error) error {
+func succeed(_, _ string, _ time.Duration, _ Signer, persist func() error) error {
 	return persist()
 }
 
@@ -155,7 +155,7 @@ func TestDeployRecoversBadSelection(t *testing.T) {
 func TestRollbackRecoversBadRelease(t *testing.T) {
 	root := brokenStore(t, brokenRelease+"\n"+goodRelease+"\n")
 	var checked string
-	s := &Server{Root: root, App: "demo", Keys: []ed25519.PublicKey{testKey.Public().(ed25519.PublicKey)}, Activate: func(id, path string, _ time.Duration, persist func() error) error {
+	s := &Server{Root: root, App: "demo", Keys: []ed25519.PublicKey{testKey.Public().(ed25519.PublicKey)}, Activate: func(id, path string, _ time.Duration, _ Signer, persist func() error) error {
 		checked = id + path
 		return persist()
 	}}
@@ -172,7 +172,7 @@ func TestRollbackRecoversBadRelease(t *testing.T) {
 
 func TestFailedRecoveryKeepsStartupError(t *testing.T) {
 	root := brokenStore(t, brokenRelease+"\n"+goodRelease+"\n")
-	s := &Server{Root: root, App: "demo", Keys: []ed25519.PublicKey{testKey.Public().(ed25519.PublicKey)}, Activate: func(string, string, time.Duration, func() error) error {
+	s := &Server{Root: root, App: "demo", Keys: []ed25519.PublicKey{testKey.Public().(ed25519.PublicKey)}, Activate: func(string, string, time.Duration, Signer, func() error) error {
 		return errors.New("health check failed")
 	}}
 	handler := s.Handler()

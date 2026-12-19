@@ -30,7 +30,7 @@ func TestPruneOnlyAfterVerifiedActivation(t *testing.T) {
 	}
 	s := &Server{
 		Root: root, App: "demo", Keys: []ed25519.PublicKey{testKey.Public().(ed25519.PublicKey)},
-		Activate: func(id, path string, timeout time.Duration, persist func() error) error {
+		Activate: func(id, path string, timeout time.Duration, _ Signer, persist func() error) error {
 			if id == bad {
 				return errors.New("health check failed")
 			}

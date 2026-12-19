@@ -165,6 +165,20 @@ func (k *Keyring) allows(key PublicKey, scope, app string) error {
 	return err
 }
 
+// Label returns what the node's lists call key, such as "laptop", or "" if
+// they give it no label, as for a key the image carries.
+func (k *Keyring) Label(key PublicKey) string {
+	k.mu.RLock()
+	defer k.mu.RUnlock()
+	for _, trusted := range k.lists {
+		entry, _ := trusted.list.Find(key)
+		if entry.Label != "" {
+			return entry.Label
+		}
+	}
+	return ""
+}
+
 // Keys returns the Ed25519 keys that may act with scope, for app when scope
 // is ScopeDeploy, to check a signature by one of them.
 func (k *Keyring) Keys(scope, app string) []ed25519.PublicKey {

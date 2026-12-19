@@ -33,7 +33,7 @@ func revertServer(t *testing.T, selection string) (*Server, chan error) {
 	results := make(chan error)
 	s := &Server{Keys: []ed25519.PublicKey{testKey.Public().(ed25519.PublicKey)},
 		Root: root, App: "demo",
-		Activate: func(id, path string, timeout time.Duration, persist func() error) error {
+		Activate: func(id, path string, timeout time.Duration, _ Signer, persist func() error) error {
 			if id != "good" || path != "/ready" || timeout != 3*time.Second {
 				t.Errorf("activate %q %q %s", id, path, timeout)
 			}

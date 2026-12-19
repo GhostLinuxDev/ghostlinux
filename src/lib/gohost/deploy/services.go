@@ -158,7 +158,7 @@ func (s *Services) add(name, kind string, run Service, bootErr error) *serviceSt
 	}
 	server := &Server{
 		Root: filepath.Join(s.Root, name), App: name, Kind: kind, Keys: s.Keys, Keyring: s.Keyring,
-		Activate: func(id, _ string, settle time.Duration, persist func() error) error {
+		Activate: func(id, _ string, settle time.Duration, _ Signer, persist func() error) error {
 			return run.Activate(id, settle, persist)
 		},
 		BootError:   bootErr,

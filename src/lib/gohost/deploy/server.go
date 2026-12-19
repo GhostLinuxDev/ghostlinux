@@ -23,7 +23,18 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 )
 
-type Activator func(id, healthPath string, timeout time.Duration, persist func() error) error
+// A Signer is the key that signed a deploy or rollback, as its events name it.
+// It is zero when the node switches release by itself.
+type Signer struct {
+	// Key is the key's fingerprint.
+	Key string
+	// Label is what the node's key list calls it, if anything.
+	Label string
+}
+
+// An Activator starts a release that signer asked for, and calls persist
+// once it passes its health check.
+type Activator func(id, healthPath string, timeout time.Duration, signer Signer, persist func() error) error
 
 type activation struct {
 	SHA256     string     `json:"sha256"`

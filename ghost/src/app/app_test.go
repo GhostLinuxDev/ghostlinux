@@ -540,7 +540,7 @@ func enrolledNode(t *testing.T) *testNode {
 	api := &hostapi.Server{Root: store, Keyring: keyring, Identity: node, Updates: noUpdates, Relaxed: func() bool { return true },
 		Configure: func(settings.Node) error { return nil },
 		// The app's releases start at once and stay healthy.
-		Activate: func(_, _ string, _ time.Duration, persist func() error) error { return persist() },
+		Activate: func(_, _ string, _ time.Duration, _ hostapi.Signer, persist func() error) error { return persist() },
 		Services: &hostapi.Services{Root: filepath.Join(store, "services"), Keyring: keyring,
 			New: func(string, string) hostapi.Service { return agent }}}
 	pipes := &pipeListener{conns: make(chan net.Conn), closed: make(chan struct{})}

@@ -1,10 +1,13 @@
 package live
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/contact"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/deploy"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"sync"
@@ -81,7 +84,7 @@ func booted(t *testing.T) (*Apps, *launcher, *fakeApp, context.CancelFunc) {
 // activate starts an activation and returns its result.
 func activate(apps *Apps, id string, persist func() error) chan error {
 	result := make(chan error, 1)
-	go func() { result <- apps.Activate(id, "/health", 20*time.Second, persist) }()
+	go func() { result <- apps.Activate(id, "/health", 20*time.Second, deploy.Signer{}, persist) }()
 	return result
 }
 
@@ -297,5 +300,46 @@ func TestRestartReplacesTheActiveApp(t *testing.T) {
 	third := l.next(t)
 	if third.id != "v1" {
 		t.Fatalf("after the new process exited, %q started", third.id)
+	}
+}
+
+// A deploy's events name the key that signed it. A switch the node makes by
+// itself names none.
+func TestDeployEventsNameTheSigner(t *testing.T) {
+	signer := deploy.Signer{Key: "sha256:abc", Label: "laptop"}
+	named := ` key="sha256:abc" key_label="laptop"`
+	for _, test := range []struct {
+		name    string
+		signer  deploy.Signer
+		persist error
+		want    []string
+	}{
+		{"activated", signer, nil, []string{"deploy.started: Checking release release=v2" + named, "deploy.activated: Release activated release=v2 status=1101" + named}},
+		{"failed", signer, errors.New("disk full"), []string{`deploy.failed: Release was not activated release=v2 error="disk full"` + named}},
+		{"unsigned", deploy.Signer{}, nil, []string{"deploy.started: Checking release release=v2\n", "deploy.activated: Release activated release=v2 status=1101\n"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			apps, l, _, _ := booted(t)
+			var logged bytes.Buffer
+			before := log.Writer()
+			log.SetOutput(&logged)
+			defer log.SetOutput(before)
+			result := make(chan error, 1)
+			go func() {
+				result <- apps.Activate("v2", "/health", 20*time.Second, test.signer, func() error { return test.persist })
+			}()
+			l.next(t).healthy.Store(true)
+			err := wait(t, result, "the activation")
+			if !errors.Is(err, test.persist) {
+				t.Fatal(err)
+			}
+			// Nothing writes to logged after this.
+			log.SetOutput(before)
+			for _, want := range test.want {
+				if !strings.Contains(logged.String(), want) {
+					t.Errorf("no %q in:\n%s", want, logged.String())
+				}
+			}
+		})
 	}
 }

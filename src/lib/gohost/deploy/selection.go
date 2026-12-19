@@ -19,6 +19,12 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
+// A verifiedIntent is a deploy intent that one of the host's keys signed.
+type verifiedIntent struct {
+	intent.Intent
+	signer Signer
+}
+
 func (s *Server) activate(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("sha256")
 	if !digest.MatchString(id) {
@@ -26,7 +32,7 @@ func (s *Server) activate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	signed, ok := s.readIntent(w, r)
-	if !ok || !s.checkActivation(w, signed) {
+	if !ok || !s.checkActivation(w, signed.Intent) {
 		return
 	}
 	if signed.Release != id {
@@ -39,7 +45,7 @@ func (s *Server) activate(w http.ResponseWriter, r *http.Request) {
 // rollback activates a retained release, which the intent names.
 func (s *Server) rollback(w http.ResponseWriter, r *http.Request) {
 	signed, ok := s.readIntent(w, r)
-	if !ok || !s.checkActivation(w, signed) {
+	if !ok || !s.checkActivation(w, signed.Intent) {
 		return
 	}
 	s.beginActivation(w, signed)
@@ -47,13 +53,13 @@ func (s *Server) rollback(w http.ResponseWriter, r *http.Request) {
 
 // readIntent returns the signed intent in a request. It checks the signature,
 // the app and its kind, which do not depend on the host's state.
-func (s *Server) readIntent(w http.ResponseWriter, r *http.Request) (intent.Intent, bool) {
+func (s *Server) readIntent(w http.ResponseWriter, r *http.Request) (verifiedIntent, bool) {
 	var request intent.Signed
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	err := json.NewDecoder(r.Body).Decode(&request)
 	if err != nil && !errors.Is(err, io.EOF) {
 		fail(w, 400, "intent", "expected a signed deploy intent")
-		return intent.Intent{}, false
+		return verifiedIntent{}, false
 	}
 	signed, err := s.verifyIntent(request)
 	if err != nil {
@@ -111,17 +117,19 @@ func checkIntentVolume(w http.ResponseWriter, kind, volume string) bool {
 	return true
 }
 
-// verifyIntent returns the intent if one of the host's keys signed it.
-func (s *Server) verifyIntent(request intent.Signed) (intent.Intent, error) {
+// verifyIntent returns the intent, and the key that signed it, if that is one
+// of the host's keys.
+func (s *Server) verifyIntent(request intent.Signed) (verifiedIntent, error) {
 	err := errors.New("this host has no deploy public key")
 	for _, key := range s.signers(keys.ScopeDeploy, s.appName()) {
 		var signed intent.Intent
 		signed, err = request.Verify(key)
 		if err == nil {
-			return signed, nil
+			signer := keys.Ed25519Key(key)
+			return verifiedIntent{signed, Signer{Key: signer.Fingerprint(), Label: s.keyring().Label(signer)}}, nil
 		}
 	}
-	return intent.Intent{}, err
+	return verifiedIntent{}, err
 }
 
 // newNonce returns a one-time value for the next deploy intent.
@@ -163,7 +171,7 @@ func validHealth(path string, timeout time.Duration) bool {
 
 // beginActivation starts the activation a verified intent asks for. An
 // intent is accepted once, and only for the config now waiting on the host.
-func (s *Server) beginActivation(w http.ResponseWriter, signed intent.Intent) {
+func (s *Server) beginActivation(w http.ResponseWriter, signed verifiedIntent) {
 	id, healthPath := signed.Release, signed.HealthPath
 	// checkActivation has checked the timeout.
 	timeout, _ := time.ParseDuration(signed.HealthTimeout)
@@ -230,7 +238,7 @@ func (s *Server) beginActivation(w http.ResponseWriter, signed intent.Intent) {
 	s.result = result
 	go func() {
 		durable := false
-		err := s.Activate(id, healthPath, timeout, func() error {
+		err := s.Activate(id, healthPath, timeout, signed.signer, func() error {
 			var saveErr error
 			durable, saveErr = s.saveSelection(keep)
 			if saveErr != nil {
@@ -314,7 +322,7 @@ func (s *Server) Revert(failed, reason string) error {
 	result := activation{SHA256: previous, State: "activating", HealthPath: healthPath, StartedAt: &started}
 	s.result = result
 	go func() {
-		err := s.Activate(previous, healthPath, timeout, func() error {
+		err := s.Activate(previous, healthPath, timeout, Signer{}, func() error {
 			_, saveErr := s.saveSelection([2]string{previous})
 			return saveErr
 		})
