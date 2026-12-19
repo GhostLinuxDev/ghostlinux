@@ -13,3 +13,10 @@ require (
 	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 )
+
+// Directories with no Go packages of ours, which ./... skips. The sandbox
+// coding agents run in cannot open secrets.
+ignore (
+	./output
+	secrets
+)
