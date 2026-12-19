@@ -121,7 +121,9 @@ func checkNoPrivateFiles(files []release.File) error {
 
 // verifyRelease builds the release's files in the checkout at root with
 // build, checks that they are those CI built for the release's tag, and signs
-// their manifest with the deploy key. The checkout must have no change to a
+// their manifest with the deploy key. The tag must be signed and its commit on
+// main, and the user is asked about any commit since the last release that is
+// not signed by a key they trust. The checkout must have no change to a
 // tracked file. One not at the tag is checked out at it for the build, in
 // place, so that the build's caches are kept, and returned afterwards to the
 // branch or commit it was at. CI's build is fetched first, so a release CI
@@ -144,6 +146,10 @@ func verifyRelease(root, secrets string, version release.Version, oldestGhost st
 	}
 	if strings.TrimSpace(changed) != "" {
 		return errors.New("the checkout has uncommitted changes")
+	}
+	err = checkSource(root, version, commit)
+	if err != nil {
+		return err
 	}
 	signer, keyring, err := releaseSigner(secrets)
 	if err != nil {
@@ -169,6 +175,10 @@ func verifyRelease(root, secrets string, version release.Version, oldestGhost st
 	built, err := readReleaseHashes(filepath.Join(ci, "log", "release-hashes.log"), filepath.Join(ci, "release"))
 	if err != nil {
 		return fmt.Errorf("CI's build: %w", err)
+	}
+	err = checkCommits(root, version, commit, out)
+	if err != nil {
+		return err
 	}
 	err = buildAtTag(root, tag, commit, head, build, out)
 	if err != nil {

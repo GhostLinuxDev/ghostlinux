@@ -247,8 +247,10 @@ func buildRelease(root string, runs *int) func() error {
 	}
 }
 
-// releaseCheckout makes a Git checkout at tag r2026.12.2, with v0.1.0 before
-// it, and the operator's secrets beside it.
+// releaseCheckout makes a Git checkout at signed tag r2026.12.2, with v0.1.0
+// before it, and the operator's secrets beside it. Its origin is itself, so
+// each commit to main is on origin's main too. Commits are signed, so
+// nothing is asked about them, and a question fails.
 func releaseCheckout(t *testing.T) (root, secrets string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -288,14 +290,34 @@ func releaseCheckout(t *testing.T) (root, secrets string) {
 	}
 	writeText(t, filepath.Join(root, "go.mod"), "module "+repo.Ghost+"\n")
 	writeText(t, filepath.Join(root, ".gitignore"), "output/\n")
-	git("init", "--quiet")
+	signingKey := filepath.Join(dir, "signing")
+	output, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "", "-f", signingKey).CombinedOutput()
+	if err != nil {
+		t.Fatalf("ssh-keygen: %v: %s", err, output)
+	}
+	public, err := os.ReadFile(signingKey + ".pub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	allowed := filepath.Join(dir, "allowed_signers")
+	writeText(t, allowed, "test@example.com "+string(public))
+	originalAskLine := passphrase.AskLine
+	t.Cleanup(func() { passphrase.AskLine = originalAskLine })
+	passphrase.AskLine = func(string) (string, error) { return "", passphrase.ErrNoTerminal }
+
+	git("init", "--quiet", "--initial-branch=main")
+	git("remote", "add", "origin", root)
+	git("config", "gpg.format", "ssh")
+	git("config", "user.signingKey", signingKey)
+	git("config", "gpg.ssh.allowedSignersFile", allowed)
+	git("config", "commit.gpgSign", "true")
 	git("add", ".")
 	git("commit", "--quiet", "-m", "first")
 	git("tag", "v0.1.0")
 	writeText(t, filepath.Join(root, "README.md"), "GoHost\n")
 	git("add", ".")
 	git("commit", "--quiet", "-m", "second")
-	git("tag", "r2026.12.2")
+	git("tag", "-s", "-m", "Release 2026.12.2", "r2026.12.2")
 	return root, secrets
 }
 
