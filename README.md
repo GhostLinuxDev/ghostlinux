@@ -93,6 +93,14 @@ This section is for the project's own releases of the kernel and GoHost, which n
    git push origin main r2026.12.9
    ```
 
+   If the commit also gets a new `v` tag, make both tags before pushing and push them together. Go stamps `ghost` with a version from the newest `v` tag, so a `v` tag added after CI has built gives `ghost` a different hash here, and the next step fails. If that happens, build the tag again with `gh workflow run release-hashes.yml --ref r2026.12.9` and wait for it to finish.
+
+   ```
+   git tag -s v0.3.0 -m "ghost v0.3.0"
+   git tag -s r2026.12.9 -m "Release 2026.12.9"
+   git push --atomic origin main v0.3.0 r2026.12.9
+   ```
+
 3. Once CI has built it, verify it in a checkout with no changes to tracked files. The tag must be signed by a key your git trusts, and its commit must be on `main` on GitHub. If a commit since the last signed release is not signed by a key your git trusts, `ghost` lists it and asks before going on. This then builds the release here with `make release-hashes`, checking out the tag and returning afterwards, checks that its files are the ones CI built, and signs their manifest with the deploy key. The oldest ghost that can upgrade nodes to it is the newest `v` tag before it, or the one `--ghost` names.
 
    ```ghost release verify 2026.12.9```
