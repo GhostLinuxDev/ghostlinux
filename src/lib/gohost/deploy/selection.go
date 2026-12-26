@@ -251,11 +251,7 @@ func (s *Server) beginActivation(w http.ResponseWriter, signed verifiedIntent) {
 					return saveErr
 				}
 			}
-			saveErr = s.keepStaged(stagedVolumeFile, volumeFile)
-			if errors.Is(saveErr, os.ErrNotExist) {
-				return nil
-			}
-			return saveErr
+			return s.keepStaged(stagedVolumeFile, volumeFile)
 		})
 		s.mu.Lock()
 		defer s.mu.Unlock()

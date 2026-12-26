@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestDiskPartName(t *testing.T) {
@@ -85,5 +86,35 @@ func BenchmarkNodeStatus(b *testing.B) {
 		if w.Code != 200 {
 			b.Fatal(w.Code)
 		}
+	}
+}
+
+func TestStatusSnapshot(t *testing.T) {
+	s := &Server{Root: t.TempDir()}
+	s.Logs = func() []string {
+		if !s.mu.TryLock() {
+			t.Fatal("status collected logs under deployment lock")
+		}
+		s.mu.Unlock()
+		return []string{}
+	}
+	s.status(httptest.NewRecorder(), httptest.NewRequest("GET", "/v1/status", nil))
+	if err := os.Mkdir(filepath.Join(s.Root, "services"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.usage.read(s.Root)) != 0 {
+		t.Fatal("repeated poll rescanned disk")
+	}
+	service := &Server{owner: &Services{node: s}}
+	service.diskChanged()
+	if got := s.usage.read(s.Root); len(got) != 1 || got[0].Name != "services" {
+		t.Fatalf("service change missed: %v", got)
+	}
+	s.usage.measured = time.Time{}
+	if err := os.Remove(filepath.Join(s.Root, "services")); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.usage.read(s.Root)) != 0 {
+		t.Fatal("expired usage was reused")
 	}
 }

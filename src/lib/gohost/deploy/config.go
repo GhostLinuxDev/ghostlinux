@@ -104,6 +104,9 @@ func (s *Server) configPending() bool {
 // keepStaged promotes a pending config or volume after a successful start.
 func (s *Server) keepStaged(staged, current string) error {
 	err := os.Rename(filepath.Join(s.Root, staged), filepath.Join(s.Root, current))
+	if staged == stagedVolumeFile && errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
