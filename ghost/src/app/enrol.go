@@ -54,6 +54,15 @@ func runEnrol(dir string, app config.App, options hosts.Options, enrolment enrol
 			return exit.Usage(fmt.Errorf("--code: %w", err))
 		}
 	}
+	// Check the public hostname and other settings before claiming a new node.
+	gohost, err := config.ReadGohost(dir)
+	if err != nil {
+		return err
+	}
+	node, err := config.NodeSettings(app.Secrets, app.Name, target, gohost)
+	if err != nil {
+		return exit.Usage(err)
+	}
 	issuer, err := nodecert.NewIssuer(app.Secrets)
 	if err != nil {
 		return exit.Failed(err)
@@ -92,14 +101,6 @@ func runEnrol(dir string, app config.App, options hosts.Options, enrolment enrol
 		return fmt.Errorf("target serves app %q; expected %q", status.App, app.Name)
 	}
 
-	gohost, err := config.ReadGohost(dir)
-	if err != nil {
-		return err
-	}
-	node, err := config.NodeSettings(app.Secrets, app.Name, target, gohost)
-	if err != nil {
-		return exit.Usage(err)
-	}
 	previous := ""
 	if client.Peer != nil {
 		previous = identity.Fingerprint(client.Peer.PublicKey)

@@ -12,7 +12,6 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
-	"sync/atomic"
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/handshakes"
@@ -52,31 +51,22 @@ func limit(server *http.Server) *http.Server {
 	return server
 }
 
-// Setup returns the public HTTPS server for host, which serves the
-// certificates that certificate returns for each connection: for a hostname,
-// GoHost's Let's Encrypt certificates, and for an IP address, which cannot
-// have one, the node's own. Requests for one of redirects, which are
-// hostnames too, are sent to host and never reach handler. Every request
-// first passes the guard, which refuses scanners and floods.
+// Setup serves the public hostname and redirects its alternate names.
 func Setup(host string, redirects []string, certificate func(*tls.ClientHelloInfo) (*tls.Certificate, error), handler http.Handler) (*http.Server, error) {
+	if host == "" || net.ParseIP(host) != nil {
+		return nil, errors.New("public HTTPS requires a hostname")
+	}
 	if certificate == nil {
 		return nil, errors.New("the node has no certificate to serve")
 	}
 	// TLS 1.3 only: its key exchange is post-quantum, X25519MLKEM768, and an
 	// attacker cannot push a client down to an older version.
 	config := &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: certificate}
-	if net.ParseIP(host) != nil {
-		log.Printf("Proxy HTTPS: using the node's own certificate for %s", host)
-	} else {
-		// Let's Encrypt checks that the node holds the name with a
-		// tls-alpn-01 challenge on this port.
-		config.NextProtos = []string{"h2", "http/1.1", acme.ALPNProto}
-		strictTransport.Store(true)
-		if len(redirects) != 0 {
-			handler = redirectNames(host, redirects, handler)
-		}
+	// Let's Encrypt uses TLS-ALPN-01 on this listener.
+	config.NextProtos = []string{"h2", "http/1.1", acme.ALPNProto}
+	if len(redirects) != 0 {
+		handler = redirectNames(host, redirects, handler)
 	}
-
 	return limit(&http.Server{Handler: guard(handler), TLSConfig: config}), nil
 }
 
@@ -87,10 +77,6 @@ func Setup(host string, redirects []string, certificate func(*tls.ClientHelloInf
 // owner can choose. An app that sends the header itself, with those or a
 // max-age of 0, keeps its own.
 const StrictTransportSecurity = "max-age=31536000"
-
-// strictTransport is set when the node serves a hostname, which browsers
-// keep HSTS for. They ignore it for an IP address.
-var strictTransport atomic.Bool
 
 // Proxy forwards requests to the app listening at address, on a loopback
 // port. The proxy faces the client itself, so it sets the forwarding headers
@@ -116,7 +102,7 @@ func Proxy(address string) *httputil.ReverseProxy {
 // addStrictTransport adds the HSTS header to a response from the app, on a
 // node that serves a hostname, unless the app sent its own.
 func addStrictTransport(response *http.Response) error {
-	if strictTransport.Load() && response.Header.Get("Strict-Transport-Security") == "" {
+	if response.Header.Get("Strict-Transport-Security") == "" {
 		response.Header.Set("Strict-Transport-Security", StrictTransportSecurity)
 	}
 	return nil

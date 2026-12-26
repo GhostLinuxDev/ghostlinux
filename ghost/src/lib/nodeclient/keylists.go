@@ -2,16 +2,20 @@ package nodeclient
 
 import (
 	"context"
+	"crypto/ed25519"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
 // KeyListRequest is the body of PUT /v1/keys.
 type KeyListRequest struct {
+	Grant  []byte           `json:"grant,omitempty"`
 	List   keys.Envelope    `json:"list"`
 	Roots  []keys.PublicKey `json:"roots,omitempty"`
 	Scopes []string         `json:"scopes,omitempty"`
@@ -48,7 +52,17 @@ func (client *Client) GiveRoots(ctx context.Context, secrets string, status Stat
 	if err != nil {
 		return nil, err
 	}
-	return client.PutKeyList(ctx, KeyListRequest{List: envelope, Roots: roots, Scopes: keys.OperatorScopes})
+	key, err := signing.Load(secrets)
+	if err != nil {
+		return nil, err
+	}
+	grant := keys.Grant{List: envelope, Roots: roots, Scopes: keys.OperatorScopes}
+	data, err := json.Marshal(grant)
+	if err != nil {
+		return nil, err
+	}
+	sig := ed25519.Sign(key, keys.RootsMessage(status.Nonce, data))
+	return client.PutKeyList(ctx, KeyListRequest{List: envelope, Roots: roots, Scopes: keys.OperatorScopes, Grant: sig})
 }
 
 // UpdateKeyList sends a node that holds the operator's key list the version

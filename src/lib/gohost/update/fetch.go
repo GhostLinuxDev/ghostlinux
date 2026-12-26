@@ -76,6 +76,11 @@ func (c *Client) fetchChannel(ctx context.Context, base, channel string, last ui
 	if err != nil {
 		return nil, err
 	}
+	if c.AcceptChannel != nil && named.Channel == channel && named.Revision >= last {
+		if err = c.AcceptChannel(data); err != nil {
+			return nil, err
+		}
+	}
 	if named.Revision == last && named.Channel == channel {
 		return named, nil
 	}

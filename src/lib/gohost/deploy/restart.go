@@ -20,7 +20,7 @@ import (
 
 // stopFile holds how long the node took to stop before its last restart, on
 // the boot disk, for the next boot to report.
-const stopFile = "boot/last-stop"
+const stopFile = "last-stop"
 
 // BootTimes says how long the node took to come up, stage by stage, in
 // milliseconds. Each stage starts where the one before it ended.

@@ -33,8 +33,7 @@ type Node struct {
 	// App is the name of the service the node accepts releases for. It is
 	// fixed once set: a node changes app by being wiped.
 	App string `json:"app"`
-	// HTTPS is the hostname or IPv4 address the node serves to the public. A
-	// hostname gets a Let's Encrypt certificate.
+	// HTTPS is the public hostname for which the proxy obtains a certificate.
 	HTTPS string `json:"https,omitempty"`
 	// RedirectFrom lists more hostnames that reach the node. Each gets a
 	// Let's Encrypt certificate, and every request for one is redirected to
@@ -352,13 +351,8 @@ func (n Node) check() error {
 	if strings.HasSuffix(n.App, gohostEnding) {
 		return fmt.Errorf("an app's name may not end with %s", gohostEnding)
 	}
-	switch {
-	case net.ParseIP(n.HTTPS) != nil:
-		if net.ParseIP(n.HTTPS).To4() == nil {
-			return errors.New("the public address must be IPv4 or a hostname")
-		}
-	case !hostname.MatchString(n.HTTPS):
-		return fmt.Errorf("the public address %q is not a hostname or an IPv4 address", n.HTTPS)
+	if !hostname.MatchString(n.HTTPS) || net.ParseIP(n.HTTPS) != nil {
+		return fmt.Errorf("https %q is not a hostname; set https to the public DNS name", n.HTTPS)
 	}
 	err := n.checkRedirects()
 	if err != nil {
@@ -439,9 +433,6 @@ const maxRedirects = 8
 func (n Node) checkRedirects() error {
 	if len(n.RedirectFrom) == 0 {
 		return nil
-	}
-	if net.ParseIP(n.HTTPS) != nil {
-		return errors.New("only a node whose public address is a hostname redirects other hostnames to it")
 	}
 	if len(n.RedirectFrom) > maxRedirects {
 		return fmt.Errorf("a node redirects at most %d hostnames", maxRedirects)

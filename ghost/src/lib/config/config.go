@@ -64,9 +64,8 @@ type App struct {
 type Host struct {
 	Address string `json:"address"`
 	Manual  bool   `json:"manual,omitempty"`
-	// HTTPS is the hostname or IPv4 address the node serves to the public.
-	// It defaults to the host in Address. A hostname gets a Let's Encrypt
-	// certificate.
+	// HTTPS is the node's public hostname. It defaults to the hostname in
+	// Address and is required when Address contains an IP address.
 	HTTPS string `json:"https,omitempty"`
 	// RedirectFrom lists more hostnames pointed at the node, such as
 	// www.example.com, which it redirects to HTTPS.

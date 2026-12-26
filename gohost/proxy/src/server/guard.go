@@ -11,8 +11,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/contact"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/events"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/ratelimit"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/route"
 )
 
 // The guard on a node that faces the public. It is fixed, and is a ceiling
@@ -52,12 +53,12 @@ var (
 
 // appLimits are the limits the active release asked for, which SetLimits
 // sets.
-var appLimits atomic.Pointer[contact.Limits]
+var appLimits atomic.Pointer[route.Limits]
 
 // SetLimits makes limits those of every request from now on, in place of
 // maxBodyBytes, ReadTimeout and WriteTimeout where it sets one. GoHost sends
 // them with the address of each release it routes to, and has checked them.
-func SetLimits(limits contact.Limits) {
+func SetLimits(limits route.Limits) {
 	appLimits.Store(&limits)
 }
 
@@ -189,11 +190,11 @@ func reportBan(address string, now time.Time) {
 	}
 	count := unreportedBans.Swap(0)
 	log.Printf("Proxy HTTPS: banned %s for %s after it probed for scanner paths (%d bans since the last line)", address, banLength, count)
-	sendEvent(contact.Event{
-		Level:      contact.LevelWarn,
+	sendEvent(events.Event{
+		Level:      events.LevelWarn,
 		Event:      "gohost.address_banned",
 		Message:    "Banned an address that probed for scanner paths",
-		Attributes: contact.Attributes(map[string]any{"remote": address, "bans": count, "ban_minutes": int(banLength.Minutes())}),
+		Attributes: events.Attributes(map[string]any{"remote": address, "bans": count, "ban_minutes": int(banLength.Minutes())}),
 	})
 }
 

@@ -20,9 +20,20 @@ const maxWrongCodes = 5
 // claimInterval is how often a node takes a claim.
 const claimInterval = time.Second
 
-// A Claim is the code a node that holds no roots prints on its console, with
-// which the first operator to read it claims the node.
+// DelegatedClaim keeps the console secret in init. Manager checks the
+// client against the offered list before init commits it.
+func DelegatedClaim(fingerprint string, offer func() ([]byte, error), take func(claim.Request) (string, error)) (*Claim, error) {
+	c := &Claim{fingerprint: fingerprint, offer: offer, take: take, clock: time.Now}
+	if err := c.renew(); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// A Claim holds a pending first enrolment for a node with no roots.
 type Claim struct {
+	offer func() ([]byte, error)
+	take  func(claim.Request) (string, error)
 	// fingerprint is the node's key, which each code's check is over.
 	fingerprint string
 	// announce shows a new code on the node's console, and nowhere else.
@@ -53,6 +64,11 @@ func NewClaim(fingerprint string, announce func(code string)) (*Claim, error) {
 // and shows it. The caller holds mu, or has the only
 // reference.
 func (c *Claim) renew() error {
+	if c.offer != nil {
+		salt, err := c.offer()
+		c.salt, c.wrong = salt, 0
+		return err
+	}
 	secret, err := claim.NewCode()
 	if err != nil {
 		return err
@@ -141,7 +157,8 @@ func (s *Server) takeClaim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.last = now
-	if !claim.Equal(request.MAC, claim.RequestMAC(c.key, request.Payload)) {
+	var reply string
+	bad := func() {
 		c.wrong++
 		message := "the claim code is wrong: read it again from the node's console"
 		if c.wrong >= maxWrongCodes {
@@ -153,6 +170,9 @@ func (s *Server) takeClaim(w http.ResponseWriter, r *http.Request) {
 			message = "the claim code is wrong, and after five wrong codes the node's console shows a new one"
 		}
 		fail(w, 403, "claim", message)
+	}
+	if c.take == nil && !claim.Equal(request.MAC, claim.RequestMAC(c.key, request.Payload)) {
+		bad()
 		return
 	}
 	var payload claim.Payload
@@ -172,12 +192,21 @@ func (s *Server) takeClaim(w http.ResponseWriter, r *http.Request) {
 		fail(w, 403, "key_list", err.Error())
 		return
 	}
+	if c.take != nil {
+		reply, err = c.take(request)
+		if err != nil {
+			bad()
+			return
+		}
+	} else {
+		reply = claim.ReplyMAC(c.key, request.Payload)
+	}
 	list, err := s.Keyring.Install(payload.Scopes, payload.Roots, payload.List)
 	if err != nil {
 		fail(w, 403, "key_list", err.Error())
 		return
 	}
-	reply := claim.ReplyMAC(c.key, request.Payload)
+
 	c.salt, c.key = nil, nil
 	log.Printf("GoHost claim: claimed with the code on the console, and given version %d of the %s key list", list.Version, list.Name)
 	writeJSON(w, 200, claim.Result{Name: list.Name, Version: list.Version, MAC: reply})

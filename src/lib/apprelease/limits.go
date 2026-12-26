@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/contact"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/route"
 )
 
 const (
@@ -34,28 +34,28 @@ func CheckVolume(kind, volume string) error {
 // The most an app's release may ask for in place of the proxy's limits on a
 // request. A node gives a release no more than these whatever it signs.
 const (
-	MaxRequestBytes   = 8 << 30
-	MaxRequestTimeout = 3 * time.Hour
+	MaxRequestBytes   = route.MaxRequestBytes
+	MaxRequestTimeout = route.MaxRequestTimeout
 )
 
 // AppLimits checks the limits on a request that a manifest of kind asks
 // for, as it writes them, and returns them. Only the app's may ask for any:
 // no request reaches a background service or a helper. Zero and "" ask for none.
-func AppLimits(kind string, maxBytes int64, timeout string) (contact.Limits, error) {
+func AppLimits(kind string, maxBytes int64, timeout string) (route.Limits, error) {
 	if maxBytes == 0 && timeout == "" {
-		return contact.Limits{}, nil
+		return route.Limits{}, nil
 	}
 	if kind != "" {
-		return contact.Limits{}, errors.New("only an app's release may set max_request_bytes or request_timeout")
+		return route.Limits{}, errors.New("only an app's release may set max_request_bytes or request_timeout")
 	}
 	if maxBytes < 0 || maxBytes > MaxRequestBytes {
-		return contact.Limits{}, fmt.Errorf("max_request_bytes must be at most %d", int64(MaxRequestBytes))
+		return route.Limits{}, fmt.Errorf("max_request_bytes must be at most %d", int64(MaxRequestBytes))
 	}
-	limits := contact.Limits{MaxRequestBytes: maxBytes}
+	limits := route.Limits{MaxRequestBytes: maxBytes}
 	if timeout != "" {
 		length, err := time.ParseDuration(timeout)
 		if err != nil || length < time.Second || length > MaxRequestTimeout {
-			return contact.Limits{}, fmt.Errorf("request_timeout must be between 1s and %s", MaxRequestTimeout)
+			return route.Limits{}, fmt.Errorf("request_timeout must be between 1s and %s", MaxRequestTimeout)
 		}
 		limits.RequestTimeout = length
 	}

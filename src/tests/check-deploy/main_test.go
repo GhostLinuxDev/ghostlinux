@@ -4,13 +4,15 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
+	"github.com/ghostlinuxdev/ghostlinux/src/tests/qemu"
 )
 
 func TestConfigureUsesOnlyLocalDeployHost(t *testing.T) {
@@ -39,7 +41,7 @@ func TestConfigureUsesOnlyLocalDeployHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(config.Hosts) != 1 ||
-		config.Hosts[hostName]["address"] != "127.0.0.1:12345" {
+		config.Hosts[hostName]["address"] != "127.0.0.1:12345" || config.Hosts[hostName]["https"] != qemu.Host {
 		t.Fatalf("expected only the loopback deploy host, got %+v", config)
 	}
 	if config.Name != appName || config.Health["path"] != "/missing" {
@@ -116,7 +118,7 @@ func TestSelectMissingRelease(t *testing.T) {
 	}
 }
 
-// The archive must be one the kernel unpacks: a newc header for /init, the
+// The archive must be one the kernel unpacks: a newc header for /gohost, the
 // executable, and a trailer, each on a 4-byte boundary.
 func TestInitArchive(t *testing.T) {
 	compressed, err := initArchive([]byte("gohost"))
@@ -131,10 +133,10 @@ func TestInitArchive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 110 bytes of header and "init" with its terminator make 115, padded to 116.
+	// 110 bytes of header and "gohost" with its terminator make 117, padded to 120.
 	const header = "070701" + "00000000" + "000081ED" + "00000000" + "00000000" + "00000001" + "00000000" +
-		"00000006" + "00000000" + "00000000" + "00000000" + "00000000" + "00000005" + "00000000"
-	want := header + "init\x00\x00" + "gohost\x00\x00"
+		"00000006" + "00000000" + "00000000" + "00000000" + "00000000" + "00000007" + "00000000"
+	want := header + "gohost\x00\x00\x00\x00" + "gohost\x00\x00"
 	if len(archive)%4 != 0 || !strings.HasPrefix(string(archive), want) {
 		t.Fatalf("archive starts %q, want %q", archive[:min(len(archive), len(want))], want)
 	}
@@ -157,7 +159,7 @@ func TestExpectConfinedProxy(t *testing.T) {
 		{console: "2026/12/09 00:01:20 Proxy: running as UID 65533, GID 65533, groups [], no_new_privs 1, in a root of [init proxy]\n"},
 		{console: "2026/12/09 00:01:20 " + confinedProxy + "\n2026/12/09 00:01:21 GoHost proxy: confine the proxy: mount root: no space\n"},
 	} {
-		err := os.WriteFile(console, []byte(test.console), 0600)
+		err := os.WriteFile(console, []byte(confinedManager+"\n"+test.console), 0600)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -61,7 +61,7 @@ func TestEnrol(t *testing.T) {
 		const address = "127.0.0.1:44678"
 
 		app := config.App{Name: "demo", Secrets: filepath.Join(dir, "credentials"),
-			Hosts: map[string]config.Host{"test": {Address: address, Name: "node-a"}}}
+			Hosts: map[string]config.Host{"test": {Address: address, Name: "node-a", HTTPS: "shop.example.com"}}}
 		options := hosts.Options{Host: "test", Timeout: 10 * time.Second, JSON: true}
 		asked := answers(t)
 
@@ -96,12 +96,12 @@ func TestEnrol(t *testing.T) {
 		}
 
 		// Confirmed, it gets a certificate for its address and serves it, and
-		// takes its settings: the app, and its address as what it serves.
+		// takes its settings: the app, and the public name it serves.
 		err = runEnrol(dir, app, options, enrolOptions{fingerprint: node.Fingerprint(), names: "node.example.com"})
 		if err != nil || !node.Enrolled() {
 			t.Fatalf("enrol: %v", err)
 		}
-		want := settings.Node{Schema: 1, App: "demo", HTTPS: "127.0.0.1", Name: "node-a"}
+		want := settings.Node{Schema: 1, App: "demo", Name: "node-a", HTTPS: "shop.example.com"}
 		if len(configured) != 1 || !reflect.DeepEqual(configured[0], want) {
 			t.Fatalf("settings applied: %+v", configured)
 		}
@@ -268,8 +268,17 @@ func TestEnrol(t *testing.T) {
 		}
 
 		app := config.App{Name: "demo", Secrets: filepath.Join(dir, "credentials"),
-			Hosts: map[string]config.Host{"test": {Address: "127.0.0.1:44678", Name: "node-a"}}}
+			Hosts: map[string]config.Host{"test": {Address: "127.0.0.1:44678", Name: "node-a", HTTPS: "shop.example.com"}}}
 		options := hosts.Options{Host: "test", Timeout: 10 * time.Second, JSON: true}
+
+		// An IP-only configuration must fail before the claim is consumed.
+		target := app.Hosts["test"]
+		app.Hosts["test"] = config.Host{Address: target.Address}
+		err = runEnrol(dir, app, options, enrolOptions{code: console[0]})
+		if exit.Code(err) != exit.CodeUsage || !strings.Contains(err.Error(), "hostname") || keyring.HasRoots() {
+			t.Fatalf("enrol without public hostname: %v, claimed %t", err, keyring.HasRoots())
+		}
+		app.Hosts["test"] = target
 
 		// Without a code, ghost says the node waits for one.
 		err = runEnrol(dir, app, options, enrolOptions{})
@@ -353,7 +362,7 @@ func TestEnrol(t *testing.T) {
 		serveNode(t, node, api, keyring.Client)
 
 		app := config.App{Name: "demo", Secrets: filepath.Join(dir, "credentials"),
-			Hosts: map[string]config.Host{"test": {Address: "127.0.0.1:44678", Name: "node-a"}}}
+			Hosts: map[string]config.Host{"test": {Address: "127.0.0.1:44678", Name: "node-a", HTTPS: "shop.example.com"}}}
 		options := hosts.Options{Host: "test", Timeout: 10 * time.Second, JSON: true}
 
 		// With no key list, ghost cannot sign the node's certificate.

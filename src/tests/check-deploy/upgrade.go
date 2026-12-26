@@ -38,7 +38,7 @@ func (c *checker) upgradeSystem(current, previous string) error {
 	executable := filepath.Join(temp, "gohost")
 	// A build ID of its own makes this executable differ from the image's.
 	build := exec.CommandContext(c.ctx, "go", "build", "-trimpath", "-buildvcs=false",
-		"-ldflags", "-s -w -buildid=check-deploy-"+c.nonce, "-o", executable, "./gohost")
+		"-ldflags", "-s -w -buildid=check-deploy-"+c.nonce, "-o", executable, "./gohost/init")
 	build.Env = append(os.Environ(), "GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0")
 	build.Stdout, build.Stderr = c.log, c.log
 	err := build.Run()
@@ -59,7 +59,7 @@ func (c *checker) upgradeSystem(current, previous string) error {
 	}
 	// The kernel unpacks every archive in an initramfs in turn, and a later
 	// file replaces an earlier one, so this is the image's boot file with
-	// another /init.
+	// another /gohost behind the /init symlink.
 	replacement, err := initArchive(gohost)
 	if err != nil {
 		return err
@@ -193,9 +193,9 @@ func (c *checker) expectAfterRestart(current, previous string) error {
 }
 
 // initArchive returns a compressed cpio archive, in the kernel's newc
-// format, holding executable as /init.
+// format, holding executable as /gohost.
 func initArchive(executable []byte) ([]byte, error) {
-	return fileArchive("init", 0100755, executable)
+	return fileArchive("gohost", 0100755, executable)
 }
 
 // fileArchive returns a compressed cpio archive, in the kernel's newc

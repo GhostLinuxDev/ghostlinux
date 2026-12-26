@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/bootfiles"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 )
 
@@ -39,28 +40,33 @@ func systemNode(t *testing.T) (*Server, http.Handler, chan struct{}) {
 	RestartDelay = 0
 	t.Cleanup(func() { RestartDelay = original })
 	root := brokenStore(t, goodRelease+"\n\n")
-	boot := filepath.Join(root, filepath.Dir(bootFile))
-	err := os.MkdirAll(filepath.Join(root, grubDir), 0755)
+	boot := filepath.Join(root, filepath.Dir(bootfiles.BootFile))
+	err := os.MkdirAll(filepath.Join(root, bootfiles.GrubDir), 0755)
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = os.WriteFile(filepath.Join(root, bootFile), initramfs("first"), 0600)
+	err = os.WriteFile(filepath.Join(root, bootfiles.BootFile), initramfs("first"), 0600)
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = os.WriteFile(filepath.Join(root, kernelFile), bzImage("first"), 0600)
+	err = os.WriteFile(filepath.Join(root, bootfiles.KernelFile), bzImage("first"), 0600)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// An upload a restart interrupted.
-	err = os.WriteFile(filepath.Join(boot, upgradePrefix+"1"), []byte("half"), 0600)
+	err = os.WriteFile(filepath.Join(boot, bootfiles.UpgradePrefix+"1"), []byte("half"), 0600)
 	if err != nil {
 		t.Fatal(err)
 	}
 	restarts := make(chan struct{}, 4)
 	s := &Server{Root: root, App: "demo", Keys: []ed25519.PublicKey{testKey.Public().(ed25519.PublicKey)}, Activate: succeed,
 		GoHost: "running", KernelRelease: "7.3.7", Restart: func() { restarts <- struct{}{} }}
-	s.Kernel, s.Initramfs, err = Booted(root, false)
+	files := bootfiles.Store{Root: root}
+	if err := files.Cleanup(); err != nil {
+		t.Fatal(err)
+	}
+	s.Install = func(k, i, m []byte, p intent.Signed) error { return files.Stage(k, i) }
+	s.Kernel, s.Initramfs, err = bootfiles.Booted(root, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +75,7 @@ func systemNode(t *testing.T) (*Server, http.Handler, chan struct{}) {
 
 func TestGrubEnv(t *testing.T) {
 	for try, want := range map[bool]string{false: "", true: "try=release\n"} {
-		env := grubEnv(try)
+		env := bootfiles.GrubEnv(try)
 		if len(env) != 1024 {
 			t.Errorf("%v: %d bytes", try, len(env))
 		}
@@ -96,39 +102,39 @@ func TestInstallBootLoader(t *testing.T) {
 		}
 	}
 	// The node has the old grub.cfg and no environment block.
-	err = os.WriteFile(filepath.Join(s.Root, grubDir, "grub.cfg"), []byte("old\n"), 0644)
+	err = os.WriteFile(filepath.Join(s.Root, bootfiles.GrubDir, "grub.cfg"), []byte("old\n"), 0644)
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = s.InstallBootLoader(source)
+	err = (bootfiles.Store{Root: s.Root}).InstallBootLoader(source)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for name, data := range files {
-		got, err := os.ReadFile(filepath.Join(s.Root, grubDir, name))
+		got, err := os.ReadFile(filepath.Join(s.Root, bootfiles.GrubDir, name))
 		if err != nil || string(got) != data {
 			t.Errorf("%s is %q: %v", name, got, err)
 		}
 	}
-	env, err := os.ReadFile(filepath.Join(s.Root, grubEnvFile))
-	if err != nil || !bytes.Equal(env, grubEnv(false)) {
+	env, err := os.ReadFile(filepath.Join(s.Root, bootfiles.GrubEnvFile))
+	if err != nil || !bytes.Equal(env, bootfiles.GrubEnv(false)) {
 		t.Errorf("GRUB's environment block is %q: %v", env, err)
 	}
 	// A pending try is kept, as the block is only written when it is not one.
-	err = os.WriteFile(filepath.Join(s.Root, grubEnvFile), grubEnv(true), 0644)
+	err = os.WriteFile(filepath.Join(s.Root, bootfiles.GrubEnvFile), bootfiles.GrubEnv(true), 0644)
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = s.InstallBootLoader(source)
+	err = (bootfiles.Store{Root: s.Root}).InstallBootLoader(source)
 	if err != nil {
 		t.Fatal(err)
 	}
-	env, err = os.ReadFile(filepath.Join(s.Root, grubEnvFile))
-	if err != nil || !bytes.Equal(env, grubEnv(true)) {
+	env, err = os.ReadFile(filepath.Join(s.Root, bootfiles.GrubEnvFile))
+	if err != nil || !bytes.Equal(env, bootfiles.GrubEnv(true)) {
 		t.Errorf("installing again changed the environment block to %q: %v", env, err)
 	}
 	// Without modules, nothing is installed.
-	err = s.InstallBootLoader(t.TempDir())
+	err = (bootfiles.Store{Root: s.Root}).InstallBootLoader(t.TempDir())
 	if err == nil {
 		t.Error("installed from a folder with no GRUB modules")
 	}
@@ -265,15 +271,15 @@ func TestUpgradeRelease(t *testing.T) {
 	if !bytes.Equal(checked[1], kernel) || !bytes.Equal(checked[2], next) {
 		t.Fatal("Release did not check the files sent")
 	}
-	tried, err := os.ReadFile(filepath.Join(s.Root, kernelTry))
+	tried, err := os.ReadFile(filepath.Join(s.Root, bootfiles.KernelTry))
 	if err != nil || !bytes.Equal(tried, kernel) {
 		t.Fatalf("the kernel was not stored to try: %v", err)
 	}
-	env, err := os.ReadFile(filepath.Join(s.Root, grubEnvFile))
+	env, err := os.ReadFile(filepath.Join(s.Root, bootfiles.GrubEnvFile))
 	if err != nil || !bytes.HasPrefix(env, []byte("# GRUB Environment Block\ntry=release\n#")) {
 		t.Fatalf("GRUB's environment block is %q: %v", env, err)
 	}
-	current, err := os.ReadFile(filepath.Join(s.Root, bootFile))
+	current, err := os.ReadFile(filepath.Join(s.Root, bootfiles.BootFile))
 	if err != nil || !bytes.Equal(current, initramfs("first")) {
 		t.Fatal("the current initramfs changed before the release booted")
 	}
@@ -297,28 +303,28 @@ func TestTryRelease(t *testing.T) {
 	if err == nil {
 		t.Fatal("tried a release while restarting")
 	}
-	bootedKernel, booted, err := Booted(s.Root, true)
+	bootedKernel, booted, err := bootfiles.Booted(s.Root, true)
 	if err != nil || bootedKernel != hex.EncodeToString(sha(kernel)) || booted != hex.EncodeToString(sha(next)) {
 		t.Fatalf("a release's try boot hashes kernel %s and initramfs %s: %v", bootedKernel, booted, err)
 	}
-	err = s.ConfirmTry()
+	err = (bootfiles.Store{Root: s.Root}).ConfirmTry()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for path, want := range map[string][]byte{kernelFile: kernel, bootFile: next} {
+	for path, want := range map[string][]byte{bootfiles.KernelFile: kernel, bootfiles.BootFile: next} {
 		current, err := os.ReadFile(filepath.Join(s.Root, path))
 		if err != nil || !bytes.Equal(current, want) {
 			t.Fatalf("%s is not the release's: %v", path, err)
 		}
 	}
-	for _, path := range []string{kernelTry, bootTry} {
+	for _, path := range []string{bootfiles.KernelTry, bootfiles.BootTry} {
 		_, err = os.Stat(filepath.Join(s.Root, path))
 		if !os.IsNotExist(err) {
 			t.Fatalf("the tried %s remains: %v", path, err)
 		}
 	}
 	// A boot of the current files hashes them, the release's now.
-	bootedKernel, booted, err = Booted(s.Root, false)
+	bootedKernel, booted, err = bootfiles.Booted(s.Root, false)
 	if err != nil || bootedKernel != hex.EncodeToString(sha(kernel)) || booted != hex.EncodeToString(sha(next)) {
 		t.Fatalf("after the release was kept, a boot hashes kernel %s and initramfs %s: %v", bootedKernel, booted, err)
 	}

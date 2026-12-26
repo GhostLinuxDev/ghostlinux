@@ -25,10 +25,12 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/systemrelease"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/bootfiles"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
 	hostapi "github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/update"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/identity"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
@@ -106,12 +108,14 @@ func TestUpgrade(t *testing.T) {
 			if err == nil {
 				api.App = stored.App
 			}
-			api.Kernel, api.Initramfs, err = hostapi.Booted(store, tried)
+			files := bootfiles.Store{Root: store}
+			api.Install = func(k, i, m []byte, p intent.Signed) error { return files.Stage(k, i) }
+			api.Kernel, api.Initramfs, err = bootfiles.Booted(store, tried)
 			if err != nil {
 				t.Error(err)
 			}
 			if tried {
-				err = api.ConfirmTry()
+				err = files.ConfirmTry()
 				if err != nil {
 					t.Error(err)
 				}
@@ -149,7 +153,7 @@ func TestUpgrade(t *testing.T) {
 		answers(t)
 
 		app := config.App{Name: "demo", Secrets: filepath.Join(dir, "credentials"),
-			Hosts: map[string]config.Host{"test": {Address: "127.0.0.1:44678"}}}
+			Hosts: map[string]config.Host{"test": {Address: "127.0.0.1:44678", HTTPS: "app.example.com"}}}
 		options := hosts.Options{Host: "test", Timeout: 10 * time.Second, JSON: true}
 		local := upgradeOptions{local: true}
 		// What make image built, in output/ at the module root.
@@ -327,7 +331,7 @@ func TestUpgrade(t *testing.T) {
 		}
 		t.Cleanup(func() { nodeclient.Dial = originalDial })
 		app := config.App{Name: "demo", Secrets: filepath.Join(dir, "credentials"),
-			Hosts: map[string]config.Host{"test": {Address: "127.0.0.1:44678"}}}
+			Hosts: map[string]config.Host{"test": {Address: "127.0.0.1:44678", HTTPS: "app.example.com"}}}
 		options := hosts.Options{Timeout: time.Second, JSON: true}
 
 		// Without a key list the node trusts its image's key, so ghost goes on

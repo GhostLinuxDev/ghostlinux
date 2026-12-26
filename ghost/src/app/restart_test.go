@@ -67,7 +67,7 @@ func TestRestart(t *testing.T) {
 		(*live.Load()).ServeHTTP(w, r)
 	}))
 	app := config.App{Name: "demo", Secrets: filepath.Join(dir, "credentials"),
-		Hosts: map[string]config.Host{"test": {Address: "127.0.0.1:44678"}}}
+		Hosts: map[string]config.Host{"test": {Address: "127.0.0.1:44678", HTTPS: "app.example.com"}}}
 	options := hosts.Options{Host: "test", Timeout: 10 * time.Second, JSON: true}
 	answers(t)
 	testutil.NoError(t, runEnrol(dir, app, options, enrolOptions{fingerprint: node.Fingerprint()}))

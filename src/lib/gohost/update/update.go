@@ -69,6 +69,8 @@ type Booted struct {
 
 // Client checks for releases and installs them in the window.
 type Client struct {
+	// AcceptChannel records the signed channel with PID 1 for installation.
+	AcceptChannel func([]byte) error
 	// Dir is the client's folder on the boot disk.
 	Dir string
 	// HTTP fetches the files. With NewHTTP set, each check replaces it with

@@ -19,6 +19,7 @@ const maxKeyList = 256 << 10
 // first list of that name, which it trusts within scopes. Without, it is the
 // next version of a list the node holds.
 type keyListRequest struct {
+	Grant  []byte           `json:"grant,omitempty"`
 	List   keys.Envelope    `json:"list"`
 	Roots  []keys.PublicKey `json:"roots,omitempty"`
 	Scopes []string         `json:"scopes,omitempty"`
@@ -46,6 +47,12 @@ func (s *Server) putKeyList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(request.Roots) == 0 {
+		if s.Rotate != nil {
+			if err := s.Rotate(request.List); err != nil {
+				fail(w, 403, "key_list", err.Error())
+				return
+			}
+		}
 		list, changed, err := s.Keyring.Update(request.List)
 		if err != nil {
 			fail(w, 403, "key_list", err.Error())
@@ -73,6 +80,16 @@ func (s *Server) putKeyList(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		fail(w, 403, "key_list", err.Error())
 		return
+	}
+	if s.AddRoots != nil {
+		data, err := json.Marshal(keys.Grant{List: request.List, Roots: request.Roots, Scopes: request.Scopes})
+		if err == nil {
+			err = s.AddRoots(data, request.Grant)
+		}
+		if err != nil {
+			fail(w, 403, "key_list", err.Error())
+			return
+		}
 	}
 	list, err := s.Keyring.Install(request.Scopes, request.Roots, request.List)
 	if err != nil {

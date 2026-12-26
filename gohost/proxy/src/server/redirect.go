@@ -7,11 +7,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/contact"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/events"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/ratelimit"
 )
 
-// redirectHost is the hostname or IP address GoHost serves HTTPS for.
+// redirectHost is the hostname GoHost serves HTTPS for.
 var redirectHost string
 
 // redirectFrom holds the other hostnames that reach the node, which are all
@@ -69,14 +69,8 @@ func HandleRedirect(w http.ResponseWriter, r *http.Request) {
 // the whole node, since anyone can send such requests to port 80.
 var refusedEvents = ratelimit.New(1, time.Minute)
 
-// sendEvent passes an event on, to GoHost, which sends it. SetEvents sets
-// it, and tests replace it.
-var sendEvent = func(contact.Event) {}
-
-// SetEvents makes send the way the server's events go.
-func SetEvents(send func(contact.Event)) {
-	sendEvent = send
-}
+// Proxy events go to the console. Only the manager has log credentials.
+var sendEvent = events.Send
 
 // reportRefused sends an event for a request that was refused for its method,
 // which is most often a client set up with http:// in place of https://, whose
@@ -94,14 +88,14 @@ func reportRefused(r *http.Request, host string) {
 	if err != nil {
 		remote = r.RemoteAddr
 	}
-	sendEvent(contact.Event{
-		Level:   contact.LevelWarn,
+	sendEvent(events.Event{
+		Level:   events.LevelWarn,
 		Event:   "gohost.plain_http_refused",
 		Message: "Refused a request over plain HTTP",
 		Status:  http.StatusMethodNotAllowed,
 		// No query, which may hold a secret.
 		URL:        "http://" + strings.ToLower(host) + path,
-		Attributes: contact.Attributes(map[string]any{"method": r.Method, "remote": remote}),
+		Attributes: events.Attributes(map[string]any{"method": r.Method, "remote": remote}),
 	})
 }
 

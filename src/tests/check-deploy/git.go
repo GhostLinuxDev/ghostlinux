@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
@@ -20,7 +19,7 @@ import (
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/apps/ghostgit/src/tokens"
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
+	"github.com/ghostlinuxdev/ghostlinux/src/tests/qemu"
 )
 
 // The git group deploys the git helper and ghostgit, from apps/ghostgit, to
@@ -139,7 +138,7 @@ func (c *checker) writeGitApp() (admin, reader string, err error) {
 		return "", "", err
 	}
 	node := map[string]any{
-		"address": net.JoinHostPort("127.0.0.1", strconv.Itoa(c.deployPort)), "debug": true, "relax_limits": true,
+		"address": net.JoinHostPort("127.0.0.1", strconv.Itoa(c.deployPort)), "https": qemu.Host, "debug": true, "relax_limits": true,
 		"volume": volumeName,
 	}
 	data, err := json.MarshalIndent(map[string]any{
@@ -186,18 +185,11 @@ func (c *checker) runIn(dir string, args ...string) ([]byte, error) {
 // gitRequest sends a request to ghostgit through the node's HTTPS port,
 // signed in with secret, and checks its status.
 func (c *checker) gitRequest(method, path, secret, body string, want int) error {
-	public, err := c.deployPublic()
+	client, err := qemu.Client(c.httpsPort, 30*time.Second)
 	if err != nil {
 		return err
 	}
-	config, err := deploykey.NodeClient([]ed25519.PublicKey{public}, "127.0.0.1")
-	if err != nil {
-		return err
-	}
-	transport := &http.Transport{TLSClientConfig: config}
-	defer transport.CloseIdleConnections()
-	client := &http.Client{Timeout: 30 * time.Second, Transport: transport}
-	request, err := http.NewRequestWithContext(c.ctx, method, fmt.Sprintf("https://127.0.0.1:%d%s", c.httpsPort, path), strings.NewReader(body))
+	request, err := http.NewRequestWithContext(c.ctx, method, "https://"+qemu.Host+path, strings.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -224,16 +216,20 @@ func (c *checker) cloneAndPush(admin, reader string) error {
 		return err
 	}
 	remote := func(secret string) string {
-		u := &url.URL{Scheme: "https", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(c.httpsPort)), Path: "/check/demo.git"}
+		u := &url.URL{Scheme: "https", Host: net.JoinHostPort(qemu.Host, strconv.Itoa(c.httpsPort)), Path: "/check/demo.git"}
 		if secret != "" {
 			u.User = url.UserPassword("git", secret)
 		}
 		return u.String()
 	}
-	// The node's certificate is signed by the deploy key, which git does not
-	// know, so git does not check it. Every object a clone brings is checked.
+	cert, err := filepath.Abs(qemu.Certificate)
+	if err != nil {
+		return err
+	}
+	resolve := fmt.Sprintf("http.curloptResolve=%s:%d:127.0.0.1", qemu.Host, c.httpsPort)
 	git := func(dir string, args ...string) (string, error) {
-		args = append([]string{"-c", "http.sslVerify=false", "-c", "transfer.fsckObjects=true"}, args...)
+		fmt.Fprintf(c.log, "$ git %s\n", strings.Join(args, " "))
+		args = append([]string{"-c", "http.sslCAInfo=" + cert, "-c", resolve, "-c", "transfer.fsckObjects=true"}, args...)
 		cmd := exec.CommandContext(c.ctx, "git", args...)
 		cmd.Dir = dir
 		cmd.Env = []string{
@@ -244,7 +240,6 @@ func (c *checker) cloneAndPush(admin, reader string) error {
 		var output bytes.Buffer
 		cmd.Stdout = io.MultiWriter(&output, c.log)
 		cmd.Stderr = io.MultiWriter(&output, c.log)
-		fmt.Fprintf(c.log, "$ git %s\n", strings.Join(args[4:], " "))
 		err := cmd.Run()
 		return output.String(), err
 	}

@@ -10,23 +10,24 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/contact"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/events"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/ratelimit"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/route"
 )
 
 // freshGuard starts every count again and collects the events the guard
 // sends.
-func freshGuard(t *testing.T) *[]contact.Event {
+func freshGuard(t *testing.T) *[]events.Event {
 	t.Helper()
 	requests = ratelimit.New(requestLimit, requestWindow)
 	probes = ratelimit.New(allowedProbes, probeWindow)
 	bans = &banList{until: map[string]time.Time{}}
 	banEvents = ratelimit.New(1, time.Minute)
 	unreportedBans.Store(0)
-	var sent []contact.Event
-	sendEvent = func(event contact.Event) { sent = append(sent, event) }
+	var sent []events.Event
+	sendEvent = func(event events.Event) { sent = append(sent, event) }
 	t.Cleanup(func() {
-		sendEvent = func(contact.Event) {}
+		sendEvent = events.Send
 		bans = &banList{until: map[string]time.Time{}}
 	})
 	return &sent
@@ -118,7 +119,7 @@ func TestGuardBansAProbingAddress(t *testing.T) {
 	if status != http.StatusOK || !reached {
 		t.Fatalf("other address: got %d, reached %v", status, reached)
 	}
-	if len(*sent) != 1 || (*sent)[0].Event != "gohost.address_banned" || (*sent)[0].Level != contact.LevelWarn {
+	if len(*sent) != 1 || (*sent)[0].Event != "gohost.address_banned" || (*sent)[0].Level != events.LevelWarn {
 		t.Fatalf("events: %+v", *sent)
 	}
 }
@@ -283,7 +284,7 @@ func TestGuardUsesTheLimitsOfTheRelease(t *testing.T) {
 	}
 
 	// A release that asks for more gets it, and one timeout for the request.
-	SetLimits(contact.Limits{MaxRequestBytes: 4 << 30, RequestTimeout: time.Hour})
+	SetLimits(route.Limits{MaxRequestBytes: 4 << 30, RequestTimeout: time.Hour})
 	start := time.Now()
 	w, code := send(maxBodyBytes + 1)
 	if code != http.StatusOK || !reached {
@@ -298,14 +299,14 @@ func TestGuardUsesTheLimitsOfTheRelease(t *testing.T) {
 	}
 
 	// A release may also ask for less.
-	SetLimits(contact.Limits{MaxRequestBytes: 4})
+	SetLimits(route.Limits{MaxRequestBytes: 4})
 	_, code = send(5)
 	if code != http.StatusRequestEntityTooLarge || reached {
 		t.Fatalf("a body past a lower limit: got %d, reached %v", code, reached)
 	}
 
 	// The next release asks for nothing, and has the proxy's own limits.
-	SetLimits(contact.Limits{})
+	SetLimits(route.Limits{})
 	w, code = send(maxBodyBytes)
 	if code != http.StatusOK || !w.read.IsZero() || !w.write.IsZero() {
 		t.Fatalf("a release with no limits: got %d, deadlines %s and %s", code, w.read, w.write)

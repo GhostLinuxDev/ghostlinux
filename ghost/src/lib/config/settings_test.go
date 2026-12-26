@@ -21,11 +21,11 @@ func TestNodeSettingsTakeTheLogFromGohostEnv(t *testing.T) {
 		gohost   map[string]string
 		url, key string
 	}{
-		{"from gohost.env", Host{Address: "10.0.0.1:44678"}, gohost, "https://logs.example.com", "shop-key"},
-		{"the host's own URL", Host{Address: "10.0.0.1:44678", LogURL: "https://10.0.2.110"}, gohost, "https://10.0.2.110", "shop-key"},
-		{"a manual host", Host{Address: "127.0.0.1:44678", Manual: true}, gohost, "", ""},
-		{"no gohost.env", Host{Address: "10.0.0.1:44678"}, nil, "", ""},
-		{"a URL and no key", Host{Address: "10.0.0.1:44678", LogURL: "https://10.0.2.110"}, nil, "https://10.0.2.110", ""},
+		{"from gohost.env", Host{Address: "10.0.0.1:44678", HTTPS: "app.example.com"}, gohost, "https://logs.example.com", "shop-key"},
+		{"the host's own URL", Host{Address: "10.0.0.1:44678", HTTPS: "app.example.com", LogURL: "https://10.0.2.110"}, gohost, "https://10.0.2.110", "shop-key"},
+		{"a manual host", Host{Address: "127.0.0.1:44678", HTTPS: "app.example.com", Manual: true}, gohost, "", ""},
+		{"no gohost.env", Host{Address: "10.0.0.1:44678", HTTPS: "app.example.com"}, nil, "", ""},
+		{"a URL and no key", Host{Address: "10.0.0.1:44678", HTTPS: "app.example.com", LogURL: "https://10.0.2.110"}, nil, "https://10.0.2.110", ""},
 	}
 	for _, test := range tests {
 		data, err := NodeSettings(secrets, "shop", test.target, test.gohost)
@@ -48,7 +48,7 @@ func TestNodeSettingsTakeTheLogFromGohostEnv(t *testing.T) {
 // anything is sent.
 func TestNodeSettingsHoldThePrivateAddress(t *testing.T) {
 	secrets := t.TempDir()
-	target := Host{Address: "203.0.113.10:44678", Private: "10.131.0.7/16"}
+	target := Host{Address: "203.0.113.10:44678", HTTPS: "app.example.com", Private: "10.131.0.7/16"}
 	data, err := NodeSettings(secrets, "shop", target, nil)
 	testutil.NoError(t, err)
 	node, err := settings.Parse(data)
@@ -95,7 +95,7 @@ func TestNodeSettingsHoldPort80(t *testing.T) {
 // ghost enrol before it sends anything.
 func TestNodeSettingsHoldTheUpdates(t *testing.T) {
 	secrets := t.TempDir()
-	target := Host{Address: "203.0.113.10:44678", UpdateChannel: "testing", UpdateWindow: "thu 02:00"}
+	target := Host{Address: "203.0.113.10:44678", HTTPS: "app.example.com", UpdateChannel: "testing", UpdateWindow: "thu 02:00"}
 	data, err := NodeSettings(secrets, "shop", target, nil)
 	testutil.NoError(t, err)
 	node, err := settings.Parse(data)
@@ -107,5 +107,30 @@ func TestNodeSettingsHoldTheUpdates(t *testing.T) {
 	_, err = NodeSettings(secrets, "shop", target, nil)
 	if err == nil {
 		t.Error("an unknown channel was accepted")
+	}
+}
+
+func TestPublicHostname(t *testing.T) {
+	for _, test := range []struct {
+		address, https, want string
+	}{
+		{"app.example.com:44678", "", "app.example.com"},
+		{"192.0.2.1:44678", "app.example.com", "app.example.com"},
+		{"192.0.2.1:44678", "", ""},
+		{"app.example.com:44678", "192.0.2.1", ""},
+	} {
+		data, err := NodeSettings(t.TempDir(), "shop", Host{Address: test.address, HTTPS: test.https}, nil)
+		if test.want == "" {
+			if err == nil {
+				t.Errorf("accepted address %q with https %q", test.address, test.https)
+			}
+			continue
+		}
+		testutil.NoError(t, err)
+		node, err := settings.Parse(data)
+		testutil.NoError(t, err)
+		if node.HTTPS != test.want {
+			t.Errorf("got https %q, want %q", node.HTTPS, test.want)
+		}
 	}
 }

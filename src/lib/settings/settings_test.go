@@ -42,39 +42,39 @@ func TestSettings(t *testing.T) {
 		node Node
 		want string
 	}{
-		{"an IP address", Node{App: "app", HTTPS: "203.0.113.10"}, ""},
+		{"an IP address", Node{App: "app", HTTPS: "203.0.113.10"}, "not a hostname"},
 		{"a hostname", Node{App: "app", HTTPS: "www.example.com", Name: "ghost-a", Debug: true}, ""},
-		{"a log URL", Node{App: "app", HTTPS: "10.0.0.1", LogURL: "https://10.0.2.110", LogKey: "key", LogCA: ca}, ""},
+		{"a log URL", Node{App: "app", HTTPS: "app.example.com", LogURL: "https://10.0.2.110", LogKey: "key", LogCA: ca}, ""},
 		{"hostnames to redirect", Node{App: "app", HTTPS: "example.com", RedirectFrom: []string{"www.example.com", "example.org"}}, ""},
-		{"a redirect to an IP address", Node{App: "app", HTTPS: "10.0.0.1", RedirectFrom: []string{"www.example.com"}}, "is a hostname redirects"},
+		{"a redirect to an IP address", Node{App: "app", HTTPS: "10.0.0.1", RedirectFrom: []string{"www.example.com"}}, "not a hostname"},
 		{"a redirect from an IP address", Node{App: "app", HTTPS: "example.com", RedirectFrom: []string{"10.0.0.1"}}, "is not a hostname"},
 		{"a redirect from a bare name", Node{App: "app", HTTPS: "example.com", RedirectFrom: []string{"www"}}, "is not a hostname"},
 		{"a redirect from the public address", Node{App: "app", HTTPS: "example.com", RedirectFrom: []string{"Example.com"}}, "listed twice"},
 		{"a redirect listed twice", Node{App: "app", HTTPS: "example.com", RedirectFrom: []string{"a.example.com", "a.example.com"}}, "listed twice"},
 		{"too many redirects", Node{App: "app", HTTPS: "example.com", RedirectFrom: []string{"a.test", "b.test", "c.test", "d.test", "e.test", "f.test", "g.test", "h.test", "i.test"}}, "at most"},
 		{"a private address", Node{App: "app", HTTPS: "www.example.com", Private: "10.131.0.7/16"}, ""},
-		{"a private address with no size", Node{App: "app", HTTPS: "10.0.0.1", Private: "10.131.0.7"}, "private address"},
-		{"a public address as private", Node{App: "app", HTTPS: "10.0.0.1", Private: "203.0.113.10/20"}, "private range"},
-		{"a private IPv6 address", Node{App: "app", HTTPS: "10.0.0.1", Private: "fd00::1/64"}, "private address"},
-		{"a private network's own address", Node{App: "app", HTTPS: "10.0.0.1", Private: "10.131.0.0/16"}, "not a host's"},
-		{"a private network's broadcast address", Node{App: "app", HTTPS: "10.0.0.1", Private: "10.131.255.255/16"}, "not a host's"},
-		{"a private network of one address", Node{App: "app", HTTPS: "10.0.0.1", Private: "10.131.0.7/32"}, "private address"},
-		{"addresses to deploy from", Node{App: "app", HTTPS: "10.0.0.1", DeployFrom: []string{"203.0.113.7", "198.51.100.0/24"}}, ""},
-		{"an IPv6 address to deploy from", Node{App: "app", HTTPS: "10.0.0.1", DeployFrom: []string{"2001:db8::1"}}, "IPv4"},
-		{"a name to deploy from", Node{App: "app", HTTPS: "10.0.0.1", DeployFrom: []string{"office.example.com"}}, "deploy_from"},
-		{"too many to deploy from", Node{App: "app", HTTPS: "10.0.0.1", DeployFrom: slices.Repeat([]string{"203.0.113.7"}, maxDeployFrom+1)}, "at most"},
-		{"no app", Node{HTTPS: "10.0.0.1"}, "app name"},
-		{"a bad app", Node{App: "../app", HTTPS: "10.0.0.1"}, "app name"},
+		{"a private address with no size", Node{App: "app", HTTPS: "app.example.com", Private: "10.131.0.7"}, "private address"},
+		{"a public address as private", Node{App: "app", HTTPS: "app.example.com", Private: "203.0.113.10/20"}, "private range"},
+		{"a private IPv6 address", Node{App: "app", HTTPS: "app.example.com", Private: "fd00::1/64"}, "private address"},
+		{"a private network's own address", Node{App: "app", HTTPS: "app.example.com", Private: "10.131.0.0/16"}, "not a host's"},
+		{"a private network's broadcast address", Node{App: "app", HTTPS: "app.example.com", Private: "10.131.255.255/16"}, "not a host's"},
+		{"a private network of one address", Node{App: "app", HTTPS: "app.example.com", Private: "10.131.0.7/32"}, "private address"},
+		{"addresses to deploy from", Node{App: "app", HTTPS: "app.example.com", DeployFrom: []string{"203.0.113.7", "198.51.100.0/24"}}, ""},
+		{"an IPv6 address to deploy from", Node{App: "app", HTTPS: "app.example.com", DeployFrom: []string{"2001:db8::1"}}, "IPv4"},
+		{"a name to deploy from", Node{App: "app", HTTPS: "app.example.com", DeployFrom: []string{"office.example.com"}}, "deploy_from"},
+		{"too many to deploy from", Node{App: "app", HTTPS: "app.example.com", DeployFrom: slices.Repeat([]string{"203.0.113.7"}, maxDeployFrom+1)}, "at most"},
+		{"no app", Node{HTTPS: "app.example.com"}, "app name"},
+		{"a bad app", Node{App: "../app", HTTPS: "app.example.com"}, "app name"},
 		{"no address", Node{App: "app"}, "not a hostname"},
 		{"a bare name", Node{App: "app", HTTPS: "localhost"}, "not a hostname"},
-		{"IPv6", Node{App: "app", HTTPS: "::1"}, "IPv4"},
-		{"a bad node name", Node{App: "app", HTTPS: "10.0.0.1", Name: "a b"}, "node name"},
-		{"a bad log URL", Node{App: "app", HTTPS: "10.0.0.1", LogURL: "logs"}, "log URL"},
-		{"a log URL with a path", Node{App: "app", HTTPS: "10.0.0.1", LogURL: "http://logs/events"}, "log URL"},
-		{"an app named as GoHost's source", Node{App: "app.gohost", HTTPS: "10.0.0.1"}, "may not end"},
-		{"a key with no address", Node{App: "app", HTTPS: "10.0.0.1", LogKey: "key"}, "needs a log URL"},
-		{"a key of two lines", Node{App: "app", HTTPS: "10.0.0.1", LogURL: "http://logs", LogKey: "a\nb"}, "log key"},
-		{"a bad log CA", Node{App: "app", HTTPS: "10.0.0.1", LogURL: "http://logs", LogCA: "x"}, "log CA"},
+		{"IPv6", Node{App: "app", HTTPS: "::1"}, "not a hostname"},
+		{"a bad node name", Node{App: "app", HTTPS: "app.example.com", Name: "a b"}, "node name"},
+		{"a bad log URL", Node{App: "app", HTTPS: "app.example.com", LogURL: "logs"}, "log URL"},
+		{"a log URL with a path", Node{App: "app", HTTPS: "app.example.com", LogURL: "http://logs/events"}, "log URL"},
+		{"an app named as GoHost's source", Node{App: "app.gohost", HTTPS: "app.example.com"}, "may not end"},
+		{"a key with no address", Node{App: "app", HTTPS: "app.example.com", LogKey: "key"}, "needs a log URL"},
+		{"a key of two lines", Node{App: "app", HTTPS: "app.example.com", LogURL: "http://logs", LogKey: "a\nb"}, "log key"},
+		{"a bad log CA", Node{App: "app", HTTPS: "app.example.com", LogURL: "http://logs", LogCA: "x"}, "log CA"},
 	} {
 		data, err := test.node.Encode()
 		if test.want != "" {
@@ -128,7 +128,7 @@ func TestLoad(t *testing.T) {
 	if !errors.Is(err, ErrNone) {
 		t.Fatalf("no file: %v", err)
 	}
-	data, err := Node{App: "app", HTTPS: "10.0.0.1"}.Encode()
+	data, err := Node{App: "app", HTTPS: "app.example.com"}.Encode()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func TestLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 	node, err := Load(path)
-	if err != nil || node.App != "app" || node.HTTPS != "10.0.0.1" {
+	if err != nil || node.App != "app" || node.HTTPS != "app.example.com" {
 		t.Fatalf("loaded %+v, %v", node, err)
 	}
 }

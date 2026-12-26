@@ -209,7 +209,7 @@ func enrolledNode(t *testing.T) *testNode {
 	serveNode(t, node, api, keyring.Client)
 
 	app := config.App{Name: "demo", Secrets: credentials,
-		Hosts: map[string]config.Host{"test": {Address: "127.0.0.1:44678"}}}
+		Hosts: map[string]config.Host{"test": {Address: "127.0.0.1:44678", HTTPS: "app.example.com"}}}
 	options := hosts.Options{Host: "test", Timeout: 10 * time.Second, JSON: true}
 	answers(t)
 	testutil.NoError(t, runEnrol(dir, app, options, enrolOptions{fingerprint: node.Fingerprint()}))

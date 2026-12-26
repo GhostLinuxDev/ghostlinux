@@ -48,7 +48,11 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.nonce == "" {
-		s.nonce = newNonce()
+		if s.Challenge != nil {
+			s.nonce = s.Challenge()
+		} else {
+			s.nonce = newNonce()
+		}
 	}
 	result := statusResponse{
 		App: s.App, Kind: s.Kind, Current: s.running, Previous: previous, Selected: current,

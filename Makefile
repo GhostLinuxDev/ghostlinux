@@ -41,14 +41,14 @@ export SOURCE_DATE_EPOCH
 ifndef NODE_RELEASE
 NODE_RELEASE := $(filter-out %-dirty,$(shell git -C "$(GOHOST)" describe --exact-match --tags --dirty --match 'r[0-9]*' 2>/dev/null))
 endif
-GOHOST_LDFLAGS = -s -w -X github.com/ghostlinuxdev/ghostlinux/gohost/src/app.builtTag=$(NODE_RELEASE)
+GOHOST_LDFLAGS = -s -w -X github.com/ghostlinuxdev/ghostlinux/gohost/$(1)/src/app.builtTag=$(NODE_RELEASE)
 
 LINUX_VERSION ?= 7.3.9
 LINUX_SHA256 ?= 0b4e36affa68dcfe85fee4575e1760060fbf5d47b1794d63f9509c1a5dcc34ae
 export LINUX_VERSION LINUX_SHA256
 export UPGRADE_MAKE = $(MAKE)
 
-.PHONY: build build-go build-app ghost image image-build release-hashes check-reproducible builders start-image stop-image check check-dhcp check-deploy check-upgrade check-recovery check-claim check-git check-deploy-extended check-nodes check-rotate check-all upgrade-kernel upgrade-git
+.PHONY: build build-go build-app ghost image image-build release-hashes check-reproducible builders qemu-images start-image stop-image check check-dhcp check-deploy check-upgrade check-recovery check-claim check-git check-deploy-extended check-nodes check-rotate check-all upgrade-kernel upgrade-git
 
 # The canary app goes into the initramfs that make check and make check-dhcp boot with
 # no disk. An image carries no app.
@@ -105,10 +105,11 @@ BUILD_MOUNTS = -v "$(GOHOST)/src/build:/gohost/src/build:ro" \
 	-v "$(GOHOST)/images:/gohost/images" \
 	$(if $(wildcard $(NODE_LIST)),-v "$(abspath $(NODE_LIST)):/gohost/keys/keys.json:ro")
 
-# build-go builds GoHost and its proxy for the node, and the canary app.
+# build-go builds GoHost, manager and proxy for the node, and the canary app.
 build-go: build-app
 	mkdir -p "$(GOHOST)/output/tmp" "$(GOHOST)/output/log" "$(GOHOST)/images" "$(GOHOST)/gohost/bin"
-	cd "$(GOHOST)" && GOTMPDIR="$(GOHOST)/output/tmp" GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='$(GOHOST_LDFLAGS)' -o gohost/bin/app ./gohost
+	cd "$(GOHOST)" && GOTMPDIR="$(GOHOST)/output/tmp" GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='$(call GOHOST_LDFLAGS,manager)' -o gohost/bin/manager ./gohost/manager
+	cd "$(GOHOST)" && GOTMPDIR="$(GOHOST)/output/tmp" GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='$(call GOHOST_LDFLAGS,init)' -o gohost/bin/gohost ./gohost/init
 	cd "$(GOHOST)" && GOTMPDIR="$(GOHOST)/output/tmp" GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-s -w' -o gohost/bin/proxy ./gohost/proxy
 
 # Each container start costs a second or two under emulation on an Arm Mac,
@@ -186,7 +187,7 @@ check-reproducible:
 		rm -f "$(GOHOST)/output/bzImage" "$(GOHOST)/output/gen_init_cpio" "$(GOHOST)/output/kernel.hash" \
 			"$(GOHOST)/output/initramfs.cpio.gz" "$(GOHOST)/output/initramfs-node.cpio.gz" "$(GOHOST)/output/initramfs-keys.cpio.gz" \
 			"$(IMAGE_BUILT)" "$(GOHOST)/output/grub/i386-pc/"*.mod \
-			"$(RELEASE_DIR)/"* "$(GOHOST)/gohost/bin/app" "$(GOHOST)/gohost/bin/proxy" "$(GOHOST)/apps/canary/bin/app" && \
+			"$(RELEASE_DIR)/"* "$(GOHOST)/gohost/bin/gohost" "$(GOHOST)/gohost/bin/manager" "$(GOHOST)/gohost/bin/proxy" "$(GOHOST)/apps/canary/bin/app" && \
 		GOCACHE="$(GOHOST)/output/tmp/go-cache-check" \
 			$(MAKE) --no-print-directory -f "$(GOHOST_TOP)" release-hashes; \
 	} > "$(REPRO_LOG)" 2>&1 || { tail -n 20 "$(REPRO_LOG)"; printf 'Build failed. See %s\n' "$(REPRO_LOG)"; exit 1; }
@@ -244,15 +245,25 @@ IMAGE_BUILT = $(GOHOST)/images/gohost-linux-$(LINUX_VERSION).img
 # file. It carries the key list, and is never a release file.
 IMAGE_KEYS = $(GOHOST)/images/gohost-linux-$(LINUX_VERSION)-keys.img
 IMAGE_FILE ?= $(GOHOST)/output/node-$(IMAGE_NAME).img
+# Test-only copies have a certificate for app.localhost in the proxy cache.
+# The builder from make image has OpenSSL and the ext4 tools.
+QEMU_DIR = $(GOHOST)/output/qemu
+QEMU_KEYS = $(QEMU_DIR)/node-keys.img
+qemu-images:
+	@mkdir -p "$(QEMU_DIR)"
+	@docker run --rm --network none --platform linux/amd64 --user "$$(id -u):$$(id -g)" \
+		-v "$(GOHOST)/images:/images:ro" -v "$(QEMU_DIR):/out" \
+		-v "$(GOHOST)/src/tests/qemu/images.sh:/images.sh:ro" gohost-builder sh /images.sh "$(LINUX_VERSION)"
+
 # A new node's disk is the image extended to a sparse 128 MiB, which GoHost
 # grows into at its first boot, as on a droplet.
-COPY_IMAGE = if [ ! -f "$(IMAGE_KEYS)" ]; then \
-		printf 'There is no %s. Run make image, with a key list.\n' "$(IMAGE_KEYS)"; exit 1; \
+COPY_IMAGE = if [ ! -f "$(QEMU_KEYS)" ]; then \
+		printf 'There is no %s. Run make image, with a key list.\n' "$(QEMU_KEYS)"; exit 1; \
 	fi; \
-	if [ ! -f "$(IMAGE_FILE)" ] || [ "$(IMAGE_KEYS)" -nt "$(IMAGE_FILE)" ]; then \
-		cp "$(IMAGE_KEYS)" "$(IMAGE_FILE)" && chmod 600 "$(IMAGE_FILE)" && \
+	if [ ! -f "$(IMAGE_FILE)" ] || [ "$(QEMU_KEYS)" -nt "$(IMAGE_FILE)" ]; then \
+		cp "$(QEMU_KEYS)" "$(IMAGE_FILE)" && chmod 600 "$(IMAGE_FILE)" && \
 		dd if=/dev/null of="$(IMAGE_FILE)" bs=1048576 seek=128 count=0 status=none && \
-		printf 'Copied %s to %s: this is a new node.\n' "$(IMAGE_KEYS)" "$(IMAGE_FILE)"; \
+		printf 'Copied %s to %s: this is a new node.\n' "$(QEMU_KEYS)" "$(IMAGE_FILE)"; \
 	fi
 QEMU_IMAGE_LOG = $(GOHOST)/output/log/qemu-$(IMAGE_NAME).log
 QEMU_IMAGE_PID = $(GOHOST)/output/qemu-$(IMAGE_NAME).pid
@@ -270,7 +281,7 @@ QEMU_IMAGE = qemu-system-x86_64 -accel tcg -smp $(QEMU_CPUS) -m 512M -display no
 	-device virtio-rng-pci \
 	-nic "user,restrict=on,ipv6=off,model=virtio-net-pci,$(if $(QEMU_FORWARDS),$(QEMU_FORWARDS)$(comma))hostfwd=tcp:127.0.0.1:$(IMAGE_HTTPS_PORT)-:443,hostfwd=tcp:127.0.0.1:$(IMAGE_HTTP_PORT)-:80,hostfwd=tcp:127.0.0.1:$(IMAGE_DEPLOY_PORT)-:44678"
 
-start-image:
+start-image: qemu-images
 	@mkdir -p "$(GOHOST)/output/log"
 	@if [ -f "$(QEMU_IMAGE_PID)" ] && kill -0 "$$(cat "$(QEMU_IMAGE_PID)")" 2>/dev/null; then \
 		printf 'GoHost image is already running (PID %s). Run make stop-image first.\n' "$$(cat "$(QEMU_IMAGE_PID)")"; \
@@ -280,7 +291,8 @@ start-image:
 	@$(COPY_IMAGE)
 	@$(QEMU_IMAGE) -daemonize -pidfile "$(QEMU_IMAGE_PID)" \
 		-serial file:$(QEMU_IMAGE_LOG) -monitor unix:$(QEMU_IMAGE_MONITOR),server,nowait
-	@printf 'GoHost image running in the background: https://127.0.0.1:%s/ and deploys on 127.0.0.1:%s.\n' "$(IMAGE_HTTPS_PORT)" "$(IMAGE_DEPLOY_PORT)"
+	@printf 'GoHost image running in the background: https://app.localhost:%s/ and deploys on 127.0.0.1:%s.\n' "$(IMAGE_HTTPS_PORT)" "$(IMAGE_DEPLOY_PORT)"
+	@printf 'Set "https": "app.localhost" in ghost.json. Test certificate: %s/web.crt\n' "$(QEMU_DIR)"
 	@printf 'Console log: %s. Stop it with make stop-image.\n' "$(QEMU_IMAGE_LOG)"
 
 stop-image:
@@ -305,21 +317,21 @@ stop-image:
 # interrupted uploads and races, and check-claim claiming an unclaimed image.
 # check-deploy-extended runs every group, and then check-nodes and
 # check-rotate, one after another.
-CHECK_DEPLOY = cd "$(GOHOST)" && go run ./src/tests/check-deploy -keys "$(abspath $(NODE_LIST))" -unclaimed "images/gohost-linux-$(LINUX_VERSION).img" -volume "$(CHECK_VOLUME)"
-CHECK_IMAGE = "images/gohost-linux-$(LINUX_VERSION)-keys.img"
+CHECK_DEPLOY = cd "$(GOHOST)" && go run ./src/tests/check-deploy -keys "$(abspath $(NODE_LIST))" -unclaimed "output/qemu/node.img" -volume "$(CHECK_VOLUME)"
+CHECK_IMAGE = "output/qemu/node-keys.img"
 # CHECK_VOLUME is the empty ext4 disk make image writes for the volume checks.
 CHECK_VOLUME = output/check-volume.img
 
-check-deploy:
+check-deploy: qemu-images
 	$(CHECK_DEPLOY) $(CHECK_IMAGE)
 
-check-upgrade:
+check-upgrade: qemu-images
 	$(CHECK_DEPLOY) -check upgrade $(CHECK_IMAGE)
 
-check-recovery:
+check-recovery: qemu-images
 	$(CHECK_DEPLOY) -check recovery $(CHECK_IMAGE)
 
-check-claim:
+check-claim: qemu-images
 	$(CHECK_DEPLOY) -check claim $(CHECK_IMAGE)
 
 # check-git deploys the git helper and ghostgit, from apps/ghostgit, to a node
@@ -328,7 +340,7 @@ check-claim:
 # and its volume made with Docker the first time.
 CHECK_GIT_VOLUME = output/check-git-volume.img
 
-check-git:
+check-git: qemu-images
 	$(MAKE) --no-print-directory -C "$(GOHOST)/apps/ghostgit/git" ghost-build
 	@if [ ! -f "$(GOHOST)/$(CHECK_GIT_VOLUME)" ]; then \
 		$(BUILDER) && \
@@ -336,20 +348,20 @@ check-git:
 	fi
 	cd "$(GOHOST)" && go run ./src/tests/check-deploy -keys "$(abspath $(NODE_LIST))" -volume "$(CHECK_GIT_VOLUME)" -check git $(CHECK_IMAGE)
 
-check-deploy-extended:
+check-deploy-extended: qemu-images
 	$(CHECK_DEPLOY) -check all $(CHECK_IMAGE)
 	$(MAKE) --no-print-directory check-nodes
 	$(MAKE) --no-print-directory check-rotate
 
 # check-nodes boots two copies of the private image as nodes of one app.
-check-nodes:
+check-nodes: qemu-images
 	cd "$(GOHOST)" && go run ./src/tests/check-nodes -keys "$(abspath $(NODE_LIST))" $(CHECK_IMAGE)
 
 # check-rotate boots two copies of the release image, with no key list, claims them with
 # roots and deploy keys of its own, and rotates every one of them. It reads
 # none of the operator's credentials.
-check-rotate:
-	cd "$(GOHOST)" && go run ./src/tests/check-rotate "images/gohost-linux-$(LINUX_VERSION).img"
+check-rotate: qemu-images
+	cd "$(GOHOST)" && go run ./src/tests/check-rotate "output/qemu/node.img"
 
 check:
 	$(CHECK_BOOT) $(CHECK_HTTP_PORT) $(QEMU_BOOT) $(QEMU_STATIC),hostfwd=tcp:127.0.0.1:$(CHECK_HTTP_PORT)-10.0.2.15:8080

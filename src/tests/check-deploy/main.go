@@ -35,7 +35,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -53,8 +52,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/operator"
+	"github.com/ghostlinuxdev/ghostlinux/src/tests/qemu"
 )
 
 const (
@@ -328,18 +327,6 @@ func (c *checker) prepareSecrets() error {
 	return nil
 }
 
-// deployPublic is the public half of the check's deploy key.
-func (c *checker) deployPublic() (ed25519.PublicKey, error) {
-	seed, err := os.ReadFile(filepath.Join(c.secrets, "deploy", "key"))
-	if err != nil {
-		return nil, err
-	}
-	if len(seed) != ed25519.SeedSize {
-		return nil, errors.New("the check needs a deploy key with no passphrase; run ghost passphrase --remove")
-	}
-	return ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey), nil
-}
-
 // prepare copies the image, the credentials and the app's source, and builds
 // ghost.
 func (c *checker) prepare(image string) error {
@@ -522,7 +509,7 @@ func (c *checker) scenario() (err error) {
 	if err != nil {
 		return err
 	}
-	c.step("ok  the proxy runs as its own user, unable to gain privileges, in a root that holds only /proxy")
+	c.step("ok  the manager and proxy have separate users and roots, both with no_new_privs")
 
 	// A running node keeps the settings it started with. It refuses a
 	// deploy_from that leaves out the address ghost connects from.
@@ -664,11 +651,10 @@ func (c *checker) step(format string, args ...any) {
 // configure writes the temporary app's ghost.json and its Makefile. Its only
 // host is the local image, so the check can never deploy anywhere else.
 func (c *checker) configure(ldflags, health string) error {
-	// The node serves the address ghost reaches it on, which is the default.
 	// The check reaches it from one address many times a minute, so its
 	// settings lift the deploy API's limits.
 	node := map[string]any{
-		"address": net.JoinHostPort("127.0.0.1", strconv.Itoa(c.deployPort)), "debug": true, "relax_limits": true,
+		"address": net.JoinHostPort("127.0.0.1", strconv.Itoa(c.deployPort)), "https": qemu.Host, "debug": true, "relax_limits": true,
 		"private": privateAddress + privateNetwork[strings.Index(privateNetwork, "/"):],
 	}
 	if c.nodeName != "" {
@@ -954,20 +940,11 @@ func (c *checker) executableOf(id string) string {
 // forwards to one of the node's addresses.
 func (c *checker) appHomeOn(port int) (appHome, error) {
 	var home appHome
-	// The node serves the certificate ghost enrol signed for it with the
-	// deploy key.
-	public, err := c.deployPublic()
+	client, err := qemu.Client(port, 3*time.Second)
 	if err != nil {
 		return home, err
 	}
-	config, err := deploykey.NodeClient([]ed25519.PublicKey{public}, "127.0.0.1")
-	if err != nil {
-		return home, err
-	}
-	transport := &http.Transport{TLSClientConfig: config}
-	defer transport.CloseIdleConnections()
-	client := &http.Client{Timeout: 3 * time.Second, Transport: transport}
-	request, err := http.NewRequestWithContext(c.ctx, http.MethodGet, fmt.Sprintf("https://127.0.0.1:%d/info", port), nil)
+	request, err := http.NewRequestWithContext(c.ctx, http.MethodGet, "https://"+qemu.Host+"/info", nil)
 	if err != nil {
 		return home, err
 	}

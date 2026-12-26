@@ -196,8 +196,8 @@ func TestNodeSettings(t *testing.T) {
 		}
 		return call(t, handler, http.MethodPut, "/v1/identity", string(body))
 	}
-	first := encode(settings.Node{App: "demo", HTTPS: "10.0.0.1"})
-	other := encode(settings.Node{App: "demo", HTTPS: "10.0.0.2"})
+	first := encode(settings.Node{App: "demo", HTTPS: "app.example.com"})
+	other := encode(settings.Node{App: "demo", HTTPS: "other.example.com"})
 
 	for _, test := range []struct {
 		name         string
@@ -223,11 +223,11 @@ func TestNodeSettings(t *testing.T) {
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"settings":"applied"`) {
 		t.Fatalf("first settings: %d %s", w.Code, w.Body)
 	}
-	if len(configured) != 1 || configured[0].HTTPS != "10.0.0.1" || s.App != "demo" || len(node.installed) != 1 {
+	if len(configured) != 1 || configured[0].HTTPS != "app.example.com" || s.App != "demo" || len(node.installed) != 1 {
 		t.Fatalf("first settings: configured %+v, app %q, installed %q", configured, s.App, node.installed)
 	}
 	stored, err := settings.Load(filepath.Join(root, SettingsFile))
-	if err != nil || stored.HTTPS != "10.0.0.1" {
+	if err != nil || stored.HTTPS != "app.example.com" {
 		t.Fatalf("stored settings: %+v, %v", stored, err)
 	}
 	status = readStatus(t, handler)
@@ -248,17 +248,17 @@ func TestNodeSettings(t *testing.T) {
 		t.Fatalf("changed settings: %d %s, configured %+v", w.Code, w.Body, configured)
 	}
 	stored, err = settings.Load(filepath.Join(root, SettingsFile))
-	if err != nil || stored.HTTPS != "10.0.0.2" {
+	if err != nil || stored.HTTPS != "other.example.com" {
 		t.Fatalf("stored settings after a change: %+v, %v", stored, err)
 	}
 	// Settings whose deploy_from leaves out the address they came from,
 	// 192.0.2.1 for httptest, are refused unless forced.
-	elsewhere := encode(settings.Node{App: "demo", HTTPS: "10.0.0.2", DeployFrom: []string{"203.0.113.0/24"}})
+	elsewhere := encode(settings.Node{App: "demo", HTTPS: "other.example.com", DeployFrom: []string{"203.0.113.0/24"}})
 	w = put("demo", elsewhere, elsewhere)
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "deploy_from") {
 		t.Fatalf("settings that lock out their sender: %d %s", w.Code, w.Body)
 	}
-	here := encode(settings.Node{App: "demo", HTTPS: "10.0.0.2", DeployFrom: []string{"203.0.113.0/24", "192.0.2.1"}})
+	here := encode(settings.Node{App: "demo", HTTPS: "other.example.com", DeployFrom: []string{"203.0.113.0/24", "192.0.2.1"}})
 	w = put("demo", here, here)
 	if w.Code != http.StatusOK {
 		t.Fatalf("settings that allow their sender: %d %s", w.Code, w.Body)
@@ -270,7 +270,7 @@ func TestNodeSettings(t *testing.T) {
 		t.Fatalf("forced settings that lock out their sender: %d %s", w.Code, w.Body)
 	}
 	// The app is fixed.
-	another := encode(settings.Node{App: "other", HTTPS: "10.0.0.1"})
+	another := encode(settings.Node{App: "other", HTTPS: "app.example.com"})
 	w = put("other", another, another)
 	if w.Code != http.StatusConflict || s.App != "demo" {
 		t.Fatalf("settings for another app: %d %s", w.Code, w.Body)

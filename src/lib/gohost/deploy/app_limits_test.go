@@ -15,9 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/contact"
-
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/route"
 )
 
 func TestAppLimits(t *testing.T) {
@@ -25,14 +24,14 @@ func TestAppLimits(t *testing.T) {
 		name, kind string
 		maxBytes   int64
 		timeout    string
-		want       contact.Limits
+		want       route.Limits
 		wantErr    string
 	}{
 		{name: "none"},
 		{name: "none for a service", kind: KindService},
-		{name: "both", maxBytes: 4 << 30, timeout: "1h", want: contact.Limits{MaxRequestBytes: 4 << 30, RequestTimeout: time.Hour}},
-		{name: "the ceilings", maxBytes: MaxRequestBytes, timeout: "3h", want: contact.Limits{MaxRequestBytes: MaxRequestBytes, RequestTimeout: MaxRequestTimeout}},
-		{name: "a lower size alone", maxBytes: 1 << 20, want: contact.Limits{MaxRequestBytes: 1 << 20}},
+		{name: "both", maxBytes: 4 << 30, timeout: "1h", want: route.Limits{MaxRequestBytes: 4 << 30, RequestTimeout: time.Hour}},
+		{name: "the ceilings", maxBytes: MaxRequestBytes, timeout: "3h", want: route.Limits{MaxRequestBytes: MaxRequestBytes, RequestTimeout: MaxRequestTimeout}},
+		{name: "a lower size alone", maxBytes: 1 << 20, want: route.Limits{MaxRequestBytes: 1 << 20}},
 		{name: "too large", maxBytes: MaxRequestBytes + 1, wantErr: "max_request_bytes"},
 		{name: "a negative size", maxBytes: -1, wantErr: "max_request_bytes"},
 		{name: "too long", timeout: "3h1s", wantErr: "request_timeout"},
@@ -78,7 +77,7 @@ func TestReleaseLimitsComeFromTheManifest(t *testing.T) {
 		t.Fatalf("upload: %d %s", w.Code, w.Body)
 	}
 	release, err := Trust{App: "demo", Keys: node.Keys}.Release(node.Root, id)
-	want := contact.Limits{MaxRequestBytes: 4 << 30, RequestTimeout: time.Hour}
+	want := route.Limits{MaxRequestBytes: 4 << 30, RequestTimeout: time.Hour}
 	if err != nil || release.Limits != want {
 		t.Fatalf("the release: got %+v, %v; want the limits %+v", release, err, want)
 	}

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
 )
@@ -43,6 +44,14 @@ type activation struct {
 }
 
 type Server struct {
+	// Install gives init the boot pair and its authorization. For a scheduled
+	// update the installer uses the staged channel manifest instead of a proof.
+	Install func(kernel, initramfs, manifest []byte, proof intent.Signed) error
+	// Challenge, AddRoots and Rotate keep the durable trust state in init.
+	Challenge func() string
+	AddRoots  func([]byte, []byte) error
+	Rotate    func(keys.Envelope) error
+
 	Root string
 	// App is the name of the service the node runs. It is empty on a node
 	// that has no settings yet, and set when ghost enrol sends them. Read it
@@ -234,11 +243,6 @@ func (s *Server) prepare(current string, err error) {
 	// Leftover staging only costs space, so it must not stop the API.
 	if cleanupErr := s.removeAbandonedUploads(); cleanupErr != nil && !errors.Is(cleanupErr, fs.ErrNotExist) {
 		log.Printf("GoHost deploy: remove abandoned uploads: %v", cleanupErr)
-	}
-	if s.Kind == "" {
-		if cleanupErr := s.removeAbandonedUpgrades(); cleanupErr != nil {
-			log.Printf("GoHost deploy: remove abandoned system files: %v", cleanupErr)
-		}
 	}
 	if s.BootError != nil {
 		err = s.BootError

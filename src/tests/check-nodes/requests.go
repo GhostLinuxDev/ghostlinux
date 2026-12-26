@@ -1,16 +1,13 @@
 package main
 
 import (
-	"crypto/ed25519"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 	"time"
+
+	"github.com/ghostlinuxdev/ghostlinux/src/tests/qemu"
 )
 
 // reply is a node's answer to a request for the app's /info.
@@ -40,24 +37,13 @@ func (c *checker) get(n *node) (reply, error) {
 }
 
 // request sends one HTTPS request to a node and returns the status and the
-// start of the body. The node's certificate must be signed by the deploy
-// key.
+// start of the body.
 func (c *checker) request(n *node, method, path string) (int, []byte, error) {
-	seed, err := os.ReadFile(filepath.Join(c.secrets, "deploy", "key"))
+	client, err := qemu.Client(n.httpsPort, 5*time.Second)
 	if err != nil {
 		return 0, nil, err
 	}
-	if len(seed) != ed25519.SeedSize {
-		return 0, nil, errors.New("the check needs a deploy key with no passphrase")
-	}
-	config, err := deploykey.NodeClient([]ed25519.PublicKey{ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)}, "127.0.0.1")
-	if err != nil {
-		return 0, nil, err
-	}
-	// A new connection each time, so every request meets the node as it is now.
-	transport := &http.Transport{TLSClientConfig: config, DisableKeepAlives: true}
-	client := &http.Client{Timeout: 5 * time.Second, Transport: transport}
-	request, err := http.NewRequestWithContext(c.ctx, method, fmt.Sprintf("https://127.0.0.1:%d%s", n.httpsPort, path), nil)
+	request, err := http.NewRequestWithContext(c.ctx, method, "https://"+qemu.Host+path, nil)
 	if err != nil {
 		return 0, nil, err
 	}

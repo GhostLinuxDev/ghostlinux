@@ -1,153 +1,25 @@
 package deploy
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log"
 	"net/http"
-	"os"
-	"path/filepath"
 	"syscall"
 	"time"
 
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/storage"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/bootfiles"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
-const (
-	// bootFile is the initramfs GRUB loads, on the boot disk beside the
-	// releases. It holds GoHost, the CA bundle and the deploy public keys.
-	bootFile = "boot/initramfs.cpio.gz"
-	// kernelFile is the kernel GRUB loads, beside the initramfs.
-	kernelFile = "boot/bzImage"
-	// grubDir holds GRUB's grub.cfg, its modules and its environment block.
-	grubDir = "boot/grub"
-	// grubEnvFile is GRUB's environment block. GoHost sets try in it to boot
-	// a new file once, and GRUB clears it before booting that file.
-	grubEnvFile = grubDir + "/grubenv"
-	// upgradePrefix marks a boot file that is still being written.
-	upgradePrefix = ".upgrade-"
-	// maxSystemUpload bounds a boot file. A node's initramfs is about 7 MiB
-	// and its kernel about 2 MiB, which leaves them room to grow, as raising
-	// it takes a new GoHost on every node.
-	maxSystemUpload = 32 << 20
-	// kernelTry and bootTry are the new kernel and initramfs that GRUB
-	// boots once, together, in place of kernelFile and bootFile.
-	kernelTry = "boot/bzImage.try"
-	bootTry   = "boot/initramfs.try.cpio.gz"
-)
-
-// isSystemPair reports whether kernel is an x86 bzImage, starting with the
-// boot sector and the setup header that GRUB's linux command reads, and
-// initramfs is compressed with gzip, as every initramfs the build makes is.
-func isSystemPair(kernel, initramfs []byte) bool {
-	return len(kernel) > 0x206 && kernel[0x1fe] == 0x55 && kernel[0x1ff] == 0xaa && string(kernel[0x202:0x206]) == "HdrS" &&
-		bytes.HasPrefix(initramfs, []byte{0x1f, 0x8b})
-}
+const maxSystemUpload = 32 << 20
 
 // RestartDelay is how long the node waits to restart after accepting a boot
 // file or a restart, so that its answer reaches ghost first. Tests shorten it.
 var RestartDelay = 250 * time.Millisecond
-
-// Booted returns the SHA-256 of the kernel and the initramfs on the disk at
-// root that the node started from: the new ones when tried, as the kernel
-// command line says. Read them at boot, before the deploy API can replace
-// them.
-func Booted(root string, tried bool) (kernel, initramfs string, err error) {
-	kernelPath, bootPath := kernelFile, bootFile
-	if tried {
-		kernelPath, bootPath = kernelTry, bootTry
-	}
-	kernel, err = storage.HashFile(filepath.Join(root, kernelPath))
-	if err != nil {
-		return "", "", fmt.Errorf("the kernel: %w", err)
-	}
-	initramfs, err = storage.HashFile(filepath.Join(root, bootPath))
-	if err != nil {
-		return "", "", fmt.Errorf("the boot file: %w", err)
-	}
-	return kernel, initramfs, nil
-}
-
-// grubEnv returns GRUB's environment block, with try=release set when try,
-// for GRUB to boot the new kernel and initramfs once. The block is always
-// 1024 bytes.
-func grubEnv(try bool) []byte {
-	block := []byte("# GRUB Environment Block\n")
-	if try {
-		block = append(block, "try="+intent.ComponentRelease+"\n"...)
-	}
-	return append(block, bytes.Repeat([]byte("#"), 1024-len(block))...)
-}
-
-// ConfirmTry makes the new kernel and initramfs the node booted its current
-// ones, once the node is up on them. Call it at boot when the kernel command
-// line says GRUB tried them. Until then, the next boot runs the current ones.
-func (s *Server) ConfirmTry() error {
-	uploading.Lock()
-	defer uploading.Unlock()
-	for _, file := range [][2]string{{kernelTry, kernelFile}, {bootTry, bootFile}} {
-		err := os.Rename(filepath.Join(s.Root, file[0]), filepath.Join(s.Root, file[1]))
-		if err != nil {
-			return err
-		}
-	}
-	return storage.SyncDir(filepath.Join(s.Root, filepath.Dir(bootFile)))
-}
-
-// InstallBootLoader puts the GRUB modules and grub.cfg at source on the boot
-// disk, where they differ, and an empty environment block where there is
-// none, so that a node made before them can try a new file and fall back.
-// grub.cfg goes last, as it loads the modules.
-func (s *Server) InstallBootLoader(source string) error {
-	uploading.Lock()
-	defer uploading.Unlock()
-	modules, err := filepath.Glob(filepath.Join(source, "i386-pc", "*.mod"))
-	if err != nil {
-		return err
-	}
-	if len(modules) == 0 {
-		return fmt.Errorf("no GRUB modules in %s", source)
-	}
-	err = os.MkdirAll(filepath.Join(s.Root, grubDir, "i386-pc"), 0755)
-	if err != nil {
-		return err
-	}
-	env, err := os.Stat(filepath.Join(s.Root, grubEnvFile))
-	if err != nil || env.Size() != 1024 {
-		err = s.replaceBootFile(grubEnvFile, grubEnv(false))
-		if err != nil {
-			return err
-		}
-		log.Print("GoHost deploy: wrote GRUB's environment block")
-	}
-	var names []string
-	for _, module := range modules {
-		names = append(names, filepath.Join("i386-pc", filepath.Base(module)))
-	}
-	for _, name := range append(names, "grub.cfg") {
-		data, err := os.ReadFile(filepath.Join(source, name))
-		if err != nil {
-			return err
-		}
-		disk := filepath.Join(grubDir, name)
-		current, err := os.ReadFile(filepath.Join(s.Root, disk))
-		if err == nil && bytes.Equal(current, data) {
-			continue
-		}
-		err = s.replaceBootFile(disk, data)
-		if err != nil {
-			return err
-		}
-		log.Printf("GoHost deploy: installed %s", disk)
-	}
-	return nil
-}
 
 var (
 	errNotSystemPair = errors.New("expected a Linux bzImage and a gzip-compressed initramfs")
@@ -158,7 +30,7 @@ var (
 // canTry returns why the node cannot try a new kernel and initramfs now, or
 // nil if it can. Call it with uploading and s.mu held.
 func (s *Server) canTry(kernel, initramfs []byte) error {
-	if !isSystemPair(kernel, initramfs) {
+	if !bootfiles.IsSystemPair(kernel, initramfs) {
 		return errNotSystemPair
 	}
 	if s.restarting {
@@ -170,20 +42,12 @@ func (s *Server) canTry(kernel, initramfs []byte) error {
 	return nil
 }
 
-// tryPair writes kernel and initramfs where GRUB boots them once, together,
-// sets GRUB to, and restarts the node after RestartDelay, so an answer can
-// reach the client first. Call it with uploading and s.mu held, after canTry.
-func (s *Server) tryPair(name string, kernel, initramfs []byte) error {
-	err := s.replaceBootFile(kernelTry, kernel)
-	if err != nil {
-		return err
+// tryPair asks PID 1 to check and commit the exact bytes the manager checked.
+func (s *Server) tryPair(name string, kernel, initramfs, manifest []byte, proof intent.Signed) error {
+	if s.Install == nil {
+		return errors.New("boot installer unavailable")
 	}
-	err = s.replaceBootFile(bootTry, initramfs)
-	if err != nil {
-		return err
-	}
-	err = s.replaceBootFile(grubEnvFile, grubEnv(true))
-	if err != nil {
+	if err := s.Install(kernel, initramfs, manifest, proof); err != nil {
 		return err
 	}
 	s.restarting = true
@@ -206,7 +70,7 @@ func (s *Server) TryRelease(kernel, initramfs []byte) error {
 	if err != nil {
 		return err
 	}
-	return s.tryPair("a release's kernel and initramfs", kernel, initramfs)
+	return s.tryPair("a release's kernel and initramfs", kernel, initramfs, nil, intent.Signed{})
 }
 
 // maxManifestUpload bounds a release's manifest.
@@ -276,7 +140,7 @@ func (s *Server) upgradeRelease(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "release", err.Error())
 		return
 	}
-	err = s.tryPair(name, kernel, initramfs)
+	err = s.tryPair(name, kernel, initramfs, manifest, request)
 	if errors.Is(err, syscall.ENOSPC) {
 		fail(w, 507, "storage", "the boot disk has no room for the release")
 		return
@@ -293,30 +157,4 @@ func (s *Server) upgradeRelease(w http.ResponseWriter, r *http.Request) {
 // restart.
 func failRestarting(w http.ResponseWriter) {
 	fail(w, 409, "restarting", "the node is restarting")
-}
-
-// replaceBootFile puts data in place of the boot file at name, relative to
-// the boot disk, in one step, so that the disk always holds a whole one.
-func (s *Server) replaceBootFile(name string, data []byte) error {
-	defer s.diskChanged()
-	return storage.WriteFile(filepath.Join(s.Root, name), upgradePrefix+"*", data)
-}
-
-// removeAbandonedUpgrades deletes boot files left half written by an upload
-// that a restart interrupted. Call it only before uploads are accepted.
-func (s *Server) removeAbandonedUpgrades() error {
-	var abandoned []string
-	for _, dir := range []string{filepath.Dir(bootFile), grubDir, filepath.Join(grubDir, "i386-pc")} {
-		found, err := filepath.Glob(filepath.Join(s.Root, dir, upgradePrefix+"*"))
-		if err != nil {
-			return err
-		}
-		abandoned = append(abandoned, found...)
-	}
-	var failures []error
-	for _, path := range abandoned {
-		log.Printf("GoHost deploy: removing abandoned system file %s", filepath.Base(path))
-		failures = append(failures, os.Remove(path))
-	}
-	return errors.Join(failures...)
 }

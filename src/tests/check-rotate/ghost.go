@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
+	"github.com/ghostlinuxdev/ghostlinux/src/tests/qemu"
 )
 
 // passphrase seals the check's roots. They are thrown away with the check.
@@ -130,6 +131,7 @@ func (c *checker) configure(dir, secrets string) error {
 	for _, n := range c.nodes() {
 		hosts[n.name] = map[string]any{
 			"address": net.JoinHostPort("127.0.0.1", strconv.Itoa(n.deployPort)),
+			"https":   qemu.Host,
 			"name":    n.name,
 			// The check reaches each node from one address many times a minute.
 			"relax_limits": true,

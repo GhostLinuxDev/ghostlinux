@@ -12,8 +12,8 @@ import (
 	"path/filepath"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/contact"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/route"
 )
 
 // Trust is what a host checks a stored release against before starting it.
@@ -55,7 +55,7 @@ type Release struct {
 	Helpers []string
 	// Limits are the limits on a request it asked for, which only an app's
 	// may.
-	Limits contact.Limits
+	Limits route.Limits
 }
 
 // Release checks the release id in the store at root as Verify does, and
@@ -111,7 +111,7 @@ const (
 	MaxReleaseMB      = apprelease.MaxReleaseMB
 )
 
-func AppLimits(kind string, maxBytes int64, timeout string) (contact.Limits, error) {
+func AppLimits(kind string, maxBytes int64, timeout string) (route.Limits, error) {
 	return apprelease.AppLimits(kind, maxBytes, timeout)
 }
 

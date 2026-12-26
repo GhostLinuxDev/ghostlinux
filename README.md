@@ -8,7 +8,7 @@ This reduced attack surface makes Ghost Linux more secure by default. See how Gh
 
 ## What it does
 
-It keeps a cut-down Linux kernel, deletes the userspace and adds one small PID 1 supervisor process written in Go to manage your app and associated services. The host updates itself automatically using signed releases from an updates server. The release images contain an updated copy of the supervisor.
+Ghost Linux pairs a cut-down kernel with three GoHost processes. A small supervisor runs as PID 1. An unprivileged manager handles deployments and signed system updates, and a separate proxy serves web traffic.
 
 Apps are run with a read-only file-system, 10 seconds of access to load their secrets, and from then on do nothing but serve web requests. Logs are assumed to be sent off the box to be processed and aggregated across nodes. The usual processes like systemd, journald and sshd are removed, as there is no access to the server except via the upgrade/deploy route.
 
@@ -20,7 +20,9 @@ You can see the kernel options which Ghost enables, with the reason for each, in
 
 ## GoHost
 
-GoHost replaces the usual Linux userspace with one small PID 1 supervisor that runs your app and its services. It installs new releases of your app and rolls back if one fails to start, and it updates itself and the kernel automatically from signed releases. The ghost CLI talks to it on port 44678 over mutual TLS, authenticated with your deploy keys. The port spells "ghost" on a phone keypad.
+The [GoHost supervisor](gohost/README.md) starts the manager, proxy, app and services under separate users. The manager checks new releases and rolls back if an app fails to start. It downloads signed system upgrades for PID 1 to verify and install. The ghost CLI talks to the manager on port 44678 over mutual TLS, authenticated with your deploy keys. The port spells "ghost" on a phone keypad.
+
+Public HTTPS requires a DNS hostname. In `ghost.json`, `address` tells the CLI how to reach the management API. If it contains an IP address, set `https` to the public hostname. If it contains a DNS name, `https` defaults to that name.
 
 By default a node has two ports open: 443, where your app is served over HTTPS, and 44678, for ghost. Let's Encrypt checks your hostname on port 443, so port 80 stays closed. If your site has old `http://` links, set `"redirect_port_80": true` on the host in `ghost.json` and run `ghost enrol` to open port 80 and redirect it to HTTPS. On a hostname, GoHost adds an HSTS header to your app's responses, telling browsers to use HTTPS for a year, unless your app sends its own.
 
@@ -69,7 +71,7 @@ Deploys from CI with a signed and limited release key are planned but not yet do
 
 A release is read-only, so an app that needs to write files should use a DO volume for permanent storage. Attach a volume to the node at your host, formatted as ext4, which is DigitalOcean's default. Then name it under the host in your app's `ghost.json`, by the name your host shows for it:
 
-```"hosts": {"production": {"address": "203.0.113.10", "volume": "volume-data"}}```
+```"hosts": {"production": {"address": "203.0.113.10:44678", "https": "app.example.com", "volume": "volume-data"}}```
 
 GoHost mounts the volume and your app finds it at `/data`, writable and owned by the app. What the app writes there survives deploys, restarts and Linux upgrades. GoHost finds a volume by the serial number of its disk, which DigitalOcean sets to the volume's name.
 
@@ -131,6 +133,16 @@ The build and test tools are written in Go, apart from the kernel and image buil
 - Rust is used for the small demo rust app but not required for anything else.
 
 Start Docker, then run `make build` from the project root.
+
+### Local HTTPS with QEMU
+
+After `make image`, run `make start-image`. Use `"address": "127.0.0.1:44678"` and `"https": "app.localhost"` for the local node in `ghost.json`, then enrol and deploy as usual. QEMU uses a separate disk copy with a test certificate. To check the app without changing DNS or your system trust store, run
+
+```sh
+curl --cacert output/qemu/web.crt --resolve app.localhost:8443:127.0.0.1 https://app.localhost:8443/
+```
+
+Run `make stop-image` when finished.
 
 ## AI Usage
 

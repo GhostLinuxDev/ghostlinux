@@ -26,19 +26,9 @@ func proxied(t *testing.T, header http.Header) []string {
 	return w.Result().Header.Values("Strict-Transport-Security")
 }
 
-// A node that serves a hostname adds HSTS to the app's responses, unless the
-// app sent its own, and one that serves an IP address adds none.
+// The proxy adds HSTS unless the app sent its own header.
 func TestStrictTransport(t *testing.T) {
-	t.Cleanup(func() { strictTransport.Store(false) })
-
-	strictTransport.Store(false)
 	got := proxied(t, http.Header{})
-	if len(got) != 0 {
-		t.Errorf("a node served by IP address sent HSTS %q", got)
-	}
-
-	strictTransport.Store(true)
-	got = proxied(t, http.Header{})
 	if len(got) != 1 || got[0] != StrictTransportSecurity {
 		t.Errorf("a node served by hostname sent HSTS %q, want %q", got, StrictTransportSecurity)
 	}

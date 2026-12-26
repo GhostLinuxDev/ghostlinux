@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/ghostlinuxdev/ghostlinux/gohost/src/uids"
 	"io"
 	"net"
 	"os"
@@ -13,6 +12,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/ghostlinuxdev/ghostlinux/gohost/init/src/uids"
 )
 
 // serviceName is the background service the check deploys beside the app.
