@@ -198,7 +198,7 @@ func TestUpgrade(t *testing.T) {
 	if n.staged() != "2026.12.2" || len(n.tried) != 0 {
 		t.Fatalf("staged %q, tried %d files", n.staged(), len(n.tried))
 	}
-	if _, ok := n.Running(); ok {
+	if n.Status().Running != nil {
 		t.Fatal("a node on an image's files runs a release")
 	}
 
@@ -212,9 +212,9 @@ func TestUpgrade(t *testing.T) {
 
 	// After the restart it runs the release, and stages nothing more.
 	n = n.boot(t, p, true)
-	running, ok := n.Running()
-	if !ok || running.String() != "2026.12.2" || n.staged() != "" {
-		t.Fatalf("running %s %v, staged %q", running, ok, n.staged())
+	running := n.Status().Running
+	if running == nil || running.String() != "2026.12.2" || n.staged() != "" {
+		t.Fatalf("running %v, staged %q", running, n.staged())
 	}
 	err := n.Check(ctx, n.Settings())
 	if err != nil || n.staged() != "" {
@@ -372,7 +372,7 @@ func TestPush(t *testing.T) {
 	}
 	n.tried = [][]byte{kernel, initramfs}
 	n = n.boot(t, p, true)
-	if running, ok := n.Running(); !ok || running.String() != "2026.12.2" {
+	if running := n.Status().Running; running == nil || running.String() != "2026.12.2" {
 		t.Fatal("does not run the pushed release")
 	}
 	_, err = n.Push(manifest, kernel, initramfs)
@@ -429,7 +429,7 @@ func TestPushLocalBuild(t *testing.T) {
 	n.tried = [][]byte{kernel, initramfs}
 	n = n.boot(t, p, true)
 	status := n.Status()
-	if _, ok := n.Running(); ok || status.Running != nil || status.Build != "local-1" {
+	if status.Running != nil || status.Build != "local-1" {
 		t.Fatalf("after the build: %+v", status)
 	}
 	// The same build again is taken: a local build is never refused as old.
@@ -581,9 +581,9 @@ func TestImageOfARelease(t *testing.T) {
 	if n.staged() != "" {
 		t.Fatalf("a node on the image of 2026.12.8 staged %q", n.staged())
 	}
-	running, ok := n.Running()
-	if !ok || running.String() != "2026.12.8" {
-		t.Fatalf("running %s %v, want the image's release", running, ok)
+	running := n.Status().Running
+	if running == nil || running.String() != "2026.12.8" {
+		t.Fatalf("running %v, want the image's release", running)
 	}
 	older := p.feed[base+"/r2026.12.7/"+manifestFile]
 	kernel, initramfs := files("2026.12.7")
@@ -601,8 +601,8 @@ func TestImageOfARelease(t *testing.T) {
 	n.now = time.Date(2026, 12, 2, 3, 30, 0, 0, time.UTC)
 	n.Tick(ctx)
 	n = n.boot(t, p, true)
-	running, ok = n.Running()
-	if !ok || running.String() != "2026.12.9" || n.staged() != "" {
-		t.Fatalf("running %s %v, staged %q", running, ok, n.staged())
+	running = n.Status().Running
+	if running == nil || running.String() != "2026.12.9" || n.staged() != "" {
+		t.Fatalf("running %v, staged %q", running, n.staged())
 	}
 }

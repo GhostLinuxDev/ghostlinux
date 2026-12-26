@@ -148,15 +148,6 @@ func (c *Client) Open(kept bool) error {
 	return saveState(c.Dir, c.state)
 }
 
-// Running returns the release the node runs, or false when it runs files
-// from no release, such as a local build's or an image built at no release
-// tag.
-func (c *Client) Running() (release.Version, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.running()
-}
-
 func (c *Client) running() (release.Version, bool) {
 	installed := c.installed()
 	if installed != nil && installed.Build == "" {
