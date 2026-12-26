@@ -6,33 +6,10 @@ import (
 	"mime/multipart"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/internal/testutil"
 )
-
-// readUpload reads a multipart upload and returns its fields, appending their names to order if given.
-func readUpload(t *testing.T, contentType string, body io.Reader, order *[]string) map[string]string {
-	t.Helper()
-	_, params, err := mime.ParseMediaType(contentType)
-	testutil.NoError(t, err)
-	fields := map[string]string{}
-	parts := multipart.NewReader(body, params["boundary"])
-	for {
-		part, err := parts.NextPart()
-		if err == io.EOF {
-			return fields
-		}
-		testutil.NoError(t, err)
-		data, err := io.ReadAll(part)
-		testutil.NoError(t, err)
-		fields[part.FormName()] = string(data)
-		if order != nil {
-			*order = append(*order, part.FormName())
-		}
-	}
-}
 
 // The signed manifest goes before the executable, so that a node can take
 // the executable's limit from it, and the executable is read from its file.
@@ -44,12 +21,20 @@ func TestReleaseBody(t *testing.T) {
 	body, contentType, err := releaseBody(files)
 	testutil.NoError(t, err)
 	defer body.Close()
-	var fields []string
-	sent := readUpload(t, contentType, body, &fields)
-	if strings.Join(fields, " ") != "manifest signature app" {
-		t.Fatalf("fields sent in the order %v", fields)
+	_, params, err := mime.ParseMediaType(contentType)
+	testutil.NoError(t, err)
+	parts := multipart.NewReader(body, params["boundary"])
+	for _, want := range []struct{ field, data string }{{"manifest", "{}"}, {"signature", "sig"}, {"app", "the app"}} {
+		part, err := parts.NextPart()
+		testutil.NoError(t, err)
+		data, err := io.ReadAll(part)
+		testutil.NoError(t, err)
+		if part.FormName() != want.field || string(data) != want.data {
+			t.Fatalf("got %s = %q, want %s = %q", part.FormName(), data, want.field, want.data)
+		}
 	}
-	if sent["manifest"] != "{}" || sent["signature"] != "sig" || sent["app"] != "the app" {
-		t.Fatalf("sent %q", sent)
+	_, err = parts.NextPart()
+	if err != io.EOF {
+		t.Fatalf("expected end of upload, got %v", err)
 	}
 }

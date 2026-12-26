@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
 )
 
@@ -49,6 +50,27 @@ type Pair struct {
 	Kernel, Initramfs File
 }
 
+// fetchManifest returns the original signed bytes for the channel hash and
+// the checked manifest for the boot files. A missing manifest is nil.
+func fetchManifest(host Host, dir string, version release.Version, keyring *keys.Keyring) ([]byte, *release.Manifest, error) {
+	found, err := host.Download(version.Tag(), ManifestFile, dir)
+	if err != nil || !found {
+		return nil, nil, err
+	}
+	data, err := os.ReadFile(filepath.Join(dir, ManifestFile))
+	if err != nil {
+		return nil, nil, err
+	}
+	manifest, err := release.OpenManifest(data, keyring)
+	if err != nil {
+		return nil, nil, err
+	}
+	if manifest.Version != version {
+		return nil, nil, fmt.Errorf("the manifest of release %s is of %s", version, manifest.Name())
+	}
+	return data, manifest, nil
+}
+
 // Fetch downloads into dir the kernel and initramfs of release
 // version, and its manifest, and returns them once they match the manifest,
 // which a key in the operator's list that may sign releases must have signed.
@@ -57,24 +79,12 @@ func Fetch(secrets string, version release.Version, host Host, dir string) (Pair
 	if err != nil {
 		return Pair{}, err
 	}
-	tag := version.Tag()
-	found, err := host.Download(tag, ManifestFile, dir)
+	data, manifest, err := fetchManifest(host, dir, version, keyring)
 	if err != nil {
 		return Pair{}, err
 	}
-	if !found {
+	if manifest == nil {
 		return Pair{}, fmt.Errorf("release %s has no manifest; is it published?", version)
-	}
-	data, err := os.ReadFile(filepath.Join(dir, ManifestFile))
-	if err != nil {
-		return Pair{}, err
-	}
-	manifest, err := release.OpenManifest(data, keyring)
-	if err != nil {
-		return Pair{}, err
-	}
-	if manifest.Version != version {
-		return Pair{}, fmt.Errorf("the manifest of release %s is of %s", version, manifest.Name())
 	}
 	own := GhostVersion()
 	if own != "" {
@@ -88,7 +98,7 @@ func Fetch(secrets string, version release.Version, host Host, dir string) (Pair
 		name string
 		into *File
 	}{{Kernel, &pair.Kernel}, {Initramfs, &pair.Initramfs}} {
-		found, err := host.Download(tag, file.name, dir)
+		found, err := host.Download(version.Tag(), file.name, dir)
 		if err != nil {
 			return Pair{}, err
 		}

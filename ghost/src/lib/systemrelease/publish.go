@@ -68,23 +68,12 @@ func Promote(secrets, channel string, version release.Version, host Host, out io
 		return err
 	}
 	defer os.RemoveAll(dir)
-	found, err := host.Download(version.Tag(), ManifestFile, dir)
+	data, manifest, err := fetchManifest(host, dir, version, keyring)
 	if err != nil {
 		return err
 	}
-	if !found {
+	if manifest == nil {
 		return fmt.Errorf("release %s has no manifest; publish it first", version)
-	}
-	data, err := os.ReadFile(filepath.Join(dir, ManifestFile))
-	if err != nil {
-		return err
-	}
-	manifest, err := release.OpenManifest(data, keyring)
-	if err != nil {
-		return err
-	}
-	if manifest.Version != version {
-		return fmt.Errorf("the manifest of release %s is of %s", version, manifest.Version)
 	}
 	return moveChannel(channel, version, release.HashFile(data), signer, keyring, host, out)
 }

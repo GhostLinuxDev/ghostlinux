@@ -57,7 +57,9 @@ func New(app config.App, host, address string, verbose bool) (*Client, error) {
 	}
 	client := &Client{
 		baseURL: parsed.String(),
-		host:    host, app: app.Name, kind: app.Kind,
+		host:    host,
+		app:     app.Name,
+		kind:    app.Kind,
 		http: &http.Client{
 			Transport: &http.Transport{TLSClientConfig: config, TLSHandshakeTimeout: 10 * time.Second,
 				DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
@@ -134,6 +136,17 @@ func (client *Client) Status(ctx context.Context) (Status, error) {
 		return status, ErrOldImage
 	}
 	return status, nil
+}
+
+// ServesApp checks that a host runs the app ghost was run in.
+func ServesApp(host, serves, app string) error {
+	if serves == "" {
+		return fmt.Errorf("%s has no settings yet; run: ghost enrol --host %s", host, host)
+	}
+	if serves != app {
+		return fmt.Errorf("target serves app %q; expected %q", serves, app)
+	}
+	return nil
 }
 
 // AppStatus checks that the node is configured for this app before changing it.

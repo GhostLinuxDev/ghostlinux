@@ -8,17 +8,6 @@ import (
 	"time"
 )
 
-// ServesApp checks that a host runs the app ghost was run in.
-func ServesApp(host, serves, app string) error {
-	if serves == "" {
-		return fmt.Errorf("%s has no settings yet; run: ghost enrol --host %s", host, host)
-	}
-	if serves != app {
-		return fmt.Errorf("target serves app %q; expected %q", serves, app)
-	}
-	return nil
-}
-
 // nodeRestartDelay is how long a node waits after agreeing to restart before
 // it starts to stop, so that its answer reaches ghost.
 const nodeRestartDelay = 250 * time.Millisecond
