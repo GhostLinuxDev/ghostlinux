@@ -18,16 +18,8 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
-const (
-	// serviceSettled is how long a service must run before its restart delay
-	// starts again from restartDelay. An activation waits as long as its
-	// signed intent says, up to a minute.
-	serviceSettled = time.Minute
-	// serviceMaxDelay is the longest wait between restarts.
-	serviceMaxDelay = 5 * time.Minute
-	// serviceLogLines is how many of a service's lines ghost status shows.
-	serviceLogLines = 20
-)
+// serviceLogLines is how many of a service's lines ghost status shows.
+const serviceLogLines = 20
 
 // service runs a background service: a release with no port and no health
 // path, such as DigitalOcean's metrics agent. Its kind sets how it runs: as
@@ -156,7 +148,6 @@ func (s *service) run(id string, candidate bool) {
 			default:
 			}
 		},
-		Retry: agent.Retry{FirstDelay: restartDelay, MaxDelay: serviceMaxDelay, Settled: serviceSettled},
 	}
 	go func() {
 		supervisor.Run(ctx)

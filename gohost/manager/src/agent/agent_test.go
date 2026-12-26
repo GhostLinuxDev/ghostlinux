@@ -6,104 +6,72 @@ import (
 	"io"
 	"os"
 	"strings"
-	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
-// console collects output from the supervisor's goroutines.
-type console struct {
-	mu   sync.Mutex
-	text bytes.Buffer
-}
-
-func (c *console) Write(p []byte) (int, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.text.Write(p)
-}
-
-func (c *console) String() string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.text.String()
-}
-
 func TestRunRestartsAndStops(t *testing.T) {
-	out := &console{}
-	var lock sync.Mutex
-	starts, exits := 0, 0
-	supervisor := Supervisor{
-		Name:    "helper",
-		Console: out,
-		RunOnce: func(ctx context.Context, w io.Writer) error {
-			starts++
-			// The first two exit at once. The third runs until it is stopped.
-			if starts < 3 {
-				io.WriteString(w, "failing\n")
-				return io.ErrUnexpectedEOF
-			}
-			io.WriteString(w, "running\n")
-			<-ctx.Done()
-			return ctx.Err()
-		},
-		Exited: func(error) {
-			lock.Lock()
-			defer lock.Unlock()
-			exits++
-		},
-		Retry: Retry{FirstDelay: time.Millisecond, MaxDelay: 4 * time.Millisecond,
-			Settled: time.Hour},
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		supervisor.Run(ctx)
-		close(done)
-	}()
-	deadline := time.Now().Add(10 * time.Second)
-	for !strings.Contains(out.String(), "helper: running\n") {
-		if time.Now().After(deadline) {
-			t.Fatalf("the third start never printed: %q", out.String())
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		var out bytes.Buffer
+		starts, exits := 0, 0
+		supervisor := Supervisor{
+			Name:    "helper",
+			Console: &out,
+			RunOnce: func(ctx context.Context, w io.Writer) error {
+				starts++
+				if starts < 3 {
+					io.WriteString(w, "failing")
+					return io.ErrUnexpectedEOF
+				}
+				io.WriteString(w, "running\n")
+				<-ctx.Done()
+				return ctx.Err()
+			},
+			Exited: func(error) { exits++ },
 		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	cancel()
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("Run did not return after its context ended")
-	}
-	want := "helper: failing\nhelper: failing\nhelper: running\n"
-	if out.String() != want {
-		t.Errorf("console %q, want %q", out.String(), want)
-	}
-	// A stop is not an exit.
-	if exits != 2 {
-		t.Errorf("%d exits reported, want 2", exits)
-	}
+		supervisor.Run(ctx)
+		if want := "helper: failing\nhelper: failing\nhelper: running\n"; out.String() != want {
+			t.Errorf("console %q, want %q", out.String(), want)
+		}
+		if exits != 2 {
+			t.Errorf("%d exits reported, want 2", exits)
+		}
+	})
 }
 
-func TestRunWithNoBinary(t *testing.T) {
-	supervisor := Supervisor{
-		Name:    "helper",
-		Console: &console{},
-		RunOnce: func(context.Context, io.Writer) error { return os.ErrNotExist },
-		Retry: Retry{FirstDelay: time.Millisecond, MaxDelay: time.Millisecond,
-			Settled: time.Hour},
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
-	done := make(chan struct{})
-	go func() {
+func TestRestartDelay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		// Repeated failures reach the cap. A minute of uptime resets it.
+		wait := []int{0, 2, 4, 8, 16, 32, 64, 128, 256, 300, 300, 2}
+		last := time.Now()
+		supervisor := Supervisor{Name: "helper", Console: io.Discard}
+		supervisor.RunOnce = func(context.Context, io.Writer) error {
+			if len(wait) == 0 {
+				t.Fatal("restarted after cancellation")
+			}
+			if got, want := time.Since(last), time.Duration(wait[0])*time.Second; got != want {
+				t.Fatalf("restart delay %s, want %s", got, want)
+			}
+			wait = wait[1:]
+			if len(wait) == 1 {
+				time.Sleep(time.Minute)
+			}
+			if len(wait) == 0 {
+				time.AfterFunc(time.Second, cancel)
+			}
+			last = time.Now()
+			return os.ErrNotExist
+		}
 		supervisor.Run(ctx)
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("Run did not return after its context ended")
-	}
+		if len(wait) != 0 || time.Since(last) != time.Second {
+			t.Fatal("supervisor did not stop during the last restart delay")
+		}
+	})
 }
 
 func TestLineWriter(t *testing.T) {

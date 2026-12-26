@@ -21,10 +21,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/route"
 )
 
-const (
-	releaseMount = "/store"
-	restartDelay = 2 * time.Second
-)
+const releaseMount = "/store"
 
 var recentLogs = logbuffer.New(200)
 var host = control{replies: make(chan ipc.Message), children: make(map[uint64]*child)}

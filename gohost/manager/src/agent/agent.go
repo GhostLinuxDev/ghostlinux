@@ -1,4 +1,4 @@
-// Package agent supervises GoHost child processes and their shutdown.
+// Package agent supervises GoHost background services.
 package agent
 
 import (
@@ -10,64 +10,56 @@ import (
 	"time"
 )
 
-// Supervisor runs one helper process.
+const (
+	firstDelay = 2 * time.Second
+	maxDelay   = 5 * time.Minute
+	settled    = time.Minute
+)
+
+// Supervisor runs one background service.
 type Supervisor struct {
-	// Name is what the helper is called in GoHost's log and at the start of
+	// Name is what the service is called in GoHost's log and at the start of
 	// each line it prints.
 	Name string
 	// RunOnce asks init to run the service and waits for its exit.
 	RunOnce func(context.Context, io.Writer) error
-	// Exited, when set, is called each time the helper exits, before the
+	// Exited, when set, is called each time the service exits, before the
 	// wait to restart it.
 	Exited func(error)
-	// Console receives the helper's output. It stays out of the lines GoHost
+	// Console receives the service's output. It stays out of the lines GoHost
 	// keeps for ghost status.
 	Console io.Writer
-	Retry   Retry
 }
 
-// Run starts the helper and restarts it until ctx ends, then stops it.
+// Run restarts the service until ctx ends. The delay doubles after short
+// runs and resets after the service has run for at least a minute.
 func (s Supervisor) Run(ctx context.Context) {
-	s.Retry.Run(ctx, s.runOnce, func(err error, delay time.Duration) {
+	delay := firstDelay
+	for ctx.Err() == nil {
+		started := time.Now()
+		w := &lineWriter{out: s.Console, prefix: s.Name + ": "}
+		err := s.RunOnce(ctx, w)
+		w.flush()
+		if ctx.Err() != nil {
+			return
+		}
+		if time.Since(started) >= settled {
+			delay = firstDelay
+		}
 		if s.Exited != nil {
 			s.Exited(err)
 		}
 		log.Printf("GoHost %s: exited (%v). Restarting in %s.", s.Name, err, delay)
-	})
-}
-
-// Retry doubles the delay after short runs, up to MaxDelay.
-type Retry struct{ FirstDelay, MaxDelay, Settled time.Duration }
-
-func (r Retry) Run(ctx context.Context, run func(context.Context) error, exited func(error, time.Duration)) {
-	delay := r.FirstDelay
-	for ctx.Err() == nil {
-		started := time.Now()
-		err := run(ctx)
-		if ctx.Err() != nil {
-			return
-		}
-		if time.Since(started) >= r.Settled {
-			delay = r.FirstDelay
-		}
-		exited(err, delay)
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(delay):
 		}
-		delay = min(delay*2, r.MaxDelay)
+		delay = min(delay*2, maxDelay)
 	}
 }
 
-// runOnce runs the helper until it exits or ctx ends.
-func (s Supervisor) runOnce(ctx context.Context) error {
-	w := &lineWriter{out: s.Console, prefix: s.Name + ": "}
-	defer w.flush()
-	return s.RunOnce(ctx, w)
-}
-
-// maxLine bounds a line with no end, so a helper cannot fill memory.
+// maxLine bounds a line with no end, so a service cannot fill memory.
 const maxLine = 4096
 
 // lineWriter writes whole lines to out, each after prefix.
@@ -79,7 +71,7 @@ type lineWriter struct {
 }
 
 // Write never fails: a console that cannot be written to must not stop the
-// helper.
+// service.
 func (w *lineWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
