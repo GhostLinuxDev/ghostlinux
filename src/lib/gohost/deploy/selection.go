@@ -29,7 +29,8 @@ type verifiedIntent struct {
 
 func (s *Server) activate(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("sha256")
-	if !digest.MatchString(id) {
+	// Rollback takes its ID from the signed intent alone.
+	if id != "" && !digest.MatchString(id) {
 		fail(w, 400, "invalid_release", "expected a SHA-256 release ID")
 		return
 	}
@@ -37,17 +38,8 @@ func (s *Server) activate(w http.ResponseWriter, r *http.Request) {
 	if !ok || !s.checkActivation(w, signed.Intent) {
 		return
 	}
-	if signed.Release != id {
+	if id != "" && signed.Release != id {
 		fail(w, 403, "intent", "deploy intent names another release")
-		return
-	}
-	s.beginActivation(w, signed)
-}
-
-// rollback activates a retained release, which the intent names.
-func (s *Server) rollback(w http.ResponseWriter, r *http.Request) {
-	signed, ok := s.readIntent(w, r)
-	if !ok || !s.checkActivation(w, signed.Intent) {
 		return
 	}
 	s.beginActivation(w, signed)
@@ -99,19 +91,11 @@ func (s *Server) checkActivation(w http.ResponseWriter, signed intent.Intent) bo
 			fail(w, 400, "invalid_health", "a background service or a helper has no health path, and a timeout of at most 60s")
 			return false
 		}
-		return checkIntentVolume(w, s.Kind, signed.Volume)
-	}
-	if err != nil || !validHealth(signed.HealthPath, duration) {
+	} else if err != nil || !validHealth(signed.HealthPath, duration) {
 		fail(w, 400, "invalid_health", "expected a local health path and timeout of at most 60s")
 		return false
 	}
-	return checkIntentVolume(w, s.Kind, signed.Volume)
-}
-
-// checkIntentVolume checks the volume an intent names, and answers the
-// request if it may not be used.
-func checkIntentVolume(w http.ResponseWriter, kind, volume string) bool {
-	err := CheckVolume(kind, volume)
+	err = CheckVolume(s.Kind, signed.Volume)
 	if err != nil {
 		fail(w, 400, "volume", err.Error())
 		return false

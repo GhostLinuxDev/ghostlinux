@@ -156,3 +156,17 @@ func signedBy(candidates []ed25519.PublicKey, data, signature []byte) bool {
 	}
 	return false
 }
+
+// verifyStatement tries only the keys permitted for the requested scope.
+func verifyStatement[T any](candidates []ed25519.PublicKey, verify func(ed25519.PublicKey) (T, error)) (T, error) {
+	var statement T
+	err := errors.New("this host has no deploy public key")
+	for _, key := range candidates {
+		statement, err = verify(key)
+		if err == nil {
+			return statement, nil
+		}
+	}
+	var zero T
+	return zero, err
+}

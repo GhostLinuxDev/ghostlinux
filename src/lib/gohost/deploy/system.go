@@ -243,7 +243,7 @@ func (s *Server) upgradeRelease(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "multipart", "expected a release's manifest, kernel and initramfs, and a signed statement")
 		return
 	}
-	statement, err := s.verifySystem(request)
+	statement, err := verifyStatement(s.signers(keys.ScopeRelease, ""), request.VerifySystem)
 	if err != nil {
 		fail(w, 403, "statement", err.Error())
 		return
@@ -293,19 +293,6 @@ func (s *Server) upgradeRelease(w http.ResponseWriter, r *http.Request) {
 // restart.
 func failRestarting(w http.ResponseWriter) {
 	fail(w, 409, "restarting", "the node is restarting")
-}
-
-// verifySystem returns the statement if one of the host's keys signed it.
-func (s *Server) verifySystem(request intent.Signed) (intent.System, error) {
-	err := errors.New("this host has no deploy public key")
-	for _, key := range s.signers(keys.ScopeRelease, "") {
-		var statement intent.System
-		statement, err = request.VerifySystem(key)
-		if err == nil {
-			return statement, nil
-		}
-	}
-	return intent.System{}, err
 }
 
 // replaceBootFile puts data in place of the boot file at name, relative to

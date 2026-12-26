@@ -50,7 +50,7 @@ func (s *Server) restart(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "statement", "expected a signed restart statement")
 		return
 	}
-	statement, err := s.verifyRestart(request)
+	statement, err := verifyStatement(s.signers(keys.ScopeDeploy, ""), request.VerifyRestart)
 	if err != nil {
 		fail(w, 403, "statement", err.Error())
 		return
@@ -79,19 +79,6 @@ func (s *Server) restart(w http.ResponseWriter, r *http.Request) {
 	log.Print("GoHost deploy: restarting, as a signed statement asks")
 	writeJSON(w, http.StatusAccepted, map[string]bool{"restarting": true})
 	time.AfterFunc(RestartDelay, s.Restart)
-}
-
-// verifyRestart returns the statement if one of the host's keys signed it.
-func (s *Server) verifyRestart(request intent.Signed) (intent.Restart, error) {
-	err := errors.New("this host has no deploy public key")
-	for _, key := range s.signers(keys.ScopeDeploy, "") {
-		var statement intent.Restart
-		statement, err = request.VerifyRestart(key)
-		if err == nil {
-			return statement, nil
-		}
-	}
-	return intent.Restart{}, err
 }
 
 // WriteStopping records on the disk at root how long the node took to stop,

@@ -270,15 +270,6 @@ func (s *Server) takeSettings(data []byte, node settings.Node) (string, error) {
 	return "applied", nil
 }
 
-// verifyCertificate returns the statement if one of the host's keys signed it.
 func (s *Server) verifyCertificate(request intent.Signed) (intent.Certificate, error) {
-	err := errors.New("this host has no deploy public key")
-	for _, key := range s.signers(keys.ScopeEnrol, "") {
-		var statement intent.Certificate
-		statement, err = request.VerifyCertificate(key)
-		if err == nil {
-			return statement, nil
-		}
-	}
-	return intent.Certificate{}, err
+	return verifyStatement(s.signers(keys.ScopeEnrol, ""), request.VerifyCertificate)
 }

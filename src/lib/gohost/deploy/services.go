@@ -83,8 +83,7 @@ const maxEmptyStores = 10
 // storedKind returns the kind of the store at root, which its selected
 // release's manifest names. The manifest is checked, with its signature,
 // before the release is used, so a wrong answer here starts nothing.
-func storedKind(root string) string {
-	id, _ := Selected(root)
+func storedKind(root, id string) string {
 	if id == "" {
 		return KindService
 	}
@@ -121,13 +120,10 @@ func (s *Services) Boot() {
 			continue
 		}
 		root := filepath.Join(s.Root, name)
-		kind := storedKind(root)
-		run := s.New(name, kind)
 		id, bootErr := Selected(root)
-		if errors.Is(bootErr, ErrNoRelease) {
-			// A removal or a first upload that never finished.
-			bootErr = nil
-		} else if bootErr == nil {
+		kind := storedKind(root, id)
+		run := s.New(name, kind)
+		if bootErr == nil {
 			if kind == KindHelper {
 				// A helper never starts: Start only checks its release.
 				log.Printf("GoHost services: checking helper %s release %s", name, id)
@@ -136,12 +132,10 @@ func (s *Services) Boot() {
 			}
 			bootErr = run.Start(id)
 		}
-		if bootErr != nil && kind == KindHelper {
-			log.Printf("GoHost services: helper %s cannot be used: %v", name, bootErr)
-		} else if bootErr != nil {
-			log.Printf("GoHost services: %s did not start: %v", name, bootErr)
+		if bootErr != nil && !errors.Is(bootErr, ErrNoRelease) {
+			log.Printf("GoHost services: %s %s unavailable: %v", kind, name, bootErr)
 		}
-		s.add(name, kind, run, bootErr)
+		s.add(name, kind, run, id, bootErr)
 	}
 }
 
@@ -155,7 +149,7 @@ func (s *Services) Shutdown() {
 }
 
 // add makes the store for a background service or a helper. The caller holds mu.
-func (s *Services) add(name, kind string, run Service, bootErr error) *serviceStore {
+func (s *Services) add(name, kind string, run Service, id string, bootErr error) *serviceStore {
 	if s.stores == nil {
 		s.stores = map[string]*serviceStore{}
 	}
@@ -165,14 +159,14 @@ func (s *Services) add(name, kind string, run Service, bootErr error) *serviceSt
 		Activate: func(id, _ string, settle time.Duration, _ Signer, persist func() error) error {
 			return run.Activate(id, settle, persist)
 		},
-		BootError:   bootErr,
+
 		VolumeSpace: s.VolumeSpace,
 	}
 	// A helper is no process, so its status has no restarts and no output.
 	if kind != KindHelper {
 		server.Restarts, server.Logs = run.Restarts, run.Logs
 	}
-	server.prepare()
+	server.prepare(id, bootErr)
 	s.added++
 	store := &serviceStore{server: server, run: run, added: s.added}
 	s.stores[name] = store
@@ -236,7 +230,8 @@ func (s *Services) store(name, kind string) (*serviceStore, error) {
 			kind = KindService
 		}
 		s.forgetEmpty()
-		store = s.add(name, kind, s.New(name, kind), nil)
+		id, err := Selected(filepath.Join(s.Root, name))
+		store = s.add(name, kind, s.New(name, kind), id, err)
 	}
 	return store, nil
 }
@@ -268,7 +263,7 @@ func (s *Services) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/services/{name}/releases", s.node.limited(limitRead, s.serve((*Server).list)))
 	mux.HandleFunc("PUT /v1/services/{name}/releases/{sha256}", s.node.limited(limitDeploy, s.serve((*Server).upload)))
 	mux.HandleFunc("POST /v1/services/{name}/releases/{sha256}/activate", s.node.limited(limitDeploy, s.serve((*Server).activate)))
-	mux.HandleFunc("POST /v1/services/{name}/rollback", s.node.limited(limitDeploy, s.serve((*Server).rollback)))
+	mux.HandleFunc("POST /v1/services/{name}/rollback", s.node.limited(limitDeploy, s.serve((*Server).activate)))
 	mux.HandleFunc("DELETE /v1/services/{name}", s.node.limited(limitDeploy, s.serve(s.remove)))
 }
 

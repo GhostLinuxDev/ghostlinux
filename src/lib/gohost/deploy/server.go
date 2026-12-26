@@ -201,13 +201,13 @@ var uploading sync.Mutex
 // once, before serving requests. The API works when no release could start,
 // so that a deploy or rollback can recover the host.
 func (s *Server) Handler() http.Handler {
-	s.prepare()
+	s.prepare(Selected(s.Root))
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/status", s.limited(limitStatus, s.status))
 	mux.HandleFunc("GET /v1/releases", s.limited(limitRead, s.list))
 	mux.HandleFunc("PUT /v1/releases/{sha256}", s.limited(limitDeploy, s.upload))
 	mux.HandleFunc("POST /v1/releases/{sha256}/activate", s.limited(limitDeploy, s.activate))
-	mux.HandleFunc("POST /v1/rollback", s.limited(limitDeploy, s.rollback))
+	mux.HandleFunc("POST /v1/rollback", s.limited(limitDeploy, s.activate))
 	mux.HandleFunc("PUT /v1/config", s.limited(limitDeploy, s.putConfig))
 	mux.HandleFunc("GET /v1/keys", s.limited(limitRead, s.keyLists))
 	mux.HandleFunc("PUT /v1/keys", s.limited(limitTrust, s.putKeyList))
@@ -230,17 +230,16 @@ func (s *Server) Handler() http.Handler {
 }
 
 // prepare reads the store's state before it serves requests.
-func (s *Server) prepare() {
+func (s *Server) prepare(current string, err error) {
 	// Leftover staging only costs space, so it must not stop the API.
-	err := s.removeAbandonedUploads()
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		log.Printf("GoHost deploy: remove abandoned uploads: %v", err)
+	if cleanupErr := s.removeAbandonedUploads(); cleanupErr != nil && !errors.Is(cleanupErr, fs.ErrNotExist) {
+		log.Printf("GoHost deploy: remove abandoned uploads: %v", cleanupErr)
 	}
-	err = s.removeAbandonedUpgrades()
-	if err != nil {
-		log.Printf("GoHost deploy: remove abandoned system files: %v", err)
+	if s.Kind == "" {
+		if cleanupErr := s.removeAbandonedUpgrades(); cleanupErr != nil {
+			log.Printf("GoHost deploy: remove abandoned system files: %v", cleanupErr)
+		}
 	}
-	current, err := Selected(s.Root)
 	if s.BootError != nil {
 		err = s.BootError
 	}
