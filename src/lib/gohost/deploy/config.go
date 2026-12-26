@@ -1,6 +1,8 @@
 package deploy
 
 import (
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/storage"
+
 	"bytes"
 	"errors"
 	"io"
@@ -90,9 +92,9 @@ func (s *Server) stageConfig(data []byte) error {
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
-		return syncDir(s.Root)
+		return storage.SyncDir(s.Root)
 	}
-	return writeFileSynced(s.Root, stagedConfigFile, data)
+	return WriteFileSynced(s.Root, stagedConfigFile, data)
 }
 
 // configPending reports whether a staged config is waiting for an activation.
@@ -100,58 +102,28 @@ func (s *Server) configPending() bool {
 	return ConfigPath(s.Root, true) == filepath.Join(s.Root, stagedConfigFile)
 }
 
-// keepStagedConfig makes the staged config the one restarts use. Call it once
-// a release has passed its health check with that config.
-func (s *Server) keepStagedConfig() error {
-	if !s.configPending() {
-		return nil
-	}
-	err := os.Rename(filepath.Join(s.Root, stagedConfigFile), filepath.Join(s.Root, configFile))
+// keepStaged promotes a pending config or volume after a successful start.
+func (s *Server) keepStaged(staged, current string) error {
+	err := os.Rename(filepath.Join(s.Root, staged), filepath.Join(s.Root, current))
 	if err != nil {
 		return err
 	}
-	return syncDir(s.Root)
+	return storage.SyncDir(s.Root)
 }
 
-// dropStagedConfig deletes a staged config, so that the next start uses the
-// stored one. The caller holds mu.
-func (s *Server) dropStagedConfig() error {
-	err := os.Remove(filepath.Join(s.Root, stagedConfigFile))
+// dropStaged clears a pending change before reverting a release.
+func (s *Server) dropStaged(name string) error {
+	err := os.Remove(filepath.Join(s.Root, name))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	return syncDir(s.Root)
+	return storage.SyncDir(s.Root)
 }
 
-// writeFileSynced replaces dir/name with data, readable by root only.
-// WriteFileSynced replaces the file name in dir with data in one step, and
-// syncs it to the disk.
+// WriteFileSynced replaces a private file and syncs its directory.
 func WriteFileSynced(dir, name string, data []byte) error {
-	return writeFileSynced(dir, name, data)
-}
-
-func writeFileSynced(dir, name string, data []byte) error {
-	f, err := os.CreateTemp(dir, "."+name+"-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	_, err = f.Write(data)
-	if err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err == nil {
-		err = closeErr
-	}
-	if err == nil {
-		err = os.Rename(f.Name(), filepath.Join(dir, name))
-	}
-	if err != nil {
-		return err
-	}
-	return syncDir(dir)
+	return storage.WriteFile(filepath.Join(dir, name), "."+name+"-*", data)
 }

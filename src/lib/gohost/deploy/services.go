@@ -1,6 +1,8 @@
 package deploy
 
 import (
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/storage"
+
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
@@ -427,7 +429,7 @@ func (s *Services) remove(server *Server, w http.ResponseWriter, r *http.Request
 	delete(s.stores, server.App)
 	err := os.RemoveAll(server.Root)
 	if err == nil {
-		err = syncDir(s.Root)
+		err = storage.SyncDir(s.Root)
 	}
 	if errors.Is(err, fs.ErrNotExist) {
 		// Nothing was ever stored for it.

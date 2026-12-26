@@ -1,6 +1,8 @@
 package deploy
 
 import (
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/storage"
+
 	"encoding/json"
 	"errors"
 	"io"
@@ -112,7 +114,7 @@ func WriteStopping(root string, stopping time.Duration) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	return syncDir(filepath.Dir(path))
+	return storage.SyncDir(filepath.Dir(path))
 }
 
 // ReadStopping returns how long the node took to stop before this boot, in

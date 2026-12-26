@@ -241,7 +241,7 @@ func (s *Server) takeSettings(data []byte, node settings.Node) (string, error) {
 	if s.App != "" && bytes.Equal(current, data) {
 		return "unchanged", nil
 	}
-	err = writeFileSynced(s.Root, SettingsFile, data)
+	err = WriteFileSynced(s.Root, SettingsFile, data)
 	if err != nil {
 		return "", err
 	}

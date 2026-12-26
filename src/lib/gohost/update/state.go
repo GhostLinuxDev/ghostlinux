@@ -1,6 +1,8 @@
 package update
 
 import (
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/storage"
+
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -121,37 +123,6 @@ func saveState(dir string, state State) error {
 	return writeFile(filepath.Join(dir, stateFile), data)
 }
 
-// writeFile puts data at path in one step, and syncs it and its folder, so
-// that a restart leaves the old file or the new one.
 func writeFile(path string, data []byte) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".part-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	_, err = f.Write(data)
-	if err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	err = os.Rename(f.Name(), path)
-	if err != nil {
-		return err
-	}
-	return syncDir(filepath.Dir(path))
-}
-
-func syncDir(dir string) error {
-	f, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	return f.Sync()
+	return storage.WriteFile(path, ".part-*", data)
 }

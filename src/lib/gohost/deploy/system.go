@@ -1,6 +1,8 @@
 package deploy
 
 import (
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/storage"
+
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
@@ -97,7 +99,7 @@ func (s *Server) ConfirmTry() error {
 			return err
 		}
 	}
-	return syncDir(filepath.Join(s.Root, filepath.Dir(bootFile)))
+	return storage.SyncDir(filepath.Join(s.Root, filepath.Dir(bootFile)))
 }
 
 // InstallBootLoader puts the GRUB modules and grub.cfg at source on the boot
@@ -325,28 +327,7 @@ func (s *Server) verifySystem(request intent.Signed) (intent.System, error) {
 // replaceBootFile puts data in place of the boot file at name, relative to
 // the boot disk, in one step, so that the disk always holds a whole one.
 func (s *Server) replaceBootFile(name string, data []byte) error {
-	path := filepath.Join(s.Root, name)
-	f, err := os.CreateTemp(filepath.Dir(path), upgradePrefix+"*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	_, err = f.Write(data)
-	if err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	err = os.Rename(f.Name(), path)
-	if err != nil {
-		return err
-	}
-	return syncDir(filepath.Dir(path))
+	return storage.WriteFile(filepath.Join(s.Root, name), upgradePrefix+"*", data)
 }
 
 // removeAbandonedUpgrades deletes boot files left half written by an upload

@@ -1,6 +1,8 @@
 package deploy
 
 import (
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/storage"
+
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
@@ -422,7 +424,7 @@ func (s *Server) publishRelease(id, dir string, files map[string][]byte) error {
 			return closeErr
 		}
 	}
-	err := syncDir(dir)
+	err := storage.SyncDir(dir)
 	if err != nil {
 		return err
 	}
@@ -436,5 +438,5 @@ func (s *Server) publishRelease(id, dir string, files map[string][]byte) error {
 	if err := os.Rename(dir, final); err != nil {
 		return err
 	}
-	return syncDir(releases)
+	return storage.SyncDir(releases)
 }

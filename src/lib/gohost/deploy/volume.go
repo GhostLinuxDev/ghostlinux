@@ -48,33 +48,7 @@ func VolumeName(root string, candidate bool) (string, error) {
 // stageVolume records the volume the next activation uses, "" for none.
 // The caller holds mu.
 func (s *Server) stageVolume(volume string) error {
-	return writeFileSynced(s.Root, stagedVolumeFile, []byte(volume))
-}
-
-// keepStagedVolume makes the staged volume the one restarts use. Call it
-// once a release has passed its health check with that volume.
-func (s *Server) keepStagedVolume() error {
-	err := os.Rename(filepath.Join(s.Root, stagedVolumeFile), filepath.Join(s.Root, volumeFile))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	return syncDir(s.Root)
-}
-
-// dropStagedVolume deletes a staged volume, so that the next start uses the
-// stored one. The caller holds mu.
-func (s *Server) dropStagedVolume() error {
-	err := os.Remove(filepath.Join(s.Root, stagedVolumeFile))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	return syncDir(s.Root)
+	return WriteFileSynced(s.Root, stagedVolumeFile, []byte(volume))
 }
 
 // volumeReport is the volume the running release keeps its data on, for

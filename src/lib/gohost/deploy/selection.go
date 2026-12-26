@@ -1,6 +1,8 @@
 package deploy
 
 import (
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/storage"
+
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
@@ -244,11 +246,17 @@ func (s *Server) beginActivation(w http.ResponseWriter, signed verifiedIntent) {
 			if saveErr != nil {
 				return saveErr
 			}
-			saveErr = s.keepStagedConfig()
-			if saveErr != nil {
-				return saveErr
+			if s.configPending() {
+				saveErr = s.keepStaged(stagedConfigFile, configFile)
+				if saveErr != nil {
+					return saveErr
+				}
 			}
-			return s.keepStagedVolume()
+			saveErr = s.keepStaged(stagedVolumeFile, volumeFile)
+			if errors.Is(saveErr, os.ErrNotExist) {
+				return nil
+			}
+			return saveErr
 		})
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -257,7 +265,7 @@ func (s *Server) beginActivation(w http.ResponseWriter, signed verifiedIntent) {
 		if err != nil {
 			result.State, result.Error = "rolled_back", err.Error()
 			s.result = result
-			dropErr := s.dropStagedVolume()
+			dropErr := s.dropStaged(stagedVolumeFile)
 			if dropErr != nil {
 				log.Printf("GoHost deploy: drop the staged volume: %v", dropErr)
 			}
@@ -307,10 +315,10 @@ func (s *Server) Revert(failed, reason string) error {
 		err = s.checkRelease(previous)
 	}
 	if err == nil {
-		err = s.dropStagedConfig()
+		err = s.dropStaged(stagedConfigFile)
 	}
 	if err == nil {
-		err = s.dropStagedVolume()
+		err = s.dropStaged(stagedVolumeFile)
 	}
 	if err != nil {
 		s.result = activation{SHA256: failed, State: "active", HealthPath: s.health.path,
@@ -372,43 +380,20 @@ func (s *Server) pruneReleases(keep [2]string) error {
 		}
 		failures = append(failures, os.RemoveAll(filepath.Join(root, id)))
 	}
-	return errors.Join(append(failures, syncDir(root))...)
+	return errors.Join(append(failures, storage.SyncDir(root))...)
 }
 
 func (s *Server) saveSelection(keep [2]string) (bool, error) {
-	f, err := os.CreateTemp(s.Root, ".selection-*")
-	if err != nil {
-		return false, err
-	}
-	defer os.Remove(f.Name())
-	_, err = fmt.Fprintf(f, "%s\n%s\n", keep[0], keep[1])
-	if err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err == nil {
-		err = closeErr
-	}
-	if err == nil {
-		err = os.Rename(f.Name(), filepath.Join(s.Root, "selection"))
-	}
+	data := []byte(keep[0] + "\n" + keep[1] + "\n")
+	err := storage.Replace(filepath.Join(s.Root, "selection"), ".selection-*", data)
 	if err != nil {
 		return false, err
 	}
 	// The selection has already changed after rename. Keep the live choice
 	// consistent with it even if the final directory sync reports an error.
-	if err := syncDir(s.Root); err != nil {
+	if err := storage.SyncDir(s.Root); err != nil {
 		log.Printf("GoHost deploy: sync release selection: %v", err)
 		return false, nil
 	}
 	return true, nil
-}
-
-func syncDir(path string) error {
-	dir, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	return dir.Sync()
 }
