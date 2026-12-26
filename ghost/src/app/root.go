@@ -21,20 +21,9 @@ import (
 // another root and remove takes one out of the key list. They work in an app
 // folder, with its secrets, or anywhere else with the operator's.
 func runRoot(subcommand string, args []string, options rootOptions) error {
-	dir, err := os.Getwd()
+	secrets, argument, err := keyArgument(args)
 	if err != nil {
-		return exit.Failed(err)
-	}
-	secrets, err := config.SecretsFor(dir)
-	if err != nil {
-		return exit.Failed(err)
-	}
-	if len(args) > 1 {
-		return exit.Usage(fmt.Errorf("unexpected argument %q", args[1]))
-	}
-	argument := ""
-	if len(args) == 1 {
-		argument = args[0]
+		return err
 	}
 	out := io.Writer(os.Stdout)
 	switch subcommand {
@@ -52,7 +41,7 @@ func runRoot(subcommand string, args []string, options rootOptions) error {
 		if argument == "" {
 			return exit.Usage(errors.New("ghost root remove needs the root's label or fingerprint"))
 		}
-		err = removeRoot(secrets, argument, options, out)
+		err = removeKey(secrets, argument, options, true, out)
 	default:
 		return exit.Usage(fmt.Errorf("unknown command ghost root %s", subcommand))
 	}
@@ -141,30 +130,5 @@ func addRoot(secrets, label string, options rootOptions, out io.Writer) error {
 	}
 	fmt.Fprintf(out, "Made root %q, %s\n", label, root.Public().Fingerprint())
 	fmt.Fprintf(out, "Signed version %d of the key list with %q\n", next.Version, signer.Label)
-	return nil
-}
-
-// removeRoot signs the next version of the list without the root that match
-// names, by its label, fingerprint or text.
-func removeRoot(secrets, match string, options rootOptions, out io.Writer) error {
-	_, current, err := keylist.Read(secrets)
-	if err != nil {
-		return err
-	}
-	next := keylist.Next(current)
-	removed, err := keylist.Remove(&next, match, true)
-	if err != nil {
-		return err
-	}
-	signer, err := rootkey.OpenSigning(secrets, current, options.root, options.rootFile)
-	if err != nil {
-		return err
-	}
-	err = keylist.SignNext(secrets, current, next, signer.Key)
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(out, "Removed %s from version %d of the key list\n", removed.Key.Fingerprint(), next.Version)
-	fmt.Fprintf(out, "Nodes stop trusting it once they take this version. Its sealed key is kept: delete it once every node has.\n")
 	return nil
 }

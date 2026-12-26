@@ -1860,20 +1860,20 @@ func TestRoot(t *testing.T) {
 			t.Fatalf("a node refused version 3: %v", err)
 		}
 		rootAnswers(t, "spare passphrase", "")
-		err = removeKey(secrets, "ci", keysOptions{}, &out)
+		err = removeKey(secrets, "ci", rootOptions{}, false, &out)
 		if err == nil {
 			t.Fatal("chose a root when two are on this machine")
 		}
 		// A root is removed with ghost root remove, and a deploy key without.
-		err = removeKey(secrets, "root", keysOptions{root: "spare"}, &out)
+		err = removeKey(secrets, "root", rootOptions{root: "spare"}, false, &out)
 		if err == nil || !strings.Contains(err.Error(), "ghost root remove") {
 			t.Fatalf("ghost keys remove took a root: %v", err)
 		}
-		err = removeRoot(secrets, "ci", rootOptions{root: "spare"}, &out)
+		err = removeKey(secrets, "ci", rootOptions{root: "spare"}, true, &out)
 		if err == nil || !strings.Contains(err.Error(), "not a root") {
 			t.Fatalf("ghost root remove took a deploy key: %v", err)
 		}
-		err = removeRoot(secrets, "root", rootOptions{root: "spare"}, &out)
+		err = removeKey(secrets, "root", rootOptions{root: "spare"}, true, &out)
 		if err != nil {
 			t.Fatalf("the spare root could not remove the first: %v", err)
 		}
@@ -1887,18 +1887,18 @@ func TestRoot(t *testing.T) {
 		}
 		// The removed root can no longer sign, and the last root stays.
 		rootAnswers(t, "root passphrase", "")
-		err = removeKey(secrets, "ci", keysOptions{root: "root"}, &out)
+		err = removeKey(secrets, "ci", rootOptions{root: "root"}, false, &out)
 		if err == nil {
 			t.Fatal("a removed root signed")
 		}
 		rootAnswers(t, "spare passphrase", "")
-		err = removeRoot(secrets, "spare", rootOptions{}, &out)
+		err = removeKey(secrets, "spare", rootOptions{}, true, &out)
 		if err == nil {
 			t.Fatal("removed the last root")
 		}
 		// A wrong passphrase changes nothing.
 		rootAnswers(t, "wrong", "")
-		err = removeKey(secrets, "ci", keysOptions{}, &out)
+		err = removeKey(secrets, "ci", rootOptions{}, false, &out)
 		if err == nil {
 			t.Fatal("signed with a wrong passphrase")
 		}
@@ -1952,11 +1952,11 @@ func TestRoot(t *testing.T) {
 		if err == nil {
 			t.Fatal("signed with no root on this machine")
 		}
-		err = addKey(secrets, ci, keysOptions{label: "ci", root: "root", rootFile: moved}, &bytes.Buffer{})
+		err = addKey(secrets, ci, keysOptions{label: "ci", rootOptions: rootOptions{root: "root", rootFile: moved}}, &bytes.Buffer{})
 		if err == nil {
 			t.Fatal("took both --root and --root-file")
 		}
-		err = addKey(secrets, ci, keysOptions{label: "ci", rootFile: moved}, &bytes.Buffer{})
+		err = addKey(secrets, ci, keysOptions{label: "ci", rootOptions: rootOptions{rootFile: moved}}, &bytes.Buffer{})
 		if err != nil {
 			t.Fatalf("--root-file: %v", err)
 		}
@@ -1975,7 +1975,7 @@ func TestRoot(t *testing.T) {
 		}
 		asked := answers(t)
 		t.Setenv(rootkey.Passphrase.Variable, "")
-		err = removeKey(secrets, "ci", keysOptions{rootFile: rootkey.Path(other, "other")}, &bytes.Buffer{})
+		err = removeKey(secrets, "ci", rootOptions{rootFile: rootkey.Path(other, "other")}, false, &bytes.Buffer{})
 		if err == nil || *asked != 0 {
 			t.Fatalf("a root not in the list: %v, asked %d times", err, *asked)
 		}
@@ -1985,7 +1985,7 @@ func TestRoot(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Setenv(rootkey.Passphrase.Variable, "other passphrase")
-		err = removeKey(secrets, "ci", keysOptions{rootFile: rootkey.Path(other, "other")}, &bytes.Buffer{})
+		err = removeKey(secrets, "ci", rootOptions{rootFile: rootkey.Path(other, "other")}, false, &bytes.Buffer{})
 		if err == nil {
 			t.Fatal("a root not in the list signed")
 		}

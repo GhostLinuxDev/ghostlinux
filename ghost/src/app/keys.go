@@ -17,25 +17,34 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
+// keyArgument resolves the credentials and optional argument shared by root and keys.
+func keyArgument(args []string) (string, string, error) {
+	dir, err := os.Getwd()
+	if err != nil {
+		return "", "", exit.Failed(err)
+	}
+	secrets, err := config.SecretsFor(dir)
+	if err != nil {
+		return "", "", exit.Failed(err)
+	}
+	if len(args) > 1 {
+		return "", "", exit.Usage(fmt.Errorf("unexpected argument %q", args[1]))
+	}
+	argument := ""
+	if len(args) == 1 {
+		argument = args[0]
+	}
+	return secrets, argument, nil
+}
+
 // ghost keys
 // With no subcommand it prints the key list, add signs a new version with a
 // key added and remove one with a key taken out. They work in an app folder,
 // with its secrets, or anywhere else with the operator's.
 func runKeys(subcommand string, args []string, options keysOptions) error {
-	dir, err := os.Getwd()
+	secrets, argument, err := keyArgument(args)
 	if err != nil {
-		return exit.Failed(err)
-	}
-	secrets, err := config.SecretsFor(dir)
-	if err != nil {
-		return exit.Failed(err)
-	}
-	if len(args) > 1 {
-		return exit.Usage(fmt.Errorf("unexpected argument %q", args[1]))
-	}
-	argument := ""
-	if len(args) == 1 {
-		argument = args[0]
+		return err
 	}
 	out := io.Writer(os.Stdout)
 	switch subcommand {
@@ -53,7 +62,7 @@ func runKeys(subcommand string, args []string, options keysOptions) error {
 		if argument == "" {
 			return exit.Usage(errors.New("ghost keys remove needs a key's label or fingerprint"))
 		}
-		err = removeKey(secrets, argument, options, out)
+		err = removeKey(secrets, argument, options.rootOptions, false, out)
 	default:
 		return exit.Usage(fmt.Errorf("unknown command ghost keys %s", subcommand))
 	}
@@ -65,16 +74,12 @@ func runKeys(subcommand string, args []string, options keysOptions) error {
 
 // keysOptions are the options of ghost keys.
 type keysOptions struct {
-	// root is the label of the root that signs, in the secrets folder.
-	root string
-	// rootFile is the path of the root that signs, kept elsewhere, such as
-	// on a USB stick.
-	rootFile string
-	label    string
-	scopes   string
-	apps     string
-	expires  string
-	asJSON   bool
+	rootOptions
+	label   string
+	scopes  string
+	apps    string
+	expires string
+	asJSON  bool
 }
 
 // showKeys prints the key list.
@@ -159,13 +164,13 @@ func addKey(secrets, text string, options keysOptions, out io.Writer) error {
 // removeKey signs the next version of the list without the key that match
 // names, by its label, fingerprint or text. A root is removed with ghost root
 // remove.
-func removeKey(secrets, match string, options keysOptions, out io.Writer) error {
+func removeKey(secrets, match string, options rootOptions, root bool, out io.Writer) error {
 	_, current, err := keylist.Read(secrets)
 	if err != nil {
 		return err
 	}
 	next := keylist.Next(current)
-	removed, err := keylist.Remove(&next, match, false)
+	removed, err := keylist.Remove(&next, match, root)
 	if err != nil {
 		return err
 	}
@@ -178,6 +183,9 @@ func removeKey(secrets, match string, options keysOptions, out io.Writer) error 
 		return err
 	}
 	fmt.Fprintf(out, "Removed %s from version %d of the key list\n", removed.Key.Fingerprint(), next.Version)
+	if root {
+		fmt.Fprintf(out, "Nodes stop trusting it once they take this version. Its sealed key is kept: delete it once every node has.\n")
+	}
 	return nil
 }
 
