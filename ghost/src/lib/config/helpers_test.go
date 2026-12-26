@@ -13,10 +13,8 @@ import (
 func writeGhostConfig(t *testing.T, content string) string {
 	t.Helper()
 	dir := t.TempDir()
-	err := os.Mkdir(filepath.Join(dir, "secrets"), 0700)
-	testutil.NoError(t, err)
-	err = os.WriteFile(filepath.Join(dir, FileName), []byte(content), 0600)
-	testutil.NoError(t, err)
+	testutil.NoError(t, os.Mkdir(filepath.Join(dir, "secrets"), 0700))
+	testutil.NoError(t, os.WriteFile(filepath.Join(dir, FileName), []byte(content), 0600))
 	return dir
 }
 

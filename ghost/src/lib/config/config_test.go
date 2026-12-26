@@ -40,19 +40,15 @@ func TestFind(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	app := filepath.Join(root, "app")
 	nested := filepath.Join(app, "src", "server")
-	err := os.MkdirAll(filepath.Join(app, "secrets"), 0700)
-	testutil.NoError(t, err)
-	err = os.MkdirAll(nested, 0755)
-	testutil.NoError(t, err)
-	err = os.WriteFile(filepath.Join(root, "go.mod"), []byte("module demo\n"), 0644)
-	testutil.NoError(t, err)
-	_, _, err = Find(nested)
+	testutil.NoError(t, os.MkdirAll(filepath.Join(app, "secrets"), 0700))
+	testutil.NoError(t, os.MkdirAll(nested, 0755))
+	testutil.NoError(t, os.WriteFile(filepath.Join(root, "go.mod"), []byte("module demo\n"), 0644))
+	_, _, err := Find(nested)
 	if err == nil {
 		t.Error("found an app before secrets/ghost.json exists")
 	}
 	ghost := `{"schema": 1, "name": "app", "health": {"path": "/health", "timeout": "15s"}}`
-	err = os.WriteFile(filepath.Join(app, FileName), []byte(ghost), 0600)
-	testutil.NoError(t, err)
+	testutil.NoError(t, os.WriteFile(filepath.Join(app, FileName), []byte(ghost), 0600))
 	dir, found, err := Find(nested)
 	if err != nil || dir != app || found.Name != "app" {
 		t.Fatalf("Find = %q, %+v, %v; want %q", dir, found, err, app)

@@ -29,8 +29,7 @@ func TestRestart(t *testing.T) {
 	secrets := filepath.Join(dir, "credentials")
 	store := filepath.Join(dir, "store")
 	for _, path := range []string{filepath.Join(store, "releases"), filepath.Join(store, "boot")} {
-		err := os.MkdirAll(path, 0700)
-		testutil.NoError(t, err)
+		testutil.NoError(t, os.MkdirAll(path, 0700))
 	}
 	public, _ := testkeys.DeployKey(t, secrets)
 	keyring := bakedKeyring(t, testkeys.GiveKeyList(t, secrets))
@@ -71,8 +70,7 @@ func TestRestart(t *testing.T) {
 		Hosts: map[string]config.Host{"test": {Address: "127.0.0.1:44678"}}}
 	options := hosts.Options{Host: "test", Timeout: 10 * time.Second, JSON: true}
 	answers(t)
-	err = runEnrol(dir, app, options, enrolOptions{fingerprint: node.Fingerprint()})
-	testutil.NoError(t, err)
+	testutil.NoError(t, runEnrol(dir, app, options, enrolOptions{fingerprint: node.Fingerprint()}))
 
 	service := config.App{Name: "agent", Kind: config.KindService, Secrets: filepath.Join(dir, "credentials"), Hosts: app.Hosts}
 	err = runRestart(service, options)

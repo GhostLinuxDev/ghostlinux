@@ -45,8 +45,7 @@ func TestOutputLogKeepsWhatIsPrinted(t *testing.T) {
 // A log that cannot be written stops no command.
 func TestOutputLogThatCannotBeWritten(t *testing.T) {
 	dir := t.TempDir()
-	err := os.WriteFile(filepath.Join(dir, "build"), nil, 0600)
-	testutil.NoError(t, err)
+	testutil.NoError(t, os.WriteFile(filepath.Join(dir, "build"), nil, 0600))
 	stdout := os.Stdout
 	var log Log
 	log.Start(AppFolder(dir), []string{"status"})

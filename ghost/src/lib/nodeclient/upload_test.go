@@ -15,8 +15,7 @@ import (
 // the executable's limit from it, and the executable is read from its file.
 func TestReleaseBody(t *testing.T) {
 	binary := filepath.Join(t.TempDir(), "app")
-	err := os.WriteFile(binary, []byte("the app"), 0755)
-	testutil.NoError(t, err)
+	testutil.NoError(t, os.WriteFile(binary, []byte("the app"), 0755))
 	files := ReleaseFiles{Binary: binary, Manifest: []byte("{}"), Signature: []byte("sig")}
 	body, contentType, err := releaseBody(files)
 	testutil.NoError(t, err)

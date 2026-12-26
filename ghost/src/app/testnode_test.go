@@ -32,8 +32,7 @@ import (
 func newStore(t *testing.T, dir string) (string, *identity.Node) {
 	t.Helper()
 	store := filepath.Join(dir, "store")
-	err := os.MkdirAll(filepath.Join(store, "releases"), 0755)
-	testutil.NoError(t, err)
+	testutil.NoError(t, os.MkdirAll(filepath.Join(store, "releases"), 0755))
 	node, err := identity.Load(filepath.Join(store, "identity"))
 	testutil.NoError(t, err)
 	return store, node
@@ -213,8 +212,7 @@ func enrolledNode(t *testing.T) *testNode {
 		Hosts: map[string]config.Host{"test": {Address: "127.0.0.1:44678"}}}
 	options := hosts.Options{Host: "test", Timeout: 10 * time.Second, JSON: true}
 	answers(t)
-	err := runEnrol(dir, app, options, enrolOptions{fingerprint: node.Fingerprint()})
-	testutil.NoError(t, err)
+	testutil.NoError(t, runEnrol(dir, app, options, enrolOptions{fingerprint: node.Fingerprint()}))
 	return &testNode{dir: dir, app: app, options: options, agent: agent}
 }
 
@@ -224,11 +222,8 @@ func enrolledNode(t *testing.T) *testNode {
 func serviceFolder(t *testing.T, secrets string, targets map[string]config.Host) (string, config.App) {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "agent")
-	err := os.MkdirAll(dir, 0755)
-	testutil.NoError(t, err)
-	err = os.WriteFile(filepath.Join(dir, "agent.elf"), testutil.Executable(t, false, "agent"), 0644)
-	testutil.NoError(t, err)
-	err = os.WriteFile(filepath.Join(dir, makefileName), []byte("ghost-build:\n\tmkdir -p bin\n\tcp agent.elf bin/app\n"), 0644)
-	testutil.NoError(t, err)
+	testutil.NoError(t, os.MkdirAll(dir, 0755))
+	testutil.NoError(t, os.WriteFile(filepath.Join(dir, "agent.elf"), testutil.Executable(t, false, "agent"), 0644))
+	testutil.NoError(t, os.WriteFile(filepath.Join(dir, makefileName), []byte("ghost-build:\n\tmkdir -p bin\n\tcp agent.elf bin/app\n"), 0644))
 	return dir, config.App{Schema: 1, Name: "agent", Kind: config.KindService, Secrets: secrets, Hosts: targets}
 }

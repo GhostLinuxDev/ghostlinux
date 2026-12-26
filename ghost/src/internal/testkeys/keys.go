@@ -20,10 +20,8 @@ func DeployKey(t *testing.T, secrets string) (ed25519.PublicKey, ed25519.Private
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	testutil.NoError(t, err)
 	path := signing.Path(secrets)
-	err = os.MkdirAll(filepath.Dir(path), 0700)
-	testutil.NoError(t, err)
-	err = os.WriteFile(path, private.Seed(), 0600)
-	testutil.NoError(t, err)
+	testutil.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
+	testutil.NoError(t, os.WriteFile(path, private.Seed(), 0600))
 	return public, private
 }
 
@@ -42,7 +40,6 @@ func GiveKeyList(t *testing.T, secrets string) keys.Envelope {
 	}}
 	envelope, err := keys.SignList(list, root)
 	testutil.NoError(t, err)
-	err = keylist.Write(secrets, envelope, false)
-	testutil.NoError(t, err)
+	testutil.NoError(t, keylist.Write(secrets, envelope, false))
 	return envelope
 }

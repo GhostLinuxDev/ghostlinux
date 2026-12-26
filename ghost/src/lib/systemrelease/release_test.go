@@ -44,8 +44,7 @@ func releaseCheckout(t *testing.T) (root, secrets string) {
 	root, secrets = filepath.Join(dir, "ghostlinux"), filepath.Join(dir, "secrets")
 	testkeys.DeployKey(t, secrets)
 	testkeys.GiveKeyList(t, secrets)
-	err := os.MkdirAll(root, 0755)
-	testutil.NoError(t, err)
+	testutil.NoError(t, os.MkdirAll(root, 0755))
 	for _, name := range []string{"GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"} {
 		t.Setenv(name, "Test")
 	}
@@ -95,8 +94,7 @@ func releaseCheckout(t *testing.T) (root, secrets string) {
 
 func writeText(t *testing.T, path, text string) {
 	t.Helper()
-	err := os.WriteFile(path, []byte(text), 0644)
-	testutil.NoError(t, err)
+	testutil.NoError(t, os.WriteFile(path, []byte(text), 0644))
 }
 
 var builtFiles = map[string][]byte{
@@ -185,8 +183,7 @@ func TestRelease(t *testing.T) {
 		}
 
 		// Publishing attaches the files and the manifest, then moves testing.
-		err = Publish(root, secrets, version, release.Testing, hub, &out)
-		testutil.NoError(t, err)
+		testutil.NoError(t, Publish(root, secrets, version, release.Testing, hub, &out))
 		published := hub.Releases["r2026.12.2"]
 		if len(published) != 4 || published[ManifestFile] == nil || published["bzImage"] == nil {
 			t.Fatalf("published %v", slices.Sorted(maps.Keys(published)))
@@ -201,14 +198,12 @@ func TestRelease(t *testing.T) {
 
 		// Promoting names the published release in stable, and again in
 		// testing with the next revision.
-		err = Promote(secrets, release.Stable, version, hub, &out)
-		testutil.NoError(t, err)
+		testutil.NoError(t, Promote(secrets, release.Stable, version, hub, &out))
 		stable := channelAt(t, hub, keyring, release.Stable)
 		if stable.Revision != 1 || stable.Version != version {
 			t.Fatalf("stable channel: %+v", stable)
 		}
-		err = Promote(secrets, release.Testing, version, hub, &out)
-		testutil.NoError(t, err)
+		testutil.NoError(t, Promote(secrets, release.Testing, version, hub, &out))
 		if channelAt(t, hub, keyring, release.Testing).Revision != 2 {
 			t.Fatal("testing did not move to revision 2")
 		}

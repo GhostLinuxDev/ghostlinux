@@ -44,14 +44,12 @@ func TestUpgrade(t *testing.T) {
 		secrets := filepath.Join(dir, "credentials")
 		store := filepath.Join(dir, "store")
 		for _, path := range []string{filepath.Join(store, "releases"), filepath.Join(store, "boot", "grub")} {
-			err := os.MkdirAll(path, 0700)
-			testutil.NoError(t, err)
+			testutil.NoError(t, os.MkdirAll(path, 0700))
 		}
 		public, private := testkeys.DeployKey(t, secrets)
 		write := func(path string, data []byte) {
 			t.Helper()
-			err := os.WriteFile(path, data, 0600)
-			testutil.NoError(t, err)
+			testutil.NoError(t, os.WriteFile(path, data, 0600))
 		}
 		keyring := bakedKeyring(t, testkeys.GiveKeyList(t, secrets))
 		bootFile := filepath.Join(store, "boot", "initramfs.cpio.gz")
@@ -156,8 +154,7 @@ func TestUpgrade(t *testing.T) {
 		local := upgradeOptions{local: true}
 		// What make image built, in output/ at the module root.
 		write(filepath.Join(dir, "go.mod"), []byte("module demo\n"))
-		err = os.MkdirAll(filepath.Join(dir, "output"), 0700)
-		testutil.NoError(t, err)
+		testutil.NoError(t, os.MkdirAll(filepath.Join(dir, "output"), 0700))
 		write(filepath.Join(dir, "output", "initramfs-node.cpio.gz"), []byte("\x1f\x8bsecond"))
 		write(filepath.Join(dir, "output", "bzImage"), bzImage("second"))
 		expect := func(what string, kernel, initramfs []byte, count int32) {
@@ -181,8 +178,7 @@ func TestUpgrade(t *testing.T) {
 			t.Fatal("upgraded a node that is not enrolled")
 		}
 		expect("not enrolled", bzImage("first"), []byte("\x1f\x8bfirst"), 0)
-		err = runEnrol(dir, app, options, enrolOptions{fingerprint: node.Fingerprint()})
-		testutil.NoError(t, err)
+		testutil.NoError(t, runEnrol(dir, app, options, enrolOptions{fingerprint: node.Fingerprint()}))
 
 		for name, test := range map[string]struct {
 			config config.App
@@ -213,23 +209,20 @@ func TestUpgrade(t *testing.T) {
 
 		// A local build sends both files with one restart, and the node reports
 		// the build.
-		err = runUpgrade(dir, app, options, local)
-		testutil.NoError(t, err)
+		testutil.NoError(t, runUpgrade(dir, app, options, local))
 		expect("a local build", bzImage("second"), []byte("\x1f\x8bsecond"), 1)
 		status, err := readHostStatus(app, "test", options)
 		if err != nil || status.Updates == nil || !strings.HasPrefix(status.Updates.Build, "local-") || status.Updates.Running != "" {
 			t.Fatalf("status after a local build: %+v, %v", status.Updates, err)
 		}
 		// The same pair again changes nothing.
-		err = runUpgrade(dir, app, options, local)
-		testutil.NoError(t, err)
+		testutil.NoError(t, runUpgrade(dir, app, options, local))
 		expect("the same build again", bzImage("second"), []byte("\x1f\x8bsecond"), 1)
 
 		// --initramfs sends another boot file with the kernel make image built.
 		next := filepath.Join(dir, "initramfs-other.cpio.gz")
 		write(next, []byte("\x1f\x8bthird"))
-		err = runUpgrade(dir, app, options, upgradeOptions{local: true, initramfs: next})
-		testutil.NoError(t, err)
+		testutil.NoError(t, runUpgrade(dir, app, options, upgradeOptions{local: true, initramfs: next}))
 		expect("another boot file", bzImage("second"), []byte("\x1f\x8bthird"), 2)
 
 		// A pair that does not boot leaves the node on both files it had.
@@ -254,16 +247,14 @@ func TestUpgrade(t *testing.T) {
 			hub.Releases[version.Tag()] = map[string][]byte{systemrelease.ManifestFile: manifest, systemrelease.Kernel: kernel, systemrelease.Initramfs: initramfs}
 		}
 		publish("2026.12.4")
-		err = runUpgrade(dir, app, options, upgradeOptions{release: "2026.12.4"})
-		testutil.NoError(t, err)
+		testutil.NoError(t, runUpgrade(dir, app, options, upgradeOptions{release: "2026.12.4"}))
 		expect("a release", bzImage("release 2026.12.4"), []byte("\x1f\x8brelease 2026.12.4"), 4)
 		status, err = readHostStatus(app, "test", options)
 		if err != nil || status.Updates.Running != "2026.12.4" || status.Updates.Build != "" {
 			t.Fatalf("status after a release: %+v, %v", status.Updates, err)
 		}
 		// The node runs it, so sending it again changes nothing.
-		err = runUpgrade(dir, app, options, upgradeOptions{release: "2026.12.4"})
-		testutil.NoError(t, err)
+		testutil.NoError(t, runUpgrade(dir, app, options, upgradeOptions{release: "2026.12.4"}))
 		expect("the release again", bzImage("release 2026.12.4"), []byte("\x1f\x8brelease 2026.12.4"), 4)
 
 		// With no options, ghost sends the release the node's channel names.
@@ -283,8 +274,7 @@ func TestUpgrade(t *testing.T) {
 			t.Fatalf("a channel with no file: %v", err)
 		}
 		point(1, "2026.12.5")
-		err = runUpgrade(dir, app, options, upgradeOptions{})
-		testutil.NoError(t, err)
+		testutil.NoError(t, runUpgrade(dir, app, options, upgradeOptions{}))
 		expect("the channel's release", bzImage("release 2026.12.5"), []byte("\x1f\x8brelease 2026.12.5"), 5)
 		// A manifest replaced since the channel named it is refused.
 		publish("2026.12.6")
@@ -326,11 +316,9 @@ func TestUpgrade(t *testing.T) {
 		secrets := filepath.Join(dir, "credentials")
 		_, private := testkeys.DeployKey(t, secrets)
 		kernel := filepath.Join(dir, "bzImage")
-		err := os.WriteFile(kernel, bzImage("second"), 0600)
-		testutil.NoError(t, err)
+		testutil.NoError(t, os.WriteFile(kernel, bzImage("second"), 0600))
 		initramfs := filepath.Join(dir, "initramfs-node.cpio.gz")
-		err = os.WriteFile(initramfs, []byte("\x1f\x8bsecond"), 0600)
-		testutil.NoError(t, err)
+		testutil.NoError(t, os.WriteFile(initramfs, []byte("\x1f\x8bsecond"), 0600))
 		var dials atomic.Int32
 		originalDial := nodeclient.Dial
 		nodeclient.Dial = func(context.Context, string, string) (net.Conn, error) {
@@ -344,7 +332,7 @@ func TestUpgrade(t *testing.T) {
 
 		// Without a key list the node trusts its image's key, so ghost goes on
 		// to the host.
-		err = keylist.CheckReleaseKey(secrets)
+		err := keylist.CheckReleaseKey(secrets)
 		if err != nil {
 			t.Fatalf("no key list: %v", err)
 		}
@@ -359,8 +347,7 @@ func TestUpgrade(t *testing.T) {
 			}}
 			envelope, err := keys.SignList(list, root)
 			testutil.NoError(t, err)
-			err = keylist.Write(secrets, envelope, true)
-			testutil.NoError(t, err)
+			testutil.NoError(t, keylist.Write(secrets, envelope, true))
 		}
 
 		writeList(1, keys.Entry{Key: deploy, Scopes: keys.DeployScopes})

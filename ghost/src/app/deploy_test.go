@@ -32,8 +32,7 @@ func TestDeploy(t *testing.T) {
 		dir := t.TempDir()
 		bin := filepath.Join(dir, "bin")
 		secrets := filepath.Join(dir, "credentials")
-		err := os.MkdirAll(bin, 0700)
-		testutil.NoError(t, err)
+		testutil.NoError(t, os.MkdirAll(bin, 0700))
 		write := func(path string, data []byte) {
 			t.Helper()
 			if err := os.WriteFile(path, data, 0600); err != nil {

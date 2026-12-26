@@ -13,19 +13,17 @@ import (
 func TestRollback(t *testing.T) {
 	t.Run("a host", func(t *testing.T) {
 		n := enrolledNode(t)
-		err := os.WriteFile(filepath.Join(n.dir, makefileName), []byte("ghost-build:\n\tmkdir -p bin\n\tcp demo.elf bin/app\n"), 0644)
-		testutil.NoError(t, err)
+		testutil.NoError(t, os.WriteFile(filepath.Join(n.dir, makefileName), []byte("ghost-build:\n\tmkdir -p bin\n\tcp demo.elf bin/app\n"), 0644))
 		for _, tag := range []string{"first", "second"} {
-			err = os.WriteFile(filepath.Join(n.dir, "demo.elf"), testutil.Executable(t, false, tag), 0644)
-			testutil.NoError(t, err)
-			err = runDeploy(n.dir, n.app, n.options, deployOptions{})
+			testutil.NoError(t, os.WriteFile(filepath.Join(n.dir, "demo.elf"), testutil.Executable(t, false, tag), 0644))
+			err := runDeploy(n.dir, n.app, n.options, deployOptions{})
 			if err != nil {
 				t.Fatalf("deploy %s: %v", tag, err)
 			}
 		}
 		none := n.options
 		none.Timeout = 0
-		err = runRollback(n.dir, n.app, none, "")
+		err := runRollback(n.dir, n.app, none, "")
 		if exit.Code(err) != exit.CodeUsage {
 			t.Fatalf("rollback with no timeout: %v", err)
 		}

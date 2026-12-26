@@ -22,8 +22,7 @@ func fakeGH(t *testing.T, runs string, fail map[string]string) string {
 	}
 	script += "case \"$1 $2\" in \"run list\") echo '" + runs + "';; esac\n"
 	script += "case \"$1 $2\" in \"release download\") touch \"$7/$5\";; esac\n"
-	err := os.WriteFile(filepath.Join(bin, "gh"), []byte(script), 0755)
-	testutil.NoError(t, err)
+	testutil.NoError(t, os.WriteFile(filepath.Join(bin, "gh"), []byte(script), 0755))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return calls
 }
@@ -43,9 +42,8 @@ func TestReleases(t *testing.T) {
 	hub := Releases{Repo: Project}
 
 	dir := t.TempDir()
-	err := hub.CIRelease("r2026.12.6", "abc", dir)
-	testutil.NoError(t, err)
-	err = hub.CIRelease("r2026.12.6", "def", dir)
+	testutil.NoError(t, hub.CIRelease("r2026.12.6", "abc", dir))
+	err := hub.CIRelease("r2026.12.6", "def", dir)
 	if err == nil || !strings.Contains(err.Error(), "no successful") {
 		t.Errorf("a commit CI never built: %v", err)
 	}
@@ -53,8 +51,7 @@ func TestReleases(t *testing.T) {
 	if err != nil || !found {
 		t.Errorf("download: %t, %v", found, err)
 	}
-	err = hub.Publish("r2026.12.6", []string{"bzImage"}, true)
-	testutil.NoError(t, err)
+	testutil.NoError(t, hub.Publish("r2026.12.6", []string{"bzImage"}, true))
 
 	want := []string{
 		"run list --workflow release-hashes.yml --branch r2026.12.6",

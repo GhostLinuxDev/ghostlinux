@@ -165,8 +165,7 @@ func TestEnrol(t *testing.T) {
 			t.Helper()
 			client.Close()
 			var status nodeclient.Status
-			err := client.Request(ctx, http.MethodGet, "/v1/status", "", nil, &status)
-			testutil.NoError(t, err)
+			testutil.NoError(t, client.Request(ctx, http.MethodGet, "/v1/status", "", nil, &status))
 			return status
 		}
 		fresh := served.Leaf
@@ -178,8 +177,7 @@ func TestEnrol(t *testing.T) {
 
 		// It renews one that is past half its life, keeping its names.
 		var asks nodecert.Identity
-		err = client.Request(ctx, http.MethodGet, "/v1/identity", "", nil, &asks)
-		testutil.NoError(t, err)
+		testutil.NoError(t, client.Request(ctx, http.MethodGet, "/v1/identity", "", nil, &asks))
 		request, err := nodecert.ParseRequest(asks.Request)
 		testutil.NoError(t, err)
 		age := func() *x509.Certificate {
@@ -191,8 +189,7 @@ func TestEnrol(t *testing.T) {
 				BasicConstraintsValid: true, IPAddresses: fresh.IPAddresses, DNSNames: fresh.DNSNames,
 			}, deploykey.IssuerCertificate(public), request.PublicKey, private)
 			testutil.NoError(t, err)
-			err = node.Install(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
-			testutil.NoError(t, err)
+			testutil.NoError(t, node.Install(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})))
 			served, _ := node.GetCertificate(nil)
 			return served.Leaf
 		}
@@ -342,8 +339,7 @@ func TestEnrol(t *testing.T) {
 		dir := t.TempDir()
 		secrets := filepath.Join(dir, "credentials")
 		public, _ := testkeys.DeployKey(t, secrets)
-		err := os.WriteFile(signing.Path(secrets)+".pub", []byte(keys.Ed25519Key(public).String()+"\n"), 0644)
-		testutil.NoError(t, err)
+		testutil.NoError(t, os.WriteFile(signing.Path(secrets)+".pub", []byte(keys.Ed25519Key(public).String()+"\n"), 0644))
 
 		store, node := newStore(t, dir)
 		keyring, err := keys.NewKeyring([]ed25519.PublicKey{public}, nil, func(data []byte) error {
@@ -370,8 +366,7 @@ func TestEnrol(t *testing.T) {
 		// The operator makes a root, and enrol gives the node the list and a
 		// certificate from the deploy key.
 		rootAnswers(t, "", "root passphrase")
-		err = makeRoot(secrets, "root", &strings.Builder{})
-		testutil.NoError(t, err)
+		testutil.NoError(t, makeRoot(secrets, "root", &strings.Builder{}))
 		err = runEnrol(dir, app, options, enrolOptions{fingerprint: node.Fingerprint()})
 		if err != nil {
 			t.Fatalf("enrol with the key list: %v", err)
@@ -392,8 +387,7 @@ func TestEnrol(t *testing.T) {
 		// The root adds a key, and a deploy's status check passes it on.
 		t.Setenv(rootkey.Passphrase.Variable, "root passphrase")
 		ci := keys.Ed25519Key(ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize)).Public().(ed25519.PublicKey))
-		err = addKey(secrets, ci.String(), keysOptions{label: "ci", scopes: "deploy", apps: "demo"}, &strings.Builder{})
-		testutil.NoError(t, err)
+		testutil.NoError(t, addKey(secrets, ci.String(), keysOptions{label: "ci", scopes: "deploy", apps: "demo"}, &strings.Builder{}))
 		client, err := nodeclient.New(app, "test", "127.0.0.1:44678", false)
 		testutil.NoError(t, err)
 		defer client.Close()

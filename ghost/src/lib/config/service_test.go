@@ -15,32 +15,26 @@ func TestReadService(t *testing.T) {
 	if err != nil || found {
 		t.Fatalf("no config file: found %v, error %v", found, err)
 	}
-	err = os.Mkdir(filepath.Join(dir, "secrets"), 0700)
-	testutil.NoError(t, err)
+	testutil.NoError(t, os.Mkdir(filepath.Join(dir, "secrets"), 0700))
 	path := filepath.Join(dir, serviceFileName)
-	err = os.WriteFile(path, []byte("API_KEY=secret\n"), 0644)
-	testutil.NoError(t, err)
+	testutil.NoError(t, os.WriteFile(path, []byte("API_KEY=secret\n"), 0644))
 	_, _, err = ReadService(dir)
 	if exit.Code(err) != exit.CodeFailed {
 		t.Fatalf("a config other users can read: %v", err)
 	}
-	err = os.Chmod(path, 0600)
-	testutil.NoError(t, err)
+	testutil.NoError(t, os.Chmod(path, 0600))
 	data, found, err := ReadService(dir)
 	if err != nil || !found || string(data) != "API_KEY=secret\n" {
 		t.Fatalf("private config: %q, found %v, error %v", data, found, err)
 	}
 	// The folder must be private too.
-	err = os.Chmod(filepath.Dir(path), 0755)
-	testutil.NoError(t, err)
+	testutil.NoError(t, os.Chmod(filepath.Dir(path), 0755))
 	_, _, err = ReadService(dir)
 	if exit.Code(err) != exit.CodeFailed {
 		t.Fatalf("a config in a folder other users can read: %v", err)
 	}
-	err = os.Chmod(filepath.Dir(path), 0700)
-	testutil.NoError(t, err)
-	err = os.WriteFile(path, make([]byte, maxServiceConfig+1), 0600)
-	testutil.NoError(t, err)
+	testutil.NoError(t, os.Chmod(filepath.Dir(path), 0700))
+	testutil.NoError(t, os.WriteFile(path, make([]byte, maxServiceConfig+1), 0600))
 	_, _, err = ReadService(dir)
 	if exit.Code(err) != exit.CodeUsage {
 		t.Fatalf("an oversized config: %v", err)
@@ -51,16 +45,13 @@ func TestReadService(t *testing.T) {
 // new name, rather than the app being sent an empty config.
 func TestReadServiceRefusesTheOldName(t *testing.T) {
 	dir := t.TempDir()
-	err := os.Mkdir(filepath.Join(dir, "secrets"), 0700)
-	testutil.NoError(t, err)
-	err = os.WriteFile(filepath.Join(dir, oldServiceFileName), []byte("API_KEY=secret\n"), 0600)
-	testutil.NoError(t, err)
-	_, _, err = ReadService(dir)
+	testutil.NoError(t, os.Mkdir(filepath.Join(dir, "secrets"), 0700))
+	testutil.NoError(t, os.WriteFile(filepath.Join(dir, oldServiceFileName), []byte("API_KEY=secret\n"), 0600))
+	_, _, err := ReadService(dir)
 	if exit.Code(err) != exit.CodeFailed {
 		t.Fatalf("a config under its old name: %v", err)
 	}
-	err = os.WriteFile(filepath.Join(dir, serviceFileName), []byte("API_KEY=secret\n"), 0600)
-	testutil.NoError(t, err)
+	testutil.NoError(t, os.WriteFile(filepath.Join(dir, serviceFileName), []byte("API_KEY=secret\n"), 0600))
 	_, _, err = ReadService(dir)
 	if exit.Code(err) != exit.CodeFailed {
 		t.Fatalf("a config under both names: %v", err)

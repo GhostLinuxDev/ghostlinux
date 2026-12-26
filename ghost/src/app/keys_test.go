@@ -16,8 +16,7 @@ import (
 func TestKeys(t *testing.T) {
 	secrets := operatorSecrets(t)
 	rootAnswers(t, "", "root passphrase")
-	err := runRoot("new", nil, rootOptions{})
-	testutil.NoError(t, err)
+	testutil.NoError(t, runRoot("new", nil, rootOptions{}))
 	rootAnswers(t, "root passphrase", "")
 	ci := "ed25519:" + strings.Repeat("ab", 32)
 	for _, test := range []struct {
@@ -30,12 +29,12 @@ func TestKeys(t *testing.T) {
 		{"add", []string{ci, "extra"}},
 		{"rotate", nil},
 	} {
-		err = runKeys(test.subcommand, test.args, keysOptions{})
+		err := runKeys(test.subcommand, test.args, keysOptions{})
 		if exit.Code(err) != exit.CodeUsage {
 			t.Errorf("ghost keys %s %q: %v", test.subcommand, test.args, err)
 		}
 	}
-	err = runKeys("add", []string{ci}, keysOptions{label: "ci", scopes: "deploy", apps: "demo"})
+	err := runKeys("add", []string{ci}, keysOptions{label: "ci", scopes: "deploy", apps: "demo"})
 	if err != nil {
 		t.Fatalf("add: %v", err)
 	}

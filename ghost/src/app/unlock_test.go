@@ -40,8 +40,7 @@ func TestUnlock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unlock: %v", err)
 	}
-	err = knocks.SetReadDeadline(time.Now().Add(time.Second))
-	testutil.NoError(t, err)
+	testutil.NoError(t, knocks.SetReadDeadline(time.Now().Add(time.Second)))
 	packet := make([]byte, 2048)
 	size, _, err := knocks.ReadFrom(packet)
 	if err != nil || size == 0 {

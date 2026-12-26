@@ -32,8 +32,7 @@ func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { retu
 // from the start, so that a request whose connection fails can be retried.
 func TestRequestSendsFileBody(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "app")
-	err := os.WriteFile(path, []byte("the app"), 0755)
-	testutil.NoError(t, err)
+	testutil.NoError(t, os.WriteFile(path, []byte("the app"), 0755))
 	body, err := NewFileBody(path, []byte("head "), []byte(" tail"))
 	testutil.NoError(t, err)
 	defer body.Close()
@@ -57,8 +56,7 @@ func TestRequestSendsFileBody(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusCreated, Body: io.NopCloser(strings.NewReader("")), Header: http.Header{}}, nil
 	})
 	client := &Client{baseURL: "https://node.test", http: &http.Client{Transport: transport}}
-	err = client.Request(context.Background(), http.MethodPut, "/v1/releases/abc", "application/octet-stream", body, nil)
-	testutil.NoError(t, err)
+	testutil.NoError(t, client.Request(context.Background(), http.MethodPut, "/v1/releases/abc", "application/octet-stream", body, nil))
 }
 
 func TestRenewalDue(t *testing.T) {

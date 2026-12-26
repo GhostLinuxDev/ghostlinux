@@ -14,8 +14,7 @@ func TestGitHub(t *testing.T) {
 	hub.Builds["r2026.12.6"] = map[string][]byte{"bzImage": []byte("kernel"), "ghost-linux-amd64": []byte("ghost")}
 
 	dir := t.TempDir()
-	err := hub.CIRelease("r2026.12.6", "abc", dir)
-	testutil.NoError(t, err)
+	testutil.NoError(t, hub.CIRelease("r2026.12.6", "abc", dir))
 	kernel, err := os.ReadFile(filepath.Join(dir, "release", "bzImage"))
 	if err != nil || string(kernel) != "kernel" {
 		t.Fatalf("CI's kernel: %q, %v", kernel, err)
@@ -30,8 +29,7 @@ func TestGitHub(t *testing.T) {
 	}
 
 	path := filepath.Join(dir, "release", "bzImage")
-	err = hub.Publish("r2026.12.6", []string{path}, false)
-	testutil.NoError(t, err)
+	testutil.NoError(t, hub.Publish("r2026.12.6", []string{path}, false))
 	err = hub.Publish("r2026.12.6", []string{path}, false)
 	if err == nil {
 		t.Error("published a file twice without replace")

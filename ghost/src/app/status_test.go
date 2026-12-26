@@ -48,10 +48,8 @@ func TestStatus(t *testing.T) {
 		if local != "" {
 			t.Fatalf("no manifest gave %q", local)
 		}
-		err = os.MkdirAll(filepath.Join(dir, "bin"), 0755)
-		testutil.NoError(t, err)
-		err = os.WriteFile(filepath.Join(dir, "bin", "manifest.json"), []byte(`{"sha256":"abc"}`), 0644)
-		testutil.NoError(t, err)
+		testutil.NoError(t, os.MkdirAll(filepath.Join(dir, "bin"), 0755))
+		testutil.NoError(t, os.WriteFile(filepath.Join(dir, "bin", "manifest.json"), []byte(`{"sha256":"abc"}`), 0644))
 		local, err = appbuild.LocalBuild(dir, nodeclient.Status{})
 		testutil.NoError(t, err)
 		if local != "abc" {

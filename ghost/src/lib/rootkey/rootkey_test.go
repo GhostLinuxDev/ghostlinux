@@ -116,8 +116,7 @@ func TestOpenSigning(t *testing.T) {
 	if err == nil {
 		t.Error("opened a root with the wrong passphrase")
 	}
-	err = os.Chmod(Path(secrets, "main"), 0644)
-	testutil.NoError(t, err)
+	testutil.NoError(t, os.Chmod(Path(secrets, "main"), 0644))
 	t.Setenv(Passphrase.Variable, "correct horse")
 	_, err = OpenSigning(secrets, one, "", "")
 	if err == nil {

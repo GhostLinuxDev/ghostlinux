@@ -26,8 +26,7 @@ func testList(t *testing.T, secrets string) (*keys.HybridKey, *keys.List) {
 	}}
 	envelope, err := keys.SignList(list, root)
 	testutil.NoError(t, err)
-	err = Write(secrets, envelope, false)
-	testutil.NoError(t, err)
+	testutil.NoError(t, Write(secrets, envelope, false))
 	_, current, err := Read(secrets)
 	testutil.NoError(t, err)
 	return root, current
@@ -60,8 +59,7 @@ func TestSignNext(t *testing.T) {
 	if err == nil {
 		t.Error("a key that is not a root of the list signed its next version")
 	}
-	err = SignNext(secrets, current, next, root)
-	testutil.NoError(t, err)
+	testutil.NoError(t, SignNext(secrets, current, next, root))
 	_, written, err := Read(secrets)
 	testutil.NoError(t, err)
 	_, found := written.Find(keys.Ed25519Key(ci))
@@ -113,8 +111,7 @@ func TestReadPublicKey(t *testing.T) {
 		"bad.pub":   "nonsense:00",
 	}
 	for name, text := range files {
-		err = os.WriteFile(filepath.Join(dir, name), []byte(text), 0644)
-		testutil.NoError(t, err)
+		testutil.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(text), 0644))
 	}
 	for _, name := range []string{"named.pub", "bare.pub"} {
 		key, err := ReadPublicKey(filepath.Join(dir, name))

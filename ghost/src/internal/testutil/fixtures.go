@@ -34,11 +34,9 @@ func Executable(t *testing.T, dynamic bool, tag string) []byte {
 		header.Phoff, header.Phnum = 64, 1
 	}
 	var out bytes.Buffer
-	err := binary.Write(&out, binary.LittleEndian, header)
-	NoError(t, err)
+	NoError(t, binary.Write(&out, binary.LittleEndian, header))
 	for _, prog := range progs {
-		err = binary.Write(&out, binary.LittleEndian, prog)
-		NoError(t, err)
+		NoError(t, binary.Write(&out, binary.LittleEndian, prog))
 	}
 	out.WriteString(tag)
 	return out.Bytes()

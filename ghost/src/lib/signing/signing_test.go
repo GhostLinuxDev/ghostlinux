@@ -137,12 +137,10 @@ func TestDeployKeyPassphrase(t *testing.T) {
 
 func TestProtectExistingKey(t *testing.T) {
 	secrets := filepath.Join(t.TempDir(), "secrets")
-	err := os.MkdirAll(filepath.Dir(Path(secrets)), 0700)
-	testutil.NoError(t, err)
+	testutil.NoError(t, os.MkdirAll(filepath.Dir(Path(secrets)), 0700))
 	seed := bytes.Repeat([]byte{9}, ed25519.SeedSize)
 	path := Path(secrets)
-	err = os.WriteFile(path, seed, 0600)
-	testutil.NoError(t, err)
+	testutil.NoError(t, os.WriteFile(path, seed, 0600))
 	// A key without a passphrase loads without asking.
 	asked := answers(t)
 	plain, err := Load(secrets)
@@ -182,8 +180,7 @@ func TestProtectExistingKey(t *testing.T) {
 	}
 
 	// Anything else in the file is refused.
-	err = os.WriteFile(path, []byte("not a key"), 0600)
-	testutil.NoError(t, err)
+	testutil.NoError(t, os.WriteFile(path, []byte("not a key"), 0600))
 	delete(opened, path)
 	_, err = Load(secrets)
 	if err == nil {

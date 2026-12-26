@@ -81,8 +81,7 @@ func TestReleaseReview(t *testing.T) {
 	if err != nil || builds != 1 || !strings.Contains(out.String(), "The 2 commits since r2026.12.2 are all signed by keys you trust.\n") {
 		t.Fatalf("signed commits: %v, %d builds:\n%s", err, builds, out.String())
 	}
-	err = os.Remove(filepath.Join(root, releaseOutput, ManifestFile))
-	testutil.NoError(t, err)
+	testutil.NoError(t, os.Remove(filepath.Join(root, releaseOutput, ManifestFile)))
 
 	// One that is not signed is listed alone, with no control codes.
 	commit("fifth\n", "fifth")

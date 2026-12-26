@@ -202,18 +202,15 @@ func TestRoot(t *testing.T) {
 	t.Run("root file", func(t *testing.T) {
 		secrets := filepath.Join(t.TempDir(), "secrets")
 		rootAnswers(t, "root passphrase", "root passphrase")
-		err := makeRoot(secrets, "root", &bytes.Buffer{})
-		testutil.NoError(t, err)
+		testutil.NoError(t, makeRoot(secrets, "root", &bytes.Buffer{}))
 		// The root goes to a USB stick, whose files have loose modes, without
 		// its public key.
 		stick := t.TempDir()
 		moved := filepath.Join(stick, "root.key")
-		err = os.Rename(rootkey.Path(secrets, "root"), moved)
-		testutil.NoError(t, err)
-		err = os.Chmod(moved, 0755)
-		testutil.NoError(t, err)
+		testutil.NoError(t, os.Rename(rootkey.Path(secrets, "root"), moved))
+		testutil.NoError(t, os.Chmod(moved, 0755))
 		ci := "ed25519:" + strings.Repeat("ab", 32)
-		err = addKey(secrets, ci, keysOptions{label: "ci"}, &bytes.Buffer{})
+		err := addKey(secrets, ci, keysOptions{label: "ci"}, &bytes.Buffer{})
 		if err == nil {
 			t.Fatal("signed with no root on this machine")
 		}
@@ -243,8 +240,7 @@ func TestRoot(t *testing.T) {
 			t.Fatalf("a root not in the list: %v, asked %d times", err, *asked)
 		}
 		// Without its public key, it is refused once opened.
-		err = os.Remove(rootkey.Path(other, "other") + ".pub")
-		testutil.NoError(t, err)
+		testutil.NoError(t, os.Remove(rootkey.Path(other, "other")+".pub"))
 		t.Setenv(rootkey.Passphrase.Variable, "other passphrase")
 		err = removeKey(secrets, "ci", rootOptions{rootFile: rootkey.Path(other, "other")}, false, &bytes.Buffer{})
 		if err == nil {
@@ -264,8 +260,7 @@ func TestRoot(t *testing.T) {
 		deploy, err := keys.ParsePublicKey(deployPublic)
 		testutil.NoError(t, err)
 		raw, _ := deploy.Ed25519()
-		err = os.WriteFile(signing.Path(secrets)+".pub", []byte(hex.EncodeToString(raw)+"\n"), 0644)
-		testutil.NoError(t, err)
+		testutil.NoError(t, os.WriteFile(signing.Path(secrets)+".pub", []byte(hex.EncodeToString(raw)+"\n"), 0644))
 		rootAnswers(t, "", "root passphrase")
 		var out bytes.Buffer
 		err = makeRoot(secrets, "root", &out)
@@ -283,8 +278,7 @@ func TestRoot(t *testing.T) {
 		secrets := filepath.Join(t.TempDir(), "secrets")
 		_, err := signing.Generate(secrets)
 		testutil.NoError(t, err)
-		err = os.WriteFile(signing.Path(secrets)+".pub", []byte("not a key\n"), 0644)
-		testutil.NoError(t, err)
+		testutil.NoError(t, os.WriteFile(signing.Path(secrets)+".pub", []byte("not a key\n"), 0644))
 		rootAnswers(t, "", "root passphrase")
 		err = makeRoot(secrets, "root", &bytes.Buffer{})
 		if err == nil || config.Exists(filepath.Dir(rootkey.Path(secrets, "root"))) {
@@ -298,10 +292,9 @@ func TestRoot(t *testing.T) {
 		secrets := filepath.Join(t.TempDir(), "secrets")
 		answers(t)
 		t.Setenv(rootkey.NewPassphrase.Variable, "new root passphrase")
-		err := makeRoot(secrets, "root", &bytes.Buffer{})
-		testutil.NoError(t, err)
+		testutil.NoError(t, makeRoot(secrets, "root", &bytes.Buffer{}))
 		t.Setenv(rootkey.Passphrase.Variable, "new root passphrase")
-		_, err = rootkey.OpenSigning(secrets, mustOwnList(t, secrets), "", "")
+		_, err := rootkey.OpenSigning(secrets, mustOwnList(t, secrets), "", "")
 		if err != nil {
 			t.Fatalf("the root does not open with the passphrase it was made with: %v", err)
 		}

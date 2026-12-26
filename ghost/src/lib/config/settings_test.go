@@ -33,8 +33,7 @@ func TestNodeSettingsTakeTheLogFromGohostEnv(t *testing.T) {
 			t.Fatalf("%s: %v", test.name, err)
 		}
 		path := filepath.Join(t.TempDir(), "node.json")
-		err = os.WriteFile(path, data, 0600)
-		testutil.NoError(t, err)
+		testutil.NoError(t, os.WriteFile(path, data, 0600))
 		node, err := settings.Load(path)
 		if err != nil {
 			t.Fatalf("%s: %v", test.name, err)

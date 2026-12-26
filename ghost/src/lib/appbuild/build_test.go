@@ -28,9 +28,8 @@ func TestCheckExecutable(t *testing.T) {
 		"not ELF":      {[]byte("#!/bin/sh\n"), "not a Linux executable"},
 	} {
 		path := filepath.Join(dir, name)
-		err := os.WriteFile(path, test.data, 0755)
-		testutil.NoError(t, err)
-		err = checkExecutable(path)
+		testutil.NoError(t, os.WriteFile(path, test.data, 0755))
+		err := checkExecutable(path)
 		if test.want == "" && err != nil || test.want != "" && (err == nil || !strings.Contains(err.Error(), test.want)) {
 			t.Errorf("%s: %v; want %q", name, err, test.want)
 		}
@@ -41,8 +40,7 @@ func TestBuildRunsMake(t *testing.T) {
 	app := t.TempDir()
 	write := func(name string, data []byte) {
 		t.Helper()
-		err := os.WriteFile(filepath.Join(app, name), data, 0644)
-		testutil.NoError(t, err)
+		testutil.NoError(t, os.WriteFile(filepath.Join(app, name), data, 0644))
 	}
 	appConfig := config.App{Name: "demo"}
 	// Outside Git, a build has no revision and is never counted as changed.
