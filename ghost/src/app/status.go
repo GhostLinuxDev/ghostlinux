@@ -15,7 +15,7 @@ import (
 // Shows the status of each host in turn, and stops at the first it cannot
 // read.
 func runStatus(dir string, app config.App, options hosts.Options) error {
-	return options.RunForStatus(app, func(name string, _ bool) (nodeclient.Status, error) {
+	return options.RunForStatus(app, os.Stdout, func(name string, _ bool) (nodeclient.Status, error) {
 		return hostStatusOf(dir, app, name, options)
 	})
 }

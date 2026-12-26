@@ -134,7 +134,7 @@ func channelRelease(app config.App, hosts []string, options hosts.Options, fetch
 	}
 	named, err := systemrelease.ReadChannel(projectReleases, fetched, channel, keyring)
 	if err != nil {
-		return release.Version{}, "", exit.Failed(err)
+		return release.Version{}, "", err
 	}
 	if named == nil {
 		return release.Version{}, "", exit.Failed(fmt.Errorf("no release is published for the %s channel", channel))

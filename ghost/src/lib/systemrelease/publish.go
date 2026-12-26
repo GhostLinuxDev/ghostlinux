@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
@@ -155,8 +156,11 @@ func checkFile(manifest *release.Manifest, name, path string) error {
 func ReadChannel(host Host, dir, channel string, keyring *keys.Keyring) (*release.Channel, error) {
 	name := channel + ".json"
 	found, err := host.Download(github.ChannelsRelease, name, dir)
-	if err != nil || !found {
-		return nil, err
+	if err != nil {
+		return nil, exit.Failed(err)
+	}
+	if !found {
+		return nil, nil
 	}
 	data, err := os.ReadFile(filepath.Join(dir, name))
 	if err != nil {
@@ -164,10 +168,10 @@ func ReadChannel(host Host, dir, channel string, keyring *keys.Keyring) (*releas
 	}
 	current, err := release.OpenChannel(data, keyring)
 	if err != nil {
-		return nil, fmt.Errorf("the published %s: %w", name, err)
+		return nil, exit.Failed(fmt.Errorf("the published %s: %w", name, err))
 	}
 	if current.Channel != channel {
-		return nil, fmt.Errorf("the published %s is for the %s channel", name, current.Channel)
+		return nil, exit.Failed(fmt.Errorf("the published %s is for the %s channel", name, current.Channel))
 	}
 	return current, nil
 }

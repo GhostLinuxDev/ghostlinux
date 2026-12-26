@@ -3,6 +3,7 @@ package hosts
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
@@ -37,7 +38,7 @@ func Run[T interface{ Print() }](names []string, asJSON bool, run func(string) (
 }
 
 // RunForStatus reports successful hosts even if a later one fails.
-func (options Options) RunForStatus(app config.App, run func(string, bool) (nodeclient.Status, error)) error {
+func (options Options) RunForStatus(app config.App, out io.Writer, run func(string, bool) (nodeclient.Status, error)) error {
 	names, err := options.Targets(app)
 	if err != nil {
 		return err
@@ -57,7 +58,7 @@ func (options Options) RunForStatus(app config.App, run func(string, bool) (node
 		}
 	}
 	if options.JSON {
-		writeErr := report.PrintResults(os.Stdout, results, options.Host)
+		writeErr := report.PrintResults(out, results, options.Host)
 		if writeErr != nil {
 			return writeErr
 		}
