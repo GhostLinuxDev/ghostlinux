@@ -118,7 +118,7 @@ func TestDeployRecoversBadSelection(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			s := &Server{Root: root, App: "demo", Keys: []ed25519.PublicKey{testKey.Public().(ed25519.PublicKey)}, BootError: test.bootError, Activate: succeed}
+			s := &Server{Root: root, App: "demo", Keyring: testKeyring(t, testPublic), BootError: test.bootError, Activate: succeed}
 			handler := s.Handler()
 			// Staging for an upload that arrives after startup.
 			staging := filepath.Join(root, "releases", stagingPrefix+"1")
@@ -155,7 +155,7 @@ func TestDeployRecoversBadSelection(t *testing.T) {
 func TestRollbackRecoversBadRelease(t *testing.T) {
 	root := brokenStore(t, brokenRelease+"\n"+goodRelease+"\n")
 	var checked string
-	s := &Server{Root: root, App: "demo", Keys: []ed25519.PublicKey{testKey.Public().(ed25519.PublicKey)}, Activate: func(id, path string, _ time.Duration, _ Signer, persist func() error) error {
+	s := &Server{Root: root, App: "demo", Keyring: testKeyring(t, testPublic), Activate: func(id, path string, _ time.Duration, _ Signer, persist func() error) error {
 		checked = id + path
 		return persist()
 	}}
@@ -172,7 +172,7 @@ func TestRollbackRecoversBadRelease(t *testing.T) {
 
 func TestFailedRecoveryKeepsStartupError(t *testing.T) {
 	root := brokenStore(t, brokenRelease+"\n"+goodRelease+"\n")
-	s := &Server{Root: root, App: "demo", Keys: []ed25519.PublicKey{testKey.Public().(ed25519.PublicKey)}, Activate: func(string, string, time.Duration, Signer, func() error) error {
+	s := &Server{Root: root, App: "demo", Keyring: testKeyring(t, testPublic), Activate: func(string, string, time.Duration, Signer, func() error) error {
 		return errors.New("health check failed")
 	}}
 	handler := s.Handler()
@@ -186,7 +186,7 @@ func TestFailedRecoveryKeepsStartupError(t *testing.T) {
 // A running host still reports a selection it can no longer read.
 func TestRunningHostReportsUnreadableSelection(t *testing.T) {
 	root := brokenStore(t, goodRelease+"\n\n")
-	handler := (&Server{Root: root, App: "demo"}).Handler()
+	handler := (&Server{Root: root, App: "demo", Keyring: testKeyring(t)}).Handler()
 	err := os.WriteFile(filepath.Join(root, "selection"), []byte("!!\n"), 0644)
 	if err != nil {
 		t.Fatal(err)
@@ -209,7 +209,7 @@ func TestPublishReplacesDamagedRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Server{Root: root, App: "demo", Keys: []ed25519.PublicKey{public}}
+	s := &Server{Root: root, App: "demo", Keyring: testKeyring(t, public)}
 	files := map[string][]byte{"app": []byte("app"), "manifest": []byte("{}"), "signature": ed25519.Sign(private, []byte("{}"))}
 	publish(t, s, brokenRelease, files)
 	err = s.checkRelease(brokenRelease)

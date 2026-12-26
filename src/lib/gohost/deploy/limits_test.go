@@ -30,7 +30,7 @@ func TestRequestLimits(t *testing.T) {
 	unlimitedRequests = false
 	t.Cleanup(func() { unlimitedRequests = true })
 	relaxed := false
-	store := &Server{Root: t.TempDir(), App: "app", Relaxed: func() bool { return relaxed }}
+	store := &Server{Root: t.TempDir(), App: "app", Keyring: testKeyring(t), Relaxed: func() bool { return relaxed }}
 	api := store.Handler()
 	send := func(key ed25519.PublicKey, method, path string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, path, nil)

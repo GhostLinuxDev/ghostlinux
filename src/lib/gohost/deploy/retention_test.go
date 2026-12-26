@@ -1,7 +1,6 @@
 package deploy
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -29,7 +28,7 @@ func TestPruneOnlyAfterVerifiedActivation(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &Server{
-		Root: root, App: "demo", Keys: []ed25519.PublicKey{testKey.Public().(ed25519.PublicKey)},
+		Root: root, App: "demo", Keyring: testKeyring(t, testPublic),
 		Activate: func(id, path string, timeout time.Duration, _ Signer, persist func() error) error {
 			if id == bad {
 				return errors.New("health check failed")

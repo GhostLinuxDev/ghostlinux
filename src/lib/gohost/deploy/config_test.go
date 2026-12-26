@@ -1,7 +1,6 @@
 package deploy
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"net/http"
 	"os"
@@ -15,7 +14,7 @@ func TestConfigAppliesWithActivation(t *testing.T) {
 	root := brokenStore(t, goodRelease+"\n\n")
 	var activated []string
 	var activateErr error
-	s := &Server{Root: root, App: "demo", Keys: []ed25519.PublicKey{testKey.Public().(ed25519.PublicKey)}, Activate: func(id, _ string, _ time.Duration, _ Signer, persist func() error) error {
+	s := &Server{Root: root, App: "demo", Keyring: testKeyring(t, testPublic), Activate: func(id, _ string, _ time.Duration, _ Signer, persist func() error) error {
 		// A candidate sees the staged config. A restart does not.
 		candidate, err := os.ReadFile(ConfigPath(root, true))
 		if err != nil {

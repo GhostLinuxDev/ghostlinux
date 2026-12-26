@@ -11,11 +11,22 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
+var testPublic = testKey.Public().(ed25519.PublicKey)
+
+func testKeyring(t testing.TB, public ...ed25519.PublicKey) *keys.Keyring {
+	t.Helper()
+	ring, err := keys.NewKeyring(public, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ring
+}
+
 // An image can carry the next deploy key beside the current one.
 func TestEitherKeySigns(t *testing.T) {
 	next := ed25519.NewKeyFromSeed([]byte(strings.Repeat("n", ed25519.SeedSize)))
 	stranger := ed25519.NewKeyFromSeed([]byte(strings.Repeat("s", ed25519.SeedSize)))
-	s := &Server{Keys: []ed25519.PublicKey{testKey.Public().(ed25519.PublicKey), next.Public().(ed25519.PublicKey)}}
+	s := &Server{Keyring: testKeyring(t, testPublic, next.Public().(ed25519.PublicKey))}
 	manifest := []byte("{}")
 	for name, key := range map[string]ed25519.PrivateKey{"current": testKey, "next": next} {
 		signed, err := intent.Sign(key, intent.Intent{App: "demo"})
@@ -35,14 +46,14 @@ func TestEitherKeySigns(t *testing.T) {
 	if err == nil || s.signedBy(manifest, ed25519.Sign(stranger, manifest)) {
 		t.Error("a key the host does not carry was accepted")
 	}
-	_, err = (&Server{}).verifyIntent(signed)
+	_, err = (&Server{Keyring: testKeyring(t)}).verifyIntent(signed)
 	if err == nil {
 		t.Error("a host with no keys accepted an intent")
 	}
 }
 
 func TestOneUploadAtATime(t *testing.T) {
-	s := &Server{Root: brokenStore(t, goodRelease+"\n\n"), App: "demo"}
+	s := &Server{Root: brokenStore(t, goodRelease+"\n\n"), App: "demo", Keyring: testKeyring(t)}
 	handler := s.Handler()
 	uploading.Lock()
 	w := call(t, handler, http.MethodPut, "/v1/releases/"+newRelease, "")
@@ -60,15 +71,12 @@ func TestOneUploadAtATime(t *testing.T) {
 // calls that key.
 func TestActivationNamesTheSigner(t *testing.T) {
 	root := testRoot(t)
-	key := keys.Ed25519Key(testKey.Public().(ed25519.PublicKey))
-	listed, err := keys.NewKeyring(nil, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	key := keys.Ed25519Key(testPublic)
+	listed := testKeyring(t)
 	list := keys.List{Name: "operator", Version: 1, Keys: []keys.Entry{
 		{Key: root.Public(), Label: "root", Scopes: []string{keys.ScopeRoot}},
 		{Key: key, Label: "laptop", Scopes: keys.DeployScopes}}}
-	_, err = listed.Install(keys.OperatorScopes, []keys.PublicKey{root.Public()}, signList(t, list, root))
+	_, err := listed.Install(keys.OperatorScopes, []keys.PublicKey{root.Public()}, signList(t, list, root))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,11 +86,10 @@ func TestActivationNamesTheSigner(t *testing.T) {
 		want    Signer
 	}{
 		{"a key in a list", listed, Signer{Key: key.Fingerprint(), Label: "laptop"}},
-		{"a key the image carries", nil, Signer{Key: key.Fingerprint()}},
+		{"a key the image carries", testKeyring(t, testPublic), Signer{Key: key.Fingerprint()}},
 	} {
 		var got []Signer
 		s := &Server{Root: brokenStore(t, goodRelease+"\n\n"), App: "demo", Keyring: test.keyring,
-			Keys: []ed25519.PublicKey{testKey.Public().(ed25519.PublicKey)},
 			Activate: func(_, _ string, _ time.Duration, signer Signer, persist func() error) error {
 				got = append(got, signer)
 				return persist()

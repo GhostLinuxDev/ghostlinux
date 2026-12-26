@@ -78,7 +78,7 @@ func BenchmarkNodeStatus(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
-	s := &Server{Root: root, App: "demo"}
+	s := &Server{Root: root, App: "demo", Keyring: testKeyring(b)}
 	r := httptest.NewRequest("GET", "/v1/status", nil)
 	for b.Loop() {
 		w := httptest.NewRecorder()
@@ -90,7 +90,7 @@ func BenchmarkNodeStatus(b *testing.B) {
 }
 
 func TestStatusSnapshot(t *testing.T) {
-	s := &Server{Root: t.TempDir()}
+	s := &Server{Root: t.TempDir(), Keyring: testKeyring(t)}
 	s.Logs = func() []string {
 		if !s.mu.TryLock() {
 			t.Fatal("status collected logs under deployment lock")

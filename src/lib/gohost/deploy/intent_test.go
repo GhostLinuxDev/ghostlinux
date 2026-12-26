@@ -65,7 +65,7 @@ func signedIntent(t *testing.T, s *Server, release string) string {
 func TestActivationRequiresIntent(t *testing.T) {
 	root := brokenStore(t, goodRelease+"\n\n")
 	var activated []string
-	s := &Server{Root: root, App: "demo", Keys: []ed25519.PublicKey{testKey.Public().(ed25519.PublicKey)},
+	s := &Server{Root: root, App: "demo", Keyring: testKeyring(t, testPublic),
 		Activate: func(id, path string, _ time.Duration, _ Signer, persist func() error) error {
 			activated = append(activated, id+" "+path)
 			return persist()

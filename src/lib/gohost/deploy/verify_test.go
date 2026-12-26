@@ -56,7 +56,7 @@ func TestVerifyRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	trust := Trust{App: "app", Keys: []ed25519.PublicKey{public}}
+	trust := Trust{App: "app", Keyring: testKeyring(t, public)}
 	binary := []byte("the release")
 
 	tests := []struct {
@@ -95,9 +95,9 @@ func TestVerifyRelease(t *testing.T) {
 				}
 			}},
 		{name: "signed by another key", trust: trust, signer: otherKey, want: "signature could not be verified"},
-		{name: "signed for another app", trust: Trust{App: "shop", Keys: trust.Keys}, signer: key,
+		{name: "signed for another app", trust: Trust{App: "shop", Keyring: trust.Keyring}, signer: key,
 			want: "does not match the app"},
-		{name: "host with no keys", trust: Trust{App: "app"}, signer: key, want: "signature could not be verified"},
+		{name: "host with no keys", trust: Trust{App: "app", Keyring: testKeyring(t)}, signer: key, want: "signature could not be verified"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -119,7 +119,7 @@ func TestVerifyReleaseUnderAnotherID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	trust := Trust{App: "app", Keys: []ed25519.PublicKey{public}}
+	trust := Trust{App: "app", Keyring: testKeyring(t, public)}
 	root := t.TempDir()
 	id := storedRelease(t, root, "app", key, []byte("the release"))
 	other := strings.Repeat("c", 64)

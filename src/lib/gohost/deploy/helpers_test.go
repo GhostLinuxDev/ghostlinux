@@ -20,21 +20,21 @@ import (
 // the times a helper's selected release changed.
 func helperNode(t *testing.T) (*Server, http.Handler, *int) {
 	t.Helper()
-	keys := []ed25519.PublicKey{testKey.Public().(ed25519.PublicKey)}
+	ring := testKeyring(t, testPublic)
 	changed := new(int)
-	services := &Services{Root: filepath.Join(t.TempDir(), "services"), Keys: keys}
+	services := &Services{Root: filepath.Join(t.TempDir(), "services"), Keyring: ring}
 	services.New = func(name, kind string) Service {
 		if kind != KindHelper {
 			return &fakeService{}
 		}
-		trust := Trust{App: name, Kind: KindHelper, Keys: keys}
+		trust := Trust{App: name, Kind: KindHelper, Keyring: ring}
 		return NewHelper(filepath.Join(services.Root, name), trust, func() { *changed++ })
 	}
 	err := os.MkdirAll(services.Root, 0755)
 	if err != nil {
 		t.Fatal(err)
 	}
-	node := &Server{Root: brokenStore(t, goodRelease+"\n\n"), App: "demo", Keys: keys, Activate: succeed, Services: services}
+	node := &Server{Root: brokenStore(t, goodRelease+"\n\n"), App: "demo", Keyring: ring, Activate: succeed, Services: services}
 	return node, node.Handler(), changed
 }
 
@@ -149,7 +149,7 @@ func TestHelperDeployAndRemove(t *testing.T) {
 	}
 
 	// After a restart the store is a helper's again, from what is on the disk.
-	rebooted := &Services{Root: node.Services.Root, Keys: node.Keys, New: node.Services.New}
+	rebooted := &Services{Root: node.Services.Root, Keyring: node.Keyring, New: node.Services.New}
 	rebooted.Boot()
 	servicesRunning, helpersRunning := rebooted.current()
 	if helpersRunning["git"] != id || len(servicesRunning) != 0 || *changed != 1 {
@@ -163,7 +163,7 @@ func TestHelperDeployAndRemove(t *testing.T) {
 	if w.Code != http.StatusCreated {
 		t.Fatalf("app release with its helper: %d %s", w.Code, w.Body)
 	}
-	release, err := Trust{App: "demo", Keys: node.Keys}.Release(node.Root, appID)
+	release, err := Trust{App: "demo", Keyring: node.Keyring}.Release(node.Root, appID)
 	listed := release.Helpers
 	if err != nil || fmt.Sprint(listed) != "[git]" {
 		t.Fatalf("the release's helpers: %v, %v", listed, err)
@@ -200,7 +200,7 @@ func TestHelperDeployAndRemove(t *testing.T) {
 
 // A helper's release that changed on the disk is not selected.
 func TestHelperActivationChecksTheRelease(t *testing.T) {
-	keys := []ed25519.PublicKey{testKey.Public().(ed25519.PublicKey)}
+	ring := testKeyring(t, testPublic)
 	root := t.TempDir()
 	binary := []byte("git itself")
 	manifest, id := manifestFor("git", KindHelper, binary)
@@ -217,7 +217,7 @@ func TestHelperActivationChecksTheRelease(t *testing.T) {
 		}
 	}
 	saved, changed := 0, 0
-	run := NewHelper(root, Trust{App: "git", Kind: KindHelper, Keys: keys}, func() { changed++ })
+	run := NewHelper(root, Trust{App: "git", Kind: KindHelper, Keyring: ring}, func() { changed++ })
 	persist := func() error {
 		saved++
 		return nil

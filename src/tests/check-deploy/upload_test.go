@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/deploy"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
 // pipeListener serves one in-memory connection, so the test needs no port.
@@ -69,7 +70,11 @@ func TestCutUploadIsRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 	listener := &pipeListener{conns: make(chan net.Conn, 1), closed: make(chan struct{})}
-	store := &deploy.Server{Root: root, App: "demo", Keys: []ed25519.PublicKey{public}}
+	ring, err := keys.NewKeyring([]ed25519.PublicKey{public}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &deploy.Server{Root: root, App: "demo", Keyring: ring}
 	server := &http.Server{Handler: store.Handler()}
 	// A session ticket would block the pipe, which has no buffer.
 	config := &tls.Config{

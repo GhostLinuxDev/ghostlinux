@@ -43,7 +43,7 @@ func (f *fakeIdentity) Install(chain []byte) error {
 func TestIdentityAPI(t *testing.T) {
 	node := &fakeIdentity{}
 	s := &Server{Root: brokenStore(t, goodRelease+"\n\n"), App: "demo", Identity: node,
-		Keys: []ed25519.PublicKey{testKey.Public().(ed25519.PublicKey)}}
+		Keyring: testKeyring(t, testPublic)}
 	handler := s.Handler()
 
 	w := call(t, handler, http.MethodGet, "/v1/identity", "")
@@ -127,7 +127,7 @@ func TestIdentityAPI(t *testing.T) {
 	}
 
 	// A host with no identity of its own has no identity API.
-	plain := (&Server{Root: brokenStore(t, goodRelease+"\n\n")}).Handler()
+	plain := (&Server{Root: brokenStore(t, goodRelease+"\n\n"), Keyring: testKeyring(t)}).Handler()
 	for _, method := range []string{http.MethodGet, http.MethodPut} {
 		w = call(t, plain, method, "/v1/identity", "{}")
 		if w.Code != http.StatusNotFound {
@@ -145,7 +145,7 @@ func TestNodeSettings(t *testing.T) {
 	}
 	node := &fakeIdentity{}
 	var configured []settings.Node
-	s := &Server{Root: root, Identity: node, Keys: []ed25519.PublicKey{testKey.Public().(ed25519.PublicKey)},
+	s := &Server{Root: root, Identity: node, Keyring: testKeyring(t, testPublic),
 		Configure: func(node settings.Node) error {
 			configured = append(configured, node)
 			return nil
@@ -282,7 +282,7 @@ func TestNodeSettings(t *testing.T) {
 func TestRekeyAPI(t *testing.T) {
 	node := &fakeIdentity{}
 	s := &Server{Root: brokenStore(t, goodRelease+"\n\n"), App: "demo", Identity: node,
-		Keys: []ed25519.PublicKey{testKey.Public().(ed25519.PublicKey)}}
+		Keyring: testKeyring(t, testPublic)}
 	handler := s.Handler()
 
 	w := call(t, handler, http.MethodPost, "/v1/identity/rekey", "")

@@ -7,17 +7,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/unlock"
 )
 
 // A knock signed by a deploy key lets its address in until it expires, once,
 // and a knock that is old, for another app or by another key lets in no one.
 func TestUnlocks(t *testing.T) {
-	keyring, err := keys.NewKeyring([]ed25519.PublicKey{testKey.Public().(ed25519.PublicKey)}, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	keyring := testKeyring(t, testPublic)
 	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
 	u := NewUnlocks(keyring, func() string { return "shop" })
 	u.clock = func() time.Time { return now }
@@ -54,7 +50,7 @@ func TestUnlocks(t *testing.T) {
 	}
 
 	good := knock(testKey, "shop", now)
-	err = u.Take(good, from)
+	err := u.Take(good, from)
 	if err != nil {
 		t.Fatal(err)
 	}

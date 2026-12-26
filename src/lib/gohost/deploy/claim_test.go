@@ -108,7 +108,7 @@ func TestClaim(t *testing.T) {
 	root := testRoot(t)
 	stranger := ed25519.NewKeyFromSeed([]byte(strings.Repeat("s", ed25519.SeedSize)))
 	rootEntry := keys.Entry{Key: root.Public(), Label: "root", Scopes: []string{keys.ScopeRoot}}
-	laptop := keys.Entry{Key: keys.Ed25519Key(testKey.Public().(ed25519.PublicKey)), Label: "laptop", Scopes: keys.DeployScopes}
+	laptop := keys.Entry{Key: keys.Ed25519Key(testPublic), Label: "laptop", Scopes: keys.DeployScopes}
 	list := signList(t, keys.List{Name: "operator", Version: 1, Keys: []keys.Entry{rootEntry, laptop}}, root)
 	payload := claim.Payload{Fingerprint: "SHA256:test", Roots: []keys.PublicKey{root.Public()}, Scopes: keys.OperatorScopes, List: list}
 
@@ -199,7 +199,7 @@ func TestClaim(t *testing.T) {
 	if node.server.AllowClient(stranger.Public().(ed25519.PublicKey)) == nil {
 		t.Fatal("a claimed node took a client in no list")
 	}
-	if node.server.AllowClient(testKey.Public().(ed25519.PublicKey)) != nil {
+	if node.server.AllowClient(testPublic) != nil {
 		t.Fatal("a claimed node refused its operator")
 	}
 	w = call(t, node.handler, http.MethodGet, "/v1/keys", "")
@@ -216,10 +216,7 @@ func TestClaim(t *testing.T) {
 }
 
 func TestNodeWithRootsTakesNoClaim(t *testing.T) {
-	keyring, err := keys.NewKeyring([]ed25519.PublicKey{testKey.Public().(ed25519.PublicKey)}, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	keyring := testKeyring(t, testPublic)
 	s := &Server{Root: t.TempDir(), Keyring: keyring}
 	handler := s.Handler()
 	w := call(t, handler, http.MethodGet, "/v1/claim", "")

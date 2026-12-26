@@ -93,8 +93,8 @@ func serviceNode(t *testing.T) (*Server, http.Handler, map[string]*fakeService) 
 	t.Helper()
 	fakes := map[string]*fakeService{}
 	services := &Services{
-		Root: filepath.Join(t.TempDir(), "services"),
-		Keys: []ed25519.PublicKey{testKey.Public().(ed25519.PublicKey)},
+		Root:    filepath.Join(t.TempDir(), "services"),
+		Keyring: testKeyring(t, testPublic),
 		New: func(name, _ string) Service {
 			fake := &fakeService{}
 			fakes[name] = fake
@@ -105,7 +105,7 @@ func serviceNode(t *testing.T) (*Server, http.Handler, map[string]*fakeService) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	node := &Server{Root: brokenStore(t, goodRelease+"\n\n"), App: "demo", Keys: services.Keys,
+	node := &Server{Root: brokenStore(t, goodRelease+"\n\n"), App: "demo", Keyring: services.Keyring,
 		Activate: succeed, Services: services}
 	return node, node.Handler(), fakes
 }
@@ -251,8 +251,8 @@ func TestFailedServiceActivationKeepsSelection(t *testing.T) {
 }
 
 func TestServicesNeedSettings(t *testing.T) {
-	services := &Services{Root: t.TempDir(), New: func(string, string) Service { return &fakeService{} }}
-	node := &Server{Root: brokenStore(t, goodRelease+"\n\n"), Services: services}
+	services := &Services{Root: t.TempDir(), Keyring: testKeyring(t), New: func(string, string) Service { return &fakeService{} }}
+	node := &Server{Root: brokenStore(t, goodRelease+"\n\n"), Keyring: services.Keyring, Services: services}
 	w := call(t, node.Handler(), http.MethodGet, "/v1/services/agent/status", "")
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "not_set_up") {
 		t.Fatalf("service on a node with no settings: %d %s", w.Code, w.Body)
@@ -270,7 +270,7 @@ func TestServicesBoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	fakes := map[string]*fakeService{}
-	services := &Services{Root: root, New: func(name, _ string) Service {
+	services := &Services{Root: root, Keyring: testKeyring(t, testPublic), New: func(name, _ string) Service {
 		fakes[name] = &fakeService{}
 		return fakes[name]
 	}}
@@ -286,12 +286,12 @@ func TestServicesBoot(t *testing.T) {
 
 func TestVerifyServiceKind(t *testing.T) {
 	root := t.TempDir()
-	public := testKey.Public().(ed25519.PublicKey)
+	ring := testKeyring(t, testPublic)
 	// storedRelease writes a manifest with no kind, which is an app's.
 	id := storedRelease(t, root, "agent", testKey, []byte("agent"))
-	err := Trust{App: "agent", Kind: KindService, Keys: []ed25519.PublicKey{public}}.Verify(root, id)
+	err := Trust{App: "agent", Kind: KindService, Keyring: ring}.Verify(root, id)
 	check(t, err, "its kind")
-	err = Trust{App: "agent", Keys: []ed25519.PublicKey{public}}.Verify(root, id)
+	err = Trust{App: "agent", Keyring: ring}.Verify(root, id)
 	check(t, err, "")
 }
 

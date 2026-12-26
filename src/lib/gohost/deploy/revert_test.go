@@ -1,7 +1,6 @@
 package deploy
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -31,7 +30,7 @@ func revertServer(t *testing.T, selection string) (*Server, chan error) {
 		t.Fatal(err)
 	}
 	results := make(chan error)
-	s := &Server{Keys: []ed25519.PublicKey{testKey.Public().(ed25519.PublicKey)},
+	s := &Server{Keyring: testKeyring(t, testPublic),
 		Root: root, App: "demo",
 		Activate: func(id, path string, timeout time.Duration, _ Signer, persist func() error) error {
 			if id != "good" || path != "/ready" || timeout != 3*time.Second {

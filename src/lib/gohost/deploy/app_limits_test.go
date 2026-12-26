@@ -42,7 +42,7 @@ func TestReleaseLimitsComeFromTheManifest(t *testing.T) {
 	if w.Code != http.StatusCreated {
 		t.Fatalf("upload: %d %s", w.Code, w.Body)
 	}
-	release, err := Trust{App: "demo", Keys: node.Keys}.Release(node.Root, id)
+	release, err := Trust{App: "demo", Keyring: node.Keyring}.Release(node.Root, id)
 	want := route.Limits{MaxRequestBytes: 4 << 30, RequestTimeout: time.Hour}
 	if err != nil || release.Limits != want {
 		t.Fatalf("the release: got %+v, %v; want the limits %+v", release, err, want)
@@ -135,7 +135,7 @@ func TestMaxReleaseMBComesFromTheManifest(t *testing.T) {
 			}
 		}
 	}
-	_, err := Trust{App: "demo", Keys: node.Keys}.Release(node.Root, id)
+	_, err := Trust{App: "demo", Keyring: node.Keyring}.Release(node.Root, id)
 	if err != nil {
 		t.Fatalf("the release failed its check: %v", err)
 	}
