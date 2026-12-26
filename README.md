@@ -22,6 +22,8 @@ You can see the kernel options which Ghost enables, with the reason for each, in
 
 The [GoHost supervisor](gohost/README.md) starts the manager, proxy, app and services under separate users. The manager checks new releases and rolls back if an app fails to start. It downloads signed system upgrades for PID 1 to verify and install. The ghost CLI talks to the manager on port 44678 over mutual TLS, authenticated with your deploy keys. The port spells "ghost" on a phone keypad.
 
+![GoHost node architecture. The manager asks PID 1 to activate an app by ID. PID 1 sends the route to the proxy, which forwards web requests to the active app.](docs/architecture/overview.svg)
+
 Public HTTPS requires a DNS hostname. In `ghost.json`, `address` tells the CLI how to reach the management API. If it contains an IP address, set `https` to the public hostname. If it contains a DNS name, `https` defaults to that name.
 
 By default a node has two ports open: 443, where your app is served over HTTPS, and 44678, for ghost. Let's Encrypt checks your hostname on port 443, so port 80 stays closed. If your site has old `http://` links, set `"redirect_port_80": true` on the host in `ghost.json` and run `ghost enrol` to open port 80 and redirect it to HTTPS. On a hostname, GoHost adds an HSTS header to your app's responses, telling browsers to use HTTPS for a year, unless your app sends its own.

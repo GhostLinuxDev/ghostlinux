@@ -1,0 +1,118 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="840" viewBox="0 0 1080 840" role="img" aria-labelledby="title desc">
+  <title id="title">GoHost node architecture</title>
+  <desc id="desc">Root init supervises four unprivileged roles. The manager controls deployments and checks the app. It asks init to activate an app by ID. Init pushes the assigned loopback port and limits to the proxy over a one-way pipe. The proxy handles public HTTPS and forwards requests to the app. Background services run separately.</desc>
+  <defs>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 18px; fill: #22374d; }
+      .heading { font-size: 26px; font-weight: 700; }
+      .uid { font-size: 16px; font-weight: 600; }
+      .label { font-size: 16px; font-weight: 600; fill: #465c72; }
+      .light { fill: #fff; }
+      .muted { fill: #c2d7ea; }
+      .blue { fill: #1e549c; }
+      .green { fill: #006855; }
+      .box { stroke-width: 1.5; }
+      .edge { fill: none; stroke: #1e549c; stroke-width: 2; marker-end: url(#blue-arrow); }
+      .start { stroke: #8a929b; stroke-width: 3.5; marker-end: url(#arrow); }
+      .web { stroke: #007c68; stroke-width: 2.5; marker-end: url(#green-arrow); }
+    </style>
+    <marker id="arrow" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" viewBox="0 0 7 7" refX="6" refY="3.5" orient="auto">
+      <path d="M0 0 L7 3.5 L0 7Z" fill="#8a929b"/>
+    </marker>
+    <marker id="blue-arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+      <path d="M0 0 L7 3.5 L0 7Z" fill="#1e549c"/>
+    </marker>
+    <marker id="green-arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
+      <path d="M0 0 L6 3 L0 6Z" fill="#007c68"/>
+    </marker>
+  </defs>
+  <rect width="1080" height="840" rx="18" fill="#f6f9fc"/>
+
+  <!-- Top tier. The outer arrows lead directly to the workloads. -->
+  <g id="init">
+    <rect x="24" y="24" width="1032" height="138" rx="14" fill="#172f48"/>
+    <text x="60" y="85" class="heading light">GoHost init</text>
+    <text x="60" y="119" class="uid muted">/gohost  ·  PID 1  ·  UID 0</text>
+    <path d="M306 50V136" stroke="#50677d"/>
+    <text x="340" y="68" class="light">Boots the node, sets up networking and verifies system updates</text>
+    <text x="340" y="99" class="light">Starts and supervises the manager, proxy, app and services</text>
+    <text x="340" y="130" class="light">Resolves app IDs to ports, sends routes and retires old apps</text>
+  </g>
+  <g id="supervision">
+    <path class="edge start" d="M96 162V608"/>
+    <path class="edge start" d="M984 162V608"/>
+  </g>
+
+  <!-- Only the manager can send commands back to init. -->
+  <g id="manager-pipes">
+    <path class="edge" d="M194 162V264"/>
+    <text x="212" y="207" class="uid blue">Replies and events</text>
+    <text x="212" y="232" class="label">IDs, exits, logs</text>
+    <path class="edge" d="M490 268V166"/>
+    <text x="472" y="207" text-anchor="end" class="uid blue">Activate app</text>
+    <text x="472" y="232" text-anchor="end" class="label">ID + limits</text>
+  </g>
+  <g id="proxy-pipe">
+    <path class="edge web" d="M590 162V264"/>
+    <text x="608" y="207" class="uid green">One-way route pipe</text>
+    <text x="608" y="232" class="label">Loopback port + request limits</text>
+  </g>
+
+  <!-- Middle tier. The manager and proxy have separate roots. -->
+  <g id="manager" transform="translate(170 268)">
+    <rect width="344" height="232" rx="14" class="box" fill="#e8f1ff" stroke="#80a9dc"/>
+    <text x="24" y="43" class="heading blue">Manager</text>
+    <text x="320" y="41" text-anchor="end" class="uid blue">UID 65532</text>
+    <text x="24" y="77" class="blue">ghost CLI · mTLS on 44678</text>
+    <path d="M24 96H320" stroke="#abc6ea"/>
+    <text x="24" y="128">Verifies and rolls back releases</text>
+    <text x="24" y="158">Manages background services</text>
+    <text x="24" y="188">Downloads system updates</text>
+    <text x="24" y="215" class="uid blue">Release store  ·  /store</text>
+  </g>
+  <g id="proxy" transform="translate(566 268)">
+    <rect width="344" height="232" rx="14" class="box" fill="#e1f5ef" stroke="#66b7a4"/>
+    <text x="24" y="43" class="heading green">Proxy</text>
+    <text x="320" y="41" text-anchor="end" class="uid green">UID 65533</text>
+    <text x="24" y="77" class="green">HTTPS 443 · optional HTTP 80</text>
+    <path d="M24 96H320" stroke="#9dd7c9"/>
+    <text x="24" y="128">Inherits web listeners from init</text>
+    <text x="24" y="158">Manages TLS certificates</text>
+    <text x="24" y="188">Limits and forwards requests</text>
+    <text x="24" y="215" class="uid green">Certificate cache  ·  /tls</text>
+  </g>
+
+  <g id="loopback">
+    <path class="edge" d="M194 500V608"/>
+    <text x="212" y="550" class="uid blue">HTTP health checks</text>
+    <text x="212" y="574" class="label">127.0.0.1 on the candidate port</text>
+    <path class="edge web" d="M590 500V608"/>
+    <text x="608" y="550" class="uid green">HTTP requests</text>
+    <text x="608" y="574" class="label">127.0.0.1 on the active port</text>
+  </g>
+
+  <!-- Bottom tier. Each service has a separate UID. -->
+  <g id="app" transform="translate(24 612)">
+    <rect width="616" height="150" rx="14" class="box" fill="#fff" stroke="#a5b6c7"/>
+    <text x="24" y="44" class="heading">App</text>
+    <text x="592" y="42" text-anchor="end" class="uid">UID 65534</text>
+    <text x="24" y="80">Read-only release at /app · optional writable /data</text>
+    <text x="24" y="118">Old app gets 30 seconds before init sends SIGTERM</text>
+  </g>
+  <g id="services" transform="translate(672 612)">
+    <rect width="384" height="150" rx="14" class="box" fill="#fff" stroke="#a5b6c7"/>
+    <text x="24" y="44" class="heading">Services</text>
+    <text x="360" y="42" text-anchor="end" class="uid">UID 20000–29999</text>
+    <text x="24" y="80">One UID per background service</text>
+    <text x="24" y="118">Private release and optional /data</text>
+  </g>
+
+  <g id="legend" transform="translate(0 803)">
+    <path class="edge start" d="M78 0h54"/>
+    <text x="146" y="6" class="label">Process supervision</text>
+    <path class="edge" d="M360 0h54"/>
+    <text x="428" y="6" class="uid blue">Manager requests and reports</text>
+    <path class="edge web" d="M740 0h54"/>
+    <text x="808" y="6" class="uid green">Routes and web traffic</text>
+  </g>
+</svg>
