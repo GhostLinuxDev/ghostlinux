@@ -107,12 +107,12 @@ func (s *Server) checkActivation(w http.ResponseWriter, signed intent.Intent) bo
 // of the host's keys.
 func (s *Server) verifyIntent(request intent.Signed) (verifiedIntent, error) {
 	err := errors.New("this host has no deploy public key")
-	for _, key := range s.signers(keys.ScopeDeploy, s.appName()) {
+	for _, key := range s.Keyring.Keys(keys.ScopeDeploy, s.appName()) {
 		var signed intent.Intent
 		signed, err = request.Verify(key)
 		if err == nil {
 			signer := keys.Ed25519Key(key)
-			return verifiedIntent{signed, Signer{Key: signer.Fingerprint(), Label: s.keyring().Label(signer)}}, nil
+			return verifiedIntent{signed, Signer{Key: signer.Fingerprint(), Label: s.Keyring.Label(signer)}}, nil
 		}
 	}
 	return verifiedIntent{}, err

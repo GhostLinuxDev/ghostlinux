@@ -52,6 +52,19 @@ func TestEitherKeySigns(t *testing.T) {
 	}
 }
 
+func TestMissingKeyring(t *testing.T) {
+	s := &Server{Root: t.TempDir()}
+	if s.AllowClient(testPublic) == nil {
+		t.Fatal("accepted a client without a keyring")
+	}
+	for _, node := range []*Server{s, {Keyring: testKeyring(t, testPublic), Services: &Services{}}} {
+		w := call(t, node.Handler(), http.MethodGet, "/v1/status", "")
+		if w.Code != http.StatusServiceUnavailable {
+			t.Fatalf("status without a keyring: %d", w.Code)
+		}
+	}
+}
+
 func TestOneUploadAtATime(t *testing.T) {
 	s := &Server{Root: brokenStore(t, goodRelease+"\n\n"), App: "demo", Keyring: testKeyring(t)}
 	handler := s.Handler()

@@ -50,7 +50,7 @@ func (s *Server) restart(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "statement", "expected a signed restart statement")
 		return
 	}
-	statement, err := verifyStatement(s.signers(keys.ScopeDeploy, ""), request.VerifyRestart)
+	statement, err := verifyStatement(s.Keyring.Keys(keys.ScopeDeploy, ""), request.VerifyRestart)
 	if err != nil {
 		fail(w, 403, "statement", err.Error())
 		return

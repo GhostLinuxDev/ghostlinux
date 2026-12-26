@@ -1,7 +1,6 @@
 package deploy
 
 import (
-	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -49,8 +48,7 @@ type Service interface {
 type Services struct {
 	// Root holds one store per service.
 	Root string
-	// Keys are the image's deploy keys, used when there is no Keyring.
-	Keys    []ed25519.PublicKey
+	// Keyring is the node's keyring, shared by every store.
 	Keyring *keys.Keyring
 	// New returns the service called name, of kind KindService or
 	// KindHelper, running nothing yet.
@@ -155,7 +153,7 @@ func (s *Services) add(name, kind string, run Service, id string, bootErr error)
 	}
 	server := &Server{
 		owner: s,
-		Root:  filepath.Join(s.Root, name), App: name, Kind: kind, Keys: s.Keys, Keyring: s.Keyring,
+		Root:  filepath.Join(s.Root, name), App: name, Kind: kind, Keyring: s.Keyring,
 		Activate: func(id, _ string, settle time.Duration, _ Signer, persist func() error) error {
 			return run.Activate(id, settle, persist)
 		},

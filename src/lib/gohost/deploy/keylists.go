@@ -27,7 +27,7 @@ type keyListRequest struct {
 
 // keyLists reports the version of each key list the node holds.
 func (s *Server) keyLists(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, map[string]any{"roots": s.keyring().HasRoots(), "lists": s.keyring().Versions()})
+	writeJSON(w, 200, map[string]any{"roots": s.Keyring.HasRoots(), "lists": s.Keyring.Versions()})
 }
 
 // putKeyList takes a key list. Giving the node roots needs a client that may
@@ -40,10 +40,6 @@ func (s *Server) putKeyList(w http.ResponseWriter, r *http.Request) {
 	err := json.NewDecoder(r.Body).Decode(&request)
 	if err != nil {
 		fail(w, 400, "key_list", "expected a signed key list")
-		return
-	}
-	if s.Keyring == nil {
-		fail(w, 409, "key_list", "this node keeps no key lists")
 		return
 	}
 	if len(request.Roots) == 0 {

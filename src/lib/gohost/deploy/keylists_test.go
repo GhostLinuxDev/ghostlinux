@@ -97,7 +97,7 @@ func TestKeyLists(t *testing.T) {
 	if w.Code != 403 {
 		t.Fatalf("config from a key in no list: %d", w.Code)
 	}
-	if len(s.signers(keys.ScopeDeploy, "")) != 1 || len(s.signers(keys.ScopeEnrol, "")) != 1 || len(s.signers(keys.ScopeDeploy, "demo")) != 2 {
+	if len(s.Keyring.Keys(keys.ScopeDeploy, "")) != 1 || len(s.Keyring.Keys(keys.ScopeEnrol, "")) != 1 || len(s.Keyring.Keys(keys.ScopeDeploy, "demo")) != 2 {
 		t.Fatal("the CI key may sign more than deploys of demo")
 	}
 	certificate, err := intent.SignCertificate(ci, intent.Certificate{App: "demo", SHA256: strings.Repeat("a", 64), Nonce: "n"})

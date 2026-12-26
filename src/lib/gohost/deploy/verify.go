@@ -24,21 +24,8 @@ type Trust struct {
 	App string
 	// Kind is KindService for a background service, KindHelper for a helper,
 	// and empty for the app.
-	Kind string
-	// Keys are the deploy public keys the image carries, used when there is
-	// no Keyring.
-	Keys []ed25519.PublicKey
-	// Keyring is what the node trusts: the image's keys until it is given a
-	// root, and its key lists then.
+	Kind    string
 	Keyring *keys.Keyring
-}
-
-// startKeys returns the keys whose signature lets a stored release start.
-func (t Trust) startKeys() []ed25519.PublicKey {
-	if t.Keyring == nil {
-		return t.Keys
-	}
-	return t.Keyring.StartKeys(t.App)
 }
 
 // Verify checks the release id in the store at root. A release must have a
@@ -73,7 +60,7 @@ func (t Trust) Release(root, id string) (Release, error) {
 	if err != nil {
 		return Release{}, fmt.Errorf("release signature: %w", err)
 	}
-	if !signedBy(t.startKeys(), manifest, signature) {
+	if t.Keyring == nil || !signedBy(t.Keyring.StartKeys(t.App), manifest, signature) {
 		return Release{}, errors.New("release signature could not be verified")
 	}
 	var signed apprelease.Manifest

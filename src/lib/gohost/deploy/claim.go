@@ -58,17 +58,20 @@ func (c *Claim) renew() error {
 // unclaimed reports whether the node holds no roots and waits to be claimed
 // with its code. It then serves only the claim API, to any client.
 func (s *Server) unclaimed() bool {
-	return s.Claim != nil && s.Keyring != nil && !s.Keyring.HasRoots()
+	return s.Claim != nil && !s.Keyring.HasRoots()
 }
 
 // AllowClient returns nil if a client presenting key may connect to the
 // deploy API: any client while the node waits to be claimed, and after that
 // only a key the node's lists allow.
 func (s *Server) AllowClient(key ed25519.PublicKey) error {
+	if s.Keyring == nil {
+		return errors.New("missing deploy keyring")
+	}
 	if s.unclaimed() {
 		return nil
 	}
-	return s.keyring().Client(key)
+	return s.Keyring.Client(key)
 }
 
 // claimGate answers every request but a claim with 403 while the node waits
@@ -108,7 +111,7 @@ func (s *Server) takeClaim(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "claim", "expected a claim")
 		return
 	}
-	if s.Claim == nil || s.Keyring == nil {
+	if s.Claim == nil {
 		fail(w, 409, "claimed", "this node takes no claim")
 		return
 	}

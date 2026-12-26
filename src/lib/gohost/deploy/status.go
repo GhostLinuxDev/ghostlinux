@@ -62,7 +62,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 
 	// Disk scans, other stores and a slow reader must not block activation.
-	result.KeyLists, result.Trust = s.keyring().Versions(), s.trust()
+	result.KeyLists, result.Trust = s.Keyring.Versions(), s.trust()
 	if s.Restarts != nil {
 		n := s.Restarts()
 		result.Restarts = &n

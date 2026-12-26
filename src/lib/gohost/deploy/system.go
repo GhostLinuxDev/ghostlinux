@@ -107,7 +107,7 @@ func (s *Server) upgradeRelease(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "multipart", "expected a release's manifest, kernel and initramfs, and a signed statement")
 		return
 	}
-	statement, err := verifyStatement(s.signers(keys.ScopeRelease, ""), request.VerifySystem)
+	statement, err := verifyStatement(s.Keyring.Keys(keys.ScopeRelease, ""), request.VerifySystem)
 	if err != nil {
 		fail(w, 403, "statement", err.Error())
 		return

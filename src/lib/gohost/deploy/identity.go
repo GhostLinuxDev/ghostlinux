@@ -53,7 +53,7 @@ type nodeTrust struct {
 
 // trust returns what the node's status says it trusts.
 func (s *Server) trust() nodeTrust {
-	trust := nodeTrust{Lists: s.keyring().Roots()}
+	trust := nodeTrust{Lists: s.Keyring.Roots()}
 	if s.Identity == nil {
 		return trust
 	}
@@ -63,7 +63,7 @@ func (s *Server) trust() nodeTrust {
 	}
 	trust.CertificateSigner = "unknown"
 	certificate := s.Identity.Certificate()
-	for _, key := range s.keyring().Keys(keys.ScopeEnrol, "") {
+	for _, key := range s.Keyring.Keys(keys.ScopeEnrol, "") {
 		if certificate != nil && deploykey.SignedBy(certificate, key) {
 			trust.CertificateSigner = keys.Ed25519Key(key).Fingerprint()
 			break
@@ -271,5 +271,5 @@ func (s *Server) takeSettings(data []byte, node settings.Node) (string, error) {
 }
 
 func (s *Server) verifyCertificate(request intent.Signed) (intent.Certificate, error) {
-	return verifyStatement(s.signers(keys.ScopeEnrol, ""), request.VerifyCertificate)
+	return verifyStatement(s.Keyring.Keys(keys.ScopeEnrol, ""), request.VerifyCertificate)
 }

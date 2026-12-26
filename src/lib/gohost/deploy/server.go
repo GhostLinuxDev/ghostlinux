@@ -68,20 +68,11 @@ type Server struct {
 	Services *Services
 	// Configure applies a node's first settings, which arrive after boot.
 	Configure func(settings.Node) error
-	// Keys are the deploy public keys the image carries, used when there is
-	// no Keyring. A signature by any of them is accepted, so an image can
-	// carry the next key before the old one is dropped.
-	Keys []ed25519.PublicKey
-	// Keyring is what the node trusts: the image's keys until it is given a
-	// root, then its key lists, each key within its scopes.
+	// Keyring is required and holds the node's trusted keys and their scopes.
 	Keyring *keys.Keyring
 	// Claim is the code of a node that holds no roots. Until the node is
 	// claimed with it, the API serves only claims, to any client.
-	Claim        *Claim
-	imageKeyring struct {
-		once    sync.Once
-		keyring *keys.Keyring
-	}
+	Claim    *Claim
 	Activate Activator
 	Restarts func() uint64
 	Logs     func() []string
@@ -150,28 +141,10 @@ type Server struct {
 	}
 }
 
-// keyring returns what the node trusts.
-func (s *Server) keyring() *keys.Keyring {
-	if s.Keyring != nil {
-		return s.Keyring
-	}
-	s.imageKeyring.once.Do(func() {
-		// A keyring with nothing stored cannot fail.
-		s.imageKeyring.keyring, _ = keys.NewKeyring(s.Keys, nil, nil)
-	})
-	return s.imageKeyring.keyring
-}
-
-// signers returns the Ed25519 keys that may sign for scope, on app for
-// ScopeDeploy. A key limited to some apps may not deploy with no app named.
-func (s *Server) signers(scope, app string) []ed25519.PublicKey {
-	return s.keyring().Keys(scope, app)
-}
-
 // signedBy reports whether a key that may deploy this store's app made
 // signature over data.
 func (s *Server) signedBy(data, signature []byte) bool {
-	return signedBy(s.signers(keys.ScopeDeploy, s.appName()), data, signature)
+	return signedBy(s.Keyring.Keys(keys.ScopeDeploy, s.appName()), data, signature)
 }
 
 // requireClient returns nil if the client of r may act with scope, on this
@@ -188,7 +161,7 @@ func (s *Server) requireClient(r *http.Request, scope string) error {
 	if scope == keys.ScopeDeploy {
 		app = s.appName()
 	}
-	return s.keyring().Allows(keys.Ed25519Key(presented), scope, app)
+	return s.Keyring.Allows(keys.Ed25519Key(presented), scope, app)
 }
 
 var digest = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -210,6 +183,11 @@ var uploading sync.Mutex
 // once, before serving requests. The API works when no release could start,
 // so that a deploy or rollback can recover the host.
 func (s *Server) Handler() http.Handler {
+	if s.Keyring == nil || (s.Services != nil && s.Services.Keyring == nil) {
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			fail(w, http.StatusServiceUnavailable, "keyring", "missing deploy keyring")
+		})
+	}
 	s.prepare(Selected(s.Root))
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/status", s.limited(limitStatus, s.status))

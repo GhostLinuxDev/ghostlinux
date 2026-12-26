@@ -97,6 +97,7 @@ func TestVerifyRelease(t *testing.T) {
 		{name: "signed by another key", trust: trust, signer: otherKey, want: "signature could not be verified"},
 		{name: "signed for another app", trust: Trust{App: "shop", Keyring: trust.Keyring}, signer: key,
 			want: "does not match the app"},
+		{name: "missing keyring", trust: Trust{App: "app"}, signer: key, want: "signature could not be verified"},
 		{name: "host with no keys", trust: Trust{App: "app", Keyring: testKeyring(t)}, signer: key, want: "signature could not be verified"},
 	}
 	for _, test := range tests {
