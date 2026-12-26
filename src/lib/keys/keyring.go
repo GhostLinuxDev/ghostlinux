@@ -55,8 +55,12 @@ func NewKeyring(image []ed25519.PublicKey, stored []byte, save func([]byte) erro
 		return nil, fmt.Errorf("stored keys: %w", err)
 	}
 	for _, trusted := range state.Lists {
+		roots, err := ListRoots(trusted.Envelope)
+		if err != nil {
+			return nil, fmt.Errorf("stored keys: %w", err)
+		}
 		// Recheck the stored signature to catch corruption.
-		list, err := AcceptFirst(trusted.Envelope, rootsOf(trusted.Envelope), time.Time{})
+		list, err := AcceptFirst(trusted.Envelope, roots, time.Time{})
 		if err != nil {
 			return nil, fmt.Errorf("stored keys: %w", err)
 		}
@@ -64,21 +68,6 @@ func NewKeyring(image []ed25519.PublicKey, stored []byte, save func([]byte) erro
 		keyring.lists = append(keyring.lists, trusted)
 	}
 	return keyring, nil
-}
-
-// rootsOf returns the roots an envelope's list names, unchecked.
-func rootsOf(envelope Envelope) []PublicKey {
-	var list List
-	if json.Unmarshal(envelope.Payload, &list) != nil {
-		return nil
-	}
-	var roots []PublicKey
-	for _, entry := range list.Keys {
-		if slices.Contains(entry.Scopes, ScopeRoot) {
-			roots = append(roots, entry.Key)
-		}
-	}
-	return roots
 }
 
 // HasRoots reports whether scoped lists have replaced image trust.
@@ -114,7 +103,7 @@ func (k *Keyring) Roots() []TrustedRoots {
 	var trusted []TrustedRoots
 	for _, held := range k.lists {
 		roots := TrustedRoots{List: held.list.Name, Version: held.list.Version, Scopes: slices.Clone(held.Scopes)}
-		for _, root := range rootsOf(held.Envelope) {
+		for _, root := range held.list.roots() {
 			roots.Roots = append(roots.Roots, root.Fingerprint())
 		}
 		trusted = append(trusted, roots)

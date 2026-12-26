@@ -129,6 +129,10 @@ func TestKeyringWithRoots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	roots := again.Roots()
+	if len(roots) != 1 || len(roots[0].Roots) != 1 || roots[0].Roots[0] != root.Public().Fingerprint() {
+		t.Fatalf("unexpected roots after restart: %+v", roots)
+	}
 	again.clock = keyring.clock
 	if again.Versions()["operator"] != 2 || again.Client(edKey(t, laptop)) == nil || len(again.StartKeys("other")) != 1 {
 		t.Fatal("the stored keyring differs")

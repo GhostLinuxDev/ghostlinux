@@ -147,13 +147,17 @@ func ListRoots(envelope Envelope) ([]PublicKey, error) {
 	if err != nil {
 		return nil, err
 	}
+	return list.roots(), nil
+}
+
+func (l *List) roots() []PublicKey {
 	var roots []PublicKey
-	for _, entry := range list.Keys {
+	for _, entry := range l.Keys {
 		if slices.Contains(entry.Scopes, ScopeRoot) {
 			roots = append(roots, entry.Key)
 		}
 	}
-	return roots, nil
+	return roots
 }
 
 // AcceptFirst requires a signature from a supplied root also listed as a root in
