@@ -39,11 +39,16 @@ func (s *Services) serve(handler func(*Server, http.ResponseWriter, *http.Reques
 			fail(w, 400, "invalid_kind", "expected the kind service or helper")
 			return
 		}
-		store, err := s.store(name, kind)
+		store, err := s.acquire(name, kind)
+		if errors.Is(err, errStoreBusy) {
+			fail(w, 409, "service_busy", "the service is being removed, retry when removal finishes")
+			return
+		}
 		if err != nil {
 			fail(w, 409, "other_kind", fmt.Sprintf("%s is not a %s on this node: a background service and a helper cannot share a name", name, kind))
 			return
 		}
+		defer s.release(store)
 		handler(store.server, w, r)
 	}
 }
@@ -69,30 +74,28 @@ func (s *Services) remove(server *Server, w http.ResponseWriter, r *http.Request
 		return
 	}
 	defer uploading.Unlock()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	store := s.stores[server.App]
-	if store == nil || store.server != server {
-		fail(w, 409, "removed", "the service was removed by another request")
+	store, err := s.reserveRemoval(server, signed.Nonce)
+	switch err {
+	case nil:
+	case errStoreBusy:
+		fail(w, 409, "service_busy", "another request is using the service, retry when it finishes")
 		return
-	}
-	server.mu.Lock()
-	defer server.mu.Unlock()
-	if server.result.State == "activating" {
+	case ErrBusy:
 		fail(w, 409, "activation_busy", "a release is being activated")
 		return
-	}
-	if !server.useNonce(signed.Nonce) {
-		fail(w, 403, "intent", "deploy intent was not signed for this host's current one-time value; read the status and sign again")
+	default:
+		fail(w, 403, "intent", err.Error())
 		return
 	}
 	store.run.Stop()
-	delete(s.stores, server.App)
-	err := os.RemoveAll(server.Root)
+	err = os.RemoveAll(server.Root)
 	server.diskChanged()
 	if err == nil {
 		err = storage.SyncDir(s.Root)
 	}
+	s.mu.Lock()
+	delete(s.stores, server.App)
+	s.mu.Unlock()
 	if errors.Is(err, fs.ErrNotExist) {
 		// Nothing was ever stored for it.
 		err = nil

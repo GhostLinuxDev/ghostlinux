@@ -120,8 +120,7 @@ func verifyExecutable(dir, want string, size int64) error {
 	}
 	defer f.Close()
 	hash := sha256.New()
-	// One byte over the limit shows a file that is too large without reading
-	// all of it.
+	// Read at most one byte beyond the signed size to detect extra data.
 	read, err := io.Copy(hash, io.LimitReader(f, size+1))
 	if err != nil {
 		return fmt.Errorf("release executable: %w", err)

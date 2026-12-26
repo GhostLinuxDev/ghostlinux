@@ -11,8 +11,12 @@ import (
 )
 
 type serviceStore struct {
-	server *Server
-	run    Service
+	// Protected by Services.mu. A handler keeps the store registered even
+	// before its first upload has created a release on disk.
+	requests int
+	removing bool
+	server   *Server
+	run      Service
 	// added orders the stores by when each was made.
 	added uint64
 }
@@ -91,7 +95,7 @@ func (s *Server) empty() bool {
 func (s *Services) forgetEmpty() {
 	var empty []*serviceStore
 	for _, store := range s.stores {
-		if store.server.empty() {
+		if store.requests == 0 && store.server.empty() {
 			empty = append(empty, store)
 		}
 	}
@@ -106,16 +110,21 @@ func (s *Services) forgetEmpty() {
 // releases of the other.
 var errOtherKind = errors.New("the name belongs to a store of another kind")
 
-// store returns the store for a background service or a helper, which need not exist
+var errStoreBusy = errors.New("service store is busy")
+
+// acquire returns the store for a background service or a helper, which need not exist
 // on the disk. kind is the kind the client asked for, or "" for whatever
 // the store is. An empty store becomes that kind, and one that holds
 // releases of the other kind is refused.
-func (s *Services) store(name, kind string) (*serviceStore, error) {
+func (s *Services) acquire(name, kind string) (*serviceStore, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	store := s.stores[name]
+	if store != nil && store.removing {
+		return nil, errStoreBusy
+	}
 	if store != nil && kind != "" && store.server.Kind != kind {
-		if !store.server.empty() {
+		if store.requests != 0 || !store.server.empty() {
 			return nil, errOtherKind
 		}
 		delete(s.stores, name)
@@ -129,6 +138,35 @@ func (s *Services) store(name, kind string) (*serviceStore, error) {
 		id, err := Selected(filepath.Join(s.Root, name))
 		store = s.add(name, kind, s.New(name, kind), id, err)
 	}
+	store.requests++
+	return store, nil
+}
+
+func (s *Services) release(store *serviceStore) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	store.requests--
+}
+
+// reserveRemoval excludes new handlers while Stop and disk operations run.
+// The caller owns one request and the node's upload lock. An activation
+// can outlive its HTTP request, so check its state under the store lock.
+func (s *Services) reserveRemoval(server *Server, nonce string) (*serviceStore, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	store := s.stores[server.App]
+	if store == nil || store.server != server || store.requests != 1 {
+		return nil, errStoreBusy
+	}
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	if server.result.State == "activating" {
+		return nil, ErrBusy
+	}
+	if !server.useNonce(nonce) {
+		return nil, errors.New("deploy intent was not signed for this host's current one-time value; read the status and sign again")
+	}
+	store.removing = true
 	return store, nil
 }
 
@@ -138,6 +176,9 @@ func (s *Services) current() (services, helpers map[string]string) {
 	defer s.mu.Unlock()
 	services, helpers = map[string]string{}, map[string]string{}
 	for name, store := range s.stores {
+		if store.removing {
+			continue
+		}
 		server := store.server
 		server.mu.Lock()
 		id := server.running

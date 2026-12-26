@@ -71,12 +71,5 @@ func (s *Server) volume() *volumeReport {
 	if name == "" {
 		return nil
 	}
-	report := &volumeReport{Name: name}
-	if s.VolumeSpace != nil {
-		size, free, ok := s.VolumeSpace(name)
-		if ok {
-			report.Size, report.Free = size, free
-		}
-	}
-	return report
+	return &volumeReport{Name: name}
 }

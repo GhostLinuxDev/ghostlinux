@@ -14,10 +14,11 @@ import (
 func (s *Services) hasHelper(name string) bool {
 	s.mu.Lock()
 	store := s.stores[name]
-	s.mu.Unlock()
-	if store == nil || store.server.Kind != KindHelper {
+	if store == nil || store.removing || store.server.Kind != KindHelper {
+		s.mu.Unlock()
 		return false
 	}
+	s.mu.Unlock()
 	store.server.mu.Lock()
 	defer store.server.mu.Unlock()
 	return store.server.running != ""

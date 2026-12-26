@@ -169,7 +169,9 @@ const KindService = apprelease.KindService
 const KindHelper = apprelease.KindHelper
 
 // uploading allows one upload at a time on the node, to the app or to any
-// service. Each is held in memory, so this bounds what uploads can use.
+// service. It also serializes publication with removal and system changes.
+// When locks nest, take uploading, then Services.mu, then the store's
+// Server.mu. Never look up another store while holding Server.mu.
 var uploading sync.Mutex
 
 // Handler prepares the release store and returns the deploy API. Call it
@@ -307,10 +309,10 @@ func (s *Server) checkRelease(id string) error {
 
 func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	entries, err := os.ReadDir(filepath.Join(s.Root, "releases"))
 	// A service that has never been deployed has no store yet.
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		s.mu.Unlock()
 		fail(w, 500, "storage", "could not list releases")
 		return
 	}
@@ -328,5 +330,6 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 			releases = append(releases, item)
 		}
 	}
+	s.mu.Unlock()
 	writeJSON(w, 200, map[string]any{"releases": releases})
 }

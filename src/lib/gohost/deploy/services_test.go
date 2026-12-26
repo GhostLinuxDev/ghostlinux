@@ -466,3 +466,98 @@ func TestEmptyServiceStoresAreLimited(t *testing.T) {
 		}
 	}
 }
+
+func TestInFlightServiceCannotBeReplaced(t *testing.T) {
+	node, handler, _ := serviceNode(t)
+	s := node.Services
+	store, err := s.acquire("worker", KindService)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.release(store)
+	for i := 0; i <= maxEmptyStores; i++ {
+		w := call(t, handler, http.MethodGet, fmt.Sprintf("/v1/services/temp-%d/status", i), "")
+		if w.Code != 200 {
+			t.Fatal(w.Body)
+		}
+	}
+	if s.stores["worker"] != store {
+		t.Fatal("forgot a store with a request in progress")
+	}
+	if _, err := s.acquire("worker", KindHelper); !errors.Is(err, errOtherKind) {
+		t.Fatalf("changed kind while in use: %v", err)
+	}
+}
+
+// A slow Stop must not block status for unrelated services. A new request
+// for the same name must wait until the old store has been removed.
+type blockingService struct {
+	fakeService
+	stopping chan struct{}
+	resume   chan struct{}
+}
+
+func (b *blockingService) Stop() {
+	close(b.stopping)
+	<-b.resume
+}
+
+func TestRemoveDoesNotBlockRegistry(t *testing.T) {
+	node, handler, _ := serviceNode(t)
+	b := &blockingService{stopping: make(chan struct{}), resume: make(chan struct{})}
+	unblock := sync.OnceFunc(func() { close(b.resume) })
+	defer unblock()
+	node.Services.New = func(name, kind string) Service { return b }
+	body := serviceIntent(t, handler, "agent", intent.Intent{App: "agent", Kind: KindService, Remove: true})
+	done := make(chan *httptest.ResponseRecorder, 1)
+	req := asClient(httptest.NewRequest("DELETE", "/v1/services/agent", strings.NewReader(body)), testKey)
+	go func() {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		done <- w
+	}()
+	select {
+	case <-b.stopping:
+	case w := <-done:
+		t.Fatalf("removal failed: %s", w.Body)
+	case <-time.After(3 * time.Second):
+		t.Fatal("stop did not start")
+	}
+	if !node.Services.mu.TryLock() {
+		t.Fatal("stop holds registry lock")
+	}
+	node.Services.mu.Unlock()
+	for path, want := range map[string]int{"/v1/services/agent/status": 409, "/v1/services/other/status": 200} {
+		w := call(t, handler, "GET", path, "")
+		if w.Code != want {
+			t.Fatalf("%s: %d %s", path, w.Code, w.Body)
+		}
+	}
+	unblock()
+	select {
+	case w := <-done:
+		if w.Code != 200 {
+			t.Fatal(w.Body)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("removal did not finish")
+	}
+}
+
+func TestVolumeSpaceOutsideStoreLock(t *testing.T) {
+	node, handler, _ := serviceNode(t)
+	write(t, filepath.Join(node.Root, volumeFile), []byte("data"))
+	called := false
+	node.VolumeSpace = func(name string) (int64, int64, bool) {
+		called = true
+		if !node.mu.TryLock() {
+			t.Fatal("volume query holds store lock")
+		}
+		node.mu.Unlock()
+		return 100, 80, true
+	}
+	w := call(t, handler, "GET", "/v1/status", "")
+	if !called || w.Code != 200 || !strings.Contains(w.Body.String(), `"free":80`) {
+		t.Fatal(w.Body)
+	}
+}

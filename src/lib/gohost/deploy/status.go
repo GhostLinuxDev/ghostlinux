@@ -60,6 +60,12 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 
 	// Disk scans, other stores and a slow reader must not block activation.
+	if v := result.Volume; v != nil && s.VolumeSpace != nil {
+		size, free, ok := s.VolumeSpace(v.Name)
+		if ok {
+			v.Size, v.Free = size, free
+		}
+	}
 	result.KeyLists, result.Trust = s.Keyring.Versions(), s.trust()
 	if s.Restarts != nil {
 		n := s.Restarts()
