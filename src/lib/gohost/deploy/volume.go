@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 )
 
 const (
@@ -37,7 +39,7 @@ func VolumeName(root string, candidate bool) (string, error) {
 			return "", err
 		}
 		volume := strings.TrimSpace(string(data))
-		if volume != "" && !releaseID.MatchString(volume) {
+		if volume != "" && !apprelease.ValidName(volume) {
 			return "", fmt.Errorf("the store's %s file does not name a volume", name)
 		}
 		return volume, nil

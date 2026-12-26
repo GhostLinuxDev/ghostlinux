@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"regexp"
 )
 
 // Manifest is what a release's signed manifest asks of a node: the parts of
@@ -46,3 +47,8 @@ func ID(m Manifest) string {
 // IDs is the value of a node's release_ids status field when it takes the
 // IDs ID gives. A node without it takes the SHA-256 of the executable.
 const IDs = "manifest"
+
+var validName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+
+// ValidName checks a single release ID, service, helper or volume name.
+func ValidName(name string) bool { return validName.MatchString(name) }

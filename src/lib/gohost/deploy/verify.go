@@ -12,10 +12,9 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/contact"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
-
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 )
 
 // Trust is what a host checks a stored release against before starting it.
@@ -63,7 +62,7 @@ type Release struct {
 // Release checks the release id in the store at root as Verify does, and
 // returns what its signed manifest asks of the node.
 func (t Trust) Release(root, id string) (Release, error) {
-	if !releaseID.MatchString(id) {
+	if !apprelease.ValidName(id) {
 		return Release{}, errors.New("invalid release ID")
 	}
 	dir := filepath.Join(root, "releases", id)
@@ -120,7 +119,7 @@ func CheckVolume(kind, volume string) error {
 	if kind == KindHelper {
 		return errors.New("a helper names no volume: it uses the volume of the app that runs it")
 	}
-	if !releaseID.MatchString(volume) {
+	if !apprelease.ValidName(volume) {
 		return errors.New("volume must be the name of an attached volume: letters, digits, dots, hyphens and underscores")
 	}
 	return nil
@@ -193,7 +192,7 @@ func checkHelpers(kind string, helpers []string) error {
 	}
 	seen := map[string]bool{}
 	for _, name := range helpers {
-		if !releaseID.MatchString(name) || seen[name] {
+		if !apprelease.ValidName(name) || seen[name] {
 			return errors.New("the manifest's helpers must be the names of helpers, each listed once")
 		}
 		seen[name] = true

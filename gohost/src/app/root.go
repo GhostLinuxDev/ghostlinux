@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 )
 
 // A release runs in a root of its own, which holds only what it needs: its
@@ -85,7 +87,7 @@ func expireConfig(dir string, done <-chan struct{}) {
 
 // checkConfigDir reports whether dir is a folder stageConfig could have made.
 func checkConfigDir(dir string) error {
-	if filepath.Dir(dir) != configDir || !releaseID.MatchString(filepath.Base(dir)) {
+	if filepath.Dir(dir) != configDir || !apprelease.ValidName(filepath.Base(dir)) {
 		return fmt.Errorf("invalid config folder %q", dir)
 	}
 	return nil

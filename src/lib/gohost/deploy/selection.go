@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/storage"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
@@ -371,7 +372,7 @@ func (s *Server) pruneReleases(keep [2]string) error {
 	for _, entry := range entries {
 		id := entry.Name()
 		// The ID check leaves upload staging alone.
-		if !entry.IsDir() || id == keep[0] || id == keep[1] || !releaseID.MatchString(id) {
+		if !entry.IsDir() || id == keep[0] || id == keep[1] || !apprelease.ValidName(id) {
 			continue
 		}
 		failures = append(failures, os.RemoveAll(filepath.Join(root, id)))

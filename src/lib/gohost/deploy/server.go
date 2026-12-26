@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
 )
@@ -181,7 +182,6 @@ func (s *Server) requireClient(r *http.Request, scope string) error {
 	return s.keyring().Allows(keys.Ed25519Key(presented), scope, app)
 }
 
-var releaseID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 var digest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // KindService marks a background service: a release with no port and no
@@ -310,14 +310,14 @@ func (s *Server) selection() (string, string, error) {
 		return "", "", err
 	}
 	lines := strings.Split(string(data), "\n")
-	if len(lines) != 3 || lines[2] != "" || !releaseID.MatchString(lines[0]) || lines[1] != "" && !releaseID.MatchString(lines[1]) {
+	if len(lines) != 3 || lines[2] != "" || !apprelease.ValidName(lines[0]) || lines[1] != "" && !apprelease.ValidName(lines[1]) {
 		return "", "", errors.New("invalid release selection")
 	}
 	return lines[0], lines[1], nil
 }
 
 func (s *Server) checkRelease(id string) error {
-	if !releaseID.MatchString(id) {
+	if !apprelease.ValidName(id) {
 		return errors.New("invalid release ID")
 	}
 	dir := filepath.Join(s.Root, "releases", id)

@@ -26,6 +26,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/live"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/logbuffer"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/uids"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/contact"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/events"
@@ -460,7 +461,7 @@ const exitOutputLines = 12
 // the attached volume it names, which GoHost has mounted, or "". helpers are
 // the helper releases its supervisor chose for it, each as name:release.
 func execVolumeApp(id, config, volume string, helpers []string) error {
-	if !releaseID.MatchString(id) {
+	if !apprelease.ValidName(id) {
 		return fmt.Errorf("invalid release ID")
 	}
 	data, err := volumePath(volume)
@@ -473,7 +474,7 @@ func execVolumeApp(id, config, volume string, helpers []string) error {
 	mounts := map[string]string{}
 	for _, helper := range helpers {
 		name, release, found := strings.Cut(helper, ":")
-		if !found || !releaseID.MatchString(name) || !releaseID.MatchString(release) || mounts[name] != "" {
+		if !found || !apprelease.ValidName(name) || !apprelease.ValidName(release) || mounts[name] != "" {
 			return fmt.Errorf("invalid helper %q", helper)
 		}
 		mounts[name] = filepath.Join(servicesDir, name, "releases", release, "app")
@@ -487,7 +488,7 @@ func volumePath(name string) (string, error) {
 	if name == "" {
 		return "", nil
 	}
-	if !releaseID.MatchString(name) {
+	if !apprelease.ValidName(name) {
 		return "", fmt.Errorf("invalid volume name %q", name)
 	}
 	return filepath.Join(volumesDir, name), nil

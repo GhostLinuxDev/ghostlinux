@@ -9,11 +9,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/operator"
 )
 
@@ -28,9 +28,6 @@ const KindHelper = "helper"
 
 // maxHelpers is how many helpers an app may list, which a node enforces.
 const maxHelpers = 8
-
-// helperName is the form of a helper's name, which is a service's.
-var helperName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
 // FileName is ghost's config file, relative to the app folder. Its
 // presence marks a folder as a GoHost app.
@@ -268,7 +265,7 @@ func checkVolume(app App) error {
 		if app.Kind == KindHelper {
 			return fmt.Errorf("%s: host %s: a helper names no volume: it uses the volume of the app that runs it", FileName, name)
 		}
-		if !helperName.MatchString(host.Volume) {
+		if !apprelease.ValidName(host.Volume) {
 			return fmt.Errorf("%s: host %s: volume must be the name of an attached volume, such as \"volume-ghost\"", FileName, name)
 		}
 	}
@@ -331,7 +328,7 @@ func checkHelpers(app App) error {
 	}
 	seen := map[string]bool{}
 	for _, name := range helpers {
-		if !helperName.MatchString(name) || seen[name] {
+		if !apprelease.ValidName(name) || seen[name] {
 			return fmt.Errorf("%s: helpers must be the names of helpers, each listed once", FileName)
 		}
 		seen[name] = true

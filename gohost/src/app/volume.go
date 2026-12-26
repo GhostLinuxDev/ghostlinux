@@ -14,6 +14,8 @@ import (
 	"sync"
 	"syscall"
 	"unsafe"
+
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 )
 
 // volumesDir holds each attached volume GoHost has mounted, by its name.
@@ -42,7 +44,7 @@ var mountedVolumes struct {
 // Nothing below it is changed. A volume whose top folder is another user's
 // is refused, so one release never gets another's data.
 func useVolume(name string, uid int) (string, error) {
-	if !releaseID.MatchString(name) {
+	if !apprelease.ValidName(name) {
 		return "", fmt.Errorf("invalid volume name %q", name)
 	}
 	target := filepath.Join(volumesDir, name)

@@ -17,6 +17,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/agent"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/logbuffer"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/uids"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
@@ -201,7 +202,7 @@ func (s *service) stop() {
 // as root in a new mount namespace, and becomes the service as the user its
 // supervisor chose. A user that is not one for a service stops it here.
 func execServiceRelease(name, id, user, volume string) error {
-	if !releaseID.MatchString(name) || !releaseID.MatchString(id) {
+	if !apprelease.ValidName(name) || !apprelease.ValidName(id) {
 		return fmt.Errorf("invalid service or release ID")
 	}
 	uid, err := uids.Parse(user)

@@ -9,15 +9,12 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"syscall"
 )
 
 // releaseMount is the boot disk's release store. Only root can reach it.
 const releaseMount = "/run/private/releases"
-
-var releaseID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
 
 // bootDisk returns the GOHOST partition, which holds a node's releases, key
 // and settings, or "" for an image booted with no disk. Attached volumes are

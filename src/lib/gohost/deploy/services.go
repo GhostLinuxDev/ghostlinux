@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/storage"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
@@ -116,7 +117,7 @@ func (s *Services) Boot() {
 	defer s.mu.Unlock()
 	for _, entry := range entries {
 		name := entry.Name()
-		if !entry.IsDir() || !releaseID.MatchString(name) {
+		if !entry.IsDir() || !apprelease.ValidName(name) {
 			continue
 		}
 		root := filepath.Join(s.Root, name)
@@ -361,7 +362,7 @@ func (h *helper) Logs() []string   { return nil }
 func (s *Services) serve(handler func(*Server, http.ResponseWriter, *http.Request)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("name")
-		if !releaseID.MatchString(name) {
+		if !apprelease.ValidName(name) {
 			fail(w, 400, "invalid_service", "expected a service name")
 			return
 		}
