@@ -56,14 +56,14 @@ func (c *checker) checkGit() error {
 	if err != nil {
 		return err
 	}
-	defer func() { vm.kill() }()
+	defer vm.Kill()
 
 	helperDir := filepath.Join(filepath.Dir(c.appDir), "git")
 	err = c.writeGitHelper(helperDir, helper)
 	if err != nil {
 		return err
 	}
-	_, err = c.runIn(helperDir, "deploy", "--host", hostName, "--allow-dirty")
+	_, err = c.ghost.Run(c.ctx, c.log, helperDir, "deploy", "--host", hostName, "--allow-dirty")
 	if err != nil {
 		return fmt.Errorf("deploy the git helper: %w", err)
 	}
@@ -165,21 +165,6 @@ func (c *checker) writeGitApp() (admin, reader string, err error) {
 	}
 	env := adminLine + "\n" + readerLine + "\n"
 	return admin, reader, os.WriteFile(filepath.Join(c.appDir, "secrets", "app.env"), []byte(env), 0600)
-}
-
-// runIn runs ghost in dir.
-func (c *checker) runIn(dir string, args ...string) ([]byte, error) {
-	var stdout, stderr bytes.Buffer
-	cmd := exec.CommandContext(c.ctx, c.ghost, args...)
-	cmd.Dir = dir
-	cmd.Stdout = io.MultiWriter(&stdout, c.log)
-	cmd.Stderr = io.MultiWriter(&stderr, c.log)
-	fmt.Fprintf(c.log, "$ (%s) ghost %s\n", filepath.Base(dir), strings.Join(args, " "))
-	err := cmd.Run()
-	if err != nil {
-		return stdout.Bytes(), fmt.Errorf("ghost %s in %s: %w: %s", args[0], filepath.Base(dir), err, bytes.TrimSpace(stderr.Bytes()))
-	}
-	return stdout.Bytes(), nil
 }
 
 // gitRequest sends a request to ghostgit through the node's HTTPS port,

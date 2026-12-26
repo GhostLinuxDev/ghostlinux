@@ -1,14 +1,11 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -170,17 +167,7 @@ type serviceStatus struct {
 
 // runService runs ghost in the service's folder.
 func (c *checker) runService(args ...string) ([]byte, error) {
-	var stdout, stderr bytes.Buffer
-	cmd := exec.CommandContext(c.ctx, c.ghost, args...)
-	cmd.Dir = c.serviceDir
-	cmd.Stdout = io.MultiWriter(&stdout, c.log)
-	cmd.Stderr = io.MultiWriter(&stderr, c.log)
-	fmt.Fprintf(c.log, "$ (%s) ghost %s\n", serviceName, strings.Join(args, " "))
-	err := cmd.Run()
-	if err != nil {
-		return stdout.Bytes(), fmt.Errorf("ghost %s for the service: %w: %s", args[0], err, bytes.TrimSpace(stderr.Bytes()))
-	}
-	return stdout.Bytes(), nil
+	return c.ghost.Run(c.ctx, c.log, c.serviceDir, args...)
 }
 
 // buildService has ghost build the sleeper with make and sign it, and

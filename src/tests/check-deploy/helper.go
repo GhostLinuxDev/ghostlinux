@@ -1,14 +1,11 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -74,17 +71,7 @@ type helperStatus struct {
 
 // runHelper runs ghost in the helper's folder.
 func (c *checker) runHelper(args ...string) ([]byte, error) {
-	var stdout, stderr bytes.Buffer
-	cmd := exec.CommandContext(c.ctx, c.ghost, args...)
-	cmd.Dir = c.helperDir
-	cmd.Stdout = io.MultiWriter(&stdout, c.log)
-	cmd.Stderr = io.MultiWriter(&stderr, c.log)
-	fmt.Fprintf(c.log, "$ (%s) ghost %s\n", helperName, strings.Join(args, " "))
-	err := cmd.Run()
-	if err != nil {
-		return stdout.Bytes(), fmt.Errorf("ghost %s for the helper: %w: %s", args[0], err, bytes.TrimSpace(stderr.Bytes()))
-	}
-	return stdout.Bytes(), nil
+	return c.ghost.Run(c.ctx, c.log, c.helperDir, args...)
 }
 
 // deployHelper has ghost build the echoer with make, sign it and deploy it,

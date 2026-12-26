@@ -25,6 +25,8 @@ import (
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
+
+	"github.com/ghostlinuxdev/ghostlinux/src/tests/internal/fixture"
 )
 
 const (
@@ -35,9 +37,6 @@ const (
 	// healthTimeout is how long a release has to pass its health check.
 	healthTimeout = "15s"
 	stopTimeout   = 15 * time.Second
-	// deployListening is what GoHost logs once the deploy API accepts
-	// connections.
-	deployListening = "GoHost deploy: serving mTLS"
 )
 
 func main() {
@@ -64,7 +63,7 @@ type checker struct {
 	// secrets is the app's secrets folder: the check's roots, key list and
 	// the deploy key ghost uses.
 	secrets string
-	ghost   string
+	ghost   fixture.Ghost
 	temp    string
 	nonce   string
 	build   int
@@ -77,37 +76,24 @@ type checker struct {
 	nodeA, nodeB *node
 }
 
-func run(ctx context.Context, image string) error {
+func run(ctx context.Context, image string) (err error) {
 	info, err := os.Stat(image)
 	if err != nil {
 		return fmt.Errorf("open the image with no key list (run make image first): %w", err)
 	}
-	for _, dir := range []string{logDir, "output/tmp"} {
-		err = os.MkdirAll(dir, 0755)
-		if err != nil {
-			return err
-		}
-	}
-	log, err := os.Create(ghostLog)
+	work, err := fixture.NewWorkspace(ghostLog)
 	if err != nil {
 		return err
 	}
-	defer log.Close()
-	// The app must be inside the module to build.
-	temp, err := os.MkdirTemp("output/tmp", "check-rotate-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(temp)
-	temp, err = filepath.Abs(temp)
-	if err != nil {
-		return err
-	}
+	defer func() { err = errors.Join(err, work.Close()) }()
+	temp := work.Dir
 	c := &checker{
-		ctx: ctx, log: log, temp: temp,
+		ctx:     ctx,
+		log:     work.Log,
+		temp:    temp,
 		app:     filepath.Join(temp, "app"),
 		secrets: filepath.Join(temp, "secrets"),
-		ghost:   filepath.Join(temp, "ghost"),
+		ghost:   fixture.Ghost{Path: filepath.Join(temp, "ghost")},
 		nonce:   strconv.FormatInt(time.Now().UnixNano(), 36),
 	}
 	c.step("Checking %s, built %s. The image itself is not changed.", image, info.ModTime().Format(time.DateTime))
@@ -125,7 +111,7 @@ func (c *checker) nodes() []*node {
 
 func (c *checker) killAll() {
 	for _, n := range c.nodes() {
-		n.vm.kill()
+		n.vm.Kill()
 	}
 }
 
@@ -148,7 +134,7 @@ func (c *checker) scenario() error {
 		}
 	}
 	for _, n := range c.nodes() {
-		err := n.vm.shutdown()
+		err := n.vm.Shutdown(stopTimeout)
 		if err != nil {
 			return fmt.Errorf("%s: %w", n.name, err)
 		}
@@ -187,14 +173,14 @@ func (c *checker) claim() error {
 		}
 	}
 	for _, n := range c.nodes() {
-		err = c.waitListening(n)
+		err = n.vm.Wait(c.ctx, bootTimeout, n.vm.Listening)
 		if err != nil {
 			return err
 		}
 	}
 	c.step("ok  two nodes booted from the image with no key list")
 	for _, n := range c.nodes() {
-		code, err := n.code()
+		code, err := n.vm.ClaimCode()
 		if err != nil {
 			return err
 		}
@@ -242,7 +228,7 @@ func (c *checker) overlap() error {
 	}
 	// Keep this machine's state as it is now, the last time R1 could sign
 	// the list, to try the nodes with later.
-	err = copyFile(filepath.Join(c.temp, "list-v3.json"), filepath.Join(c.secrets, "keys", "operator.json"))
+	err = fixture.CopyFile(filepath.Join(c.temp, "list-v3.json"), filepath.Join(c.secrets, "keys", "operator.json"))
 	if err != nil {
 		return err
 	}
@@ -411,7 +397,7 @@ func (c *checker) rollbackAndRestart() error {
 	if err != nil {
 		return err
 	}
-	err = n.vm.shutdown()
+	err = n.vm.Shutdown(stopTimeout)
 	if err != nil {
 		return err
 	}
@@ -419,7 +405,7 @@ func (c *checker) rollbackAndRestart() error {
 	if err != nil {
 		return err
 	}
-	err = c.waitReady(n)
+	err = c.ghost.WaitStatus(c.ctx, n.vm, bootTimeout, c.app, n.name)
 	if err != nil {
 		return err
 	}
@@ -438,13 +424,4 @@ func (c *checker) step(format string, args ...any) {
 	line := fmt.Sprintf(format, args...)
 	fmt.Println(line)
 	fmt.Fprintln(c.log, line)
-}
-
-func (c *checker) pause(d time.Duration) error {
-	select {
-	case <-c.ctx.Done():
-		return c.ctx.Err()
-	case <-time.After(d):
-		return nil
-	}
 }

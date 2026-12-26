@@ -34,7 +34,7 @@ const (
 // files and not the ones they replaced. Sending the same pair again is
 // nothing to do. checkUpdates tries a pair that cannot boot.
 func (c *checker) upgradeSystem(current, previous string) error {
-	temp := filepath.Dir(c.ghost)
+	temp := filepath.Dir(c.ghost.Path)
 	executable := filepath.Join(temp, "gohost")
 	// A build ID of its own makes this executable differ from the image's.
 	build := exec.CommandContext(c.ctx, "go", "build", "-trimpath", "-buildvcs=false",

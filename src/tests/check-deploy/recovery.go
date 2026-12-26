@@ -110,13 +110,13 @@ func (c *checker) checkRecovery(last, first string) (err error) {
 	if err != nil {
 		return err
 	}
-	defer func() { vm.kill() }()
+	defer func() { vm.Kill() }()
 	err = c.recoverByRollback(first)
 	if err != nil {
 		return fmt.Errorf("recovery by rollback: %w", err)
 	}
 	c.step("ok  rollback recovered a missing release without a restart")
-	err = vm.shutdown()
+	err = vm.Shutdown(stopTimeout)
 	if err != nil {
 		return err
 	}
@@ -174,7 +174,7 @@ func (c *checker) checkRecovery(last, first string) (err error) {
 		return err
 	}
 	// Stopping QEMU without a shutdown is a power cut.
-	vm.kill()
+	vm.Kill()
 	vm, err = c.boot(4, true)
 	if err != nil {
 		return err
@@ -200,7 +200,7 @@ func (c *checker) checkRecovery(last, first string) (err error) {
 		return fmt.Errorf("crash during a slow health check: %w", err)
 	}
 	c.step("ok  running release restarted during a slow health check")
-	return vm.shutdown()
+	return vm.Shutdown(stopTimeout)
 }
 
 // recoverByRollback checks a boot with a missing selected release, then rolls

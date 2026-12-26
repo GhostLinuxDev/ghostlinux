@@ -1,22 +1,20 @@
 package main
 
 import (
-	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
+	"github.com/ghostlinuxdev/ghostlinux/src/tests/internal/fixture"
 	"github.com/ghostlinuxdev/ghostlinux/src/tests/qemu"
 )
 
@@ -76,7 +74,7 @@ func (c *checker) useDeployKey(key *deployKey) error {
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		err = copyFile(filepath.Join(dir, file), filepath.Join(key.dir, file))
+		err = fixture.CopyFile(filepath.Join(dir, file), filepath.Join(key.dir, file))
 		if err != nil {
 			return err
 		}
@@ -88,13 +86,13 @@ func (c *checker) useDeployKey(key *deployKey) error {
 // prepare copies the image twice, builds ghost, and makes the app's folder
 // with a secrets folder of the check's own.
 func (c *checker) prepare(temp, image string) error {
-	build := exec.CommandContext(c.ctx, "go", "build", "-o", c.ghost, "./ghost")
-	build.Stdout, build.Stderr = c.log, c.log
-	err := build.Run()
-	if err != nil {
-		return fmt.Errorf("build ghost: %w", err)
+	// Only the disposable roots' passphrase belongs in this CLI's environment.
+	c.ghost.Env = append(withoutGhostVariables(os.Environ()),
+		"GHOST_ROOT_PASSPHRASE="+passphrase, "GHOST_NEW_ROOT_PASSPHRASE="+passphrase)
+	if err := c.ghost.Build(c.ctx, c.log); err != nil {
+		return err
 	}
-	err = copySource(c.app, "apps/canary")
+	err := fixture.CopySource(c.app, "apps/canary")
 	if err != nil {
 		return err
 	}
@@ -102,7 +100,7 @@ func (c *checker) prepare(temp, image string) error {
 	if err != nil {
 		return err
 	}
-	ports, err := freePorts(2)
+	ports, err := qemu.FreePorts(2)
 	if err != nil {
 		return err
 	}
@@ -110,12 +108,7 @@ func (c *checker) prepare(temp, image string) error {
 	c.nodeB = &node{name: "node-b", deployPort: ports[1]}
 	for _, n := range c.nodes() {
 		n.image = filepath.Join(temp, n.name+".img")
-		err = copyFile(n.image, image)
-		if err != nil {
-			return err
-		}
-		// A node grows its boot disk into a larger disk, as on a droplet.
-		err = os.Truncate(n.image, nodeDiskSize)
+		err = fixture.CopyDisk(n.image, image)
 		if err != nil {
 			return err
 		}
@@ -163,25 +156,7 @@ func (c *checker) configure(dir, secrets string) error {
 
 // run runs ghost in dir and returns its standard output.
 func (c *checker) run(dir string, args ...string) ([]byte, error) {
-	return c.runTo(c.log, dir, args...)
-}
-
-func (c *checker) runTo(log io.Writer, dir string, args ...string) ([]byte, error) {
-	var stdout, stderr bytes.Buffer
-	cmd := exec.CommandContext(c.ctx, c.ghost, args...)
-	cmd.Dir = dir
-	// The roots' passphrase is the check's. The operator's deploy key
-	// passphrase, which make may export, is no business of the check's.
-	cmd.Env = append(withoutGhostVariables(os.Environ()),
-		"GHOST_ROOT_PASSPHRASE="+passphrase, "GHOST_NEW_ROOT_PASSPHRASE="+passphrase)
-	cmd.Stdout = io.MultiWriter(&stdout, log)
-	cmd.Stderr = io.MultiWriter(&stderr, log)
-	fmt.Fprintf(log, "$ cd %s && ghost %s\n", filepath.Base(dir), strings.Join(args, " "))
-	err := cmd.Run()
-	if err != nil {
-		return stdout.Bytes(), fmt.Errorf("ghost %s in %s: %w: %s", strings.Join(args, " "), filepath.Base(dir), err, bytes.TrimSpace(stderr.Bytes()))
-	}
-	return stdout.Bytes(), nil
+	return c.ghost.Run(c.ctx, c.log, dir, args...)
 }
 
 func withoutGhostVariables(environment []string) []string {
@@ -316,28 +291,6 @@ func sameSet(a, b []string) bool {
 	return true
 }
 
-// copySource copies a service's Go files into a new folder.
-func copySource(to, from string) error {
-	err := os.MkdirAll(to, 0755)
-	if err != nil {
-		return err
-	}
-	sources, err := filepath.Glob(filepath.Join(from, "*.go"))
-	if err != nil {
-		return err
-	}
-	for _, source := range sources {
-		if strings.HasSuffix(source, "_test.go") {
-			continue
-		}
-		err = copyFile(filepath.Join(to, filepath.Base(source)), source)
-		if err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // copyDir copies a folder of regular files, keeping their modes.
 func copyDir(to, from string) error {
 	return filepath.WalkDir(from, func(path string, entry os.DirEntry, err error) error {
@@ -356,43 +309,10 @@ func copyDir(to, from string) error {
 		if entry.IsDir() {
 			return os.MkdirAll(target, info.Mode().Perm())
 		}
-		err = copyFile(target, path)
+		err = fixture.CopyFile(target, path)
 		if err != nil {
 			return err
 		}
 		return os.Chmod(target, info.Mode().Perm())
 	})
-}
-
-// nodeDiskSize is the size of each test node's disk, with room for the
-// releases the check deploys.
-const nodeDiskSize = 128 << 20
-
-func copyFile(to, from string) error {
-	source, err := os.Open(from)
-	if err != nil {
-		return err
-	}
-	defer source.Close()
-	target, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(target, source)
-	return errors.Join(err, target.Close())
-}
-
-// freePorts finds unused loopback ports, so the check can run beside images
-// started with make start-image.
-func freePorts(count int) ([]int, error) {
-	var ports []int
-	for range count {
-		listener, err := net.Listen("tcp4", "127.0.0.1:0")
-		if err != nil {
-			return nil, fmt.Errorf("find a free port: %w", err)
-		}
-		defer listener.Close()
-		ports = append(ports, listener.Addr().(*net.TCPAddr).Port)
-	}
-	return ports, nil
 }

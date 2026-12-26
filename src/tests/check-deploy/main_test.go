@@ -72,31 +72,6 @@ func TestDamageSelection(t *testing.T) {
 	}
 }
 
-func TestListening(t *testing.T) {
-	vm := &machine{console: filepath.Join(t.TempDir(), "console.log")}
-	err := vm.listening()
-	if err == nil {
-		t.Fatal("expected an error before the console exists")
-	}
-	for _, test := range []struct {
-		console string
-		ready   bool
-	}{
-		{console: "GoHost booted (PID 1)\n"},
-		{console: "GoHost deploy: setup failed: no key\n"},
-		{console: "2026/11/30 22:06:23 GoHost deploy: serving mTLS on port 44678\n", ready: true},
-	} {
-		err = os.WriteFile(vm.console, []byte(test.console), 0600)
-		if err != nil {
-			t.Fatal(err)
-		}
-		err = vm.listening()
-		if (err == nil) != test.ready {
-			t.Fatalf("console %q: %v", test.console, err)
-		}
-	}
-}
-
 func TestSelectMissingRelease(t *testing.T) {
 	for _, test := range []struct{ current, want string }{
 		{current: "abc", want: "0bc"},

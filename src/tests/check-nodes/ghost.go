@@ -1,19 +1,14 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
-	"strings"
 
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/operator"
+	"github.com/ghostlinuxdev/ghostlinux/src/tests/internal/fixture"
 	"github.com/ghostlinuxdev/ghostlinux/src/tests/qemu"
 )
 
@@ -27,21 +22,18 @@ type service struct {
 // prepare copies the image twice, the credentials and the app's source, and
 // builds ghost.
 func (c *checker) prepare(temp, image string) error {
-	err := c.prepareSecrets()
+	err := fixture.CopyCredentials(c.secrets, c.keyList)
 	if err != nil {
 		return err
 	}
-	err = copySource(c.app.dir, "apps/canary")
+	err = fixture.CopySource(c.app.dir, "apps/canary")
 	if err != nil {
 		return err
 	}
-	build := exec.CommandContext(c.ctx, "go", "build", "-o", c.ghost, "./ghost")
-	build.Stdout, build.Stderr = c.log, c.log
-	err = build.Run()
-	if err != nil {
-		return fmt.Errorf("build ghost: %w", err)
+	if err := c.ghost.Build(c.ctx, c.log); err != nil {
+		return err
 	}
-	ports, err := freePorts(4)
+	ports, err := qemu.FreePorts(4)
 	if err != nil {
 		return err
 	}
@@ -50,75 +42,13 @@ func (c *checker) prepare(temp, image string) error {
 	for i, n := range c.nodes() {
 		n.httpsPort, n.deployPort = ports[2*i], ports[2*i+1]
 		n.image = filepath.Join(temp, n.name+".img")
-		err = copyFile(n.image, image)
-		if err != nil {
-			return err
-		}
-		// A node grows its boot disk into a larger disk, as on a droplet.
-		err = os.Truncate(n.image, nodeDiskSize)
+		err = fixture.CopyDisk(n.image, image)
 		if err != nil {
 			return err
 		}
 	}
 	// ghost enrol needs the config before the first deploy.
 	return c.configure(&c.app)
-}
-
-// prepareSecrets gives ghost a secrets folder of its own for the check. It
-// holds copies of the operator's deploy key, of the key list the image was
-// built with, which must name that key. The operator's roots are never read.
-func (c *checker) prepareSecrets() error {
-	for _, dir := range []string{"", "deploy", "keys"} {
-		err := os.MkdirAll(filepath.Join(c.secrets, dir), 0700)
-		if err != nil {
-			return err
-		}
-	}
-	credentials, err := operator.Dir()
-	if err != nil {
-		return err
-	}
-	from := filepath.Join(credentials, "deploy", "key")
-	err = copyFile(filepath.Join(c.secrets, "deploy", "key"), from)
-	if err != nil {
-		return fmt.Errorf("copy the deploy key %s: %w", from, err)
-	}
-	err = copyFile(filepath.Join(c.secrets, "keys", "operator.json"), c.keyList)
-	if err != nil {
-		return fmt.Errorf("copy the key list %s: %w", c.keyList, err)
-	}
-	return nil
-}
-
-// copySource copies a service's Go files, and the named others inside it,
-// into a new folder with a secrets folder for ghost.
-func copySource(to, from string, others ...string) error {
-	err := os.MkdirAll(filepath.Join(to, "secrets"), 0700)
-	if err != nil {
-		return err
-	}
-	sources, err := filepath.Glob(filepath.Join(from, "*.go"))
-	if err != nil {
-		return err
-	}
-	for _, other := range others {
-		sources = append(sources, filepath.Join(from, other))
-	}
-	for _, source := range sources {
-		if strings.HasSuffix(source, "_test.go") {
-			continue
-		}
-		target := filepath.Join(to, strings.TrimPrefix(source, from+string(filepath.Separator)))
-		err = os.MkdirAll(filepath.Dir(target), 0755)
-		if err != nil {
-			return err
-		}
-		err = copyFile(target, source)
-		if err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // hostEntries returns the host entries for a service's nodes. They are all
@@ -165,21 +95,7 @@ func (c *checker) configure(s *service) error {
 
 // run runs ghost in a service's folder and returns its standard output.
 func (c *checker) run(dir string, args ...string) ([]byte, error) {
-	return c.runTo(c.log, dir, args...)
-}
-
-func (c *checker) runTo(log io.Writer, dir string, args ...string) ([]byte, error) {
-	var stdout, stderr bytes.Buffer
-	cmd := exec.CommandContext(c.ctx, c.ghost, args...)
-	cmd.Dir = dir
-	cmd.Stdout = io.MultiWriter(&stdout, log)
-	cmd.Stderr = io.MultiWriter(&stderr, log)
-	fmt.Fprintf(log, "$ cd %s && ghost %s\n", filepath.Base(dir), strings.Join(args, " "))
-	err := cmd.Run()
-	if err != nil {
-		return stdout.Bytes(), fmt.Errorf("ghost %s in %s: %w: %s", args[0], filepath.Base(dir), err, bytes.TrimSpace(stderr.Bytes()))
-	}
-	return stdout.Bytes(), nil
+	return c.ghost.Run(c.ctx, c.log, dir, args...)
 }
 
 // deploy builds a new release of a service and deploys it to both of its
@@ -220,37 +136,4 @@ func (c *checker) deployBuilt(s *service) error {
 		}
 	}
 	return nil
-}
-
-// nodeDiskSize is the size of each test node's disk, with room for the
-// releases the checks deploy.
-const nodeDiskSize = 128 << 20
-
-func copyFile(to, from string) error {
-	source, err := os.Open(from)
-	if err != nil {
-		return err
-	}
-	defer source.Close()
-	target, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(target, source)
-	return errors.Join(err, target.Close())
-}
-
-// freePorts finds unused loopback ports, so the check can run beside images
-// started with make start-image.
-func freePorts(count int) ([]int, error) {
-	var ports []int
-	for range count {
-		listener, err := net.Listen("tcp4", "127.0.0.1:0")
-		if err != nil {
-			return nil, fmt.Errorf("find a free port: %w", err)
-		}
-		defer listener.Close()
-		ports = append(ports, listener.Addr().(*net.TCPAddr).Port)
-	}
-	return ports, nil
 }

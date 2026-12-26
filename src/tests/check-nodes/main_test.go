@@ -85,28 +85,3 @@ func TestBuildsDiffer(t *testing.T) {
 		t.Fatalf("the second build's Makefile is %q", second)
 	}
 }
-
-func TestCopySourceKeepsFolders(t *testing.T) {
-	from, to := t.TempDir(), filepath.Join(t.TempDir(), "copy")
-	for name, data := range map[string]string{"main.go": "package main", "main_test.go": "package main", "db/migrate/1.sql": "CREATE"} {
-		path := filepath.Join(from, name)
-		err := os.MkdirAll(filepath.Dir(path), 0755)
-		if err != nil {
-			t.Fatal(err)
-		}
-		err = os.WriteFile(path, []byte(data), 0600)
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	err := copySource(to, from, "db/migrate/1.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, want := range map[string]bool{"main.go": true, "db/migrate/1.sql": true, "main_test.go": false, "secrets": true} {
-		_, err := os.Stat(filepath.Join(to, name))
-		if (err == nil) != want {
-			t.Fatalf("%s copied: %v, want %v", name, err == nil, want)
-		}
-	}
-}

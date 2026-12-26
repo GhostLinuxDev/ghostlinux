@@ -43,16 +43,14 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/operator"
+	"github.com/ghostlinuxdev/ghostlinux/src/tests/internal/fixture"
 	"github.com/ghostlinuxdev/ghostlinux/src/tests/qemu"
 )
 
@@ -90,9 +88,6 @@ const (
 	// check first, which GoHost polls every 200ms. The app takes about 200ms
 	// to listen, so 500ms left one poll in which to pass.
 	crashAfter = "1s"
-	// deployListening is what GoHost logs once the deploy API accepts
-	// connections.
-	deployListening = "GoHost deploy: serving mTLS"
 )
 
 // The groups of checks that -check can name, beside the essential ones.
@@ -194,7 +189,7 @@ type checker struct {
 	appDir     string // temporary app that ghost builds and deploys
 	secrets    string // temporary credentials folder ghost uses
 	keyList    string // the signed key list the image was built with
-	ghost      string
+	ghost      fixture.Ghost
 	image      string // copy of the image under test
 	httpsPort  int
 	deployPort int
@@ -255,33 +250,21 @@ func run(ctx context.Context, image, keyList, unclaimed, volume string, groups m
 	if err != nil {
 		return fmt.Errorf("open image (run make image first): %w", err)
 	}
-	for _, dir := range []string{logDir, "output/tmp"} {
-		if err := os.MkdirAll(dir, 0755); err != nil {
-			return err
-		}
-	}
-	log, err := os.Create(ghostLog)
+	work, err := fixture.NewWorkspace(ghostLog)
 	if err != nil {
 		return err
 	}
-	defer log.Close()
-	// The temporary app must be inside the module to build.
-	temp, err := os.MkdirTemp("output/tmp", "check-deploy-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(temp)
-	if temp, err = filepath.Abs(temp); err != nil {
-		return err
-	}
+	defer func() { err = errors.Join(err, work.Close()) }()
+	temp := work.Dir
 	c := &checker{
 		releases: map[string]string{},
-		ctx:      ctx, log: log,
-		appDir:  filepath.Join(temp, "app"),
-		secrets: filepath.Join(temp, "secrets"),
-		keyList: keyList,
-		ghost:   filepath.Join(temp, "ghost"),
-		image:   filepath.Join(temp, "disk.img"),
+		ctx:      ctx,
+		log:      work.Log,
+		appDir:   filepath.Join(temp, "app"),
+		secrets:  filepath.Join(temp, "secrets"),
+		keyList:  keyList,
+		ghost:    fixture.Ghost{Path: filepath.Join(temp, "ghost")},
+		image:    filepath.Join(temp, "disk.img"),
 		// The service's source must be inside the module to build.
 		serviceDir:    filepath.Join(temp, serviceName),
 		serviceSource: filepath.Join(temp, serviceName+"-source"),
@@ -300,41 +283,14 @@ func run(ctx context.Context, image, keyList, unclaimed, volume string, groups m
 	return c.scenario()
 }
 
-// prepareSecrets gives ghost a secrets folder of its own for the check. It
-// holds a copy of the operator's deploy key, and of the key list the image
-// under test was built with, which must name that key. The operator's roots
-// are never read.
-func (c *checker) prepareSecrets() error {
-	for _, dir := range []string{"", "deploy", "keys"} {
-		err := os.MkdirAll(filepath.Join(c.secrets, dir), 0700)
-		if err != nil {
-			return err
-		}
-	}
-	credentials, err := operator.Dir()
-	if err != nil {
-		return err
-	}
-	from := filepath.Join(credentials, "deploy", "key")
-	err = copyFile(filepath.Join(c.secrets, "deploy", "key"), from)
-	if err != nil {
-		return fmt.Errorf("copy %s: %w", from, err)
-	}
-	err = copyFile(filepath.Join(c.secrets, "keys", "operator.json"), c.keyList)
-	if err != nil {
-		return fmt.Errorf("copy the key list %s: %w", c.keyList, err)
-	}
-	return nil
-}
-
 // prepare copies the image, the credentials and the app's source, and builds
 // ghost.
 func (c *checker) prepare(image string) error {
-	if err := copyFile(c.image, image); err != nil {
+	if err := fixture.CopyFile(c.image, image); err != nil {
 		return err
 	}
 	if c.volumeSource != "" {
-		err := copyFile(c.volumeImage, c.volumeSource)
+		err := fixture.CopyFile(c.volumeImage, c.volumeSource)
 		if err != nil {
 			return fmt.Errorf("copy the volume (run make image first): %w", err)
 		}
@@ -356,15 +312,15 @@ func (c *checker) prepare(image string) error {
 	}
 	// The node's disk is larger than the image, as a droplet's is, so that
 	// GoHost grows its partition at the first boot.
-	err := os.Truncate(c.image, diskSize)
+	err := os.Truncate(c.image, fixture.DiskSize)
 	if err != nil {
 		return err
 	}
-	err = c.prepareSecrets()
+	err = fixture.CopyCredentials(c.secrets, c.keyList)
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Join(c.appDir, "secrets"), 0700); err != nil {
+	if err := fixture.CopySource(c.appDir, "apps/canary"); err != nil {
 		return err
 	}
 	// ghost sends the app's config with every deploy.
@@ -372,24 +328,10 @@ func (c *checker) prepare(image string) error {
 	if err != nil {
 		return err
 	}
-	sources, err := filepath.Glob("apps/canary/*.go")
-	if err != nil {
+	if err := c.ghost.Build(c.ctx, c.log); err != nil {
 		return err
 	}
-	for _, source := range sources {
-		if strings.HasSuffix(source, "_test.go") {
-			continue
-		}
-		if err := copyFile(filepath.Join(c.appDir, filepath.Base(source)), source); err != nil {
-			return err
-		}
-	}
-	build := exec.CommandContext(c.ctx, "go", "build", "-o", c.ghost, "./ghost")
-	build.Stdout, build.Stderr = c.log, c.log
-	if err := build.Run(); err != nil {
-		return fmt.Errorf("build ghost: %w", err)
-	}
-	ports, err := freePorts(3)
+	ports, err := qemu.FreePorts(3)
 	if err != nil {
 		return err
 	}
@@ -430,7 +372,7 @@ func (c *checker) scenario() (err error) {
 	if err != nil {
 		return err
 	}
-	defer func() { vm.kill() }()
+	defer vm.Kill()
 	err = errors.Join(c.expectUnavailable("no release has been deployed"), c.expectReleases())
 	if err != nil {
 		return fmt.Errorf("new node: %w", err)
@@ -505,7 +447,7 @@ func (c *checker) scenario() (err error) {
 	}
 	c.step("ok  app read its config at startup, the config was then removed, and its root has no /proc or GoHost files")
 	// The proxy reports how it runs on the console, so this costs no time.
-	err = expectConfinedProxy(vm.console)
+	err = expectConfinedProxy(vm.Console)
 	if err != nil {
 		return err
 	}
@@ -530,7 +472,7 @@ func (c *checker) scenario() (err error) {
 		return fmt.Errorf("restart: %w", err)
 	}
 	c.step("ok  ghost restart brought the node back in %.1fs with its release running", away)
-	if err := expectNewBootLoader(vm.console); err != nil {
+	if err := expectNewBootLoader(vm.Console); err != nil {
 		return err
 	}
 	c.step("ok  GoHost installed the new grub.cfg, and the node restarted through it")
@@ -538,7 +480,7 @@ func (c *checker) scenario() (err error) {
 		return fmt.Errorf("after restart: %w", err)
 	}
 	c.step("ok  selection and settings survived the restart")
-	if err := c.unlock(vm.console); err != nil {
+	if err := c.unlock(vm.Console); err != nil {
 		return err
 	}
 	c.step("ok  the node took deploy_from at the restart, and a knock from ghost unlock")
@@ -573,7 +515,7 @@ func (c *checker) scenario() (err error) {
 		}
 	}
 
-	if err := vm.shutdown(); err != nil {
+	if err := vm.Shutdown(stopTimeout); err != nil {
 		return err
 	}
 	c.step("ok  image powered off cleanly")
@@ -704,16 +646,7 @@ func writeMakefile(dir, source, ldflags string) error {
 
 // run runs ghost in the temporary app and returns its standard output.
 func (c *checker) run(args ...string) ([]byte, error) {
-	var stdout, stderr bytes.Buffer
-	cmd := exec.CommandContext(c.ctx, c.ghost, args...)
-	cmd.Dir = c.appDir
-	cmd.Stdout = io.MultiWriter(&stdout, c.log)
-	cmd.Stderr = io.MultiWriter(&stderr, c.log)
-	fmt.Fprintf(c.log, "$ ghost %s\n", strings.Join(args, " "))
-	if err := cmd.Run(); err != nil {
-		return stdout.Bytes(), fmt.Errorf("ghost %s: %w: %s", args[0], err, bytes.TrimSpace(stderr.Bytes()))
-	}
-	return stdout.Bytes(), nil
+	return c.ghost.Run(c.ctx, c.log, c.appDir, args...)
 }
 
 // deploy builds and deploys a new release. It returns the release ID whenever
@@ -765,10 +698,6 @@ func (c *checker) status() (status, error) {
 	return state, json.Unmarshal(output, &state)
 }
 
-// diskSize is the size of the test node's disk, larger than the image's
-// 32 MiB, and small enough that the checks that rewrite the image stay quick.
-const diskSize = 128 << 20
-
 // expectGrownDisk checks that GoHost grew the boot disk's filesystem past
 // the image's 31 MiB partition into the larger test disk.
 func (c *checker) expectGrownDisk() error {
@@ -780,7 +709,7 @@ func (c *checker) expectGrownDisk() error {
 		return errors.New("status gave no disk")
 	}
 	if state.Disk.Size < 100<<20 {
-		return fmt.Errorf("the boot disk's filesystem is %d MiB, not grown into the %d MiB disk", state.Disk.Size>>20, diskSize>>20)
+		return fmt.Errorf("the boot disk's filesystem is %d MiB, not grown into the %d MiB disk", state.Disk.Size>>20, fixture.DiskSize>>20)
 	}
 	return nil
 }
@@ -960,202 +889,4 @@ func (c *checker) appHomeOn(port int) (appHome, error) {
 		return home, fmt.Errorf("decode app response: %w", err)
 	}
 	return home, nil
-}
-
-type machine struct {
-	cmd     *exec.Cmd
-	monitor io.WriteCloser
-	console string
-	exited  chan struct{}
-	err     error
-}
-
-// boot starts QEMU and waits for the deploy API and, when serving is true,
-// for the app.
-func (c *checker) boot(number int, serving bool) (*machine, error) {
-	vm := &machine{console: fmt.Sprintf("%s/check-deploy-boot%d.log", logDir, number), exited: make(chan struct{})}
-	args := []string{
-		// No -no-reboot: ghost upgrade restarts the node, which must boot again.
-		"-accel", "tcg", "-m", "512M", "-display", "none",
-		// The boot disk says it is first to boot, as the BIOS might otherwise
-		// try an attached volume, which has nothing to boot.
-		"-drive", "file=" + c.image + ",format=raw,if=none,id=boot",
-		"-device", "virtio-blk-pci,drive=boot,bootindex=0",
-		"-device", "virtio-rng-pci",
-		"-nic", fmt.Sprintf("user,restrict=on,ipv6=off,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:%d-:443,hostfwd=tcp:127.0.0.1:%d-:44678,hostfwd=udp:127.0.0.1:%d-:44678%s", c.httpsPort, c.deployPort, c.deployPort, c.feedForward()),
-		// A second card, which is eth1 as it comes second. Nothing answers
-		// DHCP for the node here: GoHost sets the address from its settings.
-		"-nic", fmt.Sprintf("user,restrict=on,ipv6=off,model=virtio-net-pci,net=%s,hostfwd=tcp:127.0.0.1:%d-%s:443", privateNetwork, c.privatePort, privateAddress),
-		"-serial", "file:" + vm.console,
-		"-monitor", "stdio"}
-	if c.volumeSource != "" {
-		// An attached volume, as DigitalOcean attaches one: a SCSI disk,
-		// beside the virtio boot disk, which gives no serial number and gives its name as a vendor-specific identification.
-		args = append(args,
-			"-device", "virtio-scsi-pci",
-			"-drive", "file="+c.volumeImage+",format=raw,if=none,id=volume",
-			"-device", "scsi-hd,drive=volume,vendor=DO,product=Volume,device_id="+volumeName)
-	}
-	vm.cmd = exec.CommandContext(c.ctx, "qemu-system-x86_64", args...)
-	vm.cmd.Stderr = c.log
-	// An earlier run's console would look like this boot's until QEMU replaced it.
-	err := os.Remove(vm.console)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, err
-	}
-	if vm.monitor, err = vm.cmd.StdinPipe(); err != nil {
-		return nil, err
-	}
-	if err := vm.cmd.Start(); err != nil {
-		return nil, fmt.Errorf("start QEMU: %w", err)
-	}
-	go func() {
-		vm.err = vm.cmd.Wait()
-		close(vm.exited)
-	}()
-	// Failures are expected while booting, so only the last one is reported.
-	ready := *c
-	ready.log = io.Discard
-	deadline := time.Now().Add(bootTimeout)
-	for {
-		// A connection made before the guest is listening can stall for
-		// seconds, so wait for the console first.
-		err := vm.listening()
-		if err == nil && !c.enrolled {
-			// A failure here would not mend itself, and trying again could
-			// ask for a passphrase each time.
-			err = c.enrol(vm)
-			if err != nil {
-				vm.kill()
-				return nil, fmt.Errorf("enrol the node on boot %d: %w", number, err)
-			}
-		}
-		if err == nil {
-			_, err = ready.status()
-		}
-		if err == nil && serving {
-			_, err = ready.appVersion()
-		}
-		if err == nil {
-			fmt.Fprintf(c.log, "ok  boot %d is ready\n", number)
-			return vm, nil
-		}
-		select {
-		case <-vm.exited:
-			return nil, fmt.Errorf("QEMU stopped during boot %d: %v", number, vm.err)
-		default:
-		}
-		if time.Now().After(deadline) {
-			vm.kill()
-			return nil, fmt.Errorf("boot %d was not ready within %s: %w", number, bootTimeout, err)
-		}
-		if err := c.pause(200 * time.Millisecond); err != nil {
-			vm.kill()
-			return nil, err
-		}
-	}
-}
-
-// nodeKey matches the line on which GoHost prints its key's fingerprint.
-var nodeKey = regexp.MustCompile(`GoHost identity: node key (SHA256:[A-Za-z0-9+/]+)`)
-
-// enrol gives the node a certificate for its own key, as a new node needs
-// before ghost will talk to it. The fingerprint comes from the console, where
-// a person would read it. ghost signs its certificate with the deploy key.
-func (c *checker) enrol(vm *machine) error {
-	if c.claim {
-		return c.claimNode(vm)
-	}
-	console, err := os.ReadFile(vm.console)
-	if err != nil {
-		return err
-	}
-	found := nodeKey.FindSubmatch(console)
-	if found == nil {
-		return errors.New("the console does not show the node's key")
-	}
-	if !bytes.Contains(console, []byte("this node has no settings")) {
-		return errors.New("the console does not say that the new node has no settings")
-	}
-	output, err := c.run("enrol", "--host", hostName, "--fingerprint", string(found[1]), "--json")
-	if err != nil {
-		return err
-	}
-	if !bytes.Contains(output, []byte(`"settings":"applied"`)) {
-		return fmt.Errorf("the new node did not apply its settings: %s", bytes.TrimSpace(output))
-	}
-	c.enrolled = true
-	fmt.Fprintf(c.log, "node key %s\n", found[1])
-	c.step("ok  node enrolled and told to run %s", appName)
-	return nil
-}
-
-// listening returns an error until the console reports the deploy API.
-func (vm *machine) listening() error {
-	console, err := os.ReadFile(vm.console)
-	if err != nil {
-		return err
-	}
-	if !bytes.Contains(console, []byte(deployListening)) {
-		return errors.New("the console does not report the deploy API yet")
-	}
-	return nil
-}
-
-// shutdown presses the power button and waits for GoHost to power off.
-func (vm *machine) shutdown() error {
-	if _, err := io.WriteString(vm.monitor, "system_powerdown\n"); err != nil {
-		return fmt.Errorf("press the power button: %w", err)
-	}
-	select {
-	case <-vm.exited:
-	case <-time.After(stopTimeout):
-		return fmt.Errorf("GoHost did not power off within %s", stopTimeout)
-	}
-	console, err := os.ReadFile(vm.console)
-	if err != nil {
-		return err
-	}
-	if !bytes.Contains(console, []byte("GoHost init: powering off")) {
-		return errors.New("QEMU stopped without GoHost powering off")
-	}
-	return nil
-}
-
-// kill stops QEMU if it is still running. It is safe on a nil machine.
-func (vm *machine) kill() {
-	if vm == nil {
-		return
-	}
-	_ = vm.cmd.Process.Kill()
-	<-vm.exited
-}
-
-func copyFile(to, from string) error {
-	source, err := os.Open(from)
-	if err != nil {
-		return err
-	}
-	defer source.Close()
-	target, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(target, source)
-	return errors.Join(err, target.Close())
-}
-
-// freePorts finds unused loopback ports, so the check can run beside an image
-// started with make start-image.
-func freePorts(count int) ([]int, error) {
-	var ports []int
-	for range count {
-		listener, err := net.Listen("tcp4", "127.0.0.1:0")
-		if err != nil {
-			return nil, fmt.Errorf("find a free port: %w", err)
-		}
-		defer listener.Close()
-		ports = append(ports, listener.Addr().(*net.TCPAddr).Port)
-	}
-	return ports, nil
 }

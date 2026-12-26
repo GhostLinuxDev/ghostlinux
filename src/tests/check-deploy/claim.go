@@ -2,17 +2,14 @@ package main
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
-)
 
-// claimCode matches the line on which a node that holds no roots prints the
-// code to claim it with.
-var claimCode = regexp.MustCompile(`GoHost claim: claim code ([0-9A-Z]{5}-[0-9A-Z]{5}-[0-9A-Z]{4}-[0-9A-Z]{4})`)
+	"github.com/ghostlinuxdev/ghostlinux/src/tests/internal/fixture"
+	"github.com/ghostlinuxdev/ghostlinux/src/tests/qemu"
+)
 
 // checkClaim boots a copy of the image that carries no key list, as one
 // public image would, and claims the node with the code on its console: ghost
@@ -32,44 +29,32 @@ func (c *checker) checkClaim(unclaimed string) error {
 	if err != nil {
 		return err
 	}
-	err = copyFile(claiming.image, unclaimed)
+	err = fixture.CopyDisk(claiming.image, unclaimed)
 	if err != nil {
 		return fmt.Errorf("copy the unclaimed image (run make image first): %w", err)
 	}
 	defer os.Remove(claiming.image)
-	err = os.Truncate(claiming.image, diskSize)
-	if err != nil {
-		return err
-	}
 	vm, err := claiming.boot(5, false)
 	if err != nil {
 		return err
 	}
-	defer func() { vm.kill() }()
+	defer vm.Kill()
 	err = claiming.expectUnavailable("no release has been deployed")
 	if err != nil {
 		return fmt.Errorf("claimed node: %w", err)
 	}
 	c.step("ok  a node with no key list was claimed with the code on its console, after ghost refused it without the code and sent nothing for a wrong check")
-	return vm.shutdown()
+	return vm.Shutdown(stopTimeout)
 }
 
 // claimNode enrols a node that holds no roots: ghost needs the code on its
 // console, and checks the key it reaches against the code before it sends
 // anything.
-func (c *checker) claimNode(vm *machine) error {
-	console, err := os.ReadFile(vm.console)
+func (c *checker) claimNode(vm *qemu.Machine) error {
+	code, err := vm.ClaimCode()
 	if err != nil {
 		return err
 	}
-	found := claimCode.FindSubmatch(console)
-	if found == nil {
-		return errors.New("the console does not show a claim code")
-	}
-	if !bytes.Contains(console, []byte("waits to be claimed")) {
-		return errors.New("the console does not say that the node waits to be claimed")
-	}
-	code := string(found[1])
 
 	_, err = c.run("enrol", "--host", hostName, "--json")
 	if err == nil || !strings.Contains(err.Error(), "--code") {
