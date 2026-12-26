@@ -57,18 +57,6 @@ func TestDiskUsed(t *testing.T) {
 	}
 }
 
-func TestHandshakeLine(t *testing.T) {
-	at := time.Date(2026, 12, 7, 23, 40, 0, 0, time.UTC)
-	got := handshakeLine("https", nodeclient.FailedHandshakes{Failed: 37, Last: "192.0.2.4:51234: EOF\x1b[2J", LastAt: at})
-	want := "37 failed client handshakes on HTTPS since boot, the last at 2026-12-07T23:40:00Z from 192.0.2.4:51234: EOF"
-	if !strings.HasPrefix(got, want) || strings.Contains(got, "\x1b") {
-		t.Fatalf("got %q", got)
-	}
-	if got := handshakeLine("deploy", nodeclient.FailedHandshakes{Failed: 1, LastAt: at}); !strings.Contains(got, "on the deploy API") {
-		t.Fatalf("got %q", got)
-	}
-}
-
 func TestUpdatesLine(t *testing.T) {
 	checked := time.Date(2026, 12, 9, 2, 10, 0, 0, time.UTC)
 	earlier := checked.Add(-24 * time.Hour)

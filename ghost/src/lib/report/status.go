@@ -128,12 +128,6 @@ func PrintFullStatus(w io.Writer, v View) {
 		fmt.Fprintf(w, "  Updates:   %s\n", updatesLine(*status.Updates, true))
 	}
 	printDisk(w, status.Disk)
-	for _, port := range []string{"https", "deploy"} {
-		failed, ok := status.FailedHandshakes[port]
-		if ok {
-			fmt.Fprintf(w, "  TLS:       %s\n", handshakeLine(port, failed))
-		}
-	}
 	for _, name := range slices.Sorted(maps.Keys(status.Services)) {
 		fmt.Fprintf(w, "  Service:   %s %s\n", name, status.Services[name])
 	}
@@ -265,16 +259,6 @@ func trustLines(trust nodeclient.Trust) []string {
 		lines = append(lines, fmt.Sprintf("Keys:      %s list version %d, roots %s", list.List, list.Version, strings.Join(list.Roots, ", ")))
 	}
 	return lines
-}
-
-// handshakeLine describes the failed handshakes on port for ghost status.
-func handshakeLine(port string, failed nodeclient.FailedHandshakes) string {
-	name := "HTTPS"
-	if port == "deploy" {
-		name = "the deploy API"
-	}
-	return fmt.Sprintf("%d failed client handshakes on %s since boot, the last at %s from %s",
-		failed.Failed, name, failed.LastAt.Format(time.RFC3339), terminal.Clean(failed.Last))
 }
 
 // otherReleases returns the releases the host keeps that are not running,

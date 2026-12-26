@@ -65,9 +65,6 @@ type Status struct {
 	// Volume is the volume the running release keeps its data on, or nil
 	// for none. A GoHost from before volumes were per host gives none.
 	Volume *Volume `json:"volume,omitempty"`
-	// FailedHandshakes counts the TLS handshakes from clients that failed
-	// on each of the node's ports since boot, by port: https or deploy.
-	FailedHandshakes map[string]FailedHandshakes `json:"failed_handshakes,omitempty"`
 	// Releases are the IDs of the releases the host keeps, sorted. ghost
 	// status adds them from the host's list of releases.
 	Releases []string `json:"releases,omitempty"`
@@ -147,12 +144,4 @@ type BootTimes struct {
 // ready.
 func (b BootTimes) Ready() int64 {
 	return b.Kernel + b.Disk + b.App + b.API
-}
-
-// FailedHandshakes counts the TLS handshakes from clients that failed on one
-// port of a node since it booted, and keeps the last.
-type FailedHandshakes struct {
-	Failed uint64    `json:"failed"`
-	Last   string    `json:"last"`
-	LastAt time.Time `json:"last_at"`
 }
