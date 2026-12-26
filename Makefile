@@ -7,7 +7,9 @@ GOHOST_TOP := $(firstword $(MAKEFILE_LIST))
 
 # Local overrides, such as LINUX_VERSION, as plain NAME=value lines. An image
 # takes no settings: ghost enrol gives each node its own. Git ignores .env.
+ifneq ($(MAKECMDGOALS),check-local)
 -include $(GOHOST)/.env
+endif
 
 # GHOST_PASSPHRASE in .env is the deploy key's passphrase, if it has one, passed to
 # ghost so that make check-deploy and make check-nodes never ask for it.
@@ -321,6 +323,12 @@ CHECK_DEPLOY = cd "$(GOHOST)" && go run ./src/tests/check-deploy -keys "$(abspat
 CHECK_IMAGE = "output/qemu/node-keys.img"
 # CHECK_VOLUME is the empty ext4 disk make image writes for the volume checks.
 CHECK_VOLUME = output/check-volume.img
+
+# Run the standard boot and deploy checks with temporary keys, images and
+# configuration. No installed ghost or prior image build is required.
+.PHONY: check-local
+check-local:
+	cd "$(GOHOST)" && go run ./src/tests/check-local
 
 check-deploy: qemu-images
 	$(CHECK_DEPLOY) $(CHECK_IMAGE)
