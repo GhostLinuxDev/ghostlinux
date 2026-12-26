@@ -7,7 +7,6 @@ import (
 	"mime/multipart"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -21,7 +20,6 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/systemrelease"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
 )
@@ -65,7 +63,7 @@ func runUpgrade(dir string, app config.App, options hosts.Options, choice upgrad
 	// so a missing one stops the upgrade before it starts.
 	var pair systemrelease.Pair
 	if choice.local {
-		pair, err = localPair(dir, app.Secrets, choice)
+		pair, err = systemrelease.Local(dir, app.Secrets, choice.kernel, choice.initramfs)
 		if err != nil {
 			return err
 		}
@@ -104,13 +102,6 @@ func runUpgrade(dir string, app config.App, options hosts.Options, choice upgrad
 		return result, err
 	})
 }
-
-// The files make image builds, relative to the Go module root, which ghost
-// upgrade --local sends.
-var (
-	builtKernel    = filepath.Join("output", "bzImage")
-	builtInitramfs = filepath.Join("output", "initramfs-node.cpio.gz")
-)
 
 // projectReleases is where ghost upgrade fetches releases and channel files.
 // A test replaces it.
@@ -157,37 +148,6 @@ type upgradeResult struct {
 	Times *nodeclient.RestartTimes `json:"times,omitempty"`
 }
 
-// localPair reads the kernel and initramfs make image built, or the files
-// choice names in place of either, and signs a manifest for them with the
-// deploy key, as a local build named for the two files.
-func localPair(dir, secrets string, choice upgradeOptions) (systemrelease.Pair, error) {
-	kernel, err := readUpgradeFile(dir, builtKernel, choice.kernel, "kernel")
-	if err != nil {
-		return systemrelease.Pair{}, err
-	}
-	initramfs, err := readUpgradeFile(dir, builtInitramfs, choice.initramfs, "boot file")
-	if err != nil {
-		return systemrelease.Pair{}, err
-	}
-	deploy, err := signing.Load(secrets)
-	if err != nil {
-		return systemrelease.Pair{}, exit.Failed(err)
-	}
-	build := "local-" + release.HashFile([]byte(kernel.Hash + initramfs.Hash))[:12]
-	oldest := systemrelease.GhostVersion()
-	if oldest == "" {
-		oldest = "v0.0.0"
-	}
-	manifest, err := release.SignManifest(release.Manifest{Build: build, Ghost: oldest, Files: []release.File{
-		{Name: systemrelease.Kernel, SHA256: kernel.Hash, Size: int64(len(kernel.Data))},
-		{Name: systemrelease.Initramfs, SHA256: initramfs.Hash, Size: int64(len(initramfs.Data))},
-	}}, keys.Ed25519Signer(deploy))
-	if err != nil {
-		return systemrelease.Pair{}, err
-	}
-	return systemrelease.Pair{Name: "build " + build, Manifest: manifest, Kernel: kernel, Initramfs: initramfs}, nil
-}
-
 // channelRelease returns the release the channel of every host names, and
 // the SHA-256 of its manifest, from the channel's file, signed. The hosts
 // must follow one channel.
@@ -211,24 +171,12 @@ func channelRelease(app config.App, hosts []string, options hosts.Options, fetch
 	if err != nil {
 		return release.Version{}, "", exit.Failed(err)
 	}
-	name := channel + ".json"
-	found, err := projectReleases.Download(github.ChannelsRelease, name, fetched)
+	named, err := systemrelease.ReadChannel(projectReleases, fetched, channel, keyring)
 	if err != nil {
 		return release.Version{}, "", exit.Failed(err)
 	}
-	if !found {
+	if named == nil {
 		return release.Version{}, "", exit.Failed(fmt.Errorf("no release is published for the %s channel", channel))
-	}
-	data, err := os.ReadFile(filepath.Join(fetched, name))
-	if err != nil {
-		return release.Version{}, "", err
-	}
-	named, err := release.OpenChannel(data, keyring)
-	if err != nil {
-		return release.Version{}, "", exit.Failed(fmt.Errorf("the %s channel: %w", channel, err))
-	}
-	if named.Channel != channel {
-		return release.Version{}, "", exit.Failed(fmt.Errorf("the published %s is for the %s channel", name, named.Channel))
 	}
 	if !options.JSON {
 		fmt.Printf("The %s channel names release %s.\n", channel, named.Version)
@@ -244,31 +192,6 @@ func readHostStatus(app config.App, host string, options hosts.Options) (nodecli
 	}
 	defer cleanup()
 	return client.Status(ctx)
-}
-
-// readUpgradeFile reads the file at path, or the one make image built at
-// built when path is "". what names it for a person to read.
-func readUpgradeFile(dir, built, path, what string) (systemrelease.File, error) {
-	if path == "" {
-		var err error
-		path, err = systemrelease.BuiltFile(dir, built)
-		if err != nil {
-			return systemrelease.File{}, exit.Usage(err)
-		}
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return systemrelease.File{}, exit.Usage(fmt.Errorf("read the %s (run make image first, or name one with --%s): %w", what, flagFor(built), err))
-	}
-	return systemrelease.File{Path: path, Data: data, Hash: release.HashFile(data)}, nil
-}
-
-// flagFor names the option that sends another file in place of built.
-func flagFor(built string) string {
-	if built == builtKernel {
-		return "kernel"
-	}
-	return "initramfs"
 }
 
 // printUpgrade says what ghost upgrade did to one host.

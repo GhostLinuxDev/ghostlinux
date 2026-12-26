@@ -13,7 +13,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -22,7 +21,6 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/internal/testutil"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
-	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github/githubtest"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/hosts"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
@@ -30,14 +28,12 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/outputlog"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/passphrase"
-	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/repo"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/rootkey"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
 	hostapi "github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/identity"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/testenv"
 )
@@ -171,114 +167,6 @@ func bzImage(content string) []byte {
 	data[0x1fe], data[0x1ff] = 0x55, 0xaa
 	copy(data[0x202:], "HdrS")
 	return append(data, content...)
-}
-
-// buildRelease stands for make release-hashes in the checkout at root: it
-// writes the files in builtFiles as the release's build, and counts its runs.
-func buildRelease(root string, runs *int) func() error {
-	return func() error {
-		*runs++
-		return githubtest.WriteBuild(filepath.Join(root, "output"), builtFiles)
-	}
-}
-
-// releaseCheckout makes a Git checkout at signed tag r2026.12.2, with v0.1.0
-// before it, and the operator's secrets beside it. Its origin is itself, so
-// each commit to main is on origin's main too. Commits are signed, so
-// nothing is asked about them, and a question fails.
-func releaseCheckout(t *testing.T) (root, secrets string) {
-	t.Helper()
-	dir := t.TempDir()
-	root, secrets = filepath.Join(dir, "ghostlinux"), filepath.Join(dir, "secrets")
-	testutil.DeployKey(t, secrets)
-	testutil.GiveKeyList(t, secrets)
-	err := os.MkdirAll(root, 0755)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"} {
-		t.Setenv(name, "Test")
-	}
-	for _, name := range []string{"GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"} {
-		t.Setenv(name, "test@example.com")
-	}
-	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-	git := func(args ...string) {
-		t.Helper()
-		cmd := exec.Command("git", args...)
-		cmd.Dir = root
-		output, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %s: %v: %s", strings.Join(args, " "), err, output)
-		}
-	}
-	writeText(t, filepath.Join(root, "go.mod"), "module "+repo.Ghost+"\n")
-	writeText(t, filepath.Join(root, ".gitignore"), "output/\n")
-	signingKey := filepath.Join(dir, "signing")
-	output, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "", "-f", signingKey).CombinedOutput()
-	if err != nil {
-		t.Fatalf("ssh-keygen: %v: %s", err, output)
-	}
-	public, err := os.ReadFile(signingKey + ".pub")
-	if err != nil {
-		t.Fatal(err)
-	}
-	allowed := filepath.Join(dir, "allowed_signers")
-	writeText(t, allowed, "test@example.com "+string(public))
-	originalAskLine := passphrase.AskLine
-	t.Cleanup(func() { passphrase.AskLine = originalAskLine })
-	passphrase.AskLine = func(string) (string, error) { return "", passphrase.ErrNoTerminal }
-
-	git("init", "--quiet", "--initial-branch=main")
-	git("remote", "add", "origin", root)
-	git("config", "gpg.format", "ssh")
-	git("config", "user.signingKey", signingKey)
-	git("config", "gpg.ssh.allowedSignersFile", allowed)
-	git("config", "commit.gpgSign", "true")
-	git("add", ".")
-	git("commit", "--quiet", "-m", "first")
-	git("tag", "v0.1.0")
-	writeText(t, filepath.Join(root, "README.md"), "GoHost\n")
-	git("add", ".")
-	git("commit", "--quiet", "-m", "second")
-	git("tag", "-s", "-m", "Release 2026.12.2", "r2026.12.2")
-	return root, secrets
-}
-
-func writeText(t *testing.T, path, text string) {
-	t.Helper()
-	err := os.WriteFile(path, []byte(text), 0644)
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-
-var builtFiles = map[string][]byte{
-	"bzImage":                []byte("kernel"),
-	"initramfs-node.cpio.gz": []byte("initramfs"),
-	"gohost-linux-7.3.8.img": []byte("image"),
-	"ghost-linux-amd64":      []byte("ghost"),
-}
-
-func channelAt(t *testing.T, hub *githubtest.GitHub, keyring *keys.Keyring, channel string) *release.Channel {
-	t.Helper()
-	data, ok := hub.Releases[github.ChannelsRelease][channel+".json"]
-	if !ok {
-		t.Fatalf("no %s.json was published", channel)
-	}
-	opened, err := release.OpenChannel(data, keyring)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return opened
-}
-
-func slicesOf(files map[string][]byte) []string {
-	var names []string
-	for name := range files {
-		names = append(names, name)
-	}
-	return names
 }
 
 // rootAnswers gives the signing root's passphrase from the environment, as

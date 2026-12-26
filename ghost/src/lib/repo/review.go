@@ -1,4 +1,4 @@
-package app
+package repo
 
 import (
 	"errors"
@@ -8,28 +8,27 @@ import (
 	"unicode"
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/passphrase"
-	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/repo"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
 )
 
 // originMain is the checkout's copy of main as it is on GitHub.
 const originMain = "refs/remotes/origin/main"
 
-// checkSource returns nil if the release's tag is signed and its commit is on
+// CheckSource returns nil if the release's tag is signed and its commit is on
 // main on GitHub. CI builds whatever is tagged, so a build that matches CI's
 // does not show where the code came from.
-func checkSource(root string, version release.Version, commit string) error {
+func CheckSource(root string, version release.Version, commit string) error {
 	err := checkTag(root, version)
 	if err != nil {
 		return err
 	}
-	_, err = repo.Git(root, "fetch", "--quiet", "--no-tags", "origin", "+refs/heads/main:"+originMain)
+	_, err = Git(root, "fetch", "--quiet", "--no-tags", "origin", "+refs/heads/main:"+originMain)
 	if err != nil {
 		return err
 	}
 	// With --is-ancestor git would report no and a failure alike as errors,
 	// so this counts the tag's commits that main lacks.
-	missing, err := repo.Git(root, "rev-list", "--count", commit, "^"+originMain)
+	missing, err := Git(root, "rev-list", "--count", commit, "^"+originMain)
 	if err != nil {
 		return err
 	}
@@ -44,11 +43,11 @@ func checkSource(root string, version release.Version, commit string) error {
 // pushed again under another name.
 func checkTag(root string, version release.Version) error {
 	tag := version.Tag()
-	_, err := repo.Git(root, "verify-tag", tag)
+	_, err := Git(root, "verify-tag", tag)
 	if err != nil {
 		return fmt.Errorf("the signature of tag %s: %w", tag, err)
 	}
-	signed, err := repo.Git(root, "for-each-ref", "--format=%(tag)", "refs/tags/"+tag)
+	signed, err := Git(root, "for-each-ref", "--format=%(tag)", "refs/tags/"+tag)
 	if err != nil {
 		return err
 	}
@@ -61,9 +60,9 @@ func checkTag(root string, version release.Version) error {
 
 // previousRelease returns the tag of the newest release before version, or ""
 // if there is none. It passes over a tag that checkTag refuses, as one pushed
-// by someone else would hide the commits before it from checkCommits.
+// by someone else would hide the commits before it from ReviewCommits.
 func previousRelease(root string, version release.Version) (string, error) {
-	tags, err := repo.Git(root, "tag", "--list", "r*")
+	tags, err := Git(root, "tag", "--list", "r*")
 	if err != nil {
 		return "", err
 	}
@@ -85,11 +84,11 @@ func previousRelease(root string, version release.Version) (string, error) {
 	return previous.Tag(), nil
 }
 
-// checkCommits returns nil if every commit since the release before version is
+// ReviewCommits returns nil if every commit since the release before version is
 // signed by a key this machine's git trusts. It lists any that are not, and
 // returns nil only if the user says yes to them. GitHub signs commits made on
 // its website with a key of its own, so those are listed too.
-func checkCommits(root string, version release.Version, commit string, out io.Writer) error {
+func ReviewCommits(root string, version release.Version, commit string, out io.Writer) error {
 	previous, err := previousRelease(root, version)
 	if err != nil {
 		return err
@@ -99,7 +98,7 @@ func checkCommits(root string, version release.Version, commit string, out io.Wr
 		commits, since = previous+".."+commit, "since "+previous
 	}
 	// Git gives G only for a good signature by a trusted key.
-	list, err := repo.Git(root, "log", "--no-show-signature", "--format=%G? %h %as %an: %s", commits)
+	list, err := Git(root, "log", "--no-show-signature", "--format=%G? %h %as %an: %s", commits)
 	if err != nil {
 		return err
 	}
@@ -141,4 +140,33 @@ func printable(text string) string {
 		}
 		return '?'
 	}, text)
+}
+
+// BuildAtTag runs build in the checkout at root with commit, the tag's,
+// checked out. A checkout at head, another commit, is checked out at the tag
+// first and returned to its branch, or to head if it was on none, afterwards,
+// whether or not the build succeeded.
+func BuildAtTag(root, tag, commit, head string, build func() error, out io.Writer) error {
+	if head == commit {
+		fmt.Fprintf(out, "Building %s here with make release-hashes, to compare with CI's build.\n", tag)
+		return build()
+	}
+	back := head
+	branch, err := Git(root, "symbolic-ref", "--quiet", "--short", "HEAD")
+	if err == nil {
+		back = strings.TrimSpace(branch)
+	}
+	_, err = Git(root, "checkout", "--quiet", "--detach", commit)
+	if err != nil {
+		return fmt.Errorf("check out %s: %w", tag, err)
+	}
+	fmt.Fprintf(out, "Checked out %s. Building it here with make release-hashes, to compare with CI's build.\n", tag)
+	built := build()
+	_, err = Git(root, "checkout", "--quiet", back)
+	if err != nil {
+		err = fmt.Errorf("the checkout is left at %s: return it to %s yourself: %w", tag, back, err)
+		return errors.Join(built, err)
+	}
+	fmt.Fprintf(out, "Returned the checkout to %s.\n", back)
+	return built
 }

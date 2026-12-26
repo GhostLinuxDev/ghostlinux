@@ -1,4 +1,4 @@
-package app
+package systemrelease
 
 import (
 	"fmt"
@@ -11,7 +11,6 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github/githubtest"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/passphrase"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/repo"
-	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/systemrelease"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
 )
 
@@ -43,14 +42,14 @@ func TestReleaseReview(t *testing.T) {
 		hub.Builds[version.Tag()] = builtFiles
 		builds = 0
 		out.Reset()
-		return verifyRelease(root, secrets, version, "", built, hub, &out)
+		return Verify(root, secrets, version, "", built, hub, &out)
 	}
 	refused := func(name string, err error, want string) {
 		t.Helper()
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: got %v, want an error with %q", name, err, want)
 		}
-		if builds != 0 || config.Exists(filepath.Join(root, releaseOutput, systemrelease.ManifestFile)) {
+		if builds != 0 || config.Exists(filepath.Join(root, releaseOutput, ManifestFile)) {
 			t.Errorf("%s: built or signed", name)
 		}
 	}
@@ -83,7 +82,7 @@ func TestReleaseReview(t *testing.T) {
 	if err != nil || builds != 1 || !strings.Contains(out.String(), "The 2 commits since r2026.12.2 are all signed by keys you trust.\n") {
 		t.Fatalf("signed commits: %v, %d builds:\n%s", err, builds, out.String())
 	}
-	err = os.Remove(filepath.Join(root, releaseOutput, systemrelease.ManifestFile))
+	err = os.Remove(filepath.Join(root, releaseOutput, ManifestFile))
 	if err != nil {
 		t.Fatal(err)
 	}
