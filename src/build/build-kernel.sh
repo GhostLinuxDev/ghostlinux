@@ -104,9 +104,16 @@ if ! printf '%s\n' "$checksum" | grep -Eq '^[0-9a-f]{64}$'; then
 	exit 1
 fi
 
-# Cache the kernel and gen_init_cpio by source version, checksum, toolchain, marked
-# config commands and option files. Rebuild initramfs independently.
-kernel_hash=$( { printf '%s %s %s\n' "$version" "$checksum" "$(uname -m)"; x86_64-linux-gnu-gcc --version | head -n 1; x86_64-linux-gnu-ld --version | head -n 1; sed -n '/^[[:space:]]*# BEGIN kernel config$/,/^[[:space:]]*# END kernel config$/p' "$0"; cat /gohost/src/build/kernel.config /gohost/src/build/kernel.expected; } | sha256sum | cut -d' ' -f1)
+# Ignore prose in the configuration inputs. The build checks kernel.expected
+# byte for byte, so include its exact hash.
+config_inputs=$(awk -f /gohost/src/build/kernel-cache.awk "$0" /gohost/src/build/kernel.config)
+expected_hash=$(sha256sum < /gohost/src/build/kernel.expected)
+kernel_hash=$({
+	printf '%s %s %s\n' "$version" "$checksum" "$(uname -m)"
+	x86_64-linux-gnu-gcc --version | head -n 1
+	x86_64-linux-gnu-ld --version | head -n 1
+	printf '%s\n' "$config_inputs" "$expected_hash"
+} | sha256sum | cut -d' ' -f1)
 if [ -f /gohost/output/bzImage ] && [ -x /gohost/output/gen_init_cpio ] && [ "$(cat /gohost/output/kernel.hash 2>/dev/null)" = "$kernel_hash" ]; then
 	echo "Reusing the cached Linux $version kernel."
 else
@@ -129,17 +136,10 @@ else
 	export KBUILD_BUILD_TIMESTAMP='Thu Jan 1 00:00:00 UTC 1970'
 	export KBUILD_BUILD_USER=gohost KBUILD_BUILD_HOST=builder KBUILD_BUILD_VERSION=1
 	cd "/tmp/linux-$version"
-	# Apply the GoHost boot configuration to the freshly extracted source.
 	# BEGIN kernel config
-	# src/build/kernel.config names every option GoHost turns on, and allnoconfig
-	# answers no to every other question the kernel asks.
 	make KCONFIG_ALLCONFIG=/gohost/src/build/kernel.config allnoconfig
 	# END kernel config
-	# The kernel works out the rest of its configuration from those options.
-	# src/build/kernel.expected holds the whole result of the last build that was
-	# looked at, without the compiler's version numbers. A difference stops
-	# the build before it compiles anything, so that no option is compiled in
-	# or dropped unseen, by a change to the list or by a new Linux release.
+	# Review changes to resolved options before compiling a new kernel.
 	mkdir -p /gohost/output/log
 	cp .config /gohost/output/log/kernel-config
 	grep '^CONFIG_' .config | grep -Ev '^CONFIG_((AS|CLANG|GCC|LD|LLD|RUSTC|RUSTC_LLVM|PAHOLE)_VERSION|CC_VERSION_TEXT|RUSTC_VERSION_TEXT)=' | LC_ALL=C sort > /gohost/output/log/kernel-options.log
