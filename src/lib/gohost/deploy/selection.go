@@ -95,7 +95,7 @@ func (s *Server) checkActivation(w http.ResponseWriter, signed intent.Intent) bo
 		fail(w, 400, "invalid_health", "expected a local health path and timeout of at most 60s")
 		return false
 	}
-	err = CheckVolume(s.Kind, signed.Volume)
+	err = apprelease.CheckVolume(s.Kind, signed.Volume)
 	if err != nil {
 		fail(w, 400, "volume", err.Error())
 		return false

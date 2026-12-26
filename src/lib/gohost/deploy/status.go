@@ -56,7 +56,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	result := statusResponse{
 		App: s.App, Kind: s.Kind, Current: s.running, Previous: previous, Selected: current,
 		Activation: s.result, Nonce: s.nonce, StartupError: s.startupError,
-		ReleaseIDs: apprelease.IDs, MaxReleaseMB: MaxReleaseMB, Volume: s.volume(),
+		ReleaseIDs: apprelease.IDs, MaxReleaseMB: apprelease.MaxReleaseMB, Volume: s.volume(),
 		GoHost: s.GoHost, Initramfs: s.Initramfs, Kernel: s.Kernel, KernelRelease: s.KernelRelease, Boot: s.Boot,
 	}
 	s.mu.Unlock()

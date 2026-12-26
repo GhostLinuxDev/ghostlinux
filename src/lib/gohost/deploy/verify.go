@@ -85,7 +85,7 @@ func (t Trust) Release(root, id string) (Release, error) {
 	if err != nil {
 		return Release{}, err
 	}
-	limit, err := ReleaseLimit(signed.MaxReleaseMB)
+	limit, err := apprelease.ReleaseLimit(signed.MaxReleaseMB)
 	if err != nil {
 		return Release{}, err
 	}
@@ -103,27 +103,12 @@ func namesRelease(id string, manifest apprelease.Manifest) bool {
 	return id == apprelease.ID(manifest) || id == manifest.SHA256
 }
 
-// Keep the deploy API in sync with the rules ghost applies before upload.
-const (
-	MaxHelpers        = apprelease.MaxHelpers
-	MaxRequestBytes   = apprelease.MaxRequestBytes
-	MaxRequestTimeout = apprelease.MaxRequestTimeout
-	MaxReleaseMB      = apprelease.MaxReleaseMB
-)
-
-func AppLimits(kind string, maxBytes int64, timeout string) (route.Limits, error) {
-	return apprelease.AppLimits(kind, maxBytes, timeout)
-}
-
-func ReleaseLimit(mb int64) (int64, error)  { return apprelease.ReleaseLimit(mb) }
-func CheckVolume(kind, volume string) error { return apprelease.CheckVolume(kind, volume) }
-
 // releaseOptions checks the same manifest settings on upload and every start.
 func releaseOptions(m apprelease.Manifest) (Release, error) {
 	if err := apprelease.CheckHelpers(m.Kind, m.Helpers); err != nil {
 		return Release{}, err
 	}
-	limits, err := AppLimits(m.Kind, m.MaxRequestBytes, m.RequestTimeout)
+	limits, err := apprelease.AppLimits(m.Kind, m.MaxRequestBytes, m.RequestTimeout)
 	return Release{Helpers: m.Helpers, Limits: limits}, err
 }
 

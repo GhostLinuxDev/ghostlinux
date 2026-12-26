@@ -94,7 +94,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return nil
 		}
-		size, err := ReleaseLimit(signed.MaxReleaseMB)
+		size, err := apprelease.ReleaseLimit(signed.MaxReleaseMB)
 		if err != nil {
 			return err
 		}
@@ -104,7 +104,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		return nil
 	}
 	extendUploadDeadlines(w, limits.timeout)
-	r.Body = http.MaxBytesReader(w, r.Body, MaxReleaseMB<<20+maxUploadFields)
+	r.Body = http.MaxBytesReader(w, r.Body, apprelease.MaxReleaseMB<<20+maxUploadFields)
 	files, ok := readFields(w, r, limits)
 	if !ok {
 		return
@@ -122,7 +122,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "manifest", "manifest does not match the binary, app, kind, or release ID")
 		return
 	}
-	limit, err := ReleaseLimit(manifest.MaxReleaseMB)
+	limit, err := apprelease.ReleaseLimit(manifest.MaxReleaseMB)
 	if err != nil {
 		fail(w, 400, "manifest", err.Error())
 		return
