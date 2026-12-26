@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/internal/testutil"
 )
 
 func TestGitHub(t *testing.T) {
@@ -13,9 +15,7 @@ func TestGitHub(t *testing.T) {
 
 	dir := t.TempDir()
 	err := hub.CIRelease("r2026.12.6", "abc", dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	kernel, err := os.ReadFile(filepath.Join(dir, "release", "bzImage"))
 	if err != nil || string(kernel) != "kernel" {
 		t.Fatalf("CI's kernel: %q, %v", kernel, err)
@@ -31,9 +31,7 @@ func TestGitHub(t *testing.T) {
 
 	path := filepath.Join(dir, "release", "bzImage")
 	err = hub.Publish("r2026.12.6", []string{path}, false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	err = hub.Publish("r2026.12.6", []string{path}, false)
 	if err == nil {
 		t.Error("published a file twice without replace")

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/internal/testutil"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/identity"
 )
@@ -22,17 +23,11 @@ import (
 func nodeRequest(t *testing.T) (*x509.CertificateRequest, *ecdsa.PrivateKey) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	der, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{}, key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	request, err := x509.ParseCertificateRequest(der)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	return request, key
 }
 
@@ -41,9 +36,7 @@ func nodeRequest(t *testing.T) (*x509.CertificateRequest, *ecdsa.PrivateKey) {
 func checkNode(t *testing.T, presented []*x509.Certificate, signers []ed25519.PublicKey, name string) error {
 	t.Helper()
 	config, err := deploykey.NodeClient(signers, name)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	if config.InsecureSkipVerify || config.ServerName != name {
 		t.Fatal("the config does not have Go check the node's certificate")
 	}
@@ -59,16 +52,12 @@ func checkNode(t *testing.T, presented []*x509.Certificate, signers []ed25519.Pu
 // them as ghost does when it connects.
 func TestNodeIssuer(t *testing.T) {
 	public, private, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	issuer := Issuer{private}
 	signers := []ed25519.PublicKey{public}
 	request, _ := nodeRequest(t)
 	chain, certificate, err := issuer.Issue(request, []string{"203.0.113.7", "node.example.com"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	chained := []*x509.Certificate{certificate}
 	for _, name := range []string{"203.0.113.7", "node.example.com"} {
 		err = checkNode(t, chained, signers, name)
@@ -81,9 +70,7 @@ func TestNodeIssuer(t *testing.T) {
 		t.Error("certificate is valid for another node's address")
 	}
 	other, _, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	err = checkNode(t, chained, []ed25519.PublicKey{other}, "203.0.113.7")
 	if err == nil {
 		t.Error("a certificate is valid for a key that did not sign it")
@@ -112,9 +99,7 @@ func TestNodeIssuer(t *testing.T) {
 	}, certificate, forged.PublicKey, nodeKey)
 	if err == nil {
 		leaf, err := x509.ParseCertificate(der)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, err)
 		err = checkNode(t, []*x509.Certificate{leaf, certificate}, signers, "forged.test")
 		if err == nil {
 			t.Error("a node certificate signed for another name")

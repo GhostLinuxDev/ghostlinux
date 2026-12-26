@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/internal/testkeys"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/internal/testutil"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github"
@@ -46,13 +47,13 @@ func TestUpgrade(t *testing.T) {
 			err := os.MkdirAll(path, 0700)
 			testutil.NoError(t, err)
 		}
-		public, private := testutil.DeployKey(t, secrets)
+		public, private := testkeys.DeployKey(t, secrets)
 		write := func(path string, data []byte) {
 			t.Helper()
 			err := os.WriteFile(path, data, 0600)
 			testutil.NoError(t, err)
 		}
-		keyring := bakedKeyring(t, testutil.GiveKeyList(t, secrets))
+		keyring := bakedKeyring(t, testkeys.GiveKeyList(t, secrets))
 		bootFile := filepath.Join(store, "boot", "initramfs.cpio.gz")
 		write(bootFile, []byte("\x1f\x8bfirst"))
 		kernelFile := filepath.Join(store, "boot", "bzImage")
@@ -323,7 +324,7 @@ func TestUpgrade(t *testing.T) {
 	t.Run("needs a release key", func(t *testing.T) {
 		dir := t.TempDir()
 		secrets := filepath.Join(dir, "credentials")
-		_, private := testutil.DeployKey(t, secrets)
+		_, private := testkeys.DeployKey(t, secrets)
 		kernel := filepath.Join(dir, "bzImage")
 		err := os.WriteFile(kernel, bzImage("second"), 0600)
 		testutil.NoError(t, err)

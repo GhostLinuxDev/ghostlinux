@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/internal/testkeys"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/internal/testutil"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/hosts"
@@ -31,8 +32,8 @@ func TestRestart(t *testing.T) {
 		err := os.MkdirAll(path, 0700)
 		testutil.NoError(t, err)
 	}
-	public, _ := testutil.DeployKey(t, secrets)
-	keyring := bakedKeyring(t, testutil.GiveKeyList(t, secrets))
+	public, _ := testkeys.DeployKey(t, secrets)
+	keyring := bakedKeyring(t, testkeys.GiveKeyList(t, secrets))
 	node, err := identity.Load(filepath.Join(store, "identity"))
 	testutil.NoError(t, err)
 

@@ -5,6 +5,8 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"testing"
+
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/internal/testutil"
 )
 
 func init() {
@@ -15,9 +17,7 @@ func init() {
 func TestSealSeed(t *testing.T) {
 	seed := bytes.Repeat([]byte{7}, ed25519.SeedSize)
 	sealed, err := Seal(seed, "correct horse")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	if !IsSealed(sealed) || bytes.Contains(sealed, seed) || len(sealed) == ed25519.SeedSize {
 		t.Fatal("sealed file is not sealed")
 	}

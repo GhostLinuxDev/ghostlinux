@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/internal/testutil"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/repo"
 )
@@ -35,9 +36,7 @@ func TestTagRelease(t *testing.T) {
 	commit := func(content string) string {
 		t.Helper()
 		err := os.WriteFile(filepath.Join(root, "file"), []byte(content), 0644)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, err)
 		git("add", ".")
 		git("commit", "-qm", content)
 		return git("rev-parse", "HEAD")
@@ -85,20 +84,14 @@ func TestTagRelease(t *testing.T) {
 	// the code at that commit.
 	git("checkout", "-q", "main")
 	err = os.WriteFile(filepath.Join(root, ".gitignore"), []byte("/copy\n"), 0644)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	git("add", ".gitignore")
 	git("commit", "-qm", "ignore")
 	copied := filepath.Join(root, "copy")
 	err = os.Mkdir(copied, 0755)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	err = os.WriteFile(filepath.Join(copied, "main.go"), []byte("package main\n"), 0644)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	_, _, err = Tag(copied, Manifest{App: "copy", VCSRevision: git("rev-parse", "HEAD")})
 	if err == nil {
 		t.Fatal("tagged a release built from an untracked folder")
@@ -107,9 +100,7 @@ func TestTagRelease(t *testing.T) {
 	// ghost's own repository, whose canary app is deployed only to test,
 	// tags no releases.
 	err = os.WriteFile(filepath.Join(root, "go.mod"), []byte("module "+repo.Ghost+"\n\ngo 1.27.0\n"), 0644)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	git("add", "go.mod")
 	git("commit", "-qm", "ghost")
 	tag, created, err := Tag(root, Manifest{App: "app", VCSRevision: git("rev-parse", "HEAD")})

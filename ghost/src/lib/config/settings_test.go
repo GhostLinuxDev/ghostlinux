@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/internal/testutil"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
 )
 
@@ -33,9 +34,7 @@ func TestNodeSettingsTakeTheLogFromGohostEnv(t *testing.T) {
 		}
 		path := filepath.Join(t.TempDir(), "node.json")
 		err = os.WriteFile(path, data, 0600)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, err)
 		node, err := settings.Load(path)
 		if err != nil {
 			t.Fatalf("%s: %v", test.name, err)
@@ -52,13 +51,9 @@ func TestNodeSettingsHoldThePrivateAddress(t *testing.T) {
 	secrets := t.TempDir()
 	target := Host{Address: "203.0.113.10:44678", Private: "10.131.0.7/16"}
 	data, err := NodeSettings(secrets, "shop", target, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	node, err := settings.Parse(data)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	if node.Private != target.Private {
 		t.Errorf("the node's private address is %q, want %q", node.Private, target.Private)
 	}
@@ -74,13 +69,9 @@ func TestNodeSettingsHoldTheRedirects(t *testing.T) {
 	secrets := t.TempDir()
 	target := Host{Address: "203.0.113.10:44678", HTTPS: "example.com", RedirectFrom: []string{"www.example.com"}}
 	data, err := NodeSettings(secrets, "demo", target, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	node, err := settings.Parse(data)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	if len(node.RedirectFrom) != 1 || node.RedirectFrom[0] != "www.example.com" {
 		t.Errorf("the node redirects %q", node.RedirectFrom)
 	}
@@ -93,13 +84,9 @@ func TestNodeSettingsHoldTheRedirects(t *testing.T) {
 func TestNodeSettingsHoldPort80(t *testing.T) {
 	target := Host{Address: "203.0.113.10:44678", HTTPS: "example.com", RedirectPort80: true}
 	data, err := NodeSettings(t.TempDir(), "demo", target, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	node, err := settings.Parse(data)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	if !node.RedirectPort80 {
 		t.Error("the node keeps port 80 closed though its host asked for redirects")
 	}
@@ -111,13 +98,9 @@ func TestNodeSettingsHoldTheUpdates(t *testing.T) {
 	secrets := t.TempDir()
 	target := Host{Address: "203.0.113.10:44678", UpdateChannel: "testing", UpdateWindow: "thu 02:00"}
 	data, err := NodeSettings(secrets, "shop", target, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	node, err := settings.Parse(data)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	if node.Channel() != "testing" || node.Window().String() != "thu 02:00" {
 		t.Errorf("the node follows %s in %s", node.Channel(), node.Window())
 	}

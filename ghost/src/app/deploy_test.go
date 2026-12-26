@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/internal/testkeys"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/internal/testutil"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/appbuild"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
@@ -40,8 +41,8 @@ func TestDeploy(t *testing.T) {
 			}
 		}
 
-		public, privateKey := testutil.DeployKey(t, secrets)
-		testutil.GiveKeyList(t, secrets)
+		public, privateKey := testkeys.DeployKey(t, secrets)
+		testkeys.GiveKeyList(t, secrets)
 		binary := []byte("test app")
 		sum := sha256.Sum256(binary)
 		hash := hex.EncodeToString(sum[:])

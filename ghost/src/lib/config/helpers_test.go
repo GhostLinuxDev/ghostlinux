@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/internal/testutil"
 )
 
 // writeGhostConfig makes an app folder holding ghost.json with content.
@@ -12,13 +14,9 @@ func writeGhostConfig(t *testing.T, content string) string {
 	t.Helper()
 	dir := t.TempDir()
 	err := os.Mkdir(filepath.Join(dir, "secrets"), 0700)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	err = os.WriteFile(filepath.Join(dir, FileName), []byte(content), 0600)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	return dir
 }
 

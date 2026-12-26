@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/internal/testutil"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 )
 
@@ -49,9 +50,7 @@ func TestMebibytes(t *testing.T) {
 func TestDiskUsed(t *testing.T) {
 	var disk nodeclient.DiskSpace
 	err := json.Unmarshal([]byte(`{"size":59113472,"free":2097152,"used":[{"name":"releases","bytes":30670848},{"name":"services","bytes":15335424},{"name":"boot","bytes":6606028}]}`), &disk)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	got := diskUsed(disk)
 	want := "releases 29.2 MiB, services 14.6 MiB, boot 6.3 MiB"
 	if got != want {

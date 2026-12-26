@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/internal/testkeys"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/internal/testutil"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/appbuild"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
@@ -41,13 +42,13 @@ func TestEnrol(t *testing.T) {
 	// it.
 	t.Run("a new node", func(t *testing.T) {
 		dir := t.TempDir()
-		public, private := testutil.DeployKey(t, filepath.Join(dir, "credentials"))
+		public, private := testkeys.DeployKey(t, filepath.Join(dir, "credentials"))
 		// The host: a new node, with an empty release store, no settings, and
 		// a key it has just made.
 		store, node := newStore(t, dir)
 		var configured []settings.Node
 		agent := &fakeService{}
-		keyring := bakedKeyring(t, testutil.GiveKeyList(t, filepath.Join(dir, "credentials")))
+		keyring := bakedKeyring(t, testkeys.GiveKeyList(t, filepath.Join(dir, "credentials")))
 		// The test enrols the node more often than a key may in a minute.
 		api := &hostapi.Server{Root: store, Keyring: keyring, Identity: node, Updates: noUpdates, Relaxed: func() bool { return true },
 			Configure: func(node settings.Node) error {
@@ -245,8 +246,8 @@ func TestEnrol(t *testing.T) {
 		t.Cleanup(func() { claim.Iterations = iterations })
 		dir := t.TempDir()
 		secrets := filepath.Join(dir, "credentials")
-		testutil.DeployKey(t, secrets)
-		testutil.GiveKeyList(t, secrets)
+		testkeys.DeployKey(t, secrets)
+		testkeys.GiveKeyList(t, secrets)
 
 		// The node holds no roots, and shows its code on the console.
 		store, node := newStore(t, dir)
@@ -340,7 +341,7 @@ func TestEnrol(t *testing.T) {
 	t.Run("key list", func(t *testing.T) {
 		dir := t.TempDir()
 		secrets := filepath.Join(dir, "credentials")
-		public, _ := testutil.DeployKey(t, secrets)
+		public, _ := testkeys.DeployKey(t, secrets)
 		err := os.WriteFile(signing.Path(secrets)+".pub", []byte(keys.Ed25519Key(public).String()+"\n"), 0644)
 		testutil.NoError(t, err)
 

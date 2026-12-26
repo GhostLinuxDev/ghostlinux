@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/internal/testkeys"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/internal/testutil"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/hosts"
@@ -196,10 +197,10 @@ func enrolledNode(t *testing.T) *testNode {
 	t.Helper()
 	dir := t.TempDir()
 	credentials := filepath.Join(dir, "credentials")
-	testutil.DeployKey(t, credentials)
+	testkeys.DeployKey(t, credentials)
 	store, node := newStore(t, dir)
 	agent := &fakeService{}
-	keyring := bakedKeyring(t, testutil.GiveKeyList(t, credentials))
+	keyring := bakedKeyring(t, testkeys.GiveKeyList(t, credentials))
 	api := &hostapi.Server{Root: store, Keyring: keyring, Identity: node, Updates: noUpdates, Relaxed: func() bool { return true },
 		Configure: func(settings.Node) error { return nil },
 		// The app's releases start at once and stay healthy.

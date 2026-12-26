@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/internal/testutil"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/passphrase"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
@@ -39,9 +40,7 @@ func answers(t *testing.T, replies ...string) *int {
 func TestDeployKeyPassphrase(t *testing.T) {
 	secrets := filepath.Join(t.TempDir(), "secrets")
 	public, err := Generate(secrets)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	path := Path(secrets)
 	plain, err := os.ReadFile(path)
 	if err != nil || len(plain) != ed25519.SeedSize {
@@ -49,9 +48,7 @@ func TestDeployKeyPassphrase(t *testing.T) {
 	}
 	answers(t, "first passphrase", "first passphrase")
 	_, err = SetPassphrase(secrets)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	data, err := os.ReadFile(path)
 	info, statErr := os.Stat(path)
 	if err != nil || statErr != nil || !passphrase.IsSealed(data) || info.Mode().Perm() != 0600 {
@@ -141,15 +138,11 @@ func TestDeployKeyPassphrase(t *testing.T) {
 func TestProtectExistingKey(t *testing.T) {
 	secrets := filepath.Join(t.TempDir(), "secrets")
 	err := os.MkdirAll(filepath.Dir(Path(secrets)), 0700)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	seed := bytes.Repeat([]byte{9}, ed25519.SeedSize)
 	path := Path(secrets)
 	err = os.WriteFile(path, seed, 0600)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	// A key without a passphrase loads without asking.
 	asked := answers(t)
 	plain, err := Load(secrets)
@@ -190,9 +183,7 @@ func TestProtectExistingKey(t *testing.T) {
 
 	// Anything else in the file is refused.
 	err = os.WriteFile(path, []byte("not a key"), 0600)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	delete(opened, path)
 	_, err = Load(secrets)
 	if err == nil {

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/internal/testutil"
 )
 
 // What a command prints, on either stream, is in its log once it stops, and
@@ -24,9 +26,7 @@ func TestOutputLogKeepsWhatIsPrinted(t *testing.T) {
 			t.Fatal("the terminal was not given back")
 		}
 		data, err := os.ReadFile(filepath.Join(dir, "build", "log", "ghost-status.log"))
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, err)
 		got := string(data)
 		if !strings.HasPrefix(got, "ghost status --host prod, at ") {
 			t.Errorf("the log starts %q", got)
@@ -46,9 +46,7 @@ func TestOutputLogKeepsWhatIsPrinted(t *testing.T) {
 func TestOutputLogThatCannotBeWritten(t *testing.T) {
 	dir := t.TempDir()
 	err := os.WriteFile(filepath.Join(dir, "build"), nil, 0600)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	stdout := os.Stdout
 	var log Log
 	log.Start(AppFolder(dir), []string{"status"})

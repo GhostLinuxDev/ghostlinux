@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/internal/testutil"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/passphrase"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
@@ -48,9 +49,7 @@ func TestCreate(t *testing.T) {
 		t.Error("made a root with an invalid label")
 	}
 	key, err := Create(secrets, "main", NewPassphrase)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	data, err := os.ReadFile(Path(secrets, "main"))
 	if err != nil || !passphrase.IsSealed(data) {
 		t.Fatalf("the root is not sealed: %v", err)
@@ -70,17 +69,11 @@ func TestOpenSigning(t *testing.T) {
 	secrets := filepath.Join(t.TempDir(), "secrets")
 	t.Setenv(NewPassphrase.Variable, "correct horse")
 	main, err := Create(secrets, "main", NewPassphrase)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	spare, err := Create(secrets, "spare", NewPassphrase)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	away, err := Create(filepath.Join(t.TempDir(), "secrets"), "away", NewPassphrase)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 
 	one := listOf(t, []string{"main"}, main)
 	both := listOf(t, []string{"main", "spare"}, main, spare)
@@ -124,9 +117,7 @@ func TestOpenSigning(t *testing.T) {
 		t.Error("opened a root with the wrong passphrase")
 	}
 	err = os.Chmod(Path(secrets, "main"), 0644)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	t.Setenv(Passphrase.Variable, "correct horse")
 	_, err = OpenSigning(secrets, one, "", "")
 	if err == nil {

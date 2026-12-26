@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/internal/testutil"
 )
 
 func TestSecretsDir(t *testing.T) {
@@ -39,26 +41,18 @@ func TestFind(t *testing.T) {
 	app := filepath.Join(root, "app")
 	nested := filepath.Join(app, "src", "server")
 	err := os.MkdirAll(filepath.Join(app, "secrets"), 0700)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	err = os.MkdirAll(nested, 0755)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	err = os.WriteFile(filepath.Join(root, "go.mod"), []byte("module demo\n"), 0644)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	_, _, err = Find(nested)
 	if err == nil {
 		t.Error("found an app before secrets/ghost.json exists")
 	}
 	ghost := `{"schema": 1, "name": "app", "health": {"path": "/health", "timeout": "15s"}}`
 	err = os.WriteFile(filepath.Join(app, FileName), []byte(ghost), 0600)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	dir, found, err := Find(nested)
 	if err != nil || dir != app || found.Name != "app" {
 		t.Fatalf("Find = %q, %+v, %v; want %q", dir, found, err, app)

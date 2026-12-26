@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/internal/testutil"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 )
 
@@ -15,43 +16,31 @@ func TestReadService(t *testing.T) {
 		t.Fatalf("no config file: found %v, error %v", found, err)
 	}
 	err = os.Mkdir(filepath.Join(dir, "secrets"), 0700)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	path := filepath.Join(dir, serviceFileName)
 	err = os.WriteFile(path, []byte("API_KEY=secret\n"), 0644)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	_, _, err = ReadService(dir)
 	if exit.Code(err) != exit.CodeFailed {
 		t.Fatalf("a config other users can read: %v", err)
 	}
 	err = os.Chmod(path, 0600)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	data, found, err := ReadService(dir)
 	if err != nil || !found || string(data) != "API_KEY=secret\n" {
 		t.Fatalf("private config: %q, found %v, error %v", data, found, err)
 	}
 	// The folder must be private too.
 	err = os.Chmod(filepath.Dir(path), 0755)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	_, _, err = ReadService(dir)
 	if exit.Code(err) != exit.CodeFailed {
 		t.Fatalf("a config in a folder other users can read: %v", err)
 	}
 	err = os.Chmod(filepath.Dir(path), 0700)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	err = os.WriteFile(path, make([]byte, maxServiceConfig+1), 0600)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	_, _, err = ReadService(dir)
 	if exit.Code(err) != exit.CodeUsage {
 		t.Fatalf("an oversized config: %v", err)
@@ -63,21 +52,15 @@ func TestReadService(t *testing.T) {
 func TestReadServiceRefusesTheOldName(t *testing.T) {
 	dir := t.TempDir()
 	err := os.Mkdir(filepath.Join(dir, "secrets"), 0700)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	err = os.WriteFile(filepath.Join(dir, oldServiceFileName), []byte("API_KEY=secret\n"), 0600)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	_, _, err = ReadService(dir)
 	if exit.Code(err) != exit.CodeFailed {
 		t.Fatalf("a config under its old name: %v", err)
 	}
 	err = os.WriteFile(filepath.Join(dir, serviceFileName), []byte("API_KEY=secret\n"), 0600)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	_, _, err = ReadService(dir)
 	if exit.Code(err) != exit.CodeFailed {
 		t.Fatalf("a config under both names: %v", err)

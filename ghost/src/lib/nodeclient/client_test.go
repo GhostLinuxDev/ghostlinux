@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/internal/testutil"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/identity"
 )
 
@@ -32,19 +33,13 @@ func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { retu
 func TestRequestSendsFileBody(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "app")
 	err := os.WriteFile(path, []byte("the app"), 0755)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	body, err := NewFileBody(path, []byte("head "), []byte(" tail"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	defer body.Close()
 	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		data, err := io.ReadAll(r.Body)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, err)
 		if string(data) != "head the app tail" || int64(len(data)) != r.ContentLength {
 			t.Errorf("sent %q with a length of %d", data, r.ContentLength)
 		}
@@ -52,9 +47,7 @@ func TestRequestSendsFileBody(t *testing.T) {
 			t.Error("the body cannot be read again")
 		} else {
 			again, err := r.GetBody()
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.NoError(t, err)
 			replayed, err := io.ReadAll(again)
 			again.Close()
 			if err != nil || string(replayed) != "head the app tail" {
@@ -65,9 +58,7 @@ func TestRequestSendsFileBody(t *testing.T) {
 	})
 	client := &Client{baseURL: "https://node.test", http: &http.Client{Transport: transport}}
 	err = client.Request(context.Background(), http.MethodPut, "/v1/releases/abc", "application/octet-stream", body, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 }
 
 func TestRenewalDue(t *testing.T) {
@@ -128,18 +119,12 @@ func TestMeasureRestart(t *testing.T) {
 // and a host presenting any other key is refused.
 func TestTrustKey(t *testing.T) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	other, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	template := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
 	der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	connect := func(fingerprint string) (*Client, error) {
 		config := &tls.Config{MinVersion: tls.VersionTLS13}
 		client := &Client{http: &http.Client{Transport: &http.Transport{TLSClientConfig: config}}}

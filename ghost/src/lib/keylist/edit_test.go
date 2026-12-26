@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/internal/testutil"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
@@ -16,29 +17,19 @@ import (
 func testList(t *testing.T, secrets string) (*keys.HybridKey, *keys.List) {
 	t.Helper()
 	root, err := keys.GenerateHybridKey()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	laptop, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	list := keys.List{Name: Name, Version: 1, Keys: []keys.Entry{
 		{Key: root.Public(), Label: "main", Scopes: []string{keys.ScopeRoot}},
 		{Key: keys.Ed25519Key(laptop), Label: "laptop", Scopes: keys.DeployScopes},
 	}}
 	envelope, err := keys.SignList(list, root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	err = Write(secrets, envelope, false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	_, current, err := Read(secrets)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	return root, current
 }
 
@@ -46,9 +37,7 @@ func TestSignNext(t *testing.T) {
 	secrets := t.TempDir()
 	root, current := testList(t, secrets)
 	envelope, _, err := Read(secrets)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	err = Write(secrets, envelope, false)
 	if err == nil {
 		t.Error("Write replaced the key list without replace")
@@ -59,30 +48,22 @@ func TestSignNext(t *testing.T) {
 		t.Fatalf("Next = version %d with %d keys", next.Version, len(next.Keys))
 	}
 	ci, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	next.Keys = append(next.Keys, keys.Entry{Key: keys.Ed25519Key(ci), Label: "ci", Scopes: []string{keys.ScopeDeploy}})
 	if len(current.Keys) != 2 {
 		t.Fatal("changing the next list changed the current one")
 	}
 
 	other, err := keys.GenerateHybridKey()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	err = SignNext(secrets, current, next, other)
 	if err == nil {
 		t.Error("a key that is not a root of the list signed its next version")
 	}
 	err = SignNext(secrets, current, next, root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	_, written, err := Read(secrets)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	_, found := written.Find(keys.Ed25519Key(ci))
 	if written.Version != 2 || !found {
 		t.Errorf("the written list is version %d, with the new key %t", written.Version, found)
@@ -123,9 +104,7 @@ func TestRemove(t *testing.T) {
 func TestReadPublicKey(t *testing.T) {
 	dir := t.TempDir()
 	public, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	want := keys.Ed25519Key(public)
 	files := map[string]string{
 		"named.pub": want.String() + "\n",
@@ -135,9 +114,7 @@ func TestReadPublicKey(t *testing.T) {
 	}
 	for name, text := range files {
 		err = os.WriteFile(filepath.Join(dir, name), []byte(text), 0644)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, err)
 	}
 	for _, name := range []string{"named.pub", "bare.pub"} {
 		key, err := ReadPublicKey(filepath.Join(dir, name))

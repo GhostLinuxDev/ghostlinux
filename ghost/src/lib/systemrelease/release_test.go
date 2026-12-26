@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/internal/testkeys"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/internal/testutil"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github"
@@ -41,8 +42,8 @@ func releaseCheckout(t *testing.T) (root, secrets string) {
 	t.Helper()
 	dir := t.TempDir()
 	root, secrets = filepath.Join(dir, "ghostlinux"), filepath.Join(dir, "secrets")
-	testutil.DeployKey(t, secrets)
-	testutil.GiveKeyList(t, secrets)
+	testkeys.DeployKey(t, secrets)
+	testkeys.GiveKeyList(t, secrets)
 	err := os.MkdirAll(root, 0755)
 	testutil.NoError(t, err)
 	for _, name := range []string{"GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"} {
