@@ -17,7 +17,6 @@ import (
 	"math/big"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -91,24 +90,9 @@ func TestEnrol(t *testing.T) {
 	t.Run("a new node", func(t *testing.T) {
 		dir := t.TempDir()
 		public, private := testutil.DeployKey(t, filepath.Join(dir, "credentials"))
-		write := func(path string, data []byte) {
-			t.Helper()
-			err := os.WriteFile(path, data, 0600)
-			if err != nil {
-				t.Fatal(err)
-			}
-		}
 		// The host: a new node, with an empty release store, no settings, and
 		// a key it has just made.
-		store := filepath.Join(dir, "store")
-		err := os.MkdirAll(filepath.Join(store, "releases"), 0755)
-		if err != nil {
-			t.Fatal(err)
-		}
-		node, err := identity.Load(filepath.Join(store, "identity"))
-		if err != nil {
-			t.Fatal(err)
-		}
+		store, node := newStore(t, dir)
 		var configured []settings.Node
 		agent := &fakeService{}
 		keyring := bakedKeyring(t, testutil.GiveKeyList(t, filepath.Join(dir, "credentials")))
@@ -120,16 +104,7 @@ func TestEnrol(t *testing.T) {
 			},
 			Services: &hostapi.Services{Root: filepath.Join(store, "services"), Keyring: keyring,
 				New: func(string, string) hostapi.Service { return agent }}}
-		pipes := &pipeListener{conns: make(chan net.Conn), closed: make(chan struct{})}
-		serverTLS := &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: node.GetCertificate}
-		deploykey.RequireAllowedClient(serverTLS, keyring.Client)
-		listener := tls.NewListener(pipes, serverTLS)
-		server := &http.Server{Handler: api.Handler()}
-		go server.Serve(listener)
-		defer server.Close()
-		originalDial := nodeclient.Dial
-		nodeclient.Dial = pipes.dial
-		t.Cleanup(func() { nodeclient.Dial = originalDial })
+		serveNode(t, node, api, keyring.Client)
 		const address = "127.0.0.1:44678"
 
 		app := config.App{Name: "demo", Secrets: filepath.Join(dir, "credentials"),
@@ -140,7 +115,7 @@ func TestEnrol(t *testing.T) {
 		// A host that cannot be verified is not enrolled on a wrong fingerprint,
 		// and with no terminal it needs one.
 		// A host is enrolled one at a time, so it must be named.
-		err = runEnrol(dir, app, hosts.Options{Timeout: 10 * time.Second}, enrolOptions{fingerprint: node.Fingerprint()})
+		err := runEnrol(dir, app, hosts.Options{Timeout: 10 * time.Second}, enrolOptions{fingerprint: node.Fingerprint()})
 		if exit.Code(err) != exit.CodeUsage {
 			t.Fatalf("enrol with no host named: %v", err)
 		}
@@ -303,16 +278,7 @@ func TestEnrol(t *testing.T) {
 
 		// A background service is signed from its own folder, as it was built,
 		// and deployed beside the app.
-		serviceDir := filepath.Join(dir, "agent")
-		err = os.MkdirAll(filepath.Join(serviceDir, "bin"), 0755)
-		if err != nil {
-			t.Fatal(err)
-		}
-		// A service is built by make, as an app is, and need not be Go.
-		write(filepath.Join(serviceDir, "agent.elf"), testutil.Executable(t, false, "agent"))
-		write(filepath.Join(serviceDir, makefileName), []byte("ghost-build:\n\tmkdir -p bin\n\tcp agent.elf bin/app\n"))
-		service := config.App{Schema: 1, Name: "agent", Kind: config.KindService,
-			Secrets: filepath.Join(dir, "credentials"), Hosts: app.Hosts}
+		serviceDir, service := serviceFolder(t, app.Secrets, app.Hosts)
 		err = runEnrol(serviceDir, service, options, enrolOptions{})
 		if err == nil || !strings.Contains(err.Error(), "background service") {
 			t.Fatalf("enrol from a service folder: %v", err)
@@ -349,15 +315,7 @@ func TestEnrol(t *testing.T) {
 		testutil.GiveKeyList(t, secrets)
 
 		// The node holds no roots, and shows its code on the console.
-		store := filepath.Join(dir, "store")
-		err := os.MkdirAll(filepath.Join(store, "releases"), 0755)
-		if err != nil {
-			t.Fatal(err)
-		}
-		node, err := identity.Load(filepath.Join(store, "identity"))
-		if err != nil {
-			t.Fatal(err)
-		}
+		store, node := newStore(t, dir)
 		keyring, err := keys.NewKeyring(nil, nil, func([]byte) error { return nil })
 		if err != nil {
 			t.Fatal(err)
@@ -373,15 +331,7 @@ func TestEnrol(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		pipes := &pipeListener{conns: make(chan net.Conn), closed: make(chan struct{})}
-		serverTLS := &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: node.GetCertificate}
-		deploykey.RequireAllowedClient(serverTLS, api.AllowClient)
-		server := &http.Server{Handler: api.Handler()}
-		go server.Serve(tls.NewListener(pipes, serverTLS))
-		defer server.Close()
-		originalDial := nodeclient.Dial
-		nodeclient.Dial = pipes.dial
-		t.Cleanup(func() { nodeclient.Dial = originalDial })
+		serveNode(t, node, api, api.AllowClient)
 		originalAskLine := passphrase.AskLine
 		t.Cleanup(func() { passphrase.AskLine = originalAskLine })
 		passphrase.AskLine = func(string) (string, error) {
@@ -468,15 +418,7 @@ func TestEnrol(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		store := filepath.Join(dir, "store")
-		err = os.MkdirAll(filepath.Join(store, "releases"), 0755)
-		if err != nil {
-			t.Fatal(err)
-		}
-		node, err := identity.Load(filepath.Join(store, "identity"))
-		if err != nil {
-			t.Fatal(err)
-		}
+		store, node := newStore(t, dir)
 		keyring, err := keys.NewKeyring([]ed25519.PublicKey{public}, nil, func(data []byte) error {
 			return hostapi.WriteFileSynced(store, "keys.json", data)
 		})
@@ -487,15 +429,7 @@ func TestEnrol(t *testing.T) {
 			Configure: func(settings.Node) error { return nil },
 			Services: &hostapi.Services{Root: filepath.Join(store, "services"), Keyring: keyring,
 				New: func(string, string) hostapi.Service { return &fakeService{} }}}
-		pipes := &pipeListener{conns: make(chan net.Conn), closed: make(chan struct{})}
-		serverTLS := &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: node.GetCertificate}
-		deploykey.RequireAllowedClient(serverTLS, keyring.Client)
-		server := &http.Server{Handler: api.Handler()}
-		go server.Serve(tls.NewListener(pipes, serverTLS))
-		defer server.Close()
-		originalDial := nodeclient.Dial
-		nodeclient.Dial = pipes.dial
-		t.Cleanup(func() { nodeclient.Dial = originalDial })
+		serveNode(t, node, api, keyring.Client)
 
 		app := config.App{Name: "demo", Secrets: filepath.Join(dir, "credentials"),
 			Hosts: map[string]config.Host{"test": {Address: "127.0.0.1:44678", Name: "node-a"}}}
@@ -566,20 +500,12 @@ func TestEnrol(t *testing.T) {
 
 func TestDeploy(t *testing.T) {
 	t.Run("over mTLS", func(t *testing.T) {
-		// It opens a local listener, which a sandboxed test run refuses, so it
-		// runs where one can be opened, as in CI.
-		probe, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Skipf("cannot open a local listener: %v", err)
-		}
-		probe.Close()
 		dir := t.TempDir()
 		bin := filepath.Join(dir, "bin")
-		credentials := filepath.Join(dir, "credentials", "deploy")
-		for _, path := range []string{bin, credentials} {
-			if err := os.MkdirAll(path, 0700); err != nil {
-				t.Fatal(err)
-			}
+		secrets := filepath.Join(dir, "credentials")
+		err := os.MkdirAll(bin, 0700)
+		if err != nil {
+			t.Fatal(err)
 		}
 		write := func(path string, data []byte) {
 			t.Helper()
@@ -588,8 +514,8 @@ func TestDeploy(t *testing.T) {
 			}
 		}
 
-		public, privateKey := testutil.DeployKey(t, filepath.Dir(credentials))
-		testutil.GiveKeyList(t, filepath.Dir(credentials))
+		public, privateKey := testutil.DeployKey(t, secrets)
+		testutil.GiveKeyList(t, secrets)
 		binary := []byte("test app")
 		sum := sha256.Sum256(binary)
 		hash := hex.EncodeToString(sum[:])
@@ -617,7 +543,7 @@ func TestDeploy(t *testing.T) {
 		}
 		var statusRequests atomic.Int32
 		path := "/v1/releases/" + hash
-		server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if len(r.TLS.PeerCertificates) == 0 {
 				http.Error(w, "missing client identity", http.StatusUnauthorized)
 				return
@@ -687,17 +613,16 @@ func TestDeploy(t *testing.T) {
 			default:
 				http.NotFound(w, r)
 			}
-		}))
-		server.TLS = &tls.Config{Certificates: []tls.Certificate{nodeCertificate(t, privateKey, "127.0.0.1")}}
-		deploykey.RequireClient(server.TLS, []ed25519.PublicKey{public})
-		server.StartTLS()
-		defer server.Close()
+		})
+		serverTLS := &tls.Config{Certificates: []tls.Certificate{nodeCertificate(t, privateKey, "127.0.0.1")}}
+		deploykey.RequireClient(serverTLS, []ed25519.PublicKey{public})
+		serveTLS(t, serverTLS, handler)
 
 		app := config.App{
 			Name: "demo", Secrets: filepath.Join(dir, "credentials"),
 			Hosts: map[string]config.Host{
-				"test":  {Address: strings.TrimPrefix(server.URL, "https://")},
-				"other": {Address: strings.TrimPrefix(server.URL, "https://")},
+				"test":  {Address: "127.0.0.1:44678"},
+				"other": {Address: "127.0.0.1:44678"},
 				"local": {Address: "invalid test address", Manual: true},
 			},
 		}
@@ -893,16 +818,16 @@ func TestStatus(t *testing.T) {
 // restart is a new deploy API over the same store, as a boot is.
 func TestRestart(t *testing.T) {
 	dir := t.TempDir()
-	credentials := filepath.Join(dir, "credentials", "deploy")
+	secrets := filepath.Join(dir, "credentials")
 	store := filepath.Join(dir, "store")
-	for _, path := range []string{credentials, filepath.Join(store, "releases"), filepath.Join(store, "boot")} {
+	for _, path := range []string{filepath.Join(store, "releases"), filepath.Join(store, "boot")} {
 		err := os.MkdirAll(path, 0700)
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	public, _ := testutil.DeployKey(t, filepath.Dir(credentials))
-	keyring := bakedKeyring(t, testutil.GiveKeyList(t, filepath.Dir(credentials)))
+	public, _ := testutil.DeployKey(t, secrets)
+	keyring := bakedKeyring(t, testutil.GiveKeyList(t, secrets))
 	node, err := identity.Load(filepath.Join(store, "identity"))
 	if err != nil {
 		t.Fatal(err)
@@ -933,18 +858,11 @@ func TestRestart(t *testing.T) {
 	}
 	// The node has been up for an hour.
 	boot(time.Now().Add(-time.Hour), &hostapi.BootTimes{Kernel: 900})
-	pipes := &pipeListener{conns: make(chan net.Conn), closed: make(chan struct{})}
 	serverTLS := &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: node.GetCertificate}
 	deploykey.RequireClient(serverTLS, []ed25519.PublicKey{public})
-	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	serveTLS(t, serverTLS, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		(*live.Load()).ServeHTTP(w, r)
-	})}
-	go server.Serve(tls.NewListener(pipes, serverTLS))
-	defer server.Close()
-	originalDial, originalPoll := nodeclient.Dial, restartPoll
-	nodeclient.Dial, restartPoll = pipes.dial, time.Millisecond
-	t.Cleanup(func() { nodeclient.Dial, restartPoll = originalDial, originalPoll })
-
+	}))
 	app := config.App{Name: "demo", Secrets: filepath.Join(dir, "credentials"),
 		Hosts: map[string]config.Host{"test": {Address: "127.0.0.1:44678"}}}
 	options := hosts.Options{Host: "test", Timeout: 10 * time.Second, JSON: true}
@@ -991,15 +909,15 @@ func TestUpgrade(t *testing.T) {
 	// and update client over the same store, as a boot is.
 	t.Run("upgrade", func(t *testing.T) {
 		dir := t.TempDir()
-		credentials := filepath.Join(dir, "credentials", "deploy")
+		secrets := filepath.Join(dir, "credentials")
 		store := filepath.Join(dir, "store")
-		for _, path := range []string{credentials, filepath.Join(store, "releases"), filepath.Join(store, "boot", "grub")} {
+		for _, path := range []string{filepath.Join(store, "releases"), filepath.Join(store, "boot", "grub")} {
 			err := os.MkdirAll(path, 0700)
 			if err != nil {
 				t.Fatal(err)
 			}
 		}
-		public, private := testutil.DeployKey(t, filepath.Dir(credentials))
+		public, private := testutil.DeployKey(t, secrets)
 		write := func(path string, data []byte) {
 			t.Helper()
 			err := os.WriteFile(path, data, 0600)
@@ -1007,7 +925,6 @@ func TestUpgrade(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		secrets := filepath.Dir(credentials)
 		keyring := bakedKeyring(t, testutil.GiveKeyList(t, secrets))
 		bootFile := filepath.Join(store, "boot", "initramfs.cpio.gz")
 		write(bootFile, []byte("\x1f\x8bfirst"))
@@ -1092,22 +1009,19 @@ func TestUpgrade(t *testing.T) {
 			live.Store(&handler)
 		}
 		boot()
-		pipes := &pipeListener{conns: make(chan net.Conn), closed: make(chan struct{})}
 		serverTLS := &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: node.GetCertificate}
 		deploykey.RequireClient(serverTLS, []ed25519.PublicKey{public})
-		server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serveTLS(t, serverTLS, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if broken.Load() && restarts.Load() == 6 {
 				http.Error(w, `{"error":"starting"}`, http.StatusServiceUnavailable)
 				return
 			}
 			(*live.Load()).ServeHTTP(w, r)
-		})}
-		go server.Serve(tls.NewListener(pipes, serverTLS))
-		defer server.Close()
+		}))
 		hub := githubtest.New()
-		originalDial, originalPoll, originalReleases := nodeclient.Dial, upgradePoll, projectReleases
-		nodeclient.Dial, upgradePoll, projectReleases = pipes.dial, time.Millisecond, hub
-		t.Cleanup(func() { nodeclient.Dial, upgradePoll, projectReleases = originalDial, originalPoll, originalReleases })
+		originalReleases := projectReleases
+		projectReleases = hub
+		t.Cleanup(func() { projectReleases = originalReleases })
 		answers(t)
 
 		app := config.App{Name: "demo", Secrets: filepath.Join(dir, "credentials"),

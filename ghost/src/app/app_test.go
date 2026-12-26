@@ -8,7 +8,6 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -66,6 +65,41 @@ func TestInitKeepsLog(t *testing.T) {
 	if err != nil || !strings.Contains(string(data), "Created "+config.FileName) {
 		t.Errorf("a failed ghost init replaced the log: %q, %v", data, err)
 	}
+}
+
+func newStore(t *testing.T, dir string) (string, *identity.Node) {
+	t.Helper()
+	store := filepath.Join(dir, "store")
+	err := os.MkdirAll(filepath.Join(store, "releases"), 0755)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node, err := identity.Load(filepath.Join(store, "identity"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store, node
+}
+
+func serveNode(t *testing.T, node *identity.Node, api *hostapi.Server, allow func(ed25519.PublicKey) error) {
+	t.Helper()
+	config := &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: node.GetCertificate}
+	deploykey.RequireAllowedClient(config, allow)
+	serveTLS(t, config, api.Handler())
+}
+
+// serveTLS connects the CLI to a real TLS server without opening a TCP port.
+func serveTLS(t *testing.T, config *tls.Config, handler http.Handler) {
+	t.Helper()
+	pipes := &pipeListener{conns: make(chan net.Conn), closed: make(chan struct{})}
+	server := &http.Server{Handler: handler}
+	go server.Serve(tls.NewListener(pipes, config))
+	original := nodeclient.Dial
+	nodeclient.Dial = pipes.dial
+	t.Cleanup(func() {
+		nodeclient.Dial = original
+		server.Close()
+	})
 }
 
 // pipeListener hands a server the far ends of socket pairs, so the test
@@ -154,10 +188,7 @@ func served(t *testing.T, node *identity.Node) *x509.Certificate {
 
 func mustEnvelope(t *testing.T, secrets string) keys.Envelope {
 	t.Helper()
-	envelope, _, err := keylist.Read(secrets)
-	if err != nil {
-		t.Fatal(err)
-	}
+	envelope, _ := signedList(t, secrets)
 	return envelope
 }
 
@@ -179,16 +210,7 @@ func rootAnswers(t *testing.T, signing, made string) {
 
 func signedList(t *testing.T, secrets string) (keys.Envelope, *keys.List) {
 	t.Helper()
-	data, err := os.ReadFile(keylist.Path(secrets))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var envelope keys.Envelope
-	err = json.Unmarshal(data, &envelope)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, list, err := keylist.Read(secrets)
+	envelope, list, err := keylist.Read(secrets)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,10 +219,7 @@ func signedList(t *testing.T, secrets string) (keys.Envelope, *keys.List) {
 
 func mustOwnList(t *testing.T, secrets string) *keys.List {
 	t.Helper()
-	_, list, err := keylist.Read(secrets)
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, list := signedList(t, secrets)
 	return list
 }
 
@@ -272,18 +291,10 @@ func TestMain(m *testing.M) {
 	// No test asks for a passphrase on the operator's terminal, reaches a
 	// host but a fake node on this machine, or fetches from GitHub.
 	passphrase.Ask = func(string) (string, error) { return "", passphrase.ErrNoTerminal }
-	dial := nodeclient.Dial
-	nodeclient.Dial = func(ctx context.Context, network, address string) (net.Conn, error) {
-		host, _, err := net.SplitHostPort(address)
-		if err != nil {
-			return nil, err
-		}
-		ip := net.ParseIP(host)
-		if ip == nil || !ip.IsLoopback() {
-			return nil, fmt.Errorf("a test dialled %s %s: tests reach only fake nodes on this machine", network, address)
-		}
-		return dial(ctx, network, address)
+	nodeclient.Dial = func(_ context.Context, network, address string) (net.Conn, error) {
+		return nil, fmt.Errorf("unexpected test connection to %s %s", network, address)
 	}
+	restartPoll, upgradePoll = time.Millisecond, time.Millisecond
 	projectReleases = githubtest.New()
 	testenv.Main(m)
 }
@@ -321,15 +332,7 @@ func enrolledNode(t *testing.T) *testNode {
 	dir := t.TempDir()
 	credentials := filepath.Join(dir, "credentials")
 	testutil.DeployKey(t, credentials)
-	store := filepath.Join(dir, "store")
-	err := os.MkdirAll(filepath.Join(store, "releases"), 0755)
-	if err != nil {
-		t.Fatal(err)
-	}
-	node, err := identity.Load(filepath.Join(store, "identity"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	store, node := newStore(t, dir)
 	agent := &fakeService{}
 	keyring := bakedKeyring(t, testutil.GiveKeyList(t, credentials))
 	api := &hostapi.Server{Root: store, Keyring: keyring, Identity: node, Updates: noUpdates, Relaxed: func() bool { return true },
@@ -338,21 +341,13 @@ func enrolledNode(t *testing.T) *testNode {
 		Activate: func(_, _ string, _ time.Duration, _ hostapi.Signer, persist func() error) error { return persist() },
 		Services: &hostapi.Services{Root: filepath.Join(store, "services"), Keyring: keyring,
 			New: func(string, string) hostapi.Service { return agent }}}
-	pipes := &pipeListener{conns: make(chan net.Conn), closed: make(chan struct{})}
-	serverTLS := &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: node.GetCertificate}
-	deploykey.RequireAllowedClient(serverTLS, keyring.Client)
-	server := &http.Server{Handler: api.Handler()}
-	go server.Serve(tls.NewListener(pipes, serverTLS))
-	t.Cleanup(func() { server.Close() })
-	originalDial := nodeclient.Dial
-	nodeclient.Dial = pipes.dial
-	t.Cleanup(func() { nodeclient.Dial = originalDial })
+	serveNode(t, node, api, keyring.Client)
 
 	app := config.App{Name: "demo", Secrets: credentials,
 		Hosts: map[string]config.Host{"test": {Address: "127.0.0.1:44678"}}}
 	options := hosts.Options{Host: "test", Timeout: 10 * time.Second, JSON: true}
 	answers(t)
-	err = runEnrol(dir, app, options, enrolOptions{fingerprint: node.Fingerprint()})
+	err := runEnrol(dir, app, options, enrolOptions{fingerprint: node.Fingerprint()})
 	if err != nil {
 		t.Fatal(err)
 	}
