@@ -350,19 +350,10 @@ check-recovery: qemu-images
 check-claim: qemu-images
 	$(CHECK_DEPLOY) -check claim $(CHECK_IMAGE)
 
-# check-git deploys the git helper and ghostgit, from apps/ghostgit, to a node
-# with a volume of its own, larger than the volume checks', and clones and
-# pushes through it with this machine's git. The helper is downloaded first,
-# and its volume made with Docker the first time.
-CHECK_GIT_VOLUME = output/check-git-volume.img
-
+# check-git uses a fresh copy of the same empty volume as check-deploy.
 check-git: qemu-images
 	$(MAKE) --no-print-directory -C "$(GOHOST)/apps/ghostgit/git" ghost-build
-	@if [ ! -f "$(GOHOST)/$(CHECK_GIT_VOLUME)" ]; then \
-		$(BUILDER) && \
-		docker run --rm --platform linux/amd64 $(BUILD_MOUNTS) gohost-builder sh -c 'truncate -s 384M /gohost/$(CHECK_GIT_VOLUME).tmp && mkfs.ext4 -q -F /gohost/$(CHECK_GIT_VOLUME).tmp && mv /gohost/$(CHECK_GIT_VOLUME).tmp /gohost/$(CHECK_GIT_VOLUME)'; \
-	fi
-	cd "$(GOHOST)" && go run ./src/tests/check-deploy -keys "$(abspath $(NODE_LIST))" -volume "$(CHECK_GIT_VOLUME)" -check git $(CHECK_IMAGE)
+	$(CHECK_DEPLOY) -check git $(CHECK_IMAGE)
 
 check-deploy-extended: qemu-images
 	$(CHECK_DEPLOY) -check all $(CHECK_IMAGE)
@@ -397,4 +388,6 @@ check-all:
 	@$(CHECK_ALL) check-dhcp
 	@echo "== check-deploy-extended, with check-nodes and check-rotate"
 	@$(CHECK_ALL) check-deploy-extended
+	@echo "== check-git: push, clone and permissions"
+	@$(CHECK_ALL) check-git
 	@echo "All checks passed."

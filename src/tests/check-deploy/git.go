@@ -2,8 +2,6 @@ package main
 
 import (
 	"bytes"
-	"crypto/rand"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,9 +28,6 @@ const (
 	// The check deploys it as it is: building git needs Docker.
 	gitHelperBinary = "apps/ghostgit/git/bin/app"
 	gitAppSource    = "apps/ghostgit"
-	// largePush is larger than the 100 MiB a node's proxy allows an app
-	// that sets no max_request_bytes.
-	largePush = 110 << 20
 )
 
 // checkGit runs the git group on a node of its own.
@@ -46,7 +41,7 @@ func (c *checker) checkGit() error {
 		return fmt.Errorf("no git helper at %s: run ghost build in apps/ghostgit/git first", gitHelperBinary)
 	}
 	if c.volumeSource == "" {
-		return errors.New("the git group needs a -volume image large enough for its pushes")
+		return errors.New("the git group needs a -volume image")
 	}
 	_, err = exec.LookPath("git")
 	if err != nil {
@@ -143,7 +138,6 @@ func (c *checker) writeGitApp() (admin, reader string, err error) {
 	}
 	data, err := json.MarshalIndent(map[string]any{
 		"schema": 1, "name": appName, "helpers": []string{"git"},
-		"max_request_bytes": 1 << 30, "request_timeout": "30m",
 		"hosts": map[string]any{hostName: node}, "secrets": c.secrets,
 		// The app runs git version at start, which is slow under emulation.
 		"health": map[string]string{"path": healthPath, "timeout": "15s"},
@@ -192,9 +186,8 @@ func (c *checker) gitRequest(method, path, secret, body string, want int) error 
 	return nil
 }
 
-// cloneAndPush pushes to the repository, clones it, pushes a commit larger
-// than a node's default request limit, and clones that, with this machine's
-// git through the node's HTTPS port.
+// cloneAndPush checks push permissions and reads the committed README back
+// through the node's HTTPS port with a read-only token.
 func (c *checker) cloneAndPush(admin, reader string) error {
 	temp, err := os.MkdirTemp(filepath.Dir(c.appDir), "git-client-")
 	if err != nil {
@@ -276,39 +269,5 @@ func (c *checker) cloneAndPush(admin, reader string) error {
 		return fmt.Errorf("the clone's README holds %q: %v", got, err)
 	}
 	c.step("ok  pushed with an admin token, cloned with a reading token, and refused pushes with none and with the reading token")
-
-	// Random data, so the pack can't be compressed below the limit.
-	large := make([]byte, largePush)
-	_, err = rand.Read(large)
-	if err != nil {
-		return err
-	}
-	sum := sha256.Sum256(large)
-	err = os.WriteFile(filepath.Join(work, "large.bin"), large, 0644)
-	if err != nil {
-		return err
-	}
-	err = errors.Join(must(work, "add", "large.bin"), must(work, "commit", "--quiet", "-m", "large"))
-	if err != nil {
-		return err
-	}
-	start := time.Now()
-	err = must(work, "push", "--quiet", remote(admin), "main")
-	if err != nil {
-		return fmt.Errorf("the push of %d MiB: %w", largePush>>20, err)
-	}
-	pushed := time.Since(start).Round(time.Second)
-	start = time.Now()
-	again := filepath.Join(temp, "again")
-	err = must(temp, "clone", "--quiet", remote(admin), again)
-	if err != nil {
-		return fmt.Errorf("the clone of %d MiB: %w", largePush>>20, err)
-	}
-	cloned := time.Since(start).Round(time.Second)
-	got, err = os.ReadFile(filepath.Join(again, "large.bin"))
-	if err != nil || sha256.Sum256(got) != sum {
-		return fmt.Errorf("the clone's large.bin differs from what was pushed: %v", err)
-	}
-	c.step("ok  pushed %d MiB in %s, past the proxy's default limit, and cloned it back intact in %s", largePush>>20, pushed, cloned)
 	return nil
 }

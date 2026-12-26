@@ -25,8 +25,8 @@
 //
 //   - git: the git helper built in apps/ghostgit/git and ghostgit deployed
 //     to a node with a volume, then clones and pushes through it with this
-//     machine's git, one push past the proxy's default request limit. It runs
-//     alone, without the essential checks, and -check all leaves it out.
+//     machine's git. It runs alone, so make check-all calls make check-git
+//     separately from -check all.
 //
 //   - previous: boot a tagged image without modifying its boot loader, deploy
 //     an app and upgrade to the current build. Run with make check-previous.
