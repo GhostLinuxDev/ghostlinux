@@ -7,12 +7,14 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"io"
 	"math/big"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -167,5 +169,30 @@ func TestTrustKey(t *testing.T) {
 	}
 	if client.Peer != nil {
 		t.Error("the client kept the certificate of a host it refused")
+	}
+}
+
+// Old nodes can still be inspected, including releases without a digest.
+func TestInspectOldNode(t *testing.T) {
+	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		var data string
+		switch r.URL.Path {
+		case "/v1/status":
+			data = `{"app":"demo","nonce":"one-time"}`
+		case "/v1/releases":
+			data = `{"releases":[{"id":"bootstrap"},{"id":"abc","sha256":"abc"}]}`
+		default:
+			t.Fatalf("unexpected request %s", r.URL)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(data))}, nil
+	})
+	client := Client{baseURL: "https://node.test", app: "demo", http: &http.Client{Transport: transport}}
+	status, err := client.Inspect(t.Context())
+	if err != nil || status.Nonce != "" || !slices.Equal(status.Releases, []string{"abc", "bootstrap"}) {
+		t.Fatalf("inspect: %+v, %v", status, err)
+	}
+	_, err = client.AppStatus(t.Context())
+	if !errors.Is(err, ErrOldImage) {
+		t.Fatalf("app status: %v", err)
 	}
 }

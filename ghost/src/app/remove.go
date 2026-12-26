@@ -26,12 +26,9 @@ func runRemove(app config.App, options hosts.Options) error {
 		return exit.Usage(fmt.Errorf("ghost remove needs --host: it removes the service from one host at a time"))
 	}
 	host := options.Host
-	_, err := app.Host(host)
+	_, err := options.Targets(app)
 	if err != nil {
 		return err
-	}
-	if options.Timeout <= 0 {
-		return exit.Usage(fmt.Errorf("--timeout must be positive"))
 	}
 	client, ctx, cleanup, err := options.Open(app, host)
 	if err != nil {
@@ -39,7 +36,7 @@ func runRemove(app config.App, options hosts.Options) error {
 	}
 	defer cleanup()
 
-	status, err := client.AppStatus(ctx, host, app.Name)
+	status, err := client.AppStatus(ctx)
 	if err != nil {
 		return err
 	}

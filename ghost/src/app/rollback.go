@@ -41,7 +41,7 @@ func rollbackHost(dir string, app config.App, host string, options hosts.Options
 	}
 	defer cleanup()
 
-	before, err := client.AppStatus(ctx, host, app.Name)
+	before, err := client.AppStatus(ctx)
 	if err != nil {
 		return none, err
 	}
@@ -88,7 +88,7 @@ func rollbackHost(dir string, app config.App, host string, options hosts.Options
 	if err != nil {
 		return none, err
 	}
-	after, err := client.WaitForActivation(ctx, host, app.Name, target)
+	after, err := client.WaitForActivation(ctx, target)
 	if err != nil {
 		if err == ctx.Err() {
 			return none, exit.Timeout(fmt.Errorf("waiting for rollback to %s: %w", report.ShortRelease(target), err))

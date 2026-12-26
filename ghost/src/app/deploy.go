@@ -61,8 +61,10 @@ func runDeploy(dir string, app config.App, options hosts.Options, choice deployO
 			live = false
 		}
 		if status.App == app.Name {
-			results = append(results, report.HostStatus{Host: name, Status: status})
-			if !options.JSON {
+			if options.JSON {
+				status.Nonce = ""
+				results = append(results, report.HostStatus{Host: name, Status: status})
+			} else {
 				if status.Activation.State == "pending_restart" {
 					fmt.Printf("%s: release %s staged. Restart GoHost to activate it.\n", name, report.ShortRelease(manifest.SHA256))
 				}
@@ -124,7 +126,7 @@ func deployTo(dir string, app config.App, host string, files nodeclient.ReleaseF
 		return status, err
 	}
 	defer cleanup()
-	status, err = client.AppStatus(ctx, host, app.Name)
+	status, err = client.AppStatus(ctx)
 	if err != nil {
 		return status, err
 	}
@@ -227,7 +229,7 @@ func deployTo(dir string, app config.App, host string, files nodeclient.ReleaseF
 			fmt.Printf("%s: waiting for %s to pass its health check at %s, for up to %s\n", host, app.Name, app.Health.Path, app.Health.Timeout)
 		}
 	}
-	status, err = client.WaitForActivation(ctx, host, app.Name, release)
+	status, err = client.WaitForActivation(ctx, release)
 	if err != nil {
 		if err == ctx.Err() {
 			return status, exit.Timeout(fmt.Errorf("waiting for activation of %s: %w", report.ShortRelease(release), err))

@@ -1,10 +1,7 @@
 package app
 
 import (
-	"context"
-	"net/http"
 	"os"
-	"sort"
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/appbuild"
@@ -34,27 +31,11 @@ func hostStatusOf(dir string, app config.App, host string, options hosts.Options
 	}
 	defer cleanup()
 
-	// Read-only status also works on older hosts that Client.Status refuses.
-	err = client.Request(ctx, http.MethodGet, "/v1/status", "", nil, &status)
-	if err != nil {
-		return status, err
-	}
-	err = nodeclient.ServesApp(host, status.App, app.Name)
-	if err != nil {
-		return status, err
-	}
-	status.Nonce = ""
-	status.Releases, err = releaseIDs(ctx, client)
-	if err != nil {
+	status, err = client.Inspect(ctx)
+	if err != nil || options.JSON {
 		return status, err
 	}
 	now := time.Now()
-	if client.Peer != nil {
-		status.CertificateExpires = &client.Peer.NotAfter
-	}
-	if options.JSON {
-		return status, nil
-	}
 	local, err := appbuild.LocalBuild(dir, status)
 	if err != nil {
 		return status, err
@@ -66,18 +47,4 @@ func hostStatusOf(dir string, app config.App, host string, options hosts.Options
 		report.PrintStatus(os.Stdout, view)
 	}
 	return status, nil
-}
-
-// releaseIDs returns the IDs of the releases the host keeps, sorted.
-func releaseIDs(ctx context.Context, client *nodeclient.Client) ([]string, error) {
-	releases, err := client.Releases(ctx)
-	if err != nil {
-		return nil, err
-	}
-	ids := make([]string, 0, len(releases))
-	for _, release := range releases {
-		ids = append(ids, release.ID)
-	}
-	sort.Strings(ids)
-	return ids, nil
 }

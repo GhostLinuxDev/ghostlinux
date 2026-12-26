@@ -37,10 +37,8 @@ type Client struct {
 	baseURL string
 	http    *http.Client
 	verbose bool
-	// service is the background service or helper this client deploys, or
-	// empty for the node's app, and kind is its kind.
-	service string
-	kind    string
+	// The configured app is also the service route name when kind is set.
+	host, app, kind string
 	// window is the host's update window in ghost.json, if it names one.
 	window string
 }
@@ -59,6 +57,7 @@ func New(app config.App, host, address string, verbose bool) (*Client, error) {
 	}
 	client := &Client{
 		baseURL: parsed.String(),
+		host:    host, app: app.Name, kind: app.Kind,
 		http: &http.Client{
 			Transport: &http.Transport{TLSClientConfig: config, TLSHandshakeTimeout: 10 * time.Second,
 				DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
@@ -68,9 +67,6 @@ func New(app config.App, host, address string, verbose bool) (*Client, error) {
 		},
 		verbose: verbose,
 		window:  app.Hosts[host].UpdateWindow,
-	}
-	if app.Background() {
-		client.service, client.kind = app.Name, app.Kind
 	}
 	// This runs once Go has accepted the host's certificate.
 	config.VerifyConnection = func(state tls.ConnectionState) error {
@@ -120,28 +116,33 @@ func (client *Client) WarnBeforeExpiry(host string) {
 // client's status, and one from before signed deploy intents no one-time value.
 var ErrOldImage = errors.New("the node runs a GoHost from before release 2026.12.3: upgrade it with the ghost of that release, using ghost upgrade --release 2026.12.3, or put a new image on it")
 
+func (client *Client) readStatus(ctx context.Context) (Status, error) {
+	var status Status
+	err := client.Request(ctx, http.MethodGet, "/v1/status", "", nil, &status)
+	return status, err
+}
+
 // Status returns the host's status, and refuses a node too old for this
 // ghost. A background service's status is its own and has no update client,
 // but its node gives a one-time value for it as for the app.
 func (client *Client) Status(ctx context.Context) (Status, error) {
-	var status Status
-	err := client.Request(ctx, http.MethodGet, "/v1/status", "", nil, &status)
+	status, err := client.readStatus(ctx)
 	if err != nil {
 		return status, err
 	}
-	if status.Nonce == "" || client.service == "" && status.Updates == nil {
+	if status.Nonce == "" || client.kind == "" && status.Updates == nil {
 		return status, ErrOldImage
 	}
 	return status, nil
 }
 
 // AppStatus checks that the node is configured for this app before changing it.
-func (client *Client) AppStatus(ctx context.Context, host, app string) (Status, error) {
+func (client *Client) AppStatus(ctx context.Context) (Status, error) {
 	status, err := client.Status(ctx)
 	if err != nil {
 		return status, err
 	}
-	return status, ServesApp(host, status.App, app)
+	return status, ServesApp(client.host, status.App, client.app)
 }
 
 // RequestJSON sends a JSON request and optionally decodes its response.
@@ -157,11 +158,11 @@ func (client *Client) RequestJSON(ctx context.Context, method, path string, valu
 // unless it is nil. A client for a background service calls the service's
 // own routes, which mirror the app's under /v1/services/{name}.
 func (client *Client) Request(ctx context.Context, method, path, contentType string, body io.Reader, result any) error {
-	if client.service != "" && path != "/v1/identity" && path != "/v1/keys" && path != "/v1/claim" {
+	if client.kind != "" && path != "/v1/identity" && path != "/v1/keys" && path != "/v1/claim" {
 		// A helper is kept among the services. The kind makes an empty store
 		// on the node one of this kind, and has a node refuse a name that it
 		// holds as the other.
-		path = "/v1/services/" + client.service + strings.TrimPrefix(path, "/v1") + "?kind=" + client.kind
+		path = "/v1/services/" + client.app + strings.TrimPrefix(path, "/v1") + "?kind=" + client.kind
 	}
 	req, err := http.NewRequestWithContext(ctx, method, client.baseURL+path, body)
 	if err != nil {

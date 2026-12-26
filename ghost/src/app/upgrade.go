@@ -164,7 +164,7 @@ func upgradeHost(app config.App, host string, pair systemrelease.Pair, options h
 		return result, err
 	}
 	defer cleanup()
-	before, err := client.AppStatus(ctx, host, app.Name)
+	before, err := client.AppStatus(ctx)
 	if err != nil {
 		return result, err
 	}

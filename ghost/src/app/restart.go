@@ -38,7 +38,7 @@ func restartHost(app config.App, host string, options hosts.Options) (report.Res
 		return result, err
 	}
 	defer cleanup()
-	before, err := client.AppStatus(ctx, host, app.Name)
+	before, err := client.AppStatus(ctx)
 	if err != nil {
 		return result, err
 	}
