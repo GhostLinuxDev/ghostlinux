@@ -49,9 +49,9 @@ func Proxy() *exec.Cmd   { return command(proxyArg) }
 // nil only for normal boot.
 func ExecChild(args []string) error {
 	switch {
-	case len(args) >= 3 && args[1] == appArg:
+	case len(args) >= 2 && args[1] == appArg:
 		if len(args) < 5 {
-			return execVolumeApp(args[2], "", "", nil)
+			return errors.New("--release-app requires release, config and volume arguments")
 		}
 		return execVolumeApp(args[2], args[3], args[4], args[5:])
 	case len(args) == 6 && args[1] == serviceArg:
