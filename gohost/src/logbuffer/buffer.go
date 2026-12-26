@@ -21,6 +21,7 @@ type Buffer struct {
 	mu    sync.Mutex
 	limit int
 	lines []string
+	next  int // oldest entry once full
 }
 
 func New(limit int) *Buffer { return &Buffer{limit: limit} }
@@ -29,7 +30,10 @@ func New(limit int) *Buffer { return &Buffer{limit: limit} }
 func (b *Buffer) Lines() []string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return append([]string{}, b.lines...)
+	lines := make([]string, len(b.lines))
+	n := copy(lines, b.lines[b.next:])
+	copy(lines[n:], b.lines[:b.next])
+	return lines
 }
 
 // Writer returns a writer that adds each complete line to the buffer after
@@ -42,10 +46,12 @@ func (b *Buffer) Writer(prefix string) *Writer {
 func (b *Buffer) add(line string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if len(b.lines) >= b.limit {
-		b.lines = b.lines[:copy(b.lines, b.lines[len(b.lines)-b.limit+1:])]
+	if len(b.lines) < b.limit {
+		b.lines = append(b.lines, line)
+	} else if b.limit > 0 {
+		b.lines[b.next] = line
+		b.next = (b.next + 1) % b.limit
 	}
-	b.lines = append(b.lines, line)
 }
 
 type Writer struct {

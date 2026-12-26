@@ -154,7 +154,9 @@ func probe(path string) int {
 			return http.StatusBadRequest
 		}
 	}
-	for i, segment := range strings.Split(lower, "/") {
+	i := -1
+	for segment := range strings.SplitSeq(lower, "/") {
+		i++
 		if segment == "." || segment == ".." {
 			return http.StatusBadRequest
 		}
