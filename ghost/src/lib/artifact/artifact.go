@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
+	"mime/multipart"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -41,4 +42,25 @@ func Lock(bin, name string, mode int) (*os.File, error) {
 		return nil, err
 	}
 	return lock, nil
+}
+
+// Part is a file in an ordered multipart upload.
+type Part struct {
+	Field, Name string
+	Data        []byte
+}
+
+// WriteParts writes files in order, leaving the writer open for streamed data.
+func WriteParts(writer *multipart.Writer, files ...Part) error {
+	for _, file := range files {
+		part, err := writer.CreateFormFile(file.Field, file.Name)
+		if err != nil {
+			return err
+		}
+		_, err = part.Write(file.Data)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }

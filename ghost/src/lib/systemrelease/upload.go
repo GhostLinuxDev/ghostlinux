@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"mime/multipart"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/artifact"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
@@ -29,22 +30,14 @@ func (pair Pair) UploadBody(secrets, nonce string) (*bytes.Buffer, string, error
 	}
 	body := new(bytes.Buffer)
 	writer := multipart.NewWriter(body)
-	for _, field := range []struct {
-		name string
-		data []byte
-	}{{"manifest", pair.Manifest}, {"kernel", pair.Kernel.Data}, {"initramfs", pair.Initramfs.Data}, {"statement", signed}} {
-		part, err := writer.CreateFormFile(field.name, field.name)
-		if err != nil {
-			return nil, "", err
-		}
-		_, err = part.Write(field.data)
-		if err != nil {
-			return nil, "", err
-		}
-	}
-	err = writer.Close()
+	err = artifact.WriteParts(writer,
+		artifact.Part{Field: "manifest", Name: "manifest", Data: pair.Manifest},
+		artifact.Part{Field: "kernel", Name: "kernel", Data: pair.Kernel.Data},
+		artifact.Part{Field: "initramfs", Name: "initramfs", Data: pair.Initramfs.Data},
+		artifact.Part{Field: "statement", Name: "statement", Data: signed},
+	)
 	if err != nil {
 		return nil, "", err
 	}
-	return body, writer.FormDataContentType(), nil
+	return body, writer.FormDataContentType(), writer.Close()
 }

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"mime/multipart"
 	"net/http"
+
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/artifact"
 )
 
 // ReleaseFiles are a signed release: the path of its executable, which is
@@ -35,33 +37,21 @@ func (client *Client) Upload(ctx context.Context, path string, files ReleaseFile
 func releaseBody(files ReleaseFiles) (*FileBody, string, error) {
 	var framing bytes.Buffer
 	writer := multipart.NewWriter(&framing)
-	for _, file := range []struct {
-		field, name string
-		data        []byte
-	}{{"manifest", "manifest.json", files.Manifest}, {"signature", "manifest.sig", files.Signature}} {
-		part, err := writer.CreateFormFile(file.field, file.name)
-		if err != nil {
-			return nil, "", err
-		}
-		_, err = part.Write(file.data)
-		if err != nil {
-			return nil, "", err
-		}
-	}
-	_, err := writer.CreateFormFile("app", "app")
+	err := artifact.WriteParts(writer,
+		artifact.Part{Field: "manifest", Name: "manifest.json", Data: files.Manifest},
+		artifact.Part{Field: "signature", Name: "manifest.sig", Data: files.Signature},
+		artifact.Part{Field: "app", Name: "app"},
+	)
 	if err != nil {
 		return nil, "", err
 	}
-	head := bytes.Clone(framing.Bytes())
-	framing.Reset()
+	// The executable goes between the last part header and the closing boundary.
+	offset := framing.Len()
 	err = writer.Close()
 	if err != nil {
 		return nil, "", err
 	}
-	tail := bytes.Clone(framing.Bytes())
-	body, err := NewFileBody(files.Binary, head, tail)
-	if err != nil {
-		return nil, "", err
-	}
-	return body, writer.FormDataContentType(), nil
+	data := framing.Bytes()
+	body, err := NewFileBody(files.Binary, data[:offset], data[offset:])
+	return body, writer.FormDataContentType(), err
 }
