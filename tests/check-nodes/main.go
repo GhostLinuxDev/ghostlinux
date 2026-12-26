@@ -1,7 +1,5 @@
-// Command check-nodes boots two copies of the image in QEMU and makes them
-// nodes of one app by ghost enrol alone. It checks a deploy of the app to
-// both, and stopping and restarting one of them. Run it from the
-// repository root.
+// Command check-nodes tests enrolment, deployment and availability during one
+// node's restart using two QEMU guests. Run from the repository root.
 package main
 
 import (
@@ -22,8 +20,7 @@ import (
 const (
 	logDir   = "output/log"
 	ghostLog = logDir + "/check-nodes.log"
-	// defaultKeyList is the project's signed key list, which make image
-	// builds into an image unless NODE_LIST names another.
+	// NODE_LIST overrides the private image's default key list.
 	defaultKeyList = "keys/operator.json"
 	bootTimeout    = 2 * time.Minute
 	// healthTimeout is how long a release has to pass its health check.
@@ -54,9 +51,7 @@ type checker struct {
 	secrets string // temporary credentials folder ghost uses
 	keyList string // the signed key list the image was built with
 	ghost   fixture.Ghost
-	// app is the temporary copy of the canary app that ghost builds and
-	// deploys.
-	app service
+	app     service
 	// The two nodes of the app.
 	appA, appB *node
 	nonce      string
@@ -128,16 +123,13 @@ func (c *checker) scenario() error {
 	return nil
 }
 
-// setUpAppNodes enrols both app nodes and deploys the app to them. It returns
-// the release.
 func (c *checker) setUpAppNodes() (string, error) {
 	for _, n := range []*node{c.appA, c.appB} {
 		err := c.enrol(n)
 		if err != nil {
 			return "", err
 		}
-		// The node's first settings apply at once: it serves HTTPS, and has
-		// nothing to serve yet.
+		// Initial settings enable HTTPS before the first release.
 		reply, err := c.get(n)
 		if err != nil {
 			return "", err
@@ -166,8 +158,6 @@ func (c *checker) setUpAppNodes() (string, error) {
 	return release, nil
 }
 
-// expectRelease waits until each node serves release, under its own name,
-// over HTTPS.
 func (c *checker) expectRelease(release string, nodes ...*node) error {
 	for _, n := range nodes {
 		err := n.vm.Wait(c.ctx, bootTimeout, func() error {
@@ -187,8 +177,6 @@ func (c *checker) expectRelease(release string, nodes ...*node) error {
 	return nil
 }
 
-// deployAgain deploys a new release of the app to both app nodes in turn,
-// and returns it.
 func (c *checker) deployAgain(first string) (string, error) {
 	second, err := c.deploy(&c.app)
 	if err != nil {
@@ -205,8 +193,7 @@ func (c *checker) deployAgain(first string) (string, error) {
 	return second, nil
 }
 
-// restartAppNode stops an app node, checks that the other carries on, and
-// starts it again.
+// The remaining node must keep serving during its peer's restart.
 func (c *checker) restartAppNode(release string) error {
 	err := c.appB.vm.Shutdown(stopTimeout)
 	if err != nil {

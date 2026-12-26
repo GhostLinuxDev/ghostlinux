@@ -1,5 +1,5 @@
-// Command check-local builds and tests the working tree with a disposable
-// operator and its own images. Run it from the repository root.
+// Command check-local tests the working tree with a disposable operator and
+// images. Run from the repository root.
 package main
 
 import (
@@ -111,8 +111,7 @@ func checkLocal(ctx context.Context, work *fixture.Workspace, env []string, list
 	return cmd.Run()
 }
 
-// localEnv applies only to the child processes. In particular, recursive make
-// must not pick up a NODE_LIST or output overrides from the outer invocation.
+// Keep outer NODE_LIST and output overrides out of recursive make.
 func localEnv(parent []string, config string) []string {
 	var env []string
 	for _, entry := range parent {
@@ -129,8 +128,8 @@ func localEnv(parent []string, config string) []string {
 	return append(env, "XDG_CONFIG_HOME="+config, "GOWORK=off")
 }
 
-// Use files as they are on disk, including new Go files and uncommitted edits.
-// Only the build inputs are needed. No operator lists, app config or binaries.
+// Include uncommitted build inputs while excluding operator lists, app config and
+// binaries.
 func copyInputs(ctx context.Context, dir string) error {
 	cmd := exec.CommandContext(ctx, "git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--",
 		"Makefile", "go.mod", "go.sum", "apps/canary/Makefile", "tests/qemu/images.sh",

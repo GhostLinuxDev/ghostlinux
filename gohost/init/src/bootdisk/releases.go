@@ -18,9 +18,7 @@ const Root = "/run/private/releases"
 
 const Services = Root + "/services"
 
-// Find returns the GOHOST partition, which holds a node's releases, key
-// and settings, or "" for an image booted with no disk. Attached volumes are
-// reserved for app data and are never used here.
+// Find returns the GOHOST partition or "" on diskless boots.
 func Find() (string, error) {
 	devices, err := filepath.Glob("/run/dev/*")
 	if err != nil {
@@ -75,8 +73,7 @@ func LogVolumes() {
 	}
 }
 
-// Mount mounts the store. The selected release is checked when it is
-// started, so a bad selection leaves the store usable for recovery.
+// Mount defers validation so recovery can use a store with a bad selection.
 func Mount(device string) error {
 	growPartition(device)
 	err := syscall.Mount(device, Root, "ext4", syscall.MS_NODEV|syscall.MS_NOSUID, "")
@@ -84,9 +81,8 @@ func Mount(device string) error {
 		return fmt.Errorf("mount release store: %w", err)
 	}
 	storeMounted = true
-	// Each app process mounts its own release at /app in a private mount
-	// namespace. PID 1 must not mount one here: once that release is pruned,
-	// /app would sit on a deleted directory and later mounts onto it fail.
+	// Mount /app only inside each process's namespace. A PID 1 mount would
+	// point at a deleted directory after pruning and break later mounts.
 	for _, dir := range []string{filepath.Join(Root, "releases"), Services} {
 		err = os.Mkdir(dir, 0755)
 		if err != nil && !errors.Is(err, os.ErrExist) {
@@ -106,18 +102,15 @@ var storeMounted bool
 
 func Mounted() bool { return storeMounted }
 
-// Close leaves the boot disk clean before the node stops. GRUB
-// reads the disk without replaying the ext4 journal, so a boot file that is
-// only in the journal would be invisible to it at the next boot. Call it
-// after the app and the services have stopped.
+// Close flushes the boot disk after workloads stop. GRUB cannot replay the ext4
+// journal to find pending boot files.
 func Close() {
 	closeVolumes()
 	if !storeMounted {
 		return
 	}
-	// Making the disk read-only empties the journal, even if a process in a
-	// mount namespace of its own still holds the disk and keeps the unmount
-	// below from closing it.
+	// Remount read-only to flush the journal even if another namespace keeps
+	// the disk mounted.
 	unmount(Root, "the boot disk", syscall.MS_NODEV|syscall.MS_NOSUID)
 }
 

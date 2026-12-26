@@ -8,22 +8,14 @@ import (
 	serviceconfig "github.com/ghostlinuxdev/ghostlinux/src/lib/config"
 )
 
-// gohostFileName holds GoHost's own settings for the app's nodes, relative
-// to the app's folder. ghost enrol sends them as node settings. ghost deploy
-// never sends this file, so the app cannot read what it holds.
+// Only enrol sends GoHost settings. Deploy must never expose them to the app.
 const gohostFileName = "secrets/gohost.env"
 
-// gohostConfigNames are the names gohost.env may hold:
-//
-//   - LOGD_URL is where GoHost posts its events. A host entry's log_url
-//     replaces it for that host, and a manual host gets none from here.
-//   - LOGD_KEY is GoHost's bearer key there, a send key for the source
-//     <app>.gohost.
+// LOGD_URL sets the event endpoint unless overridden by log_url or the host is
+// manual. LOGD_KEY authorizes writes to <app>.gohost.
 var gohostConfigNames = []string{"LOGD_URL", "LOGD_KEY"}
 
-// ReadGohost returns the values in the app's gohost.env, and none when
-// it has no such file. A name it does not know is refused, so that a setting
-// spelt wrongly is not left out without a word.
+// ReadGohost rejects unknown settings and returns no values for a missing file.
 func ReadGohost(dir string) (map[string]string, error) {
 	data, _, err := readPrivateFile(dir, gohostFileName)
 	if err != nil {

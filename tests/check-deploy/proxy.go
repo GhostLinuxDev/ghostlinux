@@ -8,9 +8,8 @@ import (
 	"regexp"
 )
 
-// confinedProxy is what the proxy reports when GoHost has confined it: its
-// own user and group, no others, no way to gain privileges, and a root that
-// holds only the proxy, CA store and TLS state.
+// Expect a dedicated UID and GID, no extra groups or privilege gains, and only
+// proxy and TLS files.
 const confinedProxy = "Proxy: running as UID 65533, GID 65533, groups [], no_new_privs 1, in a root of [etc proxy tls]"
 
 const confinedManager = "Manager: running as UID 65532, GID 65532, groups [], no_new_privs 1, in a root of [etc manager store]"
@@ -18,9 +17,7 @@ const confinedManager = "Manager: running as UID 65532, GID 65532, groups [], no
 // proxyReport matches each report, however the proxy was confined.
 var proxyReport = regexp.MustCompile(`Proxy: running as [^\n]*`)
 
-// expectConfinedProxy checks the console of a node that serves HTTPS: each
-// time GoHost started the proxy, the proxy reported the confinement it
-// should have, and GoHost never failed to confine it.
+// Check every proxy start in the console history.
 func expectConfinedProxy(console string) error {
 	data, err := os.ReadFile(console)
 	if err != nil {

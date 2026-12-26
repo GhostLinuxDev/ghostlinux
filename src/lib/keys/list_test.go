@@ -369,8 +369,6 @@ func TestAcceptFirst(t *testing.T) {
 	}
 }
 
-// cloneEntries returns a copy of entries, so that one version's list is not changed
-// by building the next.
 func cloneEntries(entries []Entry) []Entry {
 	return append([]Entry(nil), entries...)
 }

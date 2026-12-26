@@ -18,8 +18,6 @@ import (
 
 const upstream = "https://upstream.example.com/releases/download"
 
-// files serves files by URL, as a fake http.RoundTripper, and 404 for the
-// rest.
 type files map[string][]byte
 
 func (f files) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -30,8 +28,7 @@ func (f files) RoundTrip(r *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: 200, Status: "200 OK", Body: io.NopCloser(bytes.NewReader(body)), Request: r}, nil
 }
 
-// project publishes releases to a fake upstream, signed with a key its list
-// lets sign releases.
+// project publishes signed test releases to a fake upstream.
 type project struct {
 	t      *testing.T
 	root   keys.Signer
@@ -125,8 +122,7 @@ func TestServe(t *testing.T) {
 	p.point(release.Testing, 1, v, p.signer)
 	f := p.feed()
 
-	// Nothing is served before the feed has checked it, and a channel with
-	// no file yet is no failure.
+	// Missing channels are valid. Serve only verified releases.
 	if get(t, "/channels/testing.json").Code != http.StatusNotFound {
 		t.Fatal("served a channel file before checking it")
 	}
@@ -183,8 +179,6 @@ func TestServe(t *testing.T) {
 	}
 }
 
-// TestRefusals checks that the feed keeps serving what it had when the
-// upstream offers something it cannot check.
 func TestRefusals(t *testing.T) {
 	_, stranger, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {

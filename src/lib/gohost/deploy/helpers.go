@@ -9,8 +9,6 @@ import (
 	"time"
 )
 
-// hasHelper reports whether the node has a selected release of the helper
-// called name.
 func (s *Services) hasHelper(name string) bool {
 	s.mu.Lock()
 	store := s.stores[name]
@@ -24,8 +22,7 @@ func (s *Services) hasHelper(name string) bool {
 	return store.server.running != ""
 }
 
-// missingHelper returns the first of helpers, which an app's release lists,
-// that the node has no release of, or "" when it has them all.
+// Return the first unavailable helper or "".
 func (s *Server) missingHelper(helpers []string) string {
 	for _, name := range helpers {
 		if s.Services == nil || !s.Services.hasHelper(name) {
@@ -35,8 +32,7 @@ func (s *Server) missingHelper(helpers []string) string {
 	return ""
 }
 
-// ListsHelper reports whether the app's running release lists the helper
-// called name in its manifest, which was checked when the release started.
+// ListsHelper checks the running release's verified manifest.
 func (s *Server) ListsHelper(name string) bool {
 	s.mu.Lock()
 	running := s.running
@@ -65,10 +61,8 @@ type helper struct {
 	changed func()
 }
 
-// NewHelper returns the Service of the helper called name, whose store is at
-// root. Starting or activating a release only checks it against trust and
-// selects it. changed is called once an activation has selected another
-// release, so that an app which lists the helper can be started again on it.
+// NewHelper verifies and selects releases without running them. After a selection
+// change, changed can restart dependent apps.
 func NewHelper(root string, trust Trust, changed func()) Service {
 	return &helper{root: root, trust: trust, changed: changed}
 }

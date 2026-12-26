@@ -8,21 +8,16 @@ import (
 	"strings"
 )
 
-// A Version is a release's version, YYYY.MM.N, such as 2026.04.3, the third
-// release of April 2026. Versions compare as numbers: year, then month, then
-// N, never as text. From 2027 N has at least two digits, as in 2027.01.03, so
-// that lists sorted as text are in order too.
+// Version compares YYYY.MM.N numerically. From 2027, pad the release number to at
+// least two digits for lexical sorting.
 type Version struct {
 	Year  int
 	Month int
 	N     int
 }
 
-// ParseVersion reads a version written YYYY.MM.N: a four-digit year, a
-// two-digit month and N from 1, padded to two digits from 2027 and with no
-// leading zeros before. Only the form String writes is read, so a version has
-// one name. Its Git tag, such as r2026.04.3, is refused: everything but the tag
-// writes it without the r.
+// ParseVersion accepts only canonical YYYY.MM.N strings with N starting at 1,
+// unpadded before 2027 and padded thereafter. Git's r prefix is invalid.
 func ParseVersion(text string) (Version, error) {
 	invalid := fmt.Errorf("invalid release version %q: want YYYY.MM.N", text)
 	parts := strings.Split(text, ".")
@@ -48,8 +43,6 @@ func ParseVersion(text string) (Version, error) {
 	return version, nil
 }
 
-// digits reads a number written only in the digits 0 to 9, so that no sign
-// or space is taken.
 func digits(text string) (int, error) {
 	if text == "" || len(text) > 9 {
 		return 0, errors.New("not a number")
@@ -65,12 +58,10 @@ func digits(text string) (int, error) {
 // IsZero reports whether v is no version.
 func (v Version) IsZero() bool { return v == Version{} }
 
-// paddedFrom is the first year whose versions pad N to two digits. Releases
-// before it keep the names they were tagged and signed with.
+// Preserve the original signed and tagged names of earlier releases.
 const paddedFrom = 2027
 
-// String returns the version as YYYY.MM.N, with N padded to two digits from
-// 2027.
+// String formats YYYY.MM.N with two-digit minimum N from 2027.
 func (v Version) String() string {
 	if v.Year >= paddedFrom {
 		return fmt.Sprintf("%04d.%02d.%02d", v.Year, v.Month, v.N)
@@ -81,8 +72,7 @@ func (v Version) String() string {
 // Tag returns the version's Git tag, such as r2026.04.3.
 func (v Version) Tag() string { return "r" + v.String() }
 
-// Compare returns -1 if v is older than other, 0 if they are the same and +1
-// if v is newer.
+// Compare returns -1, 0 or 1 in chronological order.
 func (v Version) Compare(other Version) int {
 	return cmp.Or(cmp.Compare(v.Year, other.Year), cmp.Compare(v.Month, other.Month), cmp.Compare(v.N, other.N))
 }
@@ -105,8 +95,6 @@ func (v *Version) UnmarshalText(text []byte) error {
 	return nil
 }
 
-// compareGhost compares two versions of ghost, written vMAJOR.MINOR.PATCH,
-// as numbers.
 func compareGhost(a, b string) (int, error) {
 	x, err := parseGhost(a)
 	if err != nil {
@@ -125,8 +113,7 @@ func compareGhost(a, b string) (int, error) {
 	return 0, nil
 }
 
-// parseGhost reads a version of ghost written vMAJOR.MINOR.PATCH, with no
-// leading zeros and no pre-release or build suffix.
+// Require vMAJOR.MINOR.PATCH without leading zeros or suffixes.
 func parseGhost(text string) ([3]int, error) {
 	invalid := fmt.Errorf("invalid ghost version %q: want vMAJOR.MINOR.PATCH", text)
 	numbers, found := strings.CutPrefix(text, "v")

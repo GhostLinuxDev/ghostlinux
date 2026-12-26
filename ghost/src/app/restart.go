@@ -14,9 +14,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 )
 
-// ghost restart
-// Restarts each host in turn, waits for it to come back running the release
-// it ran, and says how long it took. It stops at the first host that fails.
+// Restart hosts sequentially and verify the same release after each boot.
 func runRestart(app config.App, options hosts.Options) error {
 	if app.Background() {
 		return exit.Usage(fmt.Errorf("run ghost restart from the folder of the node's app, not of a %s", app.What()))
@@ -50,8 +48,7 @@ func restartHost(app config.App, host string, options hosts.Options) (report.Res
 	if !options.JSON {
 		fmt.Printf("%s: restarting.\n", host)
 	}
-	// Any boot after the request was sent is the restart, however soon the
-	// node restarts after it answers.
+	// Measure from the request because the node may reboot immediately.
 	sent := time.Now()
 	err = client.RequestJSON(ctx, http.MethodPost, "/v1/system/restart", statement, nil)
 	if err != nil {

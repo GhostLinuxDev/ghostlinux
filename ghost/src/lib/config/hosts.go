@@ -16,9 +16,7 @@ func (app App) Host(name string) (Host, error) {
 	return host, nil
 }
 
-// Targets returns the names of the hosts a command acts on, in name order:
-// name alone, or with none named every host in ghost.json that is not marked
-// manual. A command works through them in turn and stops at the first to fail.
+// Targets returns the named host or all non-manual hosts sorted by name.
 func (app App) Targets(name string) ([]string, error) {
 	if name != "" {
 		_, err := app.Host(name)

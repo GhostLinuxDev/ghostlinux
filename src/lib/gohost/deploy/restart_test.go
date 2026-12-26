@@ -13,8 +13,6 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 )
 
-// restartStatement returns a restart statement signed by key, for the host's
-// current one-time value unless nonce names another.
 func restartStatement(t *testing.T, s *Server, key ed25519.PrivateKey, nonce string) string {
 	t.Helper()
 	if nonce == "" {
@@ -86,8 +84,6 @@ func TestRestart(t *testing.T) {
 		t.Error("the node was told to restart twice")
 	}
 
-	// The restarted node has no memory of the first one, and the statement
-	// does not work again.
 	s.mu.Lock()
 	s.restarting = false
 	s.mu.Unlock()

@@ -1,6 +1,5 @@
-// Package rootkey keeps the operator's roots: the hybrid keys, sealed with a
-// passphrase, that sign the key list. Each is in a folder of its own under
-// roots in the secrets folder, or kept elsewhere, such as on a USB stick.
+// Package rootkey manages passphrase-protected hybrid roots for signing key lists.
+// Roots can live in the secrets folder or on external storage.
 package rootkey
 
 import (
@@ -38,9 +37,8 @@ type Root struct {
 	Key   *keys.HybridKey
 }
 
-// OpenSigning opens the root that signs the next version of current: the
-// sealed root in file, the root labelled label in the secrets folder, or,
-// with neither, the only root in the list that is on this machine.
+// OpenSigning selects a root by file, label or, by default, the only local root in
+// the current list.
 func OpenSigning(secrets string, current *keys.List, label, file string) (Root, error) {
 	if file != "" {
 		if label != "" {
@@ -90,10 +88,8 @@ func OpenSigning(secrets string, current *keys.List, label, file string) (Root, 
 // maxRootFileSize is more than a sealed root needs.
 const maxRootFileSize = 1024
 
-// openRootFile opens a root kept outside the secrets folder. A USB stick's
-// file system may not keep modes, so the file is not held to 0600: the
-// passphrase protects it, and a root must have one. If its public key is
-// beside it, ghost checks the root may sign before asking for the passphrase.
+// Removable drives may lack Unix modes, so external roots require a passphrase
+// instead of mode 0600. Check any adjacent public key before prompting.
 func openRootFile(current *keys.List, path string) (Root, error) {
 	err := config.CheckIgnored(path)
 	if err != nil {
@@ -147,8 +143,7 @@ func openRoot(path string, data []byte) (*keys.HybridKey, error) {
 	return keys.NewHybridKey(seed)
 }
 
-// Create makes a hybrid root key, sealed with a new passphrase, and
-// writes it and its public key in a folder of its own.
+// Create writes a sealed hybrid root and its public key to a new directory.
 func Create(secrets, label string, sealed passphrase.Key) (*keys.HybridKey, error) {
 	if !validLabel.MatchString(label) {
 		return nil, fmt.Errorf("invalid root label %q: use up to 32 lowercase letters, digits and dashes", label)

@@ -11,17 +11,13 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/report"
 )
 
-// ghost status
-// Shows the status of each host in turn, and stops at the first it cannot
-// read.
 func runStatus(dir string, app config.App, options hosts.Options) error {
 	return options.RunForStatus(app, os.Stdout, func(name string, _ bool) (nodeclient.Status, error) {
 		return hostStatusOf(dir, app, name, options)
 	})
 }
 
-// hostStatusOf reads one host's status, and prints it unless the output is
-// JSON, which the caller prints for every host together.
+// The caller batches JSON output across hosts.
 func hostStatusOf(dir string, app config.App, host string, options hosts.Options) (nodeclient.Status, error) {
 	var status nodeclient.Status
 	target := app.Hosts[host]

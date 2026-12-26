@@ -1,22 +1,16 @@
-// Package exit gives ghost's errors the exit code the process ends with, so
-// that a script can tell a mistake in how ghost was run from a node that
-// could not be reached or did not answer in time.
+// Package exit maps ghost errors to process exit codes for scripts.
 package exit
 
 import "errors"
 
-// The exit codes ghost ends with. An error that carries none of these ends
-// it with codeError.
 const (
 	// codeOK is success.
 	codeOK = 0
 	// codeError is any failure not given a code of its own.
 	codeError = 1
-	// CodeUsage is a mistake in how ghost was run or in the app's config:
-	// running it again unchanged fails again.
+	// CodeUsage marks invalid arguments or app config.
 	CodeUsage = 2
-	// CodeFailed is a failure on this machine, such as a key or file that
-	// cannot be read or written, or a check that a release fails.
+	// CodeFailed covers local I/O and release validation failures.
 	CodeFailed = 3
 	// codeUnreachable is a node that could not be connected to.
 	codeUnreachable = 4
@@ -51,8 +45,7 @@ func Unreachable(err error) error { return marked{codeUnreachable, err} }
 // Timeout marks err as a node that did not finish in time.
 func Timeout(err error) error { return marked{codeTimeout, err} }
 
-// Code returns the exit code for err: codeOK for nil, the code the first
-// marked error in its chain carries, or codeError for an error with none.
+// Code returns codeOK for nil, the first marked code in the chain or codeError.
 func Code(err error) int {
 	if err == nil {
 		return codeOK

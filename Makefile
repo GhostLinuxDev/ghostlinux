@@ -1,45 +1,33 @@
-# GoHost's Makefile: the image, local nodes and the checks. It works from its
-# own folder, and when another Makefile includes it, as another project's may,
-# so every path here starts at GOHOST, the folder this file is in.
+# Resolve paths from this file so other projects can include it.
 GOHOST := $(abspath $(patsubst %/,%,$(dir $(lastword $(MAKEFILE_LIST)))))
 # The Makefile make was run with, for make to run again.
 GOHOST_TOP := $(firstword $(MAKEFILE_LIST))
 
-# Local overrides, such as LINUX_VERSION, as plain NAME=value lines. An image
-# takes no settings: ghost enrol gives each node its own. Git ignores .env.
+# Local build overrides stay out of images. Enrolment supplies node settings.
 ifeq ($(filter test check-local check-previous sign-unpushed,$(MAKECMDGOALS)),)
 -include $(GOHOST)/.env
 endif
 
-# GHOST_PASSPHRASE in .env is the deploy key's passphrase, if it has one, passed to
-# ghost so that make check-deploy and make check-nodes never ask for it.
+# Let unattended checks unlock the deploy key.
 ifdef GHOST_PASSPHRASE
 export GHOST_PASSPHRASE
 endif
 
-# Every Go build and go run uses the toolchain go.mod names, so the Mac and CI
-# build the same binaries. If the installed Go is another version, the go
-# command downloads that one, checked against the Go checksum database.
+# Pin the Go toolchain for reproducible local and CI builds.
 GO_TOOLCHAIN := $(shell sed -n 's/^toolchain //p' "$(GOHOST)/go.mod")
 ifeq ($(GO_TOOLCHAIN),)
 $(error go.mod has no toolchain line)
 endif
 export GOTOOLCHAIN := $(GO_TOOLCHAIN)
 
-# The time given to every file in the image: the time of the commit being
-# built, so the same commit builds the same image, unless the environment sets
-# it. Outside Git it is 0.
+# Default image timestamps to commit time, or zero outside Git.
 ifndef SOURCE_DATE_EPOCH
 SOURCE_DATE_EPOCH := $(or $(shell git -C "$(GOHOST)" log -1 --format=%ct 2>/dev/null),0)
 endif
 export SOURCE_DATE_EPOCH
 
-# The release tag the checkout is at exactly, such as r2026.12.8, with no
-# changes to tracked files, or empty. GoHost is stamped with it, so that a
-# node booted from a release's image knows which release it runs and never
-# takes an older one from its channel. A release is built at its tag, here
-# and in CI, so both stamp the same tag and build the same files. CI passes
-# it in, as its make runs as root, which git refuses there.
+# Stamp only clean, exactly tagged builds to prevent image downgrades. CI passes
+# the tag explicitly because root cannot query the checkout.
 ifndef NODE_RELEASE
 NODE_RELEASE := $(filter-out %-dirty,$(shell git -C "$(GOHOST)" describe --exact-match --tags --dirty --match 'r[0-9]*' 2>/dev/null))
 endif
@@ -52,15 +40,13 @@ export UPGRADE_MAKE = $(MAKE)
 
 .PHONY: build build-go build-app ghost image image-build release-hashes check-reproducible builders qemu-images start-image stop-image check check-dhcp check-deploy check-upgrade check-recovery check-claim check-git check-deploy-extended check-nodes check-rotate check-all upgrade-kernel upgrade-git
 
-# The canary app goes into the initramfs that make check and make check-dhcp boot with
-# no disk. An image carries no app.
+# Only diskless boot checks embed the canary.
 build-app:
 	mkdir -p "$(GOHOST)/output/tmp"
 	GOTMPDIR="$(GOHOST)/output/tmp" $(MAKE) -C "$(GOHOST)/apps/canary" ghost-build
 
-# The web command embeds the project's key list. Test its packages with
-# their own fixtures here. CI also tests the embedded list with go test ./...
-# In a sandbox the normal Go cache may be read-only.
+# Use web package fixtures locally. CI also tests the embedded key list. Fall back
+# to a writable Go cache in sandboxes.
 .PHONY: test
 test:
 	@set -e; cd "$(GOHOST)"; \
@@ -73,8 +59,6 @@ test:
 sign-unpushed:
 	@cd "$(GOHOST)" && sh src/build/sign-unpushed.sh
 
-# Build ghost for this machine and install it where the shell finds it. The
-# Go output goes to its log, and only the result or the error is printed.
 GHOST_LOG = $(GOHOST)/output/log/ghost.log
 
 ghost:
@@ -91,27 +75,19 @@ ghost:
 
 # ghost keeps the operator's credentials here, outside the checkout.
 GHOST_CONFIG ?= $(or $(XDG_CONFIG_HOME),$(HOME)/.config)/ghost
-# The signed key list the private image carries, so that a new node booted
-# from it trusts its roots: by default the project's, keys/operator.json in
-# the checkout. An operator building their own image names their own, such as
-# $(GHOST_CONFIG)/keys/operator.json, which ghost root new writes. The release
-# image carries no key list, and make release-hashes builds with none.
+# NODE_LIST supplies the signed public key list for private images. To use your
+# own, point it at $(GHOST_CONFIG)/keys/operator.json. Release images omit it.
 NODE_LIST ?= $(GOHOST)/keys/operator.json
 
-# The build containers see only what they read, read-only, and output/ and
-# images/, which they write. No secret and no .env is in their view. The
-# signed key list, of public keys only, is mounted read-only on its own.
-# DOCKER_CACHE names a buildx cache backend, gha in CI, that the build image
-# reads its layers from, and with DOCKER_CACHE_SAVE=1 writes them to. The Mac
-# sets neither and uses Docker's own cache.
+# Mount inputs and the public key list read-only, excluding credentials. Only
+# output/ and images/ are writable. CI reads DOCKER_CACHE and writes it with
+# DOCKER_CACHE_SAVE=1.
 comma := ,
 docker_cache = $(if $(DOCKER_CACHE),--cache-from type=$(DOCKER_CACHE)$(comma)scope=$(1)$(if $(DOCKER_CACHE_SAVE), --cache-to type=$(DOCKER_CACHE)$(comma)mode=max$(comma)scope=$(1)))
-# BUILDER builds the one image every build runs in: the kernel, GRUB's files,
-# the disk image, and static helpers built outside this repository.
+# Share one builder across kernel, GRUB, image and helper builds.
 BUILDER = docker build --platform linux/amd64 $(call docker_cache,gohost-builder) -t gohost-builder "$(GOHOST)/src/build"
 
-# builders builds the build image, and nothing else, so CI can keep its
-# layers in its cache.
+# CI caches the builder separately.
 builders:
 	$(BUILDER)
 
@@ -129,16 +105,12 @@ build-go: build-app
 	cd "$(GOHOST)" && GOTMPDIR="$(GOHOST)/output/tmp" GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='$(call GOHOST_LDFLAGS,init)' -o gohost/bin/gohost ./gohost/init
 	cd "$(GOHOST)" && GOTMPDIR="$(GOHOST)/output/tmp" GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-s -w' -o gohost/bin/proxy ./gohost/proxy
 
-# Each container start costs a second or two under emulation on an Arm Mac,
-# so every step of a build runs in one container. BUILD_STEPS copies GRUB's
-# modules from the builder, which has the PC GRUB, then builds the kernel,
-# or reuses the cached one, and the initramfs files. The kernel step runs
-# without SOURCE_DATE_EPOCH, which is only the image's file times and is not
-# part of the kernel's cache key.
+# Run steps together to avoid repeated container startup under emulation. Exclude
+# SOURCE_DATE_EPOCH from the kernel build because image timestamps aren't part of
+# its cache key.
 BUILD_RUN = docker run --rm --platform linux/amd64 -e LINUX_VERSION -e LINUX_SHA256 -e SOURCE_DATE_EPOCH $(BUILD_MOUNTS) gohost-builder sh -c
 BUILD_STEPS = sh /gohost/src/build/build-kernel.sh grub && env -u SOURCE_DATE_EPOCH sh /gohost/src/build/build-kernel.sh
-# An empty ext4 disk, formatted on the whole disk with no label as
-# DigitalOcean formats a volume, which check-deploy attaches a copy of.
+# Match DigitalOcean's unlabelled whole-disk ext4 volumes.
 VOLUME_STEP = rm -f /gohost/output/check-volume.img && truncate -s 16M /gohost/output/check-volume.img && mkfs.ext4 -q -F /gohost/output/check-volume.img
 CHMOD_INITRAMFS = chmod 600 "$(GOHOST)/output/initramfs.cpio.gz" "$(GOHOST)/output/initramfs-node.cpio.gz"; \
 	if [ -f "$(GOHOST)/output/initramfs-keys.cpio.gz" ]; then chmod 600 "$(GOHOST)/output/initramfs-keys.cpio.gz"; fi
@@ -169,11 +141,8 @@ image-build: build-go
 	chmod 600 "$(IMAGE_BUILT)"
 	@if [ -f "$(IMAGE_KEYS)" ]; then chmod 600 "$(IMAGE_KEYS)"; fi
 
-# release-hashes builds the image and ghost for each platform it is released
-# for, and prints the SHA-256 of each file a release would hold. The image is
-# built with no key list, so the release holds no keys and the private image
-# is not built: run make image again afterwards for the checks that use it.
-# The same commit gives the same hashes on the Mac and in CI.
+# Compare release hashes across local and CI builds of the same commit. This target
+# omits the private image. Rerun make image before checks that require it.
 RELEASE_DIR = $(GOHOST)/output/release
 RELEASE_HASHES = $(GOHOST)/output/log/release-hashes.log
 RELEASE_GHOST = darwin/arm64 linux/amd64
@@ -189,10 +158,8 @@ release-hashes:
 	@cp "$(GOHOST)/output/bzImage" "$(GOHOST)/output/initramfs-node.cpio.gz" "$(IMAGE_BUILT)" "$(RELEASE_DIR)/"
 	@cd "$(RELEASE_DIR)" && shasum -a 256 bzImage initramfs-node.cpio.gz gohost-linux-$(LINUX_VERSION).img $(foreach t,$(RELEASE_GHOST),ghost-$(subst /,-,$(t))) | tee "$(RELEASE_HASHES)"
 
-# check-reproducible builds the release twice, the second time with no cached
-# kernel, GRUB modules, initramfs, image or Go build, and fails if any hash
-# differs. The second kernel build is the slow part. Its log is
-# output/log/check-reproducible.log.
+# Compare two release builds, clearing kernel, GRUB, initramfs, image and Go caches
+# for the second. See output/log/check-reproducible.log.
 REPRO_LOG = $(GOHOST)/output/log/check-reproducible.log
 
 check-reproducible:
@@ -221,18 +188,15 @@ check-reproducible:
 upgrade-kernel:
 	cd "$(GOHOST)" && go run ./src/build/upgrade-kernel/main.go $(if $(DRY_RUN),-dry-run)
 
-# make upgrade-git publishes the latest git as a new git helper, built by the
-# git-helper workflow, and pins it: see apps/ghostgit/git/upgrade.sh. Run it on
-# main, pushed. GIT_VERSION=<version> picks another git, VERIFY=1 also builds
-# it here and compares, REBUILD=1 publishes a new helper of the pinned git and
-# DRY_RUN=1 only shows the pinned and latest versions.
+# Run upgrade-git on a pushed main. GIT_VERSION selects a version, VERIFY=1
+# compares a local build, REBUILD=1 republishes the pinned version and DRY_RUN=1
+# only reports versions.
 upgrade-git:
 	$(MAKE) --no-print-directory -C "$(GOHOST)/apps/ghostgit/git" upgrade
 
 CHECK_HTTP_PORT ?= 18081
 QEMU_NETWORK = user,restrict=on,ipv6=off
-# The random device seeds the kernel's generator. Without one, under QEMU's
-# emulated CPU, the app waits for random bytes and never answers.
+# Without a random device, emulated guests can stall waiting for entropy.
 QEMU_BOOT = qemu-system-x86_64 -accel tcg -m 256M -nographic -no-reboot \
 	-kernel "$(GOHOST)/output/bzImage" -initrd "$(GOHOST)/output/initramfs.cpio.gz" -device virtio-rng-pci
 QEMU_STATIC_ARGS = console=ttyS0 panic=1 ip=10.0.2.15:::255.255.255.0::eth0:off
@@ -240,30 +204,20 @@ QEMU_STATIC = -append "$(QEMU_STATIC_ARGS)" -nic $(QEMU_NETWORK),model=virtio-ne
 QEMU_DHCP = -append "console=ttyS0 panic=1 ip=dhcp" -nic $(QEMU_NETWORK),model=virtio-net-pci
 CHECK_BOOT = cd "$(GOHOST)" && go run ./tests/check-boot/main.go
 
-# Boot the disk image from make image with HTTPS and the deploy listener
-# forwarded to the Mac. The serial console goes to output/log/qemu-image.log.
-# start-image runs QEMU in the background; stop-image shuts it down cleanly.
-# They boot the private image, which carries the key list, so the node trusts
-# the operator's roots at boot and needs no claim code.
-# Both run a copy, output/node-<name>.img, so the image to upload never holds a
-# node's key, settings or releases. The copy is made again, as a new node,
-# whenever make image has built a newer image.
-# To run a second node beside the first, give it its own name and ports:
-# IMAGE_NAME=image-b IMAGE_HTTPS_PORT=8444 IMAGE_HTTP_PORT=8481
-# IMAGE_DEPLOY_PORT=44679.
+# start-image runs a private image copy in the background. stop-image shuts it down
+# cleanly. Copies preserve node state until the source image changes, keeping node
+# keys out of uploads. For a second node set IMAGE_NAME=image-b
+# IMAGE_HTTPS_PORT=8444 IMAGE_HTTP_PORT=8481 IMAGE_DEPLOY_PORT=44679.
 IMAGE_HTTPS_PORT ?= 8443
 IMAGE_HTTP_PORT ?= 8480
 IMAGE_DEPLOY_PORT ?= 44678
 IMAGE_NAME ?= image
-# The release image, which carries no key list: its nodes wait to be claimed
-# with the code on their console.
+# Release images require a console claim.
 IMAGE_BUILT = $(GOHOST)/images/gohost-linux-$(LINUX_VERSION).img
-# The private image, which make image builds beside it when NODE_LIST names a
-# file. It carries the key list, and is never a release file.
+# Private images include NODE_LIST and must never be published.
 IMAGE_KEYS = $(GOHOST)/images/gohost-linux-$(LINUX_VERSION)-keys.img
 IMAGE_FILE ?= $(GOHOST)/output/node-$(IMAGE_NAME).img
-# Test-only copies have a certificate for app.localhost in the proxy cache.
-# The builder from make image has OpenSSL and the ext4 tools.
+# Seed test copies only with an app.localhost certificate.
 QEMU_DIR = $(GOHOST)/output/qemu
 QEMU_KEYS = $(QEMU_DIR)/node-keys.img
 qemu-images:
@@ -272,8 +226,7 @@ qemu-images:
 		-v "$(GOHOST)/images:/images:ro" -v "$(QEMU_DIR):/out" \
 		-v "$(GOHOST)/tests/qemu/images.sh:/images.sh:ro" gohost-builder sh /images.sh "$(LINUX_VERSION)"
 
-# A new node's disk is the image extended to a sparse 128 MiB, which GoHost
-# grows into at its first boot, as on a droplet.
+# Extend the disk sparsely to exercise first-boot growth.
 COPY_IMAGE = if [ ! -f "$(QEMU_KEYS)" ]; then \
 		printf 'There is no %s. Run make image, with a key list.\n' "$(QEMU_KEYS)"; exit 1; \
 	fi; \
@@ -285,9 +238,8 @@ COPY_IMAGE = if [ ! -f "$(QEMU_KEYS)" ]; then \
 QEMU_IMAGE_LOG = $(GOHOST)/output/log/qemu-$(IMAGE_NAME).log
 QEMU_IMAGE_PID = $(GOHOST)/output/qemu-$(IMAGE_NAME).pid
 QEMU_IMAGE_MONITOR = $(GOHOST)/output/qemu-$(IMAGE_NAME).sock
-# The guest network is restricted. QEMU_FORWARDS lets a node reach services
-# on the Mac, as QEMU guestfwd rules separated by commas, such as
-# guestfwd=tcp:10.0.2.100:8081-cmd:nc 127.0.0.1 8081.
+# The restricted guest can reach host services through comma-separated
+# QEMU_FORWARDS rules, e.g. guestfwd=tcp:10.0.2.100:8081-cmd:nc 127.0.0.1 8081.
 QEMU_FORWARDS ?=
 comma := ,
 # start-image boots two CPUs, so a node is tried with more than one.
@@ -325,28 +277,21 @@ stop-image:
 	else echo "GoHost image shut down."; fi; \
 	rm -f "$(QEMU_IMAGE_PID)" "$(QEMU_IMAGE_MONITOR)"
 
-# Exercise releases on a copy of the private image from make image, which
-# carries the key list. check-claim and check-rotate claim copies of the
-# release image, which carries none.
-# check-deploy shows each feature working once. Each of the others adds a group
-# of checks for one kind of change: check-upgrade the kernel and GoHost upgrade
-# and the release feed, check-recovery rejected releases, rollback, recovery,
-# interrupted uploads and races, and check-claim claiming an unclaimed image.
-# check-deploy-extended runs every group, and then check-nodes and
-# check-rotate, one after another.
+# Most checks use private image copies. Claim and rotation start with keyless
+# release images. check-deploy-extended combines deployment, upgrade, recovery and
+# claim checks, then runs node and rotation checks.
 CHECK_DEPLOY = cd "$(GOHOST)" && go run ./tests/check-deploy -keys "$(abspath $(NODE_LIST))" -unclaimed "output/qemu/node.img" -volume "$(CHECK_VOLUME)"
 CHECK_IMAGE = "output/qemu/node-keys.img"
 # CHECK_VOLUME is the empty ext4 disk make image writes for the volume checks.
 CHECK_VOLUME = output/check-volume.img
 
-# Run the standard boot and deploy checks with temporary keys, images and
-# configuration. No installed ghost or prior image build is required.
+# Temporary keys and images avoid requiring a prior build or installed CLI.
 .PHONY: check-local
 check-local:
 	cd "$(GOHOST)" && go run ./tests/check-local
 
-# Boot the newest reachable GoHost release or the tag in PREVIOUS_RELEASE,
-# then upgrade the running app to the working tree's kernel and initramfs.
+# Upgrade from PREVIOUS_RELEASE or the newest reachable tag to the working tree's
+# boot pair.
 .PHONY: check-previous
 check-previous:
 	cd "$(GOHOST)" && go run ./tests/check-local -previous
@@ -377,9 +322,7 @@ check-deploy-extended: qemu-images
 check-nodes: qemu-images
 	cd "$(GOHOST)" && go run ./tests/check-nodes -keys "$(abspath $(NODE_LIST))" $(CHECK_IMAGE)
 
-# check-rotate boots two copies of the release image, with no key list, claims them with
-# roots and deploy keys of its own, and rotates every one of them. It reads
-# none of the operator's credentials.
+# Rotate test credentials on two freshly claimed nodes without operator keys.
 check-rotate: qemu-images
 	cd "$(GOHOST)" && go run ./tests/check-rotate "output/qemu/node.img"
 
@@ -389,9 +332,7 @@ check:
 check-dhcp:
 	$(CHECK_BOOT) -require-dhcp $(CHECK_HTTP_PORT) $(QEMU_BOOT) $(QEMU_DHCP),hostfwd=tcp:127.0.0.1:$(CHECK_HTTP_PORT)-10.0.2.15:8080
 
-# check-all runs every check of the image from make image, one after
-# another, stopping at the first to fail. check-deploy is left out, as
-# check-deploy-extended runs all of it first.
+# check-deploy-extended already covers check-deploy.
 CHECK_ALL = $(MAKE) --silent --no-print-directory
 
 check-all:

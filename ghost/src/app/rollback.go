@@ -13,9 +13,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/report"
 )
 
-// ghost rollback
-// Selects the previous release, or the one target names, on each host in
-// turn, and stops at the first host to fail.
+// Roll back hosts sequentially, stopping at the first failure.
 func runRollback(dir string, app config.App, options hosts.Options, target string) error {
 	return options.RunForStatus(app, os.Stdout, func(name string, multiple bool) (nodeclient.Status, error) {
 		if !options.JSON && multiple {
@@ -29,8 +27,7 @@ func runRollback(dir string, app config.App, options hosts.Options, target strin
 	})
 }
 
-// rollbackHost rolls one host back and waits for the release to be active.
-// It returns the host's status afterwards.
+// rollbackHost returns the host status after activation.
 func rollbackHost(dir string, app config.App, host string, options hosts.Options, target string) (nodeclient.Status, error) {
 	var none nodeclient.Status
 	var before nodeclient.Status
@@ -65,8 +62,7 @@ func rollbackHost(dir string, app config.App, host string, options hosts.Options
 	if err != nil {
 		return none, err
 	}
-	// The release starts with the config in this folder, as a deploy's does.
-	// A background service has none.
+	// Use current local config on rollback. Services have none.
 	var serviceConfig []byte
 	if !app.Background() {
 		serviceConfig, _, err = appbuild.SendConfig(ctx, client, dir)

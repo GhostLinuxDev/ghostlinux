@@ -12,8 +12,6 @@ func TestID(t *testing.T) {
 	if ID(base) != id {
 		t.Fatal("ID changed")
 	}
-	// The ID of a release before helpers or limits existed is unchanged by
-	// their empty fields.
 	empty := base
 	empty.Helpers = []string{}
 	if ID(empty) != id {
@@ -33,8 +31,7 @@ func TestID(t *testing.T) {
 			t.Errorf("a change of %s kept the ID", name)
 		}
 	}
-	// Pinned, as nodes keep releases by this ID: a change here renames every
-	// release they keep.
+	// Changing this value would rename every stored release.
 	const want = "de0a4669ec3d8c31f03315b33fb2c49cb75136f08e9091f326778175b1e5d597"
 	if id != want {
 		t.Errorf("ID %s, want %s", id, want)

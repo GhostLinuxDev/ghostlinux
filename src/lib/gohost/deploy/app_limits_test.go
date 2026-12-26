@@ -20,8 +20,6 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/route"
 )
 
-// A release's limits are read from its signed manifest when it starts, and
-// a manifest that asks for too much is refused at upload.
 func TestReleaseLimitsComeFromTheManifest(t *testing.T) {
 	node, handler, _ := helperNode(t)
 	binary := []byte("the app")
@@ -50,8 +48,6 @@ func TestReleaseLimitsComeFromTheManifest(t *testing.T) {
 	}
 }
 
-// A release is named by the ID apprelease gives it, or by the SHA-256 of its
-// executable, as releases were before.
 func TestNamesRelease(t *testing.T) {
 	manifest := apprelease.Manifest{Schema: 1, App: "canary", SHA256: "ab", Size: 10, Helpers: []string{"git"}}
 	if !namesRelease(apprelease.ID(manifest), manifest) {
@@ -67,9 +63,6 @@ func TestNamesRelease(t *testing.T) {
 	}
 }
 
-// manifestFirstUpload returns a multipart upload of a release signed by
-// testKey, with its manifest and signature before its executable, as ghost
-// sends them.
 func manifestFirstUpload(t *testing.T, path string, binary, manifest []byte) *http.Request {
 	t.Helper()
 	var body bytes.Buffer
@@ -90,9 +83,7 @@ func manifestFirstUpload(t *testing.T, path string, binary, manifest []byte) *ht
 	return r
 }
 
-// An executable larger than the node's own limit is taken when its signed
-// manifest, sent before it, sets max_release_mb, and the release then
-// passes the check at boot.
+// A manifest-first override must apply at upload and boot.
 func TestMaxReleaseMBComesFromTheManifest(t *testing.T) {
 	node, handler, _ := helperNode(t)
 	binary := bytes.Repeat([]byte("a"), maxUpload+1)
@@ -124,8 +115,7 @@ func TestMaxReleaseMBComesFromTheManifest(t *testing.T) {
 		if w.Code != test.want {
 			t.Fatalf("%s: %d %s, want %d", test.name, w.Code, w.Body, test.want)
 		}
-		// The executable is written to a staging folder as it arrives, which
-		// is gone once the upload is refused or published.
+		// Publication and rejection must both clear staging.
 		entries, err := os.ReadDir(filepath.Join(node.Root, "releases"))
 		if err != nil {
 			t.Fatal(err)
@@ -167,8 +157,7 @@ func TestUploadWaitFor(t *testing.T) {
 	}
 }
 
-// An executable exactly one byte above the limit used to fit the bounded
-// hash reader at startup. Check both paths with the same signed manifest.
+// Regression check for the startup reader accepting one extra byte.
 func TestReleaseOneByteOverLimit(t *testing.T) {
 	node, handler, _ := helperNode(t)
 	binary := bytes.Repeat([]byte("x"), (1<<20)+1)

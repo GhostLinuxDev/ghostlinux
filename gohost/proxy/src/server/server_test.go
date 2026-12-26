@@ -57,8 +57,6 @@ func TestProxyReportsMissingApp(t *testing.T) {
 	}
 }
 
-// The proxy faces the client, so it ignores what the client claims to be
-// forwarding for.
 func TestForwardedHeaders(t *testing.T) {
 	in := httptest.NewRequest(http.MethodGet, "https://app.test/", nil)
 	in.Header.Set("X-Forwarded-For", "203.0.113.9")

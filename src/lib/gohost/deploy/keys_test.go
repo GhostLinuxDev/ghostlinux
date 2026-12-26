@@ -80,8 +80,6 @@ func TestOneUploadAtATime(t *testing.T) {
 	}
 }
 
-// An activation is told which key signed for it, and what the node's key list
-// calls that key.
 func TestActivationNamesTheSigner(t *testing.T) {
 	root := testRoot(t)
 	key := keys.Ed25519Key(testPublic)

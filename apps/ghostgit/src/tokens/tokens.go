@@ -1,12 +1,11 @@
-// Package tokens reads ghostgit's accounts: tokens sent as the password of
-// HTTP Basic, each held in the app's config as one line,
+// Package tokens reads ghostgit accounts. Clients send tokens as HTTP Basic
+// passwords. Config stores only SHA-256 hashes, one entry per token.
 //
 //	GIT_TOKEN_<name>=sha256:<hex>:push=*:read=website,tools:expires=2027-12-31:admin
 //
-// with the SHA-256 hash of the token, never the token itself. read and push
-// take repository names, or * for all, and push includes read. admin allows
-// creating repositories. expires is the last day, in UTC, the token works.
-// The name after GIT_TOKEN_ names the token in logs.
+// Logs identify tokens by name. Read and push rights accept repository names
+// or * for all. Push includes read. Admin permits repository management.
+// The expiry date is inclusive in UTC.
 package tokens
 
 import (
@@ -38,15 +37,12 @@ type Token struct {
 	Expires time.Time
 }
 
-// namePattern is what a token's name may hold: it is part of a variable's
-// name, and appears in logs.
 var namePattern = regexp.MustCompile(`^[A-Za-z0-9_]{1,64}$`)
 
 // repoPattern is what a repository named in a right may hold, as well as *.
 var repoPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*(/[a-z0-9][a-z0-9_-]*)?$`)
 
-// Parse reads the tokens among config's names and values, and returns an
-// error naming the first line it can't read. Other names are ignored.
+// Parse ignores unrelated settings and names the first invalid token entry.
 func Parse(config map[string]string) ([]Token, error) {
 	var names []string
 	for name := range config {
@@ -113,11 +109,8 @@ func parseLine(name, value string) (Token, error) {
 	return token, nil
 }
 
-// Find returns the token whose hash is that of secret, if one is there and
-// has not expired at now. It compares every hash in constant time.
-//
-// A secret is 256 random bits from New, not a password someone chose, so it
-// cannot be guessed from its hash and needs no slow one such as argon2.
+// Find compares every hash in constant time and returns an unexpired match. New
+// generates 256 random bits, so tokens need no password stretching.
 func Find(tokens []Token, secret string, now time.Time) (Token, bool) {
 	hash := sha256.Sum256([]byte(secret))
 	found := -1
@@ -150,8 +143,7 @@ func allows(repos []string, repo string) bool {
 	return slices.Contains(repos, "*") || slices.Contains(repos, repo)
 }
 
-// New makes a random 256-bit token and returns it with the config line that
-// holds its hash, for name and rights such as "push=*".
+// New returns a random 256-bit token and a config line containing its hash.
 func New(name, rights string) (secret, line string, err error) {
 	random := make([]byte, 32)
 	_, err = rand.Read(random)
@@ -171,9 +163,7 @@ func New(name, rights string) (secret, line string, err error) {
 	return secret, Prefix + name + "=" + value, nil
 }
 
-// ValidRepo reports whether name is a repository's name: lower case letters,
-// digits, - and _, with at most one / for one level of folders. Nothing else
-// reaches git as a path.
+// ValidRepo allows lowercase letters, digits, - and _ with at most one /.
 func ValidRepo(name string) bool {
 	return len(name) <= 100 && repoPattern.MatchString(name)
 }

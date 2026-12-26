@@ -9,13 +9,10 @@ import (
 	"strings"
 )
 
-// Ghost is the module of ghost's own repository, whose apps, the
-// canary and the website, are deployed from main, so their releases are not
-// tagged.
+// Ghost identifies apps deployed from main without release tags.
 const Ghost = "github.com/ghostlinuxdev/ghostlinux"
 
-// Module returns the module that the go.mod in dir declares, or "" when
-// there is none.
+// Module returns the module declared in dir or "" if absent.
 func Module(dir string) string {
 	data, err := os.ReadFile(filepath.Join(dir, "go.mod"))
 	if err != nil {

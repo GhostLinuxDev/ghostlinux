@@ -1,9 +1,5 @@
-// Package bootdisk works out how far to grow a node's boot disk. The image
-// is a small disk, so that it is quick to copy, with one ext4 partition,
-// GOHOST. A node's own disk is larger, and at boot GoHost grows the partition
-// and its filesystem into it, up to Target, so that the releases and boot
-// files have room. This package only reads and changes bytes: GoHost does
-// the reading, writing and asking the kernel.
+// Package bootdisk computes how to grow the image's GOHOST partition and ext4
+// filesystem at boot. GoHost handles disk and kernel I/O.
 package bootdisk
 
 import (
@@ -15,11 +11,9 @@ import (
 const (
 	// SectorSize is the size of a sector, as the MBR counts them.
 	SectorSize = 512
-	// Target is how large the partition and its filesystem grow to, from the
-	// start of the disk, where the disk is large enough.
+	// Target caps the partition end relative to disk start.
 	Target = 2 << 30
-	// PartitionStart is the sector the image's GOHOST partition starts at,
-	// after GRUB's core image.
+	// PartitionStart leaves room for GRUB's core image.
 	PartitionStart = 2048
 	// linuxPartition is the MBR partition type of the image's partition.
 	linuxPartition = 0x83
@@ -29,13 +23,9 @@ const (
 	entrySize = 16
 )
 
-// Grow returns sector 0 of a disk with its first partition grown to end at
-// Target, or at the end of the disk if that comes first, and the partition's
-// new size in sectors. It returns changed false, and sector 0 as it was, if
-// the partition is already that large. partitionSectors is the size the
-// kernel gives the partition and diskSectors the size of the whole disk.
-// It refuses a disk that is not laid out as the image lays it out, so that it
-// never changes a partition table it did not write.
+// Grow updates sector 0 and returns the new partition size in sectors, capped by
+// Target and disk size. It rejects unfamiliar layouts and leaves sufficiently
+// large partitions unchanged. Pass the kernel's current sector counts.
 func Grow(sector0 []byte, partitionSectors, diskSectors uint64) (grown []byte, sectors uint64, changed bool, err error) {
 	if len(sector0) != SectorSize {
 		return nil, 0, false, fmt.Errorf("sector 0 is %d bytes, not %d", len(sector0), SectorSize)
@@ -71,14 +61,12 @@ func Grow(sector0 []byte, partitionSectors, diskSectors uint64) (grown []byte, s
 	grown = append([]byte(nil), sector0...)
 	entry := grown[entries : entries+entrySize]
 	binary.LittleEndian.PutUint32(entry[12:16], uint32(sectors))
-	// The CHS address of the last sector is past what CHS can give, so it
-	// takes the value that says to use the LBA fields.
+	// Saturate CHS to signal that the LBA fields apply.
 	entry[5], entry[6], entry[7] = 0xfe, 0xff, 0xff
 	return grown, sectors, true, nil
 }
 
-// Blocks returns the block count and block size an ext4 superblock gives,
-// from the 1024 bytes at offset 1024 of the filesystem.
+// Blocks reads count and size from the 1 KiB ext4 superblock at offset 1024.
 func Blocks(superblock []byte) (count, size uint64, err error) {
 	if len(superblock) < 1024 {
 		return 0, 0, errors.New("short ext4 superblock")
@@ -98,9 +86,7 @@ func Blocks(superblock []byte) (count, size uint64, err error) {
 	return count, 1024 << logSize, nil
 }
 
-// ParentDisk returns the name of the disk that holds the first partition
-// name, such as vda for vda1 or nvme0n1 for nvme0n1p1. It refuses any other
-// partition.
+// ParentDisk accepts only first partitions, e.g. vda1 or nvme0n1p1.
 func ParentDisk(name string) (string, error) {
 	rest, ok := cutSuffix(name, "1")
 	// A digit before the 1 would make this partition 11 or more.

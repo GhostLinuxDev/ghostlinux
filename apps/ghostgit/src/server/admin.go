@@ -19,26 +19,20 @@ import (
 // newRepo is the body of a request to create a repository.
 type newRepo struct {
 	Name string `json:"name"`
-	// Branch is the default branch, which clones check out. It defaults to
-	// main.
+	// Branch defaults to main.
 	Branch string `json:"branch"`
 	// Public allows anyone to read the repository without a token.
 	Public bool `json:"public"`
 	// DenyForcePush refuses a push that would drop commits from a branch.
 	DenyForcePush bool `json:"deny_force_push"`
-	// ObjectFormat is the hash that names the repository's objects, sha1 or
-	// sha256. It defaults to sha256, the stronger hash, though git's own
-	// default is still sha1. A repository takes pushes
-	// only from one of the same format, and git can't change it later.
+	// ObjectFormat defaults to sha256. Git cannot change it later or accept
+	// pushes from a repository with a different format.
 	ObjectFormat string `json:"object_format"`
 }
 
-// branchPattern is what a default branch's name may hold. git checks it
-// again before it is used.
 var branchPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$`)
 
-// HandleCreateRepo creates an empty bare repository, for a token with the
-// admin right. It never replaces one that exists.
+// HandleCreateRepo lets admins create a bare repository without replacing one.
 func HandleCreateRepo(w http.ResponseWriter, r *http.Request) {
 	token, signedIn, ok := identify(w, r)
 	if !ok {
@@ -97,8 +91,7 @@ func HandleCreateRepo(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]any{"name": request.Name, "path": "/" + request.Name + ".git", "branch": request.Branch, "public": request.Public, "object_format": request.ObjectFormat})
 }
 
-// createRepo makes the repository in a hidden folder beside dir and renames
-// it into place once it is set up, so that no request sees half of one.
+// createRepo renames the finished repository into place atomically.
 func createRepo(r *http.Request, dir string, request newRepo) error {
 	parent := filepath.Dir(dir)
 	err := os.MkdirAll(parent, 0o755)
@@ -116,8 +109,7 @@ func createRepo(r *http.Request, dir string, request newRepo) error {
 	if err != nil {
 		return fmt.Errorf("check the branch: %v: %s", err, output)
 	}
-	// No template, so the repository has no sample hooks: a node has no
-	// shell to run them.
+	// Skip sample hooks because nodes have no shell.
 	output, err = gitCommand(ctx, "", "init", "--bare", "--quiet", "--template=", "--initial-branch="+request.Branch, "--object-format="+request.ObjectFormat, temp).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("git init: %v: %s", err, output)
@@ -125,8 +117,7 @@ func createRepo(r *http.Request, dir string, request newRepo) error {
 	settings := [][2]string{
 		// Every object a push sends is checked as it arrives.
 		{"receive.fsckObjects", "true"},
-		// Maintenance after a push finishes before the push is answered,
-		// rather than outliving the request.
+		// Finish maintenance before replying to the push.
 		{"maintenance.autoDetach", "false"},
 		{"receive.denyNonFastForwards", fmt.Sprint(request.DenyForcePush)},
 	}
@@ -145,9 +136,7 @@ func createRepo(r *http.Request, dir string, request newRepo) error {
 	return os.Rename(temp, dir)
 }
 
-// HandleDeleteRepo deletes an empty repository, one with no branches or
-// tags, for a token with the admin right, such as one made with the wrong
-// object format. It refuses one with history, which no route deletes.
+// HandleDeleteRepo lets admins delete repositories without branches or tags.
 func HandleDeleteRepo(w http.ResponseWriter, r *http.Request) {
 	token, signedIn, ok := identify(w, r)
 	if !ok {
@@ -190,9 +179,8 @@ func HandleDeleteRepo(w http.ResponseWriter, r *http.Request) {
 // errNotEmpty is the error of deleting a repository with refs.
 var errNotEmpty = errors.New("the repository has refs")
 
-// deleteEmptyRepo moves dir to a hidden folder beside it before it looks for
-// refs, so that no push can add one between the look and the delete, and
-// moves it back if it has any.
+// deleteEmptyRepo hides the repository before checking refs to prevent concurrent
+// pushes, restoring it if any refs exist.
 func deleteEmptyRepo(r *http.Request, dir string) error {
 	temp, err := hiddenName(filepath.Dir(dir), ".delete-")
 	if err != nil {
@@ -216,8 +204,6 @@ func deleteEmptyRepo(r *http.Request, dir string) error {
 	return errNotEmpty
 }
 
-// hiddenName returns a new name in parent starting with prefix, which begins
-// with a dot, so that it is never a repository's.
 func hiddenName(parent, prefix string) (string, error) {
 	random := make([]byte, 8)
 	_, err := rand.Read(random)

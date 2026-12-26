@@ -35,11 +35,8 @@ func title(v View) string {
 	return fmt.Sprintf("%s%s on %s (%s)", kind, v.Status.App, v.Host, v.Address)
 }
 
-// PrintStatus prints what a quick look at a host needs: the app's state and
-// releases, the system and its updates, and the disk. Lines that say
-// something is wrong, such as a startup error, restarts or a certificate
-// due for renewal, appear only then. Releases are shown by the first 12
-// characters of their IDs, which ghost rollback -to accepts.
+// PrintStatus summarizes the app, system and disk, showing warnings only when
+// relevant. Release prefixes work with ghost rollback -to.
 func PrintStatus(w io.Writer, v View) {
 	status := v.Status
 	fmt.Fprintln(w, title(v))
@@ -73,8 +70,6 @@ func PrintStatus(w io.Writer, v View) {
 	Logs(w, status.Logs, LogLines)
 }
 
-// volumeLine is a volume's name, with its free space and size once the node
-// has mounted it.
 func volumeLine(volume nodeclient.Volume) string {
 	name := terminal.Clean(volume.Name)
 	if volume.Size == 0 {
@@ -83,8 +78,7 @@ func volumeLine(volume nodeclient.Volume) string {
 	return fmt.Sprintf("%s, %s free of %s", name, mebibytes(volume.Free), mebibytes(volume.Size))
 }
 
-// PrintFullStatus prints everything ghost status knows about a host, for
-// ghost status -v.
+// PrintFullStatus renders ghost status -v.
 func PrintFullStatus(w io.Writer, v View) {
 	status := v.Status
 	fmt.Fprintln(w, title(v))
@@ -137,8 +131,7 @@ func PrintFullStatus(w io.Writer, v View) {
 	Logs(w, status.Logs, LogLines)
 }
 
-// printReleases keeps full IDs in verbose output and marks a local build
-// inline in the summary. Helpers are selected for use by an app, never run.
+// Keep full IDs in verbose output. Helpers are selected but never started.
 func printReleases(w io.Writer, v View, full bool) {
 	status := v.Status
 	format := ShortRelease
@@ -189,8 +182,6 @@ func printDisk(w io.Writer, disk *nodeclient.DiskSpace) {
 	}
 }
 
-// systemLine names the Ghost Linux release and the kernel a node runs, such
-// as "release 2026.12.5, Linux 7.3.8".
 func systemLine(status nodeclient.Status) string {
 	var parts []string
 	switch {
@@ -207,8 +198,7 @@ func systemLine(status nodeclient.Status) string {
 	return strings.Join(parts, ", ")
 }
 
-// updatesLine includes the running release and check details in verbose
-// output. In the summary systemLine already names the running release.
+// The summary already shows the running release in systemLine.
 func updatesLine(u nodeclient.Updates, full bool) string {
 	line := ""
 	if full {
@@ -261,8 +251,6 @@ func trustLines(trust nodeclient.Trust) []string {
 	return lines
 }
 
-// otherReleases returns the releases the host keeps that are not running,
-// selected or previous.
 func otherReleases(status nodeclient.Status) []string {
 	var others []string
 	for _, id := range status.Releases {
@@ -291,8 +279,6 @@ func mebibytes(size int64) string {
 	return fmt.Sprintf("%.1f MiB", float64(size)/(1<<20))
 }
 
-// diskUsed says what each part of a node's boot disk uses, such as
-// "releases 29.2 MiB, services 14.6 MiB, boot 6.3 MiB".
 func diskUsed(disk nodeclient.DiskSpace) string {
 	parts := make([]string, 0, len(disk.Used))
 	for _, part := range disk.Used {

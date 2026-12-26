@@ -11,8 +11,6 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/ratelimit"
 )
 
-// A failure is reported for the node's own names, at most once an hour for
-// each, and never for a name a scanner made up or for none.
 func TestReportFailure(t *testing.T) {
 	failures := ratelimit.New(1, failureEvery)
 	allowed := []string{"example.com", "www.example.com"}
@@ -36,8 +34,6 @@ func TestReportFailure(t *testing.T) {
 	}
 }
 
-// A certificate is reported once it is within ExpiryWarning of expiry, as an
-// error once it has expired.
 func TestExpiring(t *testing.T) {
 	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
 	cases := []struct {

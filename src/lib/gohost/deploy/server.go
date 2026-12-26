@@ -19,8 +19,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
 )
 
-// A Signer is the key that signed a deploy or rollback, as its events name it.
-// It is zero when the node switches release by itself.
+// Signer identifies the requesting key. Automatic switches use the zero value.
 type Signer struct {
 	// Key is the key's fingerprint.
 	Key string
@@ -28,8 +27,7 @@ type Signer struct {
 	Label string
 }
 
-// An Activator starts a release that signer asked for, and calls persist
-// once it passes its health check.
+// An Activator calls persist after the candidate passes its health check.
 type Activator func(id, healthPath string, timeout time.Duration, signer Signer, persist func() error) error
 
 type activation struct {
@@ -42,8 +40,8 @@ type activation struct {
 }
 
 type Server struct {
-	// Install gives init the boot pair and its authorization. For a scheduled
-	// update the installer uses the staged channel manifest instead of a proof.
+	// Install sends init the boot pair. Scheduled updates use the staged
+	// channel manifest for authorization.
 	Install func(kernel, initramfs, manifest []byte, proof intent.Signed) error
 	// Challenge, AddRoots and Rotate keep the durable trust state in init.
 	Challenge func() string
@@ -51,63 +49,44 @@ type Server struct {
 	Rotate    func(keys.Envelope) error
 
 	Root string
-	// App is the name of the service the node runs. It is empty on a node
-	// that has no settings yet, and set when ghost enrol sends them. Read it
-	// through appName, or with mu held. For a background service's store it
-	// is the service's name.
+	// App is empty before enrolment or names the service in a service store.
+	// Read through appName or under mu.
 	App string
-	// Kind is KindService for a background service's store, KindHelper for a
-	// helper's, and empty for the node's HTTP app.
+	// Kind is empty for the HTTP app, KindService or KindHelper otherwise.
 	Kind string
-	// Services are the node's background services and its helpers, which
-	// the app's releases may list and run. Only the app's store has them, and
-	// without them the API has no service routes and takes no app release
-	// that lists a helper.
+	// Only the app store has Services. Without it, service routes and helper
+	// dependencies are unavailable.
 	Services *Services
 	// Configure applies a node's first settings, which arrive after boot.
 	Configure func(settings.Node) error
 	// Keyring is required and holds the node's trusted keys and their scopes.
 	Keyring *keys.Keyring
-	// Claim is the code of a node that holds no roots. Until the node is
-	// claimed with it, the API serves only claims, to any client.
+	// Claim restricts rootless nodes to the claim API, open to any client.
 	Claim    *Claim
 	Activate Activator
 	Restarts func() uint64
 	Logs     func() []string
-	// Identity is the node's own TLS identity. Without one, the identity API
-	// answers 404.
+	// A missing Identity disables the identity API.
 	Identity Identity
 	// BootError says why the selected release did not start at boot.
 	BootError error
-	// GoHost, Initramfs and Kernel say what the node is running: the SHA-256
-	// of GoHost's own executable, of the initramfs it started from, which
-	// BootedSystem returns, and of the kernel, which BootedKernel returns.
-	// Status reports them.
+	// Status includes SHA-256 hashes of GoHost and both boot files.
 	GoHost, Initramfs, Kernel string
 	// KernelRelease is the release the running kernel gives, such as 7.3.7.
 	KernelRelease string
-	// Restart restarts the node, once a new boot file is in place or when a
-	// signed statement asks. Without it the API has no route for replacing
-	// the node's system or restarting it.
+	// Restart enables restart and system replacement routes.
 	Restart func()
-	// Release checks a project release or local build that ghost upgrade
-	// sends, its manifest and its files, and records that the node is about
-	// to try it, returning its name, such as release 2026.12.4. Without it
-	// the API has no route for replacing the node's system.
+	// Release verifies the manifest and boot files and records a trial.
+	// Without it, upgrades are disabled.
 	Release func(manifest, kernel, initramfs []byte) (string, error)
 	// Updates reports what the update client knows, for status.
 	Updates func() any
-	// Boot says how long this boot took, stage by stage, and Uptime how long
-	// the kernel has run. Status reports them, so that ghost can tell how
-	// long the node was away.
+	// Boot and Uptime let ghost measure restart downtime.
 	Boot   *BootTimes
 	Uptime func() time.Duration
-	// Relaxed reports whether the node's settings lift the limits on how
-	// many requests a key may send, as the checks' do. Only the node's own
-	// store has it.
+	// Relaxed lifts per-key request limits on the node store.
 	Relaxed func() bool
-	// VolumeSpace returns the size and free space of the volume called name,
-	// in bytes, if the node has mounted it. Status reports them.
+	// VolumeSpace reports mounted capacity and free bytes.
 	VolumeSpace func(name string) (size, free int64, ok bool)
 
 	usage usageCache
@@ -119,11 +98,9 @@ type Server struct {
 	// startupError explains an empty running. A successful activation clears it.
 	startupError string
 	result       activation
-	// restarting is set once the node has a new boot file and is about to
-	// restart. Nothing else starts after that.
+	// Block new starts once a restart is pending.
 	restarting bool
-	// nonce is the one-time value the next deploy intent must carry. It is
-	// empty until a status asks for one and after an intent has used it.
+	// Status issues the nonce. The next accepted intent consumes it.
 	nonce string
 	// health is the check the running release passed. Revert reuses it.
 	health struct {
@@ -132,14 +109,11 @@ type Server struct {
 	}
 }
 
-// signedBy reports whether a key that may deploy this store's app made
-// signature over data.
 func (s *Server) signedBy(data, signature []byte) bool {
 	return signedBy(s.Keyring.Keys(keys.ScopeDeploy, s.appName()), data, signature)
 }
 
-// requireClient returns nil if the client of r may act with scope, on this
-// store's app for ScopeDeploy. TLS has already checked that it holds its key.
+// TLS proves key possession. Check scope here, including the app for deploys.
 func (s *Server) requireClient(r *http.Request, scope string) error {
 	if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 {
 		return errors.New("the client presented no deploy key")
@@ -157,24 +131,20 @@ func (s *Server) requireClient(r *http.Request, scope string) error {
 
 var digest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-// KindService marks a background service: a release with no port and no
-// health path, which runs beside the node's one HTTP app.
+// KindService denotes a background process without a port or health path.
 const KindService = apprelease.KindService
 
-// KindHelper marks a helper: a release that GoHost stores as it stores a
-// service's, among the services, and never starts. An app release that lists it in its manifest
-// finds its executable at /helpers/<name> and may run it, as the app's user.
+// KindHelper denotes a stored executable that only a requesting app runs at
+// /helpers/<name> under its own UID.
 const KindHelper = apprelease.KindHelper
 
-// uploading allows one upload at a time on the node, to the app or to any
-// service. It also serializes publication with removal and system changes.
-// When locks nest, take uploading, then Services.mu, then the store's
-// Server.mu. Never look up another store while holding Server.mu.
+// Serialize uploads, removals and system changes node-wide. Lock in order of
+// uploading, Services.mu, then Server.mu. Never look up another store while
+// holding Server.mu.
 var uploading sync.Mutex
 
-// Handler prepares the release store and returns the deploy API. Call it
-// once, before serving requests. The API works when no release could start,
-// so that a deploy or rollback can recover the host.
+// Handler initializes the store once before serving. Keep the API available for
+// recovery even if startup failed.
 func (s *Server) Handler() http.Handler {
 	if s.Keyring == nil || (s.Services != nil && s.Services.Keyring == nil) {
 		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

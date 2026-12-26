@@ -1,6 +1,4 @@
-// Package systemrelease is a release of GoHost's kernel and initramfs, which
-// a node boots together: fetched from the project's releases and checked
-// against their signed manifest, or built here by make image.
+// Package systemrelease manages signed kernel and initramfs pairs.
 package systemrelease
 
 import (
@@ -19,30 +17,25 @@ import (
 const (
 	// ManifestFile is a release's signed manifest, beside its files.
 	ManifestFile = "manifest.json"
-	// Kernel and Initramfs are a release's kernel and initramfs, which a
-	// node boots, by their names in the release.
-	Kernel    = "bzImage"
-	Initramfs = "initramfs-node.cpio.gz"
+	Kernel       = "bzImage"
+	Initramfs    = "initramfs-node.cpio.gz"
 )
 
-// Host is where the project's releases are built and published:
-// GitHub, through gh, as github.Releases does it. Tests replace it.
+// Host abstracts CI artifacts and release publishing for tests.
 type Host interface {
 	CIRelease(tag, commit, dir string) error
 	Download(tag, name, dir string) (bool, error)
 	Publish(tag string, files []string, replace bool) error
 }
 
-// File is a kernel or initramfs ghost upgrade sends: its path, contents
-// and SHA-256.
+// File holds a boot file's path, contents and SHA-256.
 type File struct {
 	Path string
 	Data []byte
 	Hash string
 }
 
-// Pair is a kernel and initramfs, and the signed manifest that names
-// them, which a node boots once together and keeps together.
+// Pair binds both boot files to the signed manifest for one boot.
 type Pair struct {
 	// Name is release 2026.12.4 or build local-3f2a9c81d0e4.
 	Name              string
@@ -50,8 +43,8 @@ type Pair struct {
 	Kernel, Initramfs File
 }
 
-// fetchManifest returns the original signed bytes for the channel hash and
-// the checked manifest for the boot files. A missing manifest is nil.
+// fetchManifest preserves signed bytes for the channel hash and returns nil for a
+// missing manifest.
 func fetchManifest(host Host, dir string, version release.Version, keyring *keys.Keyring) ([]byte, *release.Manifest, error) {
 	found, err := host.Download(version.Tag(), ManifestFile, dir)
 	if err != nil || !found {
@@ -71,9 +64,8 @@ func fetchManifest(host Host, dir string, version release.Version, keyring *keys
 	return data, manifest, nil
 }
 
-// Fetch downloads into dir the kernel and initramfs of release
-// version, and its manifest, and returns them once they match the manifest,
-// which a key in the operator's list that may sign releases must have signed.
+// Fetch downloads both boot files into dir and verifies them against a manifest
+// signed by an authorized release key.
 func Fetch(secrets string, version release.Version, host Host, dir string) (Pair, error) {
 	keyring, err := keylist.Keyring(secrets)
 	if err != nil {
@@ -119,8 +111,7 @@ func Fetch(secrets string, version release.Version, host Host, dir string) (Pair
 	return pair, nil
 }
 
-// GhostVersion returns this ghost's version when it is a release of ghost,
-// vMAJOR.MINOR.PATCH, and "" for a build between releases.
+// GhostVersion returns vMAJOR.MINOR.PATCH or "" between releases.
 func GhostVersion() string {
 	info, ok := debug.ReadBuildInfo()
 	if !ok || strings.ContainsAny(strings.TrimPrefix(info.Main.Version, "v"), "-+") {
@@ -132,8 +123,7 @@ func GhostVersion() string {
 	return info.Main.Version
 }
 
-// BuiltFile returns the file at built, relative to the root of the Go module
-// that dir is in.
+// BuiltFile resolves built relative to dir's module root.
 func BuiltFile(dir, built string) (string, error) {
 	for root := dir; ; root = filepath.Dir(root) {
 		_, err := os.Stat(filepath.Join(root, "go.mod"))

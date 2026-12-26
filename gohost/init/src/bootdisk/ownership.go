@@ -12,9 +12,8 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/storage"
 )
 
-// Prepare keeps legacy paths usable by a fallback boot. The root stays
-// root-owned and sticky so the manager cannot rename boot, gohost or keys.
-// Only migrate while the disk has never been writable by a worker.
+// Prepare preserves fallback paths. Keep the root sticky and root-owned to protect
+// boot, gohost and keys. Migrate only before workers have had write access.
 func Prepare() error {
 	info, err := os.Stat(Root)
 	if err != nil {

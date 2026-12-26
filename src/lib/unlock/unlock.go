@@ -1,7 +1,5 @@
-// Package unlock is the knock ghost unlock sends a node to let its address
-// reach the deploy API for a while, when deploy_from leaves it out. The knock
-// is one UDP datagram to the deploy API's port, signed with a deploy key,
-// which the node never answers.
+// Package unlock grants temporary deploy_from exceptions through a signed UDP
+// datagram on the deploy port. Nodes never reply.
 package unlock
 
 import (
@@ -13,8 +11,7 @@ import (
 	"time"
 )
 
-// Size is the length of a knock: magic, time, minutes, nonce, key and
-// signature.
+// Size includes magic, time, duration, nonce, key and signature.
 const Size = len(magic) + 8 + 2 + NonceSize + ed25519.PublicKeySize + ed25519.SignatureSize
 
 // NonceSize is the length of a knock's random nonce.
@@ -40,8 +37,7 @@ type Knock struct {
 	packet []byte
 }
 
-// Make returns a knock for the node that runs app, signed with key, that
-// asks for duration from now.
+// Make signs an app-specific knock requesting access for duration from now.
 func Make(key ed25519.PrivateKey, app string, duration time.Duration, now time.Time) ([]byte, error) {
 	minutes := duration / time.Minute
 	if minutes < 1 || duration > MaxDuration {
@@ -77,8 +73,7 @@ func Parse(packet []byte) (Knock, error) {
 	return knock, nil
 }
 
-// Verify reports whether the knock's key signed it for the node that runs
-// app.
+// Verify checks the knock's signature for app.
 func (k Knock) Verify(app string) bool {
 	if len(k.packet) != Size {
 		return false
@@ -86,8 +81,7 @@ func (k Knock) Verify(app string) bool {
 	return ed25519.Verify(k.Key, message(app, k.packet[:signedSize]), k.packet[signedSize:])
 }
 
-// message is what a knock's signature covers: the app of the node it is for,
-// so that it lets no one into another app's nodes, and the knock itself.
+// Bind the app name so knocks cannot cross app boundaries.
 func message(app string, signed []byte) []byte {
 	return append([]byte("ghost unlock\n"+app+"\n"), signed...)
 }

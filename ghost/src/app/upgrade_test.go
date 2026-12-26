@@ -37,10 +37,7 @@ import (
 )
 
 func TestUpgrade(t *testing.T) {
-	// TestUpgrade sends kernels and initramfs to an enrolled node behind the
-	// deploy API, always as a pair: a local build, a release named, and the
-	// release the node's channel names. The node's restart is a new deploy API
-	// and update client over the same store, as a boot is.
+	// Reopen the API and update client on the same store to simulate boot.
 	t.Run("upgrade", func(t *testing.T) {
 		dir := t.TempDir()
 		secrets := filepath.Join(dir, "credentials")
@@ -61,8 +58,7 @@ func TestUpgrade(t *testing.T) {
 		node, err := identity.Load(filepath.Join(store, "identity"))
 		testutil.NoError(t, err)
 
-		// boot serves a deploy API as a node that has just started does, with
-		// an update client unless old is set.
+		// old simulates a node without an update client.
 		var live atomic.Pointer[http.Handler]
 		var restarts atomic.Int32
 		// broken makes the node answer nothing after its next restart.
@@ -74,8 +70,7 @@ func TestUpgrade(t *testing.T) {
 		var channel atomic.Value
 		channel.Store(settings.ChannelNone)
 		grubEnv := filepath.Join(store, "boot", "grub", "grubenv")
-		// A node restarts a moment after it agrees to, which may be after a
-		// test that failed has ended and its files are gone: it stays off then.
+		// A failed test may remove the store before restart.
 		var power sync.Mutex
 		off := false
 		t.Cleanup(func() {
@@ -211,8 +206,6 @@ func TestUpgrade(t *testing.T) {
 		}
 		expect("refused", bzImage("first"), []byte("\x1f\x8bfirst"), 0)
 
-		// A local build sends both files with one restart, and the node reports
-		// the build.
 		testutil.NoError(t, runUpgrade(dir, app, options, local))
 		expect("a local build", bzImage("second"), []byte("\x1f\x8bsecond"), 1)
 		status, err := readHostStatus(app, "test", options)
@@ -292,8 +285,6 @@ func TestUpgrade(t *testing.T) {
 
 		// A node that takes the pair and never answers again is a failure.
 		broken.Store(true)
-		// All of this is spent waiting, so it is only long enough for a busy
-		// machine to take the pair and restart.
 		options.Timeout = time.Second
 		err = runUpgrade(dir, app, options, local)
 		if err == nil || !strings.Contains(err.Error(), "did not come back") || restarts.Load() != 6 {
@@ -301,8 +292,7 @@ func TestUpgrade(t *testing.T) {
 		}
 		broken.Store(false)
 
-		// A GoHost with no update client is too old for this ghost, and is sent
-		// nothing. The last restart may still be under way, so it ends first.
+		// Finish the last restart before simulating an old node.
 		options.Timeout = 10 * time.Second
 		power.Lock()
 		old.Store(true)
@@ -313,8 +303,6 @@ func TestUpgrade(t *testing.T) {
 			t.Fatalf("an old GoHost: %v", err)
 		}
 	})
-	// TestUpgradeNeedsReleaseKey refuses an upgrade before it reaches any host
-	// when the key list does not let the deploy key sign releases.
 	t.Run("needs a release key", func(t *testing.T) {
 		dir := t.TempDir()
 		secrets := filepath.Join(dir, "credentials")
@@ -334,8 +322,7 @@ func TestUpgrade(t *testing.T) {
 			Hosts: map[string]config.Host{"test": {Address: "127.0.0.1:44678", HTTPS: "app.example.com"}}}
 		options := hosts.Options{Timeout: time.Second, JSON: true}
 
-		// Without a key list the node trusts its image's key, so ghost goes on
-		// to the host.
+		// Without a list, the node trusts its image key.
 		err := keylist.CheckReleaseKey(secrets)
 		if err != nil {
 			t.Fatalf("no key list: %v", err)

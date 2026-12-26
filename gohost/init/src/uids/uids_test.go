@@ -7,8 +7,6 @@ import (
 	"testing"
 )
 
-// A service's user comes from its name alone, so it is the same on every
-// node and after every restart.
 func TestServiceUserComesFromTheName(t *testing.T) {
 	if uid := ServiceUser("postgresql"); uid != 29184 {
 		t.Fatalf("postgresql has user %d, want 29184", uid)
@@ -81,8 +79,6 @@ func TestConcurrentServicesGetTheirUsers(t *testing.T) {
 	}
 }
 
-// Only a plain number in the range starts a service. Root and the app's
-// user are refused in every spelling.
 func TestParse(t *testing.T) {
 	for _, text := range []string{"20000", "20001", "29999"} {
 		uid, err := Parse(text)

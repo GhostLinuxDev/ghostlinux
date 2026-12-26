@@ -93,8 +93,7 @@ func TestSelectMissingRelease(t *testing.T) {
 	}
 }
 
-// The archive must be one the kernel unpacks: a newc header for /gohost, the
-// executable, and a trailer, each on a 4-byte boundary.
+// The kernel requires four-byte alignment for newc headers, data and trailer.
 func TestInitArchive(t *testing.T) {
 	compressed, err := initArchive([]byte("gohost"))
 	if err != nil {
@@ -145,8 +144,6 @@ func TestExpectConfinedProxy(t *testing.T) {
 	}
 }
 
-// TestUpdateWindow checks that the check's window is one a node takes, and
-// that it holds the time it was made at, so the node installs at once.
 func TestUpdateWindow(t *testing.T) {
 	for _, now := range []time.Time{
 		time.Date(2026, 12, 8, 23, 59, 0, 0, time.UTC),

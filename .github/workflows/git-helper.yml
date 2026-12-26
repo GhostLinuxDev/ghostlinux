@@ -1,16 +1,6 @@
-# git-helper builds the git helper, apps/ghostgit/git, from its pinned
-# sources, prints its SHA-256 and keeps it as a workflow artifact, which a
-# maintainer publishes with make publish-helper. Nothing is published here.
-#
-# It compares the build with the published helper's pin, HELPER_SHA256. On a
-# push or pull request that changes the pins, a mismatch fails the job: that
-# is the commit of a helper just published, which must rebuild from its
-# sources. On any other run a mismatch only warns that the sources have moved
-# on, as they do after a new git, zlib, flags or build image, until a new
-# helper is published.
-#
-# It watches only apps/ghostgit/git, not src/build/Dockerfile, so that a new
-# Debian snapshot does not ask for a new helper on its own.
+# Build an artifact for manual publication with make publish-helper. A hash
+# mismatch fails only when helper pins change. Otherwise warn until the next
+# publication. Ignore unrelated Debian snapshot updates.
 name: git-helper
 
 on:
@@ -33,17 +23,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      # The whole history, to read the pins as they were before this push or
-      # pull request.
+      # Fetch history to compare pins before this push or PR.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
 
-      # The build image's layers come from the Actions cache, which check
-      # fills on each push to main. The docker CLI reaches that cache with the
-      # job's runtime token, which only a JavaScript action sees, so this
-      # hands it to the steps after it.
+      # Expose the runtime token so Docker can read main's Actions cache.
       - name: Cache access for Docker
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
@@ -55,8 +41,7 @@ jobs:
               }
             }
 
-      # Docker's own builder cannot use the Actions cache, so docker build
-      # runs in a buildx builder, which loads each image into Docker as usual.
+      # Use buildx for Actions caching and load the image into Docker.
       - name: Docker builder
         run: docker buildx create --name gohost --driver docker-container --driver-opt default-load=true --use
 

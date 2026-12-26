@@ -1,24 +1,9 @@
 #!/bin/sh
-# upgrade.sh publishes a new git helper and pins it. make upgrade-git runs it
-# in this folder, on main, with main pushed:
-#
-#   1. It pins the latest release of git from kernel.org, or GIT_VERSION, with
-#      the SHA-256 that kernel.org lists for it, and commits and pushes that.
-#      The helper pins are left as they are, so ghost-build keeps downloading
-#      the old helper until the new one is pinned.
-#   2. It waits for the git-helper workflow to build that commit, and
-#      downloads its build. With VERIFY=1 it builds the helper here as well,
-#      with make from-source, and stops if the two differ.
-#   3. It publishes the build with make publish-helper, as the next git_
-#      release of that version, and commits and pushes the pins.
-#   4. It waits for the workflow on the pins' commit, which fails unless its
-#      own build matches the published helper.
-#
-# With REBUILD=1 it publishes a new helper of the pinned git, after a change
-# to zlib, the flags or the build image is committed and pushed. With
-# DRY_RUN=1 it only shows the pinned and latest versions. If it stops partway,
-# run it again: it carries on from the commit it pushed, and a release already
-# published is checked rather than published again.
+# Run make upgrade-git from a pushed main. Push the Git version and checksum first,
+# keeping the old helper active. Publish the CI artifact, push its pins and wait
+# for CI to reproduce it. VERIFY=1 also compares a local build. REBUILD=1 reuses
+# the pinned version and DRY_RUN=1 only reports versions. Rerun after interruption
+# to resume from pushed commits and verify existing releases.
 set -eu
 
 : "${HELPER_REPO:?}" "${PINNED_VERSION:?}" "${PINNED_SHA256:?}"
@@ -33,8 +18,7 @@ fail() {
 	exit 1
 }
 
-# set_pin NAME VALUE sets NAME ?= VALUE in the Makefile. -i.bak works with
-# both BSD and GNU sed.
+# The .bak suffix works with both BSD and GNU sed.
 set_pin() {
 	sed -i.bak -e "s/^$1 ?=.*/$1 ?= $2/" Makefile
 	rm -f Makefile.bak
@@ -45,8 +29,7 @@ run_for() {
 	gh run list --repo "$HELPER_REPO" --workflow "$WORKFLOW" --commit "$1" --limit 1 --json databaseId --jq '.[0].databaseId // empty'
 }
 
-# wait_for COMMIT waits for a run of COMMIT to start, then for it to finish,
-# and prints its id. It fails if the run fails.
+# Print the run ID only after the workflow succeeds.
 wait_for() {
 	tries=0
 	run=$(run_for "$1")
@@ -118,8 +101,7 @@ if [ -n "${VERIFY:-}" ]; then
 	echo "The build here matches CI's."
 fi
 
-# A release already made from this commit is used again, as after a run that
-# stopped partway; otherwise the next number of this version.
+# Reuse releases from interrupted runs before allocating a new number.
 release=$(git tag --list "git_$version-*" --points-at "$commit" | tail -n 1)
 if [ -z "$release" ]; then
 	last=$(git tag --list "git_$version-*" | sed "s/^git_$version-//" | grep -E '^[0-9]+$' | sort -n | tail -n 1 || true)

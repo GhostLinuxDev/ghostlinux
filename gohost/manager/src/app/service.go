@@ -21,11 +21,8 @@ import (
 // serviceLogLines is how many of a service's lines ghost status shows.
 const serviceLogLines = 20
 
-// service runs a background service: a release with no port and no health
-// path, such as DigitalOcean's metrics agent. Its kind sets how it runs: as
-// a user of its own, with an empty environment, in a mount namespace of its
-// own with its release at /app. It shares the host's /proc. GoHost restarts
-// it when it exits, waiting longer each time it keeps failing.
+// Services have their own UID, mount namespace and empty environment but share the
+// host's /proc. They have no port or health path and restart with backoff.
 type service struct {
 	name  string
 	ctx   context.Context
@@ -68,9 +65,7 @@ func (s *service) Start(id string) error {
 	return nil
 }
 
-// Activate stops the running release and starts id. Two releases of a
-// service never run at once. If id exits before it has run for settle, the
-// old release starts again.
+// Activate stops the old release first and restores it if id exits too soon.
 func (s *service) Activate(id string, settle time.Duration, persist func() error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -110,8 +105,7 @@ func (s *service) Restarts() uint64 { return s.restarts.Load() }
 
 func (s *service) Logs() []string { return s.tail.Lines() }
 
-// run starts release id under a supervisor. The caller holds mu, and nothing
-// is running.
+// The caller holds mu with no service running.
 func (s *service) run(id string, candidate bool) {
 	ctx, cancel := context.WithCancel(s.ctx)
 	done := make(chan struct{})
@@ -155,8 +149,7 @@ func (s *service) run(id string, candidate bool) {
 	}()
 }
 
-// stop stops the running release, if any, and waits for it. The caller
-// holds mu.
+// The caller holds mu until the service exits.
 func (s *service) stop() {
 	if s.cancel == nil {
 		return

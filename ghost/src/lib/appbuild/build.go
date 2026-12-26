@@ -21,16 +21,14 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 )
 
-// Target is the make target that builds the app's executable to Binary, in
-// whatever language the app is written.
+// Target builds the executable at Binary.
 const Target = "ghost-build"
 
 // Binary is the app's executable, relative to the app folder.
 const Binary = "bin/app"
 
-// Build runs make ghost-build in dir and returns the release it built: the
-// executable and its manifest under bin, signed with the deploy key unless
-// noSign is set.
+// Build runs make ghost-build and returns the executable and manifest in bin,
+// signed unless noSign is set.
 func Build(dir string, app config.App, noSign, verbose bool) (Manifest, error) {
 	var manifest Manifest
 	var key ed25519.PrivateKey
@@ -87,10 +85,7 @@ func Build(dir string, app config.App, noSign, verbose bool) (Manifest, error) {
 	return manifest, nil
 }
 
-// makeRelease runs make ghost-build in the app folder, which writes the
-// app's executable to bin/app in whatever language it is written, then moves
-// that to binary and describes it. ghost removes bin/app first, so that a
-// build that writes nothing cannot pass off an old executable as new.
+// Remove stale output so an empty build can't reuse it.
 func makeRelease(dir string, app config.App, binary string, verbose bool) (Manifest, error) {
 	built := filepath.Join(dir, Binary)
 	err := os.Remove(built)
@@ -138,9 +133,7 @@ func makeRelease(dir string, app config.App, binary string, verbose bool) (Manif
 	return manifest, err
 }
 
-// checkExecutable refuses a file a node cannot run. A node has no C library
-// and no dynamic loader, so an app must be a static executable for Linux on
-// x86-64.
+// Nodes lack a dynamic loader and need static Linux amd64 binaries.
 func checkExecutable(path string) error {
 	file, err := elf.Open(path)
 	if err != nil {
@@ -165,8 +158,7 @@ func checkExecutable(path string) error {
 	return nil
 }
 
-// gitRevision returns the commit checked out in the app's repository, or
-// nothing when the app is not in one or it has no commits.
+// Return "" if there is no repository or commit.
 func gitRevision(dir string) (string, error) {
 	cmd := exec.Command("git", "--no-optional-locks", "rev-parse", "--verify", "--quiet", "HEAD")
 	cmd.Dir = dir
@@ -181,8 +173,7 @@ func gitRevision(dir string) (string, error) {
 	return strings.TrimSpace(string(output)), nil
 }
 
-// appChanged reports whether Git has uncommitted or untracked files in the app
-// folder. Ignored files and ghost's own output in bin/ do not count.
+// appChanged includes untracked files but excludes ignored files and bin/.
 func appChanged(dir string) (bool, error) {
 	cmd := exec.Command("git", "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal", "--", ".", ":(exclude)bin")
 	cmd.Dir = dir
@@ -194,8 +185,6 @@ func appChanged(dir string) (bool, error) {
 	return len(output) != 0, nil
 }
 
-// describeRelease hashes the executable at path, and names the Go version
-// that built it when it is a Go program.
 func describeRelease(path, name string) (Manifest, error) {
 	manifest := Manifest{Manifest: apprelease.Manifest{Schema: 1, App: name}, BuiltAt: time.Now().UTC()}
 	var err error

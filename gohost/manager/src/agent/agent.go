@@ -18,21 +18,18 @@ const (
 
 // Supervisor runs one background service.
 type Supervisor struct {
-	// Name is what the service is called in GoHost's log and at the start of
-	// each line it prints.
+	// Name prefixes service log lines.
 	Name string
 	// RunOnce asks init to run the service and waits for its exit.
 	RunOnce func(context.Context, io.Writer) error
-	// Exited, when set, is called each time the service exits, before the
-	// wait to restart it.
+	// Exited runs before each restart delay.
 	Exited func(error)
-	// Console receives the service's output. It stays out of the lines GoHost
-	// keeps for ghost status.
+	// Console output stays out of ghost status.
 	Console io.Writer
 }
 
-// Run restarts the service until ctx ends. The delay doubles after short
-// runs and resets after the service has run for at least a minute.
+// Run restarts until cancellation. Backoff doubles after short runs and resets
+// after a minute of uptime.
 func (s Supervisor) Run(ctx context.Context) {
 	delay := firstDelay
 	for ctx.Err() == nil {
@@ -70,8 +67,7 @@ type lineWriter struct {
 	partial []byte
 }
 
-// Write never fails: a console that cannot be written to must not stop the
-// service.
+// Write ignores console errors to keep the service running.
 func (w *lineWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()

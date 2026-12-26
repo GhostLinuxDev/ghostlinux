@@ -15,9 +15,8 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
 )
 
-// TestReleaseReview signs only a release whose tag is signed, whose commit is
-// on main and whose commits since the last release are signed by a trusted key
-// or confirmed by the user.
+// Release review requires a signed tag on main and trusted signatures or user
+// confirmation for intervening commits.
 func TestReleaseReview(t *testing.T) {
 	root, secrets := releaseCheckout(t)
 	git := func(args ...string) string {
@@ -72,8 +71,7 @@ func TestReleaseReview(t *testing.T) {
 	refused("a key git does not trust", verify(2), "the signature of tag r2026.12.2")
 	git("config", "gpg.ssh.allowedSignersFile", allowed)
 
-	// Signed commits are not asked about. The count starts at the last release
-	// signed, not at the unsigned tags since.
+	// Unsigned tags cannot shorten the review range.
 	git("tag", "--delete", "r2026.12.5")
 	commit("fourth\n", "fourth")
 	git("tag", "-s", "-m", "Release 2026.12.6", "r2026.12.6")

@@ -12,8 +12,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
 )
 
-// install starts the staged release, checking its files again first, since
-// they have sat on the disk.
+// Recheck staged files in case they changed on disk.
 func (c *Client) install() error {
 	c.mu.Lock()
 	staged := c.state.Staged
@@ -68,13 +67,9 @@ func checkFiles(manifest *release.Manifest, files map[string][]byte) error {
 	return nil
 }
 
-// Push installs a release or a local build that ghost upgrade sent, as one
-// fetched would be, apart from the channel: its manifest must be signed by a
-// key that may sign releases, and the files must match it. A release must be
-// newer than the one the node runs. A local build is taken whatever the node
-// runs. It records the release or build as being tried, and returns its name,
-// such as release 2026.12.4, if the caller may put the files in place and
-// restart.
+// Push verifies a signed manifest and both files without consulting the channel.
+// Published releases must be newer. Local builds bypass version checks. Record and
+// return the trial name before installation and restart.
 func (c *Client) Push(manifestData, kernel, initramfs []byte) (string, error) {
 	manifest, err := release.OpenManifest(manifestData, c.Keyring)
 	if err != nil {

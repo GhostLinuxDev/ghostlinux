@@ -1,6 +1,5 @@
-// Package config reads a service's settings and secrets. On a GoHost node they
-// come from the config file sent with a deploy. Elsewhere, and for names the
-// file leaves out, they come from the environment.
+// Package config reads deployed service settings and secrets, falling back to the
+// environment for missing names.
 package config
 
 import (
@@ -11,8 +10,7 @@ import (
 	"sync"
 )
 
-// FileVariable names the environment variable holding the config file's path.
-// GoHost sets it when the node has a config for the service.
+// FileVariable names the config path variable set by GoHost.
 const FileVariable = "GOHOST_CONFIG_FILE"
 
 var (
@@ -44,8 +42,7 @@ func load() {
 	values = Parse(string(data))
 }
 
-// Parse reads NAME=value lines. It skips blank lines and lines starting with
-// #, and removes one pair of quotes around a value.
+// Parse skips blank and # lines and strips one pair of quotes from values.
 func Parse(text string) map[string]string {
 	parsed := map[string]string{}
 	for _, line := range strings.Split(text, "\n") {
@@ -64,9 +61,7 @@ func Parse(text string) map[string]string {
 	return parsed
 }
 
-// getPEM returns a certificate or key stored under name. A config value is
-// one line, so PEM data is stored base64 encoded, as "base64 < cert.pem"
-// prints it. It returns nil when name is not set.
+// Decode single-line base64 PEM values. Missing entries return nil.
 func getPEM(name string) ([]byte, error) {
 	value := Get(name)
 	if value == "" {

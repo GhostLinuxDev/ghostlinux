@@ -196,16 +196,16 @@ func volumeSpace(name string) (int64, int64, bool) {
 
 func activate(id uint64, limits route.Limits) {
 	if _, err := host.call(ipc.Request{Op: ipc.OpActivate, ID: id, Limits: limits}); err != nil {
-		// An app can exit while we persist its selection. Its watcher
-		// handles the restart and keeps the crash-loop history intact.
+		// Let the watcher handle exits during persistence to preserve
+		// crash history.
 		host.mu.Lock()
 		child := host.children[id]
 		host.mu.Unlock()
 		if id != 0 && child == nil {
 			return
 		}
-		// The selection is already durable. Reconcile it with init's live
-		// processes on restart rather than claiming the switch succeeded.
+		// The selection is durable. Reconcile with init on restart before
+		// reporting success.
 		log.Fatalf("activate app %d: %v", id, err)
 	}
 }

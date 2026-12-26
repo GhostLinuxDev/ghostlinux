@@ -16,16 +16,12 @@ import (
 	"time"
 )
 
-// TestMain lifts the request limits, which the tests of the API's handlers
-// would pass in a moment. TestRequestLimits puts them back.
+// Disable limits for shared test clients. TestRequestLimits restores them.
 func TestMain(m *testing.M) {
 	unlimitedRequests = true
 	testenv.Main(m)
 }
 
-// A key gets a 429 from a route once it has sent it too many requests, while
-// its other routes and other keys still answer, and the node's settings can
-// lift the limits.
 func TestRequestLimits(t *testing.T) {
 	unlimitedRequests = false
 	t.Cleanup(func() { unlimitedRequests = true })
@@ -79,9 +75,7 @@ type addressedConn struct {
 
 func (c addressedConn) RemoteAddr() net.Addr { return c.remote }
 
-// The deploy API's port refuses an address that opens too many connections,
-// bans one whose handshakes fail, and drops the oldest handshake to make room
-// for a new one without touching the connections that finished theirs.
+// Evict stalled handshakes without disturbing authenticated clients.
 func TestConnectionLimits(t *testing.T) {
 	now := time.Now()
 	l := LimitConnections(nil)
@@ -123,8 +117,7 @@ func TestConnectionLimits(t *testing.T) {
 		_ = conn.Close()
 	}
 
-	// A client offering only TLS 1.2 fails each handshake. The first
-	// failure beyond the limit bans its address.
+	// Use TLS 1.2 to force handshake failures until the address is banned.
 	l.TLS = &tls.Config{MinVersion: tls.VersionTLS13}
 	for range allowedFailures + 1 {
 		server, client := net.Pipe()
@@ -153,8 +146,7 @@ func TestConnectionLimits(t *testing.T) {
 		_ = conn.Close()
 	}
 
-	// A flood from many addresses: the operator's connection, which finished
-	// its handshake, stays, and each new handshake takes the oldest's place.
+	// Flood from distinct addresses while keeping the operator connected.
 	operator := open("192.0.2.1")
 	l.establish(operator)
 	var flood []*limitedConn
@@ -184,8 +176,6 @@ func TestConnectionLimits(t *testing.T) {
 	}
 }
 
-// The deploy API's port closes a connection from an address it does not
-// allow before its handshake.
 func TestConnectionsAllowed(t *testing.T) {
 	conns := make(chan net.Conn)
 	l := LimitConnections(pipeListener{conns})

@@ -1,5 +1,4 @@
-// Package config reads an app folder's ghost.json and the files of settings
-// and secrets beside it, app.env and gohost.env, and checks them.
+// Package config reads and validates ghost.json, app.env and gohost.env.
 package config
 
 import (
@@ -16,111 +15,81 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/operator"
 )
 
-// KindService marks a background service in ghost.json, in its release
-// manifest and in its deploy intents.
+// KindService identifies a background service.
 const KindService = apprelease.KindService
 
-// KindHelper marks a helper in the same places: a release a node stores
-// among its services and never starts, which an app that lists it in
-// "helpers" may run at /helpers/<name>.
+// KindHelper identifies an executable mounted at /helpers/<name> for apps that
+// list it. Nodes store helpers as services without starting them.
 const KindHelper = apprelease.KindHelper
 
-// FileName is ghost's config file, relative to the app folder. Its
-// presence marks a folder as a GoHost app.
+// FileName marks the app root.
 const FileName = "secrets/ghost.json"
 
-// App is an app folder's ghost.json: the app, background service or helper
-// the folder holds, and the hosts it is deployed to.
+// App describes a deployable workload and its hosts in ghost.json.
 type App struct {
 	Schema int    `json:"schema"`
 	Name   string `json:"name"`
-	// Kind is "service" for a background service, which runs beside the
-	// node's app with no port and no health path, and "helper" for a helper,
-	// which never runs by itself. It is empty for the app.
+	// Kind is empty for apps, "service" for background services without a port
+	// or "helper" for executables run by apps.
 	Kind string `json:"kind,omitempty"`
-	// Helpers names the helpers the app runs, each deployed to the node from
-	// a folder of its own. Only the app may list any.
+	// Only apps may list helpers. Each helper deploys separately.
 	Helpers []string `json:"helpers,omitempty"`
-	// MaxRequestBytes and RequestTimeout ask the node's proxy to let this
-	// app take a larger request body than 100 MiB, and a request longer
-	// than the 5 minutes its body and 10 its response may take. Only the
-	// app may set them, and a node allows no more than a ceiling of its own.
+	// Apps may raise the proxy defaults (100 MiB, 5 minutes for the body and
+	// 10 for the response) within node limits.
 	MaxRequestBytes int64  `json:"max_request_bytes,omitempty"`
 	RequestTimeout  string `json:"request_timeout,omitempty"`
-	// MaxReleaseMB asks a node to take a larger executable than its own
-	// limit of 64, in MiB.
+	// MaxReleaseMB requests a higher limit than the default 64 MiB.
 	MaxReleaseMB int64           `json:"max_release_mb,omitempty"`
 	Health       Health          `json:"health"`
 	Hosts        map[string]Host `json:"hosts,omitempty"`
-	// Secrets is the folder holding ghost's credentials, relative to the app
-	// folder or absolute. It defaults to the operator's config folder,
-	// ~/.config/ghost. Find makes it the folder itself, so that a command
-	// uses it as it is.
+	// Secrets defaults to ~/.config/ghost. Find resolves relative paths
+	// against the app directory.
 	Secrets string `json:"secrets,omitempty"`
 }
 
-// Host is one node. Beside its address, it holds the settings ghost
-// enrol gives the node: an image holds none of them.
+// Host holds the address and settings sent at enrolment.
 type Host struct {
 	Address string `json:"address"`
 	Manual  bool   `json:"manual,omitempty"`
-	// HTTPS is the node's public hostname. It defaults to the hostname in
-	// Address and is required when Address contains an IP address.
+	// HTTPS defaults to the Address hostname. IPs require an explicit name.
 	HTTPS string `json:"https,omitempty"`
-	// RedirectFrom lists more hostnames pointed at the node, such as
-	// www.example.com, which it redirects to HTTPS.
+	// RedirectFrom lists hostnames to redirect to HTTPS.
 	RedirectFrom []string `json:"redirect_from,omitempty"`
-	// RedirectPort80 opens port 80 on the node to redirect plain HTTP to
-	// HTTPS. It is off by default, and only a site with old http:// links
-	// needs it: certificates do not.
+	// RedirectPort80 supports legacy links. ACME uses port 443.
 	RedirectPort80 bool `json:"redirect_port_80,omitempty"`
 	// Name is the node's Linux hostname and its name on events.
 	Name string `json:"name,omitempty"`
 	// LogURL is where GoHost on the node posts its events.
 	LogURL string `json:"log_url,omitempty"`
-	// Private is the node's address on a private network, with the size of
-	// that network, such as 10.131.0.7/16, for its second network card.
+	// Private sets the second interface's CIDR, e.g. 10.131.0.7/16.
 	Private string `json:"private,omitempty"`
-	// Volume names the volume attached to this host that the app or the
-	// background service keeps its data on, as the host's provider names it,
-	// such as "volume-ghost". The node mounts it at /data for the release,
-	// which alone may write to it. A volume attaches to one host, so each
-	// host names its own. A helper names none: it uses the app's.
+	// Volume names the host's provider volume mounted at /data. Only the
+	// release may write to it. Helpers share the app's volume.
 	Volume string `json:"volume,omitempty"`
 	// Debug logs every request on the node.
 	Debug bool `json:"debug,omitempty"`
-	// RelaxLimits lifts the node's limits on connections and requests to
-	// its deploy API. It is for the checks, and is unset on a real node.
+	// RelaxLimits disables deploy API limits for checks only.
 	RelaxLimits bool `json:"relax_limits,omitempty"`
-	// DeployFrom lists the IPv4 addresses and networks, such as 203.0.113.7
-	// or 198.51.100.0/24, that may connect to the node's deploy API. With
-	// none, any address may. ghost unlock lets in another for a while.
+	// DeployFrom permits listed IPv4 addresses or networks, or all if empty.
+	// ghost unlock grants temporary exceptions.
 	DeployFrom []string `json:"deploy_from,omitempty"`
-	// UpdateChannel is the channel of project releases the node upgrades
-	// itself to: stable, the default, testing, or none.
+	// UpdateChannel selects stable (default), testing or none.
 	UpdateChannel string `json:"update_channel,omitempty"`
-	// UpdateWindow is when it may restart for one, such as "tue 03:00"
-	// each week or "daily 03:00" each day, in UTC, for two hours. It
-	// defaults to a weekly night-time slot picked from the node's name.
+	// UpdateWindow starts a two-hour UTC restart window, e.g. "tue 03:00" or
+	// "daily 03:00". The default weekly slot depends on the node name.
 	UpdateWindow string `json:"update_window,omitempty"`
-	// UpdateURLs are where it fetches releases, in order, in place of the
-	// project's update feed and its GitHub releases.
+	// UpdateURLs replaces the project feed and GitHub with ordered sources.
 	UpdateURLs []string `json:"update_urls,omitempty"`
-	// UpdateCA is a file holding a private CA, in PEM, that the node trusts
-	// for its update URLs, relative to the secrets folder or absolute. Only
-	// the checks' local feed needs one.
+	// UpdateCA names a PEM file, absolute or relative to Secrets.
 	UpdateCA string `json:"update_ca,omitempty"`
 }
 
-// Health is the path a node checks a new release of the app on before it
-// switches to it, and how long it waits for an answer.
+// Health defines the pre-activation check path and timeout.
 type Health struct {
 	Path    string `json:"path"`
 	Timeout string `json:"timeout"`
 }
 
-// decode reads ghost.json into config. A key ghost does not know is
-// refused, so that a misspelt or misplaced setting is not quietly ignored.
 func decode(data []byte, app *App) error {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
@@ -134,9 +103,8 @@ func decode(data []byte, app *App) error {
 	return nil
 }
 
-// Find returns the app folder holding dir, the nearest at or above it with a
-// ghost.json, and its checked config, whose Secrets is then the folder of
-// ghost's credentials. It stops at the root of the Git repository.
+// Find searches up to the Git root for the nearest ghost.json, validates it and
+// resolves Secrets.
 func Find(dir string) (string, App, error) {
 	var app App
 	for {
@@ -168,8 +136,7 @@ func Find(dir string) (string, App, error) {
 	}
 }
 
-// SecretsFor returns the secrets folder of the app dir is in, or the
-// operator's when dir is in no app.
+// SecretsFor uses the operator's secrets folder outside apps.
 func SecretsFor(dir string) (string, error) {
 	_, app, err := Find(dir)
 	if err == nil {
@@ -178,9 +145,7 @@ func SecretsFor(dir string) (string, error) {
 	return operator.Dir()
 }
 
-// secretsDir returns the folder holding ghost's credentials. They live in
-// the operator's config folder, outside any checkout, so that neither an app
-// nor a build sees them. The "secrets" setting in ghost.json names another.
+// Keep credentials outside the checkout by default so builds cannot see them.
 func secretsDir(dir string, app App) (string, error) {
 	if app.Secrets != "" {
 		if filepath.IsAbs(app.Secrets) {
@@ -191,10 +156,8 @@ func secretsDir(dir string, app App) (string, error) {
 	return operator.Dir()
 }
 
-// Background reports whether the folder is a background service's or a
-// helper's, and not the node's app. Each is deployed to a store of its own
-// on the node, with no config, no health path and none of the node's
-// settings.
+// Background identifies services and helpers, which use separate stores without
+// app config, health paths or node settings.
 func (app App) Background() bool {
 	return app.Kind != ""
 }

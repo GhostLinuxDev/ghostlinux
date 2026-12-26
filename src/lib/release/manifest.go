@@ -11,18 +11,13 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
-// A Manifest lists a release's files. A node trusts a file only when its
-// SHA-256 and size are in a manifest signed by a key that may sign releases.
-// A project release has a version. A local build, which ghost upgrade --local
-// sends from what make image built, has a build name in its place.
+// Manifest binds file sizes and SHA-256 hashes to a release version or local build
+// name under an authorized signature.
 type Manifest struct {
 	Version Version `json:"version,omitzero"`
-	// Build names a local build, such as local-3f2a9c81d0e4. It has no
-	// version, so a node takes it whatever it runs, and any release
-	// replaces it.
+	// Build identifies local builds, which bypass version ordering.
 	Build string `json:"build,omitempty"`
-	// Ghost is the oldest ghost, vMAJOR.MINOR.PATCH, that can enrol and
-	// upgrade nodes running this release.
+	// Ghost is the minimum CLI version for enrolment and upgrades.
 	Ghost string `json:"ghost"`
 	Files []File `json:"files"`
 	// Signer is the key that signed the manifest, when it was opened.
@@ -38,9 +33,8 @@ type File struct {
 	Size   int64  `json:"size"`
 }
 
-// Validate checks that the manifest is well formed: a version or a build
-// name but not both, the oldest ghost, and at least one file, each named once
-// with a plain name, a SHA-256 and a size.
+// Validate requires a version or build name exclusively, a minimum ghost version
+// and at least one uniquely named file with size and SHA-256.
 func (m *Manifest) Validate() error {
 	if m.Version.IsZero() == (m.Build == "") {
 		return errors.New("the manifest needs a version or a build name, not both")
@@ -74,8 +68,6 @@ func (m *Manifest) Validate() error {
 	return nil
 }
 
-// validBuild reports whether name is a build name: up to 64 letters, digits,
-// dots, dashes and underscores.
 func validBuild(name string) bool {
 	if len(name) > 64 {
 		return false
@@ -88,8 +80,7 @@ func validBuild(name string) bool {
 	return true
 }
 
-// Name names what the manifest lists, for a person to read: release
-// 2026.12.4, or build local-3f2a9c81d0e4.
+// Name formats a release version or local build name for display.
 func (m *Manifest) Name() string {
 	if m.Build != "" {
 		return "build " + m.Build
@@ -107,9 +98,8 @@ func (m *Manifest) File(name string) (File, bool) {
 	return File{}, false
 }
 
-// Check reads the whole of r, the file name of the release, and returns nil
-// only if the manifest names it and its size and SHA-256 match. It reads no
-// more than one byte past the size the manifest gives.
+// Check verifies file name, size and SHA-256, reading at most one byte beyond the
+// declared size.
 func (m *Manifest) Check(name string, r io.Reader) error {
 	file, found := m.File(name)
 	if !found {
@@ -129,8 +119,7 @@ func (m *Manifest) Check(name string, r io.Reader) error {
 	return nil
 }
 
-// AllowsGhost returns nil if ghost at version can enrol and upgrade nodes
-// running this release.
+// AllowsGhost checks CLI compatibility for enrolment and upgrades.
 func (m *Manifest) AllowsGhost(version string) error {
 	c, err := compareGhost(version, m.Ghost)
 	if err != nil {
@@ -142,8 +131,7 @@ func (m *Manifest) AllowsGhost(version string) error {
 	return nil
 }
 
-// SignManifest validates manifest and signs it, and returns manifest.json.
-// Whether signer may sign releases is for whoever opens it to check.
+// SignManifest validates and signs manifest.json. Readers authorize the signer.
 func SignManifest(manifest Manifest, signer keys.Signer) ([]byte, error) {
 	err := manifest.Validate()
 	if err != nil {
@@ -152,10 +140,8 @@ func SignManifest(manifest Manifest, signer keys.Signer) ([]byte, error) {
 	return seal(keys.ReleasePrefix, manifest, signer)
 }
 
-// OpenManifest returns the manifest in data, a manifest.json, if keyring lets
-// its signer sign releases. A release fetched through a channel is opened
-// with Channel.OpenManifest instead, which also checks it is the one the
-// channel names.
+// OpenManifest verifies the authorized signature. For channel downloads, use
+// Channel.OpenManifest to check the referenced file and version too.
 func OpenManifest(data []byte, keyring *keys.Keyring) (*Manifest, error) {
 	var manifest Manifest
 	signer, err := open(data, keys.ReleasePrefix, keyring, &manifest)
@@ -170,8 +156,7 @@ func OpenManifest(data []byte, keyring *keys.Keyring) (*Manifest, error) {
 	return &manifest, nil
 }
 
-// HashFile returns the SHA-256 of data as hex, as a manifest and a channel
-// file write it.
+// HashFile returns the hex SHA-256 used in manifests and channels.
 func HashFile(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])

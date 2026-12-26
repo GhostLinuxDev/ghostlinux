@@ -6,10 +6,8 @@ import (
 	"sync"
 )
 
-// Live reads the pages from files again before each request to next, so that
-// an edit shows when the browser reloads. It shows the error of a page that
-// doesn't render. It serves one request at a time, and is only for running
-// the site locally.
+// Live reloads pages on each request and displays render errors. It serializes
+// requests and is for local development only.
 func Live(files fs.FS, next http.Handler) http.Handler {
 	var lock sync.Mutex
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

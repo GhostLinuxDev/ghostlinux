@@ -80,8 +80,6 @@ func TestTagRelease(t *testing.T) {
 		t.Fatalf("tag message %q", message)
 	}
 
-	// A copy of the app in an ignored folder, as the checks make, is not
-	// the code at that commit.
 	git("checkout", "-q", "main")
 	testutil.NoError(t, os.WriteFile(filepath.Join(root, ".gitignore"), []byte("/copy\n"), 0644))
 	git("add", ".gitignore")
@@ -94,8 +92,6 @@ func TestTagRelease(t *testing.T) {
 		t.Fatal("tagged a release built from an untracked folder")
 	}
 
-	// ghost's own repository, whose canary app is deployed only to test,
-	// tags no releases.
 	testutil.NoError(t, os.WriteFile(filepath.Join(root, "go.mod"), []byte("module "+repo.Ghost+"\n\ngo 1.27.0\n"), 0644))
 	git("add", "go.mod")
 	git("commit", "-qm", "ghost")

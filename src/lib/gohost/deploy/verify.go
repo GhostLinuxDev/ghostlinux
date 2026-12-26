@@ -16,21 +16,17 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/route"
 )
 
-// Trust is what a host checks a stored release against before starting it.
-// A release is checked when it is uploaded, and again at every start, so a
-// file that changed on the disk since then does not run.
+// Trust verifies releases on upload and every start to detect on-disk changes.
 type Trust struct {
 	// App is the name of the service the host runs.
 	App string
-	// Kind is KindService for a background service, KindHelper for a helper,
-	// and empty for the app.
+	// Kind is empty for the app, KindService or KindHelper otherwise.
 	Kind    string
 	Keyring *keys.Keyring
 }
 
-// Verify checks the release id in the store at root. A release must have a
-// manifest signed by one of the host's keys, for this app, which matches the
-// executable.
+// Verify checks the authorized signature, app identity and executable against the
+// stored manifest.
 func (t Trust) Verify(root, id string) error {
 	_, err := t.Release(root, id)
 	return err
@@ -40,13 +36,11 @@ func (t Trust) Verify(root, id string) error {
 type Release struct {
 	// Helpers are the helpers the release may run, which only an app's may.
 	Helpers []string
-	// Limits are the limits on a request it asked for, which only an app's
-	// may.
+	// Only apps may request proxy limits.
 	Limits route.Limits
 }
 
-// Release checks the release id in the store at root as Verify does, and
-// returns what its signed manifest asks of the node.
+// Release verifies the stored release and returns its node requirements.
 func (t Trust) Release(root, id string) (Release, error) {
 	if !apprelease.ValidName(id) {
 		return Release{}, errors.New("invalid release ID")
@@ -75,8 +69,7 @@ func (t Trust) Release(root, id string) (Release, error) {
 
 var errReleaseTooLarge = errors.New("release field exceeds the size limit")
 
-// checkManifest applies the same policy at upload and startup. Each caller
-// first verifies the signature with the keys allowed for that operation.
+// Apply the same upload and startup policy after verifying signer permissions.
 func checkManifest(data []byte, app, kind, id string) (apprelease.Manifest, Release, error) {
 	var m apprelease.Manifest
 	if err := json.Unmarshal(data, &m); err != nil {
@@ -96,9 +89,7 @@ func checkManifest(data []byte, app, kind, id string) (apprelease.Manifest, Rele
 	return m, options, err
 }
 
-// namesRelease reports whether id names the release of the signed manifest:
-// the ID apprelease gives it, or the SHA-256 of its executable, the ID a
-// release had before, which a node keeps releases from then by.
+// Accept manifest IDs and legacy executable hashes for stored releases.
 func namesRelease(id string, manifest apprelease.Manifest) bool {
 	return id == apprelease.ID(manifest) || id == manifest.SHA256
 }

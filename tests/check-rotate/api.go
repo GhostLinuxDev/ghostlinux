@@ -15,10 +15,8 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
-// call sends one request to a node's deploy API as the holder of key, and
-// returns the status and the start of the body. A node that refuses the key
-// ends the TLS handshake, which is an error. The node's certificate may be
-// signed by any of the check's deploy keys.
+// Trust all test certificate signers and present key to the deploy API. A rejected
+// key may fail during the TLS handshake.
 func (c *checker) call(n *node, key *deployKey, method, path string, body []byte) (int, []byte, error) {
 	certificate, err := deploykey.ClientCertificate(ed25519.NewKeyFromSeed(key.seed))
 	if err != nil {
@@ -52,8 +50,7 @@ func (c *checker) call(n *node, key *deployKey, method, path string, body []byte
 	return response.StatusCode, data, nil
 }
 
-// expectRefused checks that a node will not talk to the holder of key at
-// all, for any request: it ends the handshake, or at least answers 403.
+// Accept refusal during TLS or an HTTP 403.
 func (c *checker) expectRefused(n *node, key *deployKey) error {
 	requests := []struct{ method, path string }{
 		{http.MethodGet, "/v1/status"},
@@ -71,8 +68,6 @@ func (c *checker) expectRefused(n *node, key *deployKey) error {
 	return nil
 }
 
-// putKeyList sends a node a signed key list read from file, as ghost does,
-// with the current deploy key, and returns the node's answer.
 func (c *checker) putKeyList(n *node, file string) (int, []byte, error) {
 	data, err := os.ReadFile(file)
 	if err != nil {

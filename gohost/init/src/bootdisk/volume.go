@@ -18,8 +18,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 )
 
-// volumesDir holds each attached volume GoHost has mounted, by its name.
-// Only root can reach it: a release sees its own volume at /data.
+// Only root sees all volumes. Each release sees its own at /data.
 const volumesDir = "/run/private/volumes"
 
 // VolumeFlags keep a volume for data: nothing on it runs or gains privileges.
@@ -31,8 +30,7 @@ var mountedVolumes struct {
 	names map[string]bool
 }
 
-// VolumePath returns where GoHost mounted the volume called name, for the
-// child that starts a release, or "" for no volume.
+// VolumePath returns the host mount path or "" for no volume.
 func VolumePath(name string) (string, error) {
 	if name == "" {
 		return "", nil
@@ -43,14 +41,9 @@ func VolumePath(name string) (string, error) {
 	return filepath.Join(volumesDir, name), nil
 }
 
-// MountVolume mounts the volume selected for this release and returns its
-// name for the child process. An empty selection needs no mount.
-//
-// A volume belongs to one user: the app's, or one service's, which comes
-// from the service's name and so is the same on every node. A new volume's
-// top folder is root's, and is given to the first user to name the volume.
-// Nothing below it is changed. A volume whose top folder is another user's
-// is refused, so one release never gets another's data.
+// MountVolume skips empty selections. The first app or service to claim a
+// root-owned volume takes ownership of its top directory only. Reject other owners
+// to isolate data across releases and nodes.
 func MountVolume(name string, uid int) (string, error) {
 	if name == "" {
 		return "", nil
@@ -107,17 +100,13 @@ func MountVolume(name string, uid int) (string, error) {
 	return name, nil
 }
 
-// volumeDevice returns the SCSI disk called name, by its serial number or
-// its device identification, which is how a host names an attached volume. The device's own name, such as sda,
-// says nothing: it is only the order the disks were found in.
+// Match SCSI identifiers because names like sda depend on discovery order.
 func volumeDevice(name string) (string, error) {
 	devices, err := filepath.Glob("/run/dev/sd*")
 	if err != nil {
 		return "", err
 	}
 	found := ""
-	// seen says what each disk is called, for the error when none is the
-	// volume.
 	var seen []string
 	for _, device := range devices {
 		// A whole disk, such as sda or sdaa, and not a partition of one.
@@ -148,10 +137,8 @@ func volumeDevice(name string) (string, error) {
 	return found, nil
 }
 
-// checkVolumeFilesystem refuses a disk that is not ext4, as a node never
-// formats one, and one whose filesystem has recorded errors, which needs a
-// check that a node cannot run. A filesystem that was not unmounted cleanly
-// is fine: mounting it replays its journal.
+// Require ext4 without recorded errors. Mount replays an unclean journal, but
+// nodes cannot format disks or run fsck.
 func checkVolumeFilesystem(device string) error {
 	_, _, state, ok := ext4Identity(device)
 	if !ok {
@@ -165,8 +152,7 @@ func checkVolumeFilesystem(device string) error {
 	return nil
 }
 
-// closeVolumes leaves every volume clean before the node stops. Call it
-// after the app and the services have stopped.
+// Close volumes only after all workloads stop.
 func closeVolumes() {
 	mountedVolumes.mu.Lock()
 	defer mountedVolumes.mu.Unlock()
@@ -177,8 +163,7 @@ func closeVolumes() {
 	}
 }
 
-// sgIO is the kernel's struct sg_io_hdr, for the SG_IO ioctl, on a 64-bit
-// machine.
+// sgIO mirrors Linux's 64-bit sg_io_hdr for SG_IO.
 type sgIO struct {
 	interfaceID    int32
 	dxferDirection int32
@@ -204,10 +189,7 @@ type sgIO struct {
 	info           uint32
 }
 
-// diskNames returns what the SCSI disk at device is called: its serial
-// number, or, from a disk that gives none, as DigitalOcean's volumes give
-// none, the names in its device identification. The node has no udev and
-// mounts no /sys, so it asks the disk itself.
+// Without udev or /sys, query SCSI directly for the serial or device names.
 func diskNames(device string) ([]string, error) {
 	f, err := os.Open(device)
 	if err != nil {
@@ -235,8 +217,7 @@ func diskNames(device string) ([]string, error) {
 	return names, nil
 }
 
-// scsiInquiry asks the SCSI disk f for one of its Vital Product Data pages,
-// with an INQUIRY, and returns the page.
+// scsiInquiry reads a SCSI Vital Product Data page.
 func scsiInquiry(f *os.File, pageCode byte) ([]byte, error) {
 	const (
 		sgIOCommand   = 0x2285
@@ -276,9 +257,7 @@ func scsiInquiry(f *os.File, pageCode byte) ([]byte, error) {
 	return page[:answered], nil
 }
 
-// VolumeSpace returns the size and free space of the volume called name, in
-// bytes, if GoHost has mounted it. Free counts what the volume's owner can
-// still write.
+// VolumeSpace reports mounted capacity and owner-available space in bytes.
 func VolumeSpace(name string) (int64, int64, bool) {
 	mountedVolumes.mu.Lock()
 	mounted := mountedVolumes.names[name]

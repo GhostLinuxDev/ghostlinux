@@ -1,7 +1,6 @@
 //go:build linux
 
-// Package app is GoHost itself: it boots the node as PID 1, supervises the manager,
-// proxy and workloads, and owns the boot disk.
+// Package app runs PID 1, owns the boot disk and supervises node processes.
 package app
 
 import (
@@ -26,8 +25,7 @@ const (
 	shutdownWait = 5 * time.Second
 )
 
-// Run boots the node and runs it until it powers off. GoHost also starts
-// itself with arguments, to confine a release before running it.
+// Run boots the node or, on re-exec, confines a release before launch.
 func Run() {
 	if err := sandbox.ExecChild(os.Args); err != nil {
 		log.Fatal(err)
@@ -48,8 +46,6 @@ func Run() {
 	halt("powering off", syscall.LINUX_REBOOT_CMD_POWER_OFF)
 }
 
-// restarting is set when the node is to restart once it has stopped, in
-// place of powering off.
 var restarting atomic.Bool
 
 func bootConsole() io.Writer {
@@ -62,8 +58,7 @@ func bootConsole() io.Writer {
 	return output
 }
 
-// runApp runs a node from its boot disk. An image booted with no disk, as
-// make check and make check-dhcp boot one, runs the app built into it instead.
+// Diskless boot checks run the built-in app.
 func runApp(ctx context.Context, stop context.CancelFunc, output io.Writer) {
 	err := network.BringUpLoopback()
 	if err != nil {
@@ -83,8 +78,7 @@ func runApp(ctx context.Context, stop context.CancelFunc, output io.Writer) {
 	supervise(ctx, output)
 }
 
-// halt stops the node for good: it leaves the boot disk clean, then powers
-// off or restarts as command says. what names that for the console.
+// Clean the boot disk before shutdown or restart.
 func halt(what string, command int) {
 	log.Printf("GoHost init: %s", what)
 
@@ -141,8 +135,8 @@ func supervise(ctx context.Context, output io.Writer) {
 	}
 }
 
-// stopChild requests a graceful exit, then kills and reaps an unresponsive
-// child. The caller owns the wait channel or listens for its closure.
+// stopChild escalates to kill and reap on timeout. The caller owns the wait
+// channel or watches for closure.
 func stopChild[T any](name string, cmd *exec.Cmd, done <-chan T, wait time.Duration) T {
 	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil && err != os.ErrProcessDone {
 		log.Printf("GoHost %s: signal: %v", name, err)

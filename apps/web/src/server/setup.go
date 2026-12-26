@@ -26,16 +26,14 @@ type Server struct {
 	feed     *updates.Feed
 }
 
-// Setup prepares the pages and server and verifies the feed's key list
-// against the pinned root fingerprint.
+// Setup prepares the server and checks the feed's keys against the pinned root.
 func Setup(files fs.FS, keyList []byte, root string) (*Server, error) {
 	// Log lines go to stdout as JSON.
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 	if os.Geteuid() == 0 || os.Getegid() == 0 {
 		return nil, fmt.Errorf("the website must run without root privileges")
 	}
-	// make run names the web app's folder in LIVE_FILES, to serve the files
-	// in it as they are edited. A node never sets it.
+	// Only local make run sets LIVE_FILES for live reloads.
 	live := os.Getenv("LIVE_FILES")
 	if live != "" {
 		files = os.DirFS(live)
@@ -75,9 +73,7 @@ func newHTTPServer(handler http.Handler) *http.Server {
 	}
 }
 
-// appListener listens on the loopback port in PORT, which GoHost sets and
-// forwards requests to. Without PORT it listens on port 8080 of this
-// machine, for go run.
+// appListener uses loopback on PORT, defaulting to 8080 for go run.
 func appListener() (net.Listener, error) {
 	port := os.Getenv("PORT")
 	if port == "" {

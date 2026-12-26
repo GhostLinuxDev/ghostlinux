@@ -9,22 +9,17 @@ import (
 // Upgrade is what ghost upgrade reports for one host.
 type Upgrade struct {
 	Host string `json:"host"`
-	// Release names what was sent: release 2026.12.4, or build
-	// local-3f2a9c81d0e4.
+	// Release identifies a published release or local build.
 	Release string `json:"release"`
-	// GoHost is the SHA-256 of the GoHost executable the node runs, and
-	// Previous the one it ran before. They are equal when the initramfs
-	// changed something else, such as the CA bundle.
+	// GoHost hashes can match across an initramfs update, e.g. a CA change.
 	GoHost   string `json:"gohost"`
 	Previous string `json:"previous,omitempty"`
 	// Initramfs is the SHA-256 of the boot file the node started from.
 	Initramfs string `json:"initramfs"`
-	// Kernel is the SHA-256 of the kernel the node started from, and
-	// PreviousKernel the one it ran before.
+	// Kernel and PreviousKernel are SHA-256 hashes.
 	Kernel         string `json:"kernel,omitempty"`
 	PreviousKernel string `json:"previous_kernel,omitempty"`
-	// KernelRelease is the release the running kernel gives, such as 7.3.7,
-	// and PreviousKernelRelease the one before.
+	// KernelRelease and PreviousKernelRelease are kernel version strings.
 	KernelRelease         string `json:"kernel_release,omitempty"`
 	PreviousKernelRelease string `json:"previous_kernel_release,omitempty"`
 	// Restarted is false when the node already ran these files.

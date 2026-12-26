@@ -15,8 +15,6 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/route"
 )
 
-// freshGuard starts every count again and collects the events the guard
-// sends.
 func freshGuard(t *testing.T) *[]events.Event {
 	t.Helper()
 	requests = ratelimit.New(requestLimit, requestWindow)
@@ -33,8 +31,6 @@ func freshGuard(t *testing.T) *[]events.Event {
 	return &sent
 }
 
-// guarded sends a request for target from remote through the guard, and
-// reports its status and whether the app saw it.
 func guarded(target, remote string) (int, bool) {
 	reached := false
 	app := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached = true })

@@ -17,30 +17,21 @@ import (
 )
 
 const (
-	// releaseOutput is where make release-hashes puts a release's files, in
-	// the checkout.
 	releaseOutput = "output/release"
-	// releaseHashesLog is the SHA-256 of each file make release-hashes
-	// built, one "hash  name" a line, as CI's artifact holds it too.
+	// CI and local builds use one SHA-256 and filename per line.
 	releaseHashesLog = "output/log/release-hashes.log"
 )
 
-// isNodeFile reports whether name, a file make release-hashes built, is one a
-// node runs, and so goes in the manifest. ghost's own binaries are released
-// with its v tags.
+// Include only node files in the manifest. CLI binaries ship with v tags.
 func isNodeFile(name string) bool {
 	return name == Kernel || name == Initramfs || (strings.HasPrefix(name, "gohost-linux-") && strings.HasSuffix(name, ".img") && !isPrivateFile(name))
 }
 
-// isPrivateFile reports whether name is one of the files that carry the
-// operator's key list, the private image and its boot file, which make image
-// builds only with a key list and which a release never holds.
+// Never publish private images or boot files containing the operator's list.
 func isPrivateFile(name string) bool {
 	return name == "initramfs-keys.cpio.gz" || (strings.HasPrefix(name, "gohost-linux-") && strings.HasSuffix(name, "-keys.img"))
 }
 
-// checkNoPrivateFiles refuses a release that holds a file carrying the
-// operator's key list.
 func checkNoPrivateFiles(files []release.File) error {
 	for _, file := range files {
 		if isPrivateFile(file.Name) {
@@ -50,15 +41,10 @@ func checkNoPrivateFiles(files []release.File) error {
 	return nil
 }
 
-// Verify builds the release's files in the checkout at root with
-// build, checks that they are those CI built for the release's tag, and signs
-// their manifest with the deploy key. The tag must be signed and its commit on
-// main, and the user is asked about any commit since the last release that is
-// not signed by a key they trust. The checkout must have no change to a
-// tracked file. One not at the tag is checked out at it for the build, in
-// place, so that the build's caches are kept, and returned afterwards to the
-// branch or commit it was at. CI's build is fetched first, so a release CI
-// has not built stops verify before the longer build here.
+// Verify requires a signed tag on main and a clean tracked tree. It prompts for
+// untrusted commits since the last release, fetches CI artifacts before building
+// and signs only matching output. Build in place to reuse caches, then restore the
+// original branch or commit.
 func Verify(root, secrets string, version release.Version, oldestGhost string, build func() error, host Host, out io.Writer) error {
 	tag := version.Tag()
 	commit, err := repo.Git(root, "rev-parse", "--verify", "--quiet", tag+"^{commit}")
@@ -155,8 +141,7 @@ func Verify(root, secrets string, version release.Version, oldestGhost string, b
 	return nil
 }
 
-// readReleaseHashes reads a release-hashes log and checks each file it names
-// in dir against it, returning the files in the log's order.
+// Verify files against the release-hashes log and preserve log order.
 func readReleaseHashes(log, dir string) ([]release.File, error) {
 	data, err := os.ReadFile(log)
 	if err != nil {
@@ -189,8 +174,7 @@ func readReleaseHashes(log, dir string) ([]release.File, error) {
 	return files, nil
 }
 
-// sameHashes returns nil if both builds made the same files with the same
-// hashes.
+// sameHashes compares file sets and hashes.
 func sameHashes(local, ci []release.File) error {
 	var differ []string
 	for _, file := range local {

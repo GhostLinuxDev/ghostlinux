@@ -54,8 +54,6 @@ func TestDeploy(t *testing.T) {
 		write(filepath.Join(bin, "manifest.sig"), signature)
 
 		var uploaded, activated, rolledBack, configSent atomic.Bool
-		// authorized reports whether a request carries an intent signed for this
-		// host's one-time value, the release and an empty config.
 		const nonce = "one-time value"
 		authorized := func(r *http.Request, release string) bool {
 			var request intent.Signed

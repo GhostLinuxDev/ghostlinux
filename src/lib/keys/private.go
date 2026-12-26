@@ -43,8 +43,7 @@ func (s ed25519Signer) Sign(message []byte) ([]byte, error) {
 	return ed25519.Sign(s.key, message), nil
 }
 
-// A HybridKey is an ML-DSA-65 key and an Ed25519 key made from one seed, so
-// that it is kept as one sealed file with one passphrase.
+// HybridKey combines ML-DSA-65 and Ed25519 under one passphrase and seed.
 type HybridKey struct {
 	seed []byte
 	ml   *mldsa.PrivateKey
@@ -59,8 +58,7 @@ func GenerateHybridKey() (*HybridKey, error) {
 	return NewHybridKey(seed)
 }
 
-// NewHybridKey makes the hybrid key of seed. Each half is made from the seed
-// through HKDF-SHA256 with a label of its own.
+// NewHybridKey derives each half with a distinct HKDF-SHA256 label.
 func NewHybridKey(seed []byte) (*HybridKey, error) {
 	if len(seed) != SeedSize {
 		return nil, errors.New("invalid hybrid key seed length")

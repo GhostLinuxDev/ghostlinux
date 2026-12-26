@@ -18,8 +18,8 @@ func fileHash(path string) ([32]byte, error) {
 	return sha256.Sum256(data), nil
 }
 
-// checkPrevious starts on the tagged image, then sends the working
-// tree's unmodified kernel and initramfs through the normal upgrade API.
+// Upgrade the untouched tagged image through the normal API using the working
+// tree's boot files.
 func (c *checker) checkPrevious() error {
 	vm, err := c.boot(1, false)
 	if err != nil {

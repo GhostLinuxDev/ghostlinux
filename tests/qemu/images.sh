@@ -1,6 +1,5 @@
 #!/bin/sh
-# Prepare offline copies of the normal disks for QEMU. Only /out is writable
-# on the host. The release images and their initramfs stay byte-for-byte intact.
+# Only /out is writable. Keep release disks and initramfs intact.
 set -eu
 umask 077
 cd "$(mktemp -d)"
@@ -8,8 +7,7 @@ name=app.localhost
 base=gohost-linux-$1
 test -s "/images/$base.img" || { echo "Run make image first." >&2; exit 1; }
 
-# Keep the same test identity until the source image changes, so that
-# start-image can keep the settings and releases on an existing QEMU disk.
+# Keep the same identity until the image changes so QEMU disks retain state.
 if [ /out/web.crt -nt "/images/$base.img" ] && [ /out/web.crt -nt "$0" ] &&
    [ -s /out/node.img ] && openssl x509 -in /out/web.crt -checkend 2592000 -noout >/dev/null; then
 	if [ -s "/images/$base-keys.img" ]; then
@@ -19,8 +17,8 @@ if [ /out/web.crt -nt "/images/$base.img" ] && [ /out/web.crt -nt "$0" ] &&
 	fi
 fi
 
-# autocert.DirCache stores the ECDSA key followed by its certificate under
-# the DNS name. No test key or special TLS mode is compiled into the proxy.
+# Match autocert.DirCache's key-then-certificate format without embedding a test
+# identity in the proxy.
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
 	-days 365 -subj "/CN=$name" -addext "subjectAltName=DNS:$name" \
 	-addext 'basicConstraints=critical,CA:FALSE' -addext 'extendedKeyUsage=serverAuth' \

@@ -18,8 +18,7 @@ type node struct {
 	vm                    *qemu.Machine
 }
 
-// bootAll starts the two nodes together and waits for each one's deploy
-// API. None has settings yet, so nothing else can be asked of them.
+// Only the deploy API is available before enrolment.
 func (c *checker) bootAll() error {
 	for _, n := range c.nodes() {
 		err := c.boot(n)
@@ -52,9 +51,7 @@ func (c *checker) boot(n *node) error {
 	return nil
 }
 
-// enrol makes a new node what its host entry says, by ghost enrol run in its
-// service's folder. The fingerprint comes from the console, where a person
-// would read it. ghost signs its certificate with the deploy key.
+// Use the console fingerprint to enrol each node from its host entry.
 func (c *checker) enrol(n *node) error {
 	fingerprint, err := n.vm.Fingerprint()
 	if err != nil {

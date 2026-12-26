@@ -7,15 +7,11 @@ import (
 	"syscall"
 )
 
-// fileLimit is how many files and connections GoHost may hold open, and each
-// app, service and proxy it starts. The kernel gives PID 1 at most 4,096,
-// which the proxy alone could use: it holds up to 2,000 clients on port
-// 443, each of which may hold a connection to the app as well.
+// PID 1's default 4,096 descriptors barely cover 2,000 proxy clients with one
+// upstream connection each.
 const fileLimit = 16384
 
-// raiseFileLimit raises the limit on open files to fileLimit. Only root can
-// raise the hard limit. Apps and services inherit the limit, since Go passes
-// on a limit the program set itself.
+// Raise the hard limit as root before starting children so they inherit it.
 func raiseFileLimit() {
 	var limit syscall.Rlimit
 	err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &limit)

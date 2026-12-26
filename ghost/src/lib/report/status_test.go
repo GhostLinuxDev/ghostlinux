@@ -103,8 +103,6 @@ func TestUpdatesShort(t *testing.T) {
 	}
 }
 
-// statusFixture is a healthy node running the local build, as ghost status
-// sees it.
 func statusFixture() View {
 	checked := time.Date(2026, 12, 13, 22, 0, 0, 0, time.UTC)
 	var restarts uint64
@@ -117,8 +115,6 @@ func statusFixture() View {
 	return View{Host: "production", Address: "203.0.113.10:44678", Status: status, Local: strings.Repeat("a", 64), Now: checked}
 }
 
-// A healthy node's status is the app's state and releases, the system and
-// the disk, with releases by their first 12 characters.
 func TestPrintStatus(t *testing.T) {
 	var out strings.Builder
 	PrintStatus(&out, statusFixture())
@@ -135,9 +131,7 @@ func TestPrintStatus(t *testing.T) {
 	}
 }
 
-// What is wrong shows without -v: a startup error, restarts, an activation
-// error, a selected release that is not running and a local build that is
-// not deployed.
+// Problems must appear even without -v.
 func TestPrintStatusShowsProblems(t *testing.T) {
 	view := statusFixture()
 	restarts := uint64(3)
@@ -162,8 +156,6 @@ func TestPrintStatusShowsProblems(t *testing.T) {
 	}
 }
 
-// A volume shows under the disk by its name, with its free space and size
-// once the node has mounted it, and no line shows when there is none.
 func TestPrintStatusVolume(t *testing.T) {
 	tests := []struct {
 		volume *nodeclient.Volume

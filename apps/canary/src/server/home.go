@@ -23,21 +23,15 @@ type appInfo struct {
 	Hostname   string `json:"hostname"`
 	IP         string `json:"ip"`
 	AppVersion string `json:"app_version"`
-	// GohostRelease is the release of Ghost Linux the node booted, from
-	// GOHOST_RELEASE, such as 2026.12.7, or empty if GoHost does not say.
+	// GohostRelease is GOHOST_RELEASE, or empty if unset.
 	GohostRelease string `json:"gohost_release,omitempty"`
-	// Config is CHECK_CONFIG, from the config the app read when it started.
-	// GoHost's checks set it.
+	// Config is CHECK_CONFIG at startup.
 	Config string `json:"config,omitempty"`
 	// Root says what the app's root holds now, for GoHost's checks.
 	Root string `json:"root"`
-	// Helpers is what each helper in /helpers printed when the app ran it,
-	// as name=line, in order of name and separated by "; ", for GoHost's
-	// checks.
+	// Helpers lists each helper's first line as name=line, sorted by name.
 	Helpers string `json:"helpers,omitempty"`
-	// Data says what the app found at /data, the volume its release names:
-	// the owner of its top folder and the release that first wrote to it.
-	// It is empty for an app with no volume.
+	// Data reports owner and first writer, or "" without a volume.
 	Data string `json:"data,omitempty"`
 }
 
@@ -57,9 +51,8 @@ func infoHandler(w http.ResponseWriter, r *http.Request) {
 // dataDir is where GoHost puts the volume an app names in ghost.json.
 const dataDir = "/data"
 
-// describeData says who owns the app's volume and which release first wrote
-// to it, such as "owner=65534 kept=4f2a…", writing that release's name the
-// first time. An app with no volume has no /data, and gets "".
+// describeData records the first release to use /data and reports it with the
+// directory owner. It returns "" without a volume.
 func describeData(version string) string {
 	info, err := os.Stat(dataDir)
 	if err != nil {
@@ -85,9 +78,8 @@ func describeData(version string) string {
 // helpersDir is where GoHost puts the helpers an app lists in ghost.json.
 const helpersDir = "/helpers"
 
-// runHelpers runs each helper GoHost gave the app, with no arguments and an
-// empty environment, and returns the first line each printed, or why it did
-// not run, as name=line. An app that lists no helpers has none.
+// runHelpers runs each helper without arguments or environment and reports its
+// first line or error.
 func runHelpers(ctx context.Context) string {
 	entries, err := os.ReadDir(helpersDir)
 	if err != nil {
@@ -109,8 +101,6 @@ func runHelpers(ctx context.Context) string {
 	return strings.Join(helpers, "; ")
 }
 
-// describeRoot says whether the app's config file, /proc and GoHost's own
-// files are there, such as "config=absent proc=absent private=absent".
 func describeRoot() string {
 	paths := []struct{ name, path string }{
 		{"config", os.Getenv(config.FileVariable)},

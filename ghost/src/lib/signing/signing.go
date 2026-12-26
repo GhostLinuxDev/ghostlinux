@@ -1,6 +1,5 @@
-// Package signing keeps ghost's deploy key, the Ed25519 key that signs
-// releases and intents and identifies ghost to the deploy API, in the
-// secrets folder, sealed with a passphrase if the operator sets one.
+// Package signing manages the deploy key used for releases, intents and deploy API
+// authentication.
 package signing
 
 import (
@@ -21,8 +20,8 @@ func Path(secrets string) string {
 	return filepath.Join(secrets, "deploy", "key")
 }
 
-// Generate creates a deploy key and returns its public key. The key has no
-// passphrase until ghost passphrase sets one.
+// Generate returns the new deploy key's public key. Use ghost passphrase to
+// encrypt the private key.
 func Generate(secrets string) (string, error) {
 	path := Path(secrets)
 	err := config.CheckIgnored(path)
@@ -48,12 +47,10 @@ func Generate(secrets string) (string, error) {
 // Passphrase is how ghost asks for the deploy key's passphrase.
 var Passphrase = passphrase.Key{Name: "deploy key", Variable: "GHOST_PASSPHRASE"}
 
-// opened holds keys already opened in this run, by path, so that a
-// command asks for the passphrase once.
+// Cache by path to prompt once per command.
 var opened = map[string]ed25519.PrivateKey{}
 
-// Load returns the deploy key. It asks for the passphrase of a key that has
-// one.
+// Load prompts only for encrypted deploy keys.
 func Load(secrets string) (ed25519.PrivateKey, error) {
 	path := Path(secrets)
 	key, found := opened[path]
@@ -86,9 +83,8 @@ func readSeed(secrets string) ([]byte, bool, error) {
 	return data, false, nil
 }
 
-// SetPassphrase protects the deploy key with a new passphrase, replacing
-// any it has. The key itself, and so its public key, does not change. It
-// reports whether the key had a passphrase before.
+// SetPassphrase changes protection without rotating the key and reports whether it
+// was protected before.
 func SetPassphrase(secrets string) (bool, error) {
 	seed, sealed, err := readSeed(secrets)
 	if err != nil {
@@ -105,9 +101,7 @@ func SetPassphrase(secrets string) (bool, error) {
 	return sealed, replace(secrets, replacement)
 }
 
-// RemovePassphrase stores the deploy key without its passphrase. The key
-// itself, and so its public key, does not change. It reports whether the key
-// had a passphrase.
+// RemovePassphrase preserves the key and reports whether it was protected.
 func RemovePassphrase(secrets string) (bool, error) {
 	seed, sealed, err := readSeed(secrets)
 	if err != nil || !sealed {
@@ -153,8 +147,7 @@ func ReplaceFile(path string, data []byte, mode os.FileMode) error {
 	return err
 }
 
-// WriteNewFile writes a key file, or another file kept with keys, that must
-// not exist yet, and removes it again if the write fails.
+// WriteNewFile requires a new path and removes partial writes on failure.
 func WriteNewFile(path string, data []byte, mode os.FileMode) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {

@@ -21,8 +21,7 @@ type verifiedIntent struct {
 	signer Signer
 }
 
-// readIntent returns the signed intent in a request. It checks the signature,
-// the app and its kind, which do not depend on the host's state.
+// Verify the signature, app and kind independently of host state.
 func (s *Server) readIntent(w http.ResponseWriter, r *http.Request) (verifiedIntent, bool) {
 	var request intent.Signed
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
@@ -52,10 +51,8 @@ func (s *Server) readIntent(w http.ResponseWriter, r *http.Request) (verifiedInt
 	return signed, true
 }
 
-// checkActivation checks the parts of an intent that only an activation or a
-// rollback uses: its health check. A background service has no health path,
-// and its timeout is how long it must stay up. A helper never runs, and its
-// intent has the same form as a service's.
+// Services use the timeout as a settling period without a path. Helpers use the
+// same intent format but never run.
 func (s *Server) checkActivation(w http.ResponseWriter, signed intent.Intent) bool {
 	if signed.Remove {
 		fail(w, 403, "intent", "deploy intent asks for a removal")
@@ -79,8 +76,6 @@ func (s *Server) checkActivation(w http.ResponseWriter, signed intent.Intent) bo
 	return true
 }
 
-// verifyIntent returns the intent, and the key that signed it, if that is one
-// of the host's keys.
 func (s *Server) verifyIntent(request intent.Signed) (verifiedIntent, error) {
 	err := errors.New("this host has no deploy public key")
 	for _, key := range s.Keyring.Keys(keys.ScopeDeploy, s.appName()) {
@@ -102,8 +97,7 @@ func newNonce() string {
 	return hex.EncodeToString(value[:])
 }
 
-// useNonce reports whether nonce is the value this host last gave out, and
-// retires it. The caller holds mu.
+// Consume the current nonce on a match. Caller holds mu.
 func (s *Server) useNonce(nonce string) bool {
 	if s.nonce == "" || subtle.ConstantTimeCompare([]byte(nonce), []byte(s.nonce)) != 1 {
 		return false

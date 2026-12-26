@@ -1,6 +1,5 @@
-// Package keys holds the keys a node trusts and how it trusts them: public
-// keys that name their algorithm, such as ed25519:<64 hex digits>, signed
-// envelopes, and versioned key lists signed by roots.
+// Package keys manages algorithm-tagged public keys, signed envelopes and
+// versioned trust lists.
 package keys
 
 import (
@@ -17,13 +16,10 @@ import (
 // algEd25519 names an Ed25519 key, written as 64 hex digits.
 const algEd25519 = "ed25519"
 
-// algMLDSA65Ed25519 names a hybrid key: an ML-DSA-65 public key followed by an
-// Ed25519 one, written as hex. Its signatures hold one of each, and are good
-// only if both verify.
+// Encode ML-DSA-65 before Ed25519. Both signatures must verify.
 const algMLDSA65Ed25519 = "mldsa65-ed25519"
 
-// A PublicKey is a public key that names its algorithm. The zero PublicKey
-// is no key, and verifies nothing.
+// PublicKey includes the algorithm. Its zero value verifies nothing.
 type PublicKey struct {
 	algorithm string
 	raw       []byte
@@ -34,8 +30,7 @@ func Ed25519Key(key ed25519.PublicKey) PublicKey {
 	return PublicKey{algEd25519, bytes.Clone(key)}
 }
 
-// ParsePublicKey reads a key written as algorithm:hex. Every key names its
-// algorithm, so bare hex is refused.
+// ParsePublicKey requires algorithm:hex and rejects bare hex.
 func ParsePublicKey(text string) (PublicKey, error) {
 	algorithm, encoded, named := strings.Cut(text, ":")
 	if !named {
@@ -67,8 +62,7 @@ func (k PublicKey) Algorithm() string { return k.algorithm }
 // IsZero reports whether k is no key.
 func (k PublicKey) IsZero() bool { return k.algorithm == "" }
 
-// Ed25519 returns the key as an Ed25519 key, for TLS, and false if it is of
-// another algorithm.
+// Ed25519 returns false for other algorithms.
 func (k PublicKey) Ed25519() (ed25519.PublicKey, bool) {
 	if k.algorithm != algEd25519 {
 		return nil, false
@@ -89,9 +83,8 @@ func (k PublicKey) Equal(other PublicKey) bool {
 	return k.algorithm == other.algorithm && bytes.Equal(k.raw, other.raw)
 }
 
-// Fingerprint returns the SHA-256 of the key as algorithm:hex, so that it
-// names the algorithm too, written as sha256:hex. Anyone can check it with
-// shasum -a 256 over the key's text, with no newline.
+// Fingerprint returns sha256:hex over algorithm:hex without a trailing newline,
+// matching shasum -a 256.
 func (k PublicKey) Fingerprint() string {
 	sum := sha256.Sum256([]byte(k.String()))
 	return "sha256:" + hex.EncodeToString(sum[:])

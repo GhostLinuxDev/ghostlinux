@@ -5,8 +5,7 @@ import "time"
 // Status is a host's status, as its deploy API gives it.
 type Status struct {
 	App string `json:"app"`
-	// Kind is "service" in a background service's status and "helper" in a
-	// helper's.
+	// Kind is "service" or "helper" for non-app releases.
 	Kind     string  `json:"kind,omitempty"`
 	Current  string  `json:"current"`
 	Previous string  `json:"previous"`
@@ -23,58 +22,42 @@ type Status struct {
 		FinishedAt *time.Time `json:"finished_at,omitempty"`
 	} `json:"activation"`
 	Logs []string `json:"logs,omitempty"`
-	// Services are the node's background services and their running
-	// releases, in the app's status.
+	// Services maps service names to running releases.
 	Services map[string]string `json:"services,omitempty"`
-	// Helpers are the node's helpers and their selected releases, in the
-	// app's status.
+	// Helpers maps helper names to selected releases.
 	Helpers map[string]string `json:"helpers,omitempty"`
-	// GoHost is the SHA-256 of the GoHost executable the node runs,
-	// Initramfs of the boot file it started from, and Kernel of the kernel
-	// it booted. A background service's status has none of them.
+	// Running binary and boot file hashes (SHA-256), omitted for services.
 	GoHost    string `json:"gohost,omitempty"`
 	Initramfs string `json:"initramfs,omitempty"`
 	Kernel    string `json:"kernel,omitempty"`
 	// KernelRelease is the release the running kernel gives, such as 7.3.7.
 	KernelRelease string `json:"kernel_release,omitempty"`
-	// Boot says how long the node's last boot took, stage by stage, and
-	// UptimeMS how long its kernel has run. A service's status gives neither.
+	// Services omit boot timings and kernel uptime.
 	Boot     BootTimes `json:"boot,omitzero"`
 	UptimeMS int64     `json:"uptime_ms,omitempty"`
-	// ReleaseIDs is "manifest" from a node that names a release by the ID
-	// apprelease gives it, and empty from one that names it by the SHA-256 of
-	// its executable.
+	// ReleaseIDs is "manifest" or empty for legacy executable hashes.
 	ReleaseIDs string `json:"release_ids,omitempty"`
-	// MaxReleaseMB is the most a release may set max_release_mb to on
-	// the node, in MiB. A GoHost from before releases could set it gives none.
+	// MaxReleaseMB caps max_release_mb in MiB on supported nodes.
 	MaxReleaseMB int64 `json:"max_release_mb,omitempty"`
 	// Nonce is the host's one-time value for a deploy intent.
 	Nonce string `json:"nonce,omitempty"`
-	// KeyLists is the version of each key list the node holds, by name. A
-	// node given no roots holds none, and trusts its image's keys.
+	// KeyLists maps names to versions. Rootless nodes trust image keys.
 	KeyLists map[string]uint64 `json:"key_lists,omitempty"`
-	// Trust is what the node trusts and which key it is. A GoHost from
-	// before it was reported gives none.
+	// Older nodes omit Trust.
 	Trust *Trust `json:"trust,omitempty"`
-	// CertificateExpires is when the host's certificate expires. ghost status
-	// adds it from the certificate the host presented.
+	// ghost status reads CertificateExpires from the peer certificate.
 	CertificateExpires *time.Time `json:"certificate_expires,omitempty"`
-	// Disk is the space on the node's boot disk, in bytes. A GoHost from
-	// before it was reported gives none.
+	// Disk reports boot disk bytes when supported.
 	Disk *DiskSpace `json:"disk,omitempty"`
-	// Volume is the volume the running release keeps its data on, or nil
-	// for none. A GoHost from before volumes were per host gives none.
+	// Volume is nil if absent or unsupported.
 	Volume *Volume `json:"volume,omitempty"`
-	// Releases are the IDs of the releases the host keeps, sorted. ghost
-	// status adds them from the host's list of releases.
+	// ghost status adds sorted release IDs.
 	Releases []string `json:"releases,omitempty"`
-	// Updates is what the node's update client knows. A service's status
-	// gives none.
+	// Services omit Updates.
 	Updates *Updates `json:"updates,omitempty"`
 }
 
-// Trust is the node's report of the roots of each list it holds, its own
-// key, and the deploy key that signed its certificate.
+// Trust identifies list roots, the node key and its certificate signer.
 type Trust struct {
 	Lists []struct {
 		List    string   `json:"list"`
@@ -101,8 +84,7 @@ type Updates struct {
 	LastSuccess *time.Time `json:"last_success,omitempty"`
 }
 
-// DiskSpace is the space on a node's boot disk, in bytes, and what each part
-// of it uses, largest first, where the node says.
+// DiskSpace reports boot disk usage in bytes, largest components first.
 type DiskSpace struct {
 	Size int64 `json:"size"`
 	Free int64 `json:"free"`
@@ -112,8 +94,7 @@ type DiskSpace struct {
 	} `json:"used,omitempty"`
 }
 
-// Volume is a volume a release keeps its data on: its name, and its
-// size and free space in bytes once the node has mounted it.
+// Volume reports the name and, once mounted, capacity and free bytes.
 type Volume struct {
 	Name string `json:"name"`
 	Size int64  `json:"size,omitempty"`
@@ -128,11 +109,9 @@ func (status Status) VolumeName() string {
 	return status.Volume.Name
 }
 
-// BootTimes is how long a node's boot took, stage by stage, in milliseconds,
-// as its status gives them.
+// BootTimes reports boot stage durations in milliseconds.
 type BootTimes struct {
-	// Stopping is how long the run before took to stop, or zero when it did
-	// not end in a restart GoHost made.
+	// Stopping is zero unless GoHost initiated the last restart.
 	Stopping int64 `json:"stopping_ms,omitempty"`
 	Kernel   int64 `json:"kernel_ms"`
 	Disk     int64 `json:"disk_ms"`
@@ -140,8 +119,7 @@ type BootTimes struct {
 	API      int64 `json:"api_ms"`
 }
 
-// Ready is how long after the kernel started the node's deploy API was
-// ready.
+// Ready measures time from kernel start to deploy API readiness.
 func (b BootTimes) Ready() int64 {
 	return b.Kernel + b.Disk + b.App + b.API
 }

@@ -2,8 +2,6 @@ package app
 
 import "fmt"
 
-// ghost help
-// Prints what each command does.
 func runHelp() error {
 	fmt.Println(usage)
 	return nil

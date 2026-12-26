@@ -14,10 +14,7 @@ const (
 	DefaultReleaseBytes = 64 << 20
 )
 
-// CheckVolume checks the volume a deploy intent names for a store of kind:
-// the name the host's provider gave the volume, which is the serial number
-// of its disk. A helper never runs, and uses the volume of the app that
-// runs it.
+// CheckVolume validates volume names. Helpers share the app's volume.
 func CheckVolume(kind, volume string) error {
 	if volume == "" {
 		return nil
@@ -31,16 +28,13 @@ func CheckVolume(kind, volume string) error {
 	return nil
 }
 
-// The most an app's release may ask for in place of the proxy's limits on a
-// request. A node gives a release no more than these whatever it signs.
+// Signed overrides cannot exceed these node limits.
 const (
 	MaxRequestBytes   = route.MaxRequestBytes
 	MaxRequestTimeout = route.MaxRequestTimeout
 )
 
-// AppLimits checks the limits on a request that a manifest of kind asks
-// for, as it writes them, and returns them. Only the app's may ask for any:
-// no request reaches a background service or a helper. Zero and "" ask for none.
+// AppLimits validates app-only overrides. Zero and "" keep proxy defaults.
 func AppLimits(kind string, maxBytes int64, timeout string) (route.Limits, error) {
 	if maxBytes == 0 && timeout == "" {
 		return route.Limits{}, nil
@@ -62,15 +56,11 @@ func AppLimits(kind string, maxBytes int64, timeout string) (route.Limits, error
 	return limits, nil
 }
 
-// MaxReleaseMB is the most a release may ask for, in MiB, in place of a
-// node's limit on the size of its executable. It is generous, as raising it
-// takes a new GoHost on every node. The node grows its boot disk to fill the
-// disk, which keeps a few releases of each app.
+// MaxReleaseMB caps executable MiB. Raising it requires updating all nodes.
 const MaxReleaseMB = 500
 
-// ReleaseLimit checks the limit on its executable's size, in MiB, that a
-// manifest asks for, and returns the limit that applies, in bytes: the one
-// it asks for, or the node's own when it asks for none.
+// ReleaseLimit validates the MiB override and returns the effective limit in
+// bytes, defaulting to the node's limit.
 func ReleaseLimit(mb int64) (int64, error) {
 	if mb < 0 || mb > MaxReleaseMB {
 		return 0, fmt.Errorf("max_release_mb must be a number of MiB up to %d", MaxReleaseMB)
@@ -84,8 +74,7 @@ func ReleaseLimit(mb int64) (int64, error) {
 // MaxHelpers is how many helpers an app release may list.
 const MaxHelpers = 8
 
-// CheckHelpers checks the helpers a manifest of kind lists. Only the app's
-// may list any: a background service or a helper runs none.
+// CheckHelpers validates the list and permits helpers only for apps.
 func CheckHelpers(kind string, helpers []string) error {
 	if len(helpers) == 0 {
 		return nil

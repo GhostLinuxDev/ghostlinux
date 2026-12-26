@@ -7,8 +7,7 @@ import (
 	"io"
 )
 
-// A route update fits in one atomic pipe write, even at the minimum
-// POSIX PIPE_BUF. The proxy reads one complete snapshot per line.
+// Keep each snapshot within POSIX PIPE_BUF for atomic writes, one per line.
 const maxFrame = 512
 
 func (t Target) Frame() ([]byte, error) {

@@ -11,8 +11,7 @@ import (
 // grubConfig is the grub.cfg the image under test carries.
 const grubConfig = "src/build/grub.cfg"
 
-// oldGrubConfig is grub.cfg as nodes had it before GoHost could try a new
-// file once: it boots the current files, and a panic halts the node.
+// Simulate GRUB before trial boots and automatic restart on panic.
 const oldGrubConfig = `serial --unit=0 --speed=115200
 terminal_output console serial
 set default=0
@@ -27,11 +26,8 @@ menuentry 'GoHost' {
 }
 `
 
-// useOldBootLoader puts the old grub.cfg in place of the new one in a
-// stopped disk image, so that the node starts as a node made before it, and
-// GoHost must install the new one. The old one is padded to the new one's
-// length, so that rewriting the file's contents in place leaves the
-// filesystem consistent.
+// Pad the legacy grub.cfg to replace it in place on a stopped image without
+// changing filesystem metadata.
 func useOldBootLoader(image string) error {
 	current, err := os.ReadFile(grubConfig)
 	if err != nil {
@@ -52,9 +48,7 @@ func useOldBootLoader(image string) error {
 	return os.WriteFile(image, bytes.Replace(data, current, []byte(old), 1), 0600)
 }
 
-// expectNewBootLoader checks from the console of a node that started with
-// the old grub.cfg that GoHost installed the new one and that the node has
-// since booted through it, whose kernel command line restarts on a panic.
+// The panic restart flag on the console proves the upgraded GRUB config booted.
 func expectNewBootLoader(console string) error {
 	data, err := os.ReadFile(console)
 	if err != nil {

@@ -8,24 +8,20 @@ import (
 	"time"
 )
 
-// nodeRestartDelay is how long a node waits after agreeing to restart before
-// it starts to stop, so that its answer reaches ghost.
+// Allow the restart acknowledgement to reach ghost before shutdown.
 const nodeRestartDelay = 250 * time.Millisecond
 
 // RestartTimes is how long one restart took, in milliseconds.
 type RestartTimes struct {
-	// Total is from the node agreeing to restart to its deploy API being
-	// ready again.
+	// Total spans restart acknowledgement to API readiness.
 	Total int64 `json:"total_ms"`
-	// BeforeKernel is the time between the node stopping and its new kernel
-	// starting: the firmware, GRUB and loading the boot files. ghost works it
-	// out from the rest, so it is out by the time a request takes.
+	// BeforeKernel estimates firmware, GRUB and boot file loading time. Its
+	// error includes request latency.
 	BeforeKernel int64 `json:"before_kernel_ms"`
 	BootTimes
 }
 
-// MeasureRestart works out how long a node took to restart. elapsed is from
-// the node agreeing to restart to its answer with the status after.
+// MeasureRestart measures from acknowledgement to the next status reply.
 func MeasureRestart(elapsed time.Duration, after Status) RestartTimes {
 	boot, uptime := after.Boot, after.UptimeMS
 	// The node answered some time after its deploy API was ready.
@@ -53,12 +49,9 @@ func seconds(milliseconds int64) float64 {
 // RestartPoll is shared by restart and upgrade. The first check waits twice as long.
 var RestartPoll = time.Second
 
-// WaitForRestart asks the node for its status until it answers from a boot
-// that started after since, and returns it.
+// WaitForRestart polls until a boot started after since.
 func (client *Client) WaitForRestart(ctx context.Context, since time.Time, poll time.Duration) (Status, error) {
-	// The node is away while it restarts, so a failed request is no news.
-	// A restart takes a few seconds, so the first question waits twice as
-	// long as the rest.
+	// Expect connection failures during reboot and delay the first poll.
 	wait := time.NewTimer(2 * poll)
 	defer wait.Stop()
 	var last error
@@ -74,10 +67,9 @@ func (client *Client) WaitForRestart(ctx context.Context, since time.Time, poll 
 		wait.Reset(poll)
 		// A connection from before the restart would only time out.
 		client.Close()
-		// The node measures its uptime after the request is sent, so an uptime
-		// shorter than the time from since to sending means it started after
-		// since, however long the answer takes to arrive. It rounds its uptime
-		// down to the millisecond, so the uptime is rounded up here.
+		// Compare uptime with time at request send to exclude response
+		// latency. Round up to compensate for the node's millisecond
+		// truncation.
 		elapsed := time.Since(since)
 		var after Status
 		after, last = client.Status(ctx)

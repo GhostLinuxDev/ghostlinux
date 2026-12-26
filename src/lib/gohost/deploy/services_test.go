@@ -362,8 +362,6 @@ func slicesHave(list []string, want string) bool {
 	return false
 }
 
-// Requests for made-up service names must not fill memory, and must not
-// push out a service that holds a release.
 func TestEmptyServiceStoresAreLimited(t *testing.T) {
 	node, handler, _ := serviceNode(t)
 	services := node.Services
@@ -408,8 +406,7 @@ func TestEmptyServiceStoresAreLimited(t *testing.T) {
 		t.Fatal("the wrong stores were forgotten")
 	}
 
-	// A first deploy reads the status before it uploads. A few other names
-	// in between leave its one-time value in place.
+	// A few unrelated requests must preserve the first deploy's nonce.
 	activate := func(name, id, signed string) int {
 		return call(t, handler, http.MethodPost, "/v1/services/"+name+"/releases/"+id+"/activate", signed).Code
 	}
@@ -426,8 +423,7 @@ func TestEmptyServiceStoresAreLimited(t *testing.T) {
 		t.Fatalf("activation after a few other names: %d", got)
 	}
 
-	// Enough other names forget an empty store, and the deploy that had read
-	// its status is refused until it is run again.
+	// Eviction invalidates the pending deploy's nonce.
 	request.App = "second"
 	_, request.Release = manifestFor("second", KindService, []byte("the second"))
 	signed = serviceIntent(t, handler, "second", request)
@@ -445,8 +441,7 @@ func TestEmptyServiceStoresAreLimited(t *testing.T) {
 	if !remembered("agent") || !remembered("first") || !remembered("second") || count() > 3+maxEmptyStores {
 		t.Fatalf("%d stores remembered, and a service with a release may be missing", count())
 	}
-	// An activation writes to its store until it finishes, and the test's
-	// folder cannot be deleted before then.
+	// Wait for activation before test cleanup removes the store.
 	for _, name := range []string{"first", "second"} {
 		deadline := time.Now().Add(time.Second)
 		for {
@@ -489,8 +484,7 @@ func TestInFlightServiceCannotBeReplaced(t *testing.T) {
 	}
 }
 
-// A slow Stop must not block status for unrelated services. A new request
-// for the same name must wait until the old store has been removed.
+// Block name reuse during removal without delaying unrelated status requests.
 type blockingService struct {
 	fakeService
 	stopping chan struct{}

@@ -7,9 +7,6 @@ import (
 	"testing"
 )
 
-// TestReadableEnvelope checks that an envelope written readably shows what
-// was signed, reads back in either form with its signature valid, keeps it
-// when only its spaces change, and loses it on any other change.
 func TestReadableEnvelope(t *testing.T) {
 	signer := edSigner("r")
 	envelope, err := Seal(keyListPrefix, []byte(`{"name":"operator","version":1,"note":"<a&b>"}`), signer)
@@ -64,10 +61,6 @@ func TestReadableEnvelope(t *testing.T) {
 	}
 }
 
-// TestReadableKeyList checks that a key list written readably names its keys
-// by fingerprint, holds them in full only in the block at the end, and
-// reads back as signed, and that a key in the block that does not match its
-// fingerprint, or a missing one, is refused.
 func TestReadableKeyList(t *testing.T) {
 	root := hybridKey(t, "r")
 	deploy := edSigner("d")

@@ -12,8 +12,6 @@ import (
 	"testing"
 )
 
-// storedRelease publishes a release signed by key through the same code an
-// upload uses, and returns its ID.
 func storedRelease(t *testing.T, root, app string, key ed25519.PrivateKey, binary []byte) string {
 	t.Helper()
 	sum := sha256.Sum256(binary)
@@ -28,8 +26,6 @@ func storedRelease(t *testing.T, root, app string, key ed25519.PrivateKey, binar
 	return id
 }
 
-// publish stages a release's files as an upload does, the executable first,
-// and publishes them as the release id.
 func publish(t *testing.T, s *Server, id string, files map[string][]byte) {
 	t.Helper()
 	dir, err := s.stageRelease()
@@ -113,8 +109,7 @@ func TestVerifyRelease(t *testing.T) {
 	}
 }
 
-// A release stored under another release's ID must not start, though its own
-// manifest and signature are good.
+// A valid signature cannot authorize a different release ID.
 func TestVerifyReleaseUnderAnotherID(t *testing.T) {
 	public, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {

@@ -12,10 +12,8 @@ const (
 	Testing = "testing"
 )
 
-// A Channel is a channel file, such as stable.json: the release a channel
-// points at now. Its revision goes up with each file, so an old one cannot be
-// replayed, but a new revision may point at an older release to pull a bad
-// one back.
+// Channel revisions must increase to prevent replay, even when rolling back to an
+// older release.
 type Channel struct {
 	Channel  string  `json:"channel"`
 	Revision uint64  `json:"revision"`
@@ -26,8 +24,7 @@ type Channel struct {
 	Signer keys.PublicKey `json:"-"`
 }
 
-// Validate checks that the channel file is well formed: a channel named in
-// lowercase letters, a revision, a version and the manifest's SHA-256.
+// Validate checks lowercase channel name, revision, version and manifest hash.
 func (c *Channel) Validate() error {
 	if !validChannelName(c.Channel) {
 		return fmt.Errorf("invalid channel name %q", c.Channel)
@@ -56,9 +53,7 @@ func validChannelName(name string) bool {
 	return true
 }
 
-// Follows returns nil if the channel file is for channel and has a higher
-// revision than last, the last revision the node took for it. A node takes
-// only such a file, so that an old one cannot be replayed.
+// Follows requires the expected channel and a strictly newer revision.
 func (c *Channel) Follows(channel string, last uint64) error {
 	if c.Channel != channel {
 		return fmt.Errorf("the channel file is for %s, not %s", c.Channel, channel)
@@ -69,9 +64,7 @@ func (c *Channel) Follows(channel string, last uint64) error {
 	return nil
 }
 
-// OpenManifest returns the manifest in data, a manifest.json, if it is the
-// one the channel file names, of the version it names, and keyring lets its
-// signer sign releases.
+// OpenManifest checks manifest hash, version and signing authority.
 func (c *Channel) OpenManifest(data []byte, keyring *keys.Keyring) (*Manifest, error) {
 	if HashFile(data) != c.Manifest {
 		return nil, fmt.Errorf("the manifest does not match the SHA-256 in revision %d of the %s channel", c.Revision, c.Channel)
@@ -86,8 +79,7 @@ func (c *Channel) OpenManifest(data []byte, keyring *keys.Keyring) (*Manifest, e
 	return manifest, nil
 }
 
-// SignChannel validates channel and signs it, and returns the channel file.
-// Whether signer may sign releases is for whoever opens it to check.
+// SignChannel validates and signs the file. Readers check signer authorization.
 func SignChannel(channel Channel, signer keys.Signer) ([]byte, error) {
 	err := channel.Validate()
 	if err != nil {
@@ -96,8 +88,7 @@ func SignChannel(channel Channel, signer keys.Signer) ([]byte, error) {
 	return seal(keys.ChannelPrefix, channel, signer)
 }
 
-// OpenChannel returns the channel file in data, if keyring lets its signer
-// sign releases. Whether the node takes it is for Follows.
+// OpenChannel verifies the signer. Use Follows to check freshness.
 func OpenChannel(data []byte, keyring *keys.Keyring) (*Channel, error) {
 	var channel Channel
 	signer, err := open(data, keys.ChannelPrefix, keyring, &channel)

@@ -18,8 +18,7 @@ const helperName = "echoer"
 // appUID is the user every app runs as, and so the user its helpers run as.
 const appUID = 65534
 
-// echoerSource is the helper: it reports how it was run, and exits. The app
-// runs it with an empty environment, as its own user.
+// Report the helper's UID and environment as seen from the app.
 const echoerSource = `package main
 
 import (
@@ -34,8 +33,6 @@ func main() {
 }
 `
 
-// prepareHelper writes the helper's source and its folder, which holds
-// ghost.json and the Makefile that builds it.
 func (c *checker) prepareHelper() error {
 	err := os.MkdirAll(c.helperSource, 0755)
 	if err != nil {
@@ -60,8 +57,6 @@ func (c *checker) prepareHelper() error {
 	return os.WriteFile(filepath.Join(c.helperDir, "secrets", "ghost.json"), data, 0600)
 }
 
-// helperStatus is a helper's status, and the app's list of helpers and
-// services.
 type helperStatus struct {
 	status
 	Kind     string            `json:"kind"`
@@ -74,8 +69,6 @@ func (c *checker) runHelper(args ...string) ([]byte, error) {
 	return c.ghost.Run(c.ctx, c.log, c.helperDir, args...)
 }
 
-// deployHelper has ghost build the echoer with make, sign it and deploy it,
-// and records the release and the label it prints.
 func (c *checker) deployHelper() error {
 	c.build++
 	label := fmt.Sprintf("%s-h%d", c.nonce, c.build)
@@ -107,9 +100,7 @@ func (c *checker) deployHelper() error {
 	return nil
 }
 
-// expectHelperStored checks that the node has selected the helper's release,
-// started no process for it, and lists it in the app's status as a helper
-// and not as a service.
+// Helpers must be selected without a running process or service listing.
 func (c *checker) expectHelperStored() error {
 	var state helperStatus
 	output, err := c.runHelper("status", "--host", hostName, "--json")
@@ -140,10 +131,7 @@ func (c *checker) expectHelperStored() error {
 	return nil
 }
 
-// expectHelper waits for the app to report what the selected helper release
-// prints when the app runs it: its label, the app's user and an empty
-// environment. The app is restarted for a new helper release, so this takes
-// a moment.
+// Wait for app restart before checking helper output, UID and environment.
 func (c *checker) expectHelper() error {
 	want := fmt.Sprintf("%s=echoer %s uid=%d env=0", helperName, c.helperLabel, appUID)
 	deadline := time.Now().Add(10 * time.Second)
@@ -162,9 +150,7 @@ func (c *checker) expectHelper() error {
 	}
 }
 
-// checkHelperDeploy has an app release that lists a helper refused while the
-// node has no such helper, then deploys the helper. It leaves the app's
-// ghost.json listing the helper, so every later release of the app does.
+// Keep the helper in ghost.json after testing the missing dependency.
 func (c *checker) checkHelperDeploy(running string) error {
 	c.helpers = []string{helperName}
 	_, err := c.deploy("", healthPath)
@@ -192,9 +178,7 @@ func (c *checker) checkHelperDeploy(running string) error {
 	return nil
 }
 
-// checkHelper checks that the app, whose running release lists the helper,
-// runs it, is restarted on a new release of it, and keeps it from being
-// removed.
+// Updating a required helper restarts the app. Removing it must fail.
 func (c *checker) checkHelper() error {
 	err := c.expectHelper()
 	if err != nil {

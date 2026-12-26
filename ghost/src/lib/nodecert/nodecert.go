@@ -1,6 +1,4 @@
-// Package nodecert gives nodes their certificates: the deploy key signs a
-// certificate for the key a node made, which ghost installs on the node when
-// it enrols it and renews as it deploys.
+// Package nodecert issues and renews node certificates using the deploy key.
 package nodecert
 
 import (
@@ -36,8 +34,7 @@ type Issuer struct {
 	Key ed25519.PrivateKey
 }
 
-// NewIssuer returns the deploy key as the issuer of node certificates, if
-// the key list lets it enrol.
+// NewIssuer requires a deploy key with enrolment permission.
 func NewIssuer(secrets string) (Issuer, error) {
 	_, list, err := keylist.Read(secrets)
 	if err != nil {
@@ -54,12 +51,10 @@ func NewIssuer(secrets string) (Issuer, error) {
 	return Issuer{key}, nil
 }
 
-// Days is how long a node's certificate lasts. ghost enrol
-// renews it, and so does ghost deploy once it is past half its life.
+// Days sets certificate lifetime. Deploy renews after half that time.
 const Days = 365
 
-// Issue signs a certificate for the key in a node's request, for names,
-// and returns it as PEM and parsed.
+// Issue signs the requested key for names and returns parsed and PEM forms.
 func (d Issuer) Issue(request *x509.CertificateRequest, names []string) ([]byte, *x509.Certificate, error) {
 	err := request.CheckSignature()
 	if err != nil {
@@ -72,8 +67,7 @@ func (d Issuer) Issue(request *x509.CertificateRequest, names []string) ([]byte,
 	if err != nil {
 		return nil, nil, err
 	}
-	// It starts an hour back, as ghost's other certificates do, so a peer
-	// whose clock has drifted behind accepts one that was just issued.
+	// Backdate for peers whose clocks lag.
 	now := time.Now()
 	template := &x509.Certificate{
 		SerialNumber: serial,
@@ -130,8 +124,7 @@ type InstallResult struct {
 	Settings    string
 }
 
-// Install signs a certificate for the host's own key and installs it using
-// its one-time nonce. With Rekey the host switches to a new key as well.
+// Install uses a host nonce to issue a certificate. Rekey rotates the key too.
 func (issuer Issuer) Install(ctx context.Context, client *nodeclient.Client, opts InstallOptions) (InstallResult, error) {
 	var node Identity
 	err := client.Request(ctx, http.MethodGet, "/v1/identity", "", nil, &node)
@@ -195,8 +188,7 @@ func ParseRequest(encoded string) (*x509.CertificateRequest, error) {
 	return x509.ParseCertificateRequest(block.Bytes)
 }
 
-// certificateNames returns the names for a host's certificate: the host in
-// its address, any extra names, and on renewal the names it already has.
+// Include the address and extra names, preserving existing names on renewal.
 func certificateNames(address, extra string, renewing bool, current *x509.Certificate) ([]string, error) {
 	host, _, err := net.SplitHostPort(address)
 	if err != nil {
@@ -229,10 +221,8 @@ func certificateNames(address, extra string, renewing bool, current *x509.Certif
 	return unique, nil
 }
 
-// Renew gives a host a new certificate during a deploy, once the one it
-// serves is past half its life. A deploy matters more than a renewal, so a
-// renewal that fails is reported and the deploy carries on. A renewal uses up
-// the host's one-time value, so Renew returns the host's status afterwards.
+// Renew attempts renewal halfway through the certificate lifetime. Failures warn
+// without blocking deploy. Return fresh status because renewal consumes the nonce.
 func Renew(ctx context.Context, client *nodeclient.Client, app config.App, host string, status nodeclient.Status, quiet bool) (nodeclient.Status, error) {
 	if !(nodeclient.RenewalDue(client.Peer, time.Now()) || client.ReissueDue(app.Secrets)) {
 		return status, nil
@@ -244,8 +234,7 @@ func Renew(ctx context.Context, client *nodeclient.Client, app config.App, host 
 			host, expires.Format("2 January 2006"), err, host)
 	}
 
-	// Connect again, to see the host serve the certificate and to read its
-	// next one-time value.
+	// Reconnect to verify the new certificate and fetch the next nonce.
 	client.Close()
 	status, err = client.Status(ctx)
 	if err != nil || certificate == nil {
@@ -261,8 +250,6 @@ func Renew(ctx context.Context, client *nodeclient.Client, app config.App, host 
 	return status, nil
 }
 
-// renewCertificate signs a certificate with the names the host already has,
-// and gives it to the host.
 func renewCertificate(ctx context.Context, client *nodeclient.Client, app config.App, host, nonce string) (*x509.Certificate, error) {
 	issuer, err := NewIssuer(app.Secrets)
 	if err != nil {

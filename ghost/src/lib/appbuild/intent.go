@@ -16,10 +16,9 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 )
 
-// WithHealth fills in the default health check and checks it. A background
-// service has no path, and its timeout is how long it must stay up after it
-// starts, 10s unless ghost.json says otherwise, up to a minute. A helper's
-// intent has the same form, though it never runs.
+// WithHealth applies and validates defaults. Services must stay up for the timeout
+// (10s by default, at most a minute) without a health path. Helpers use the same
+// intent but never start.
 func WithHealth(app config.App) (config.App, error) {
 	if app.Background() {
 		app.Health.Timeout = cmp.Or(app.Health.Timeout, "10s")
@@ -38,10 +37,8 @@ func WithHealth(app config.App) (config.App, error) {
 	return app, nil
 }
 
-// SendConfig sends the service's config to the host, which applies it with
-// the next activation. It returns the config and whether the host now has
-// one waiting to be applied. A service with no config sends an empty one, so
-// that the host holds exactly what the deploy intent names.
+// SendConfig stages config for activation and reports whether it is pending. Send
+// an explicit empty config when absent to match the signed intent.
 func SendConfig(ctx context.Context, client *nodeclient.Client, dir string) ([]byte, bool, error) {
 	data, _, err := config.ReadService(dir)
 	if err != nil {
@@ -57,9 +54,8 @@ func SendConfig(ctx context.Context, client *nodeclient.Client, dir string) ([]b
 	return data, reply.Pending, nil
 }
 
-// Authorize returns the request body that activates release with the config
-// serviceConfig and the volume the host names: a deploy intent for the
-// host's one-time value, signed with the deploy key.
+// Authorize signs an activation intent binding the host's nonce and volume to the
+// release and config.
 func Authorize(app config.App, host, nonce, release string, serviceConfig []byte) (intent.Signed, error) {
 	key, err := signing.Load(app.Secrets)
 	if err != nil {

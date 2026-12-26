@@ -1,6 +1,4 @@
-// Package passphrase keeps ghost's private keys encrypted with a passphrase,
-// and asks for the passphrase on the terminal or takes it from the
-// environment.
+// Package passphrase protects keys with interactive or unattended passphrases.
 package passphrase
 
 import (
@@ -17,12 +15,10 @@ import (
 type Key struct {
 	// Name completes "passphrase for the ...".
 	Name string
-	// Variable supplies the passphrase when no one is there to type it, as
-	// in make check-deploy. Other programs run by the same user can read a
-	// process's environment, so prefer the prompt.
+	// Variable supports unattended use. Prefer prompting because other
+	// processes under the same user may read the environment.
 	Variable string
-	// Made says the key is one ghost is making, so Variable gives the
-	// passphrase to seal it with, which is not asked for twice.
+	// Made allows new keys to use Variable without confirmation.
 	Made bool
 }
 
@@ -44,8 +40,7 @@ func (k Key) current() (string, error) {
 	return passphrase, err
 }
 
-// Fresh asks twice for a passphrase to protect the key with. A key being made
-// takes it from its variable, if that is set.
+// Fresh asks twice unless a new key's passphrase variable is set.
 func (k Key) Fresh() (string, error) {
 	if value := os.Getenv(k.Variable); k.Made && value != "" {
 		return value, nil
@@ -70,9 +65,7 @@ func (k Key) Fresh() (string, error) {
 // Attempts is how many times ghost asks before giving up.
 const Attempts = 3
 
-// Open returns the contents of a sealed key file. Someone typing gets
-// another try after a wrong passphrase. A passphrase from the environment
-// does not.
+// Open decrypts a key and retries wrong passphrases only for interactive input.
 func (k Key) Open(sealed []byte) ([]byte, error) {
 	for attempt := 1; ; attempt++ {
 		passphrase, err := k.current()
@@ -90,8 +83,7 @@ func (k Key) Open(sealed []byte) ([]byte, error) {
 	}
 }
 
-// AskLine writes prompt on the terminal and reads a line from it. Tests
-// replace it.
+// AskLine prompts on the terminal. Tests override it.
 var AskLine = func(prompt string) (string, error) {
 	terminal, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
 	if err != nil {
@@ -102,8 +94,7 @@ var AskLine = func(prompt string) (string, error) {
 	return readLine(terminal)
 }
 
-// readLine reads up to a newline, a byte at a time so that nothing typed
-// after it is taken.
+// Read one byte at a time to leave subsequent input untouched.
 func readLine(terminal *os.File) (string, error) {
 	var line []byte
 	var next [1]byte
@@ -119,9 +110,7 @@ func readLine(terminal *os.File) (string, error) {
 	}
 }
 
-// prompt writes text on the terminal and reads a line from it
-// without showing what is typed. It uses the terminal directly, so it works
-// when output is piped, as with --json.
+// Read without echo directly from the terminal so piped output still works.
 func prompt(text string) (string, error) {
 	terminal, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
 	if err != nil {

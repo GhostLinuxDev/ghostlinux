@@ -1,6 +1,5 @@
-// Package testenv keeps tests away from the operator's own setup: their
-// ghost secrets folder, the passphrases in their environment, their git and
-// GitHub configuration and sign-in, and any network outside this machine.
+// Package testenv isolates tests from operator credentials, Git settings and
+// external HTTP services.
 package testenv
 
 import (
@@ -10,23 +9,19 @@ import (
 	"testing"
 )
 
-// Unreachable is a proxy no one listens on: HTTP to any host but this
-// machine fails at once, rather than reaching it.
+// Unreachable fails nonlocal HTTP requests immediately.
 const Unreachable = "http://127.0.0.1:9"
 
-// gitConfig names who commits in tests, and the branch a new repository
-// starts on, in place of the operator's own git configuration.
+// Use a fixed Git identity and initial branch in tests.
 const gitConfig = "[user]\n\tname = Ghost Test\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n"
 
-// cleared are variables a test must never take from the operator: ghost's
-// passphrases, and tokens that sign gh or git in.
+// Never inherit operator passphrases or authentication tokens.
 var cleared = []string{
 	"GHOST_PASSPHRASE", "GHOST_ROOT_PASSPHRASE", "GHOST_NEW_ROOT_PASSPHRASE",
 	"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN",
 }
 
-// Main runs the tests, as TestMain does, once Isolate has set the process
-// apart, and exits with their result.
+// Main isolates the process and exits with the test result.
 func Main(m *testing.M) {
 	folder, err := Isolate()
 	if err != nil {
@@ -38,10 +33,8 @@ func Main(m *testing.M) {
 	os.Exit(code)
 }
 
-// Isolate gives the process a new, empty config folder, so that ghost's
-// secrets folder and gh's sign-in are its own, a git configuration of its
-// own, clears the operator's passphrases and tokens, and sends HTTP through
-// a proxy that refuses it. It returns the folder for the caller to remove.
+// Isolate sets temporary config and Git defaults, clears credentials and blocks
+// external HTTP via a proxy. The caller removes the returned directory.
 func Isolate() (string, error) {
 	folder, err := os.MkdirTemp("", "ghost-test-")
 	if err != nil {

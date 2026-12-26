@@ -9,9 +9,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/internal/testutil"
 )
 
-// fakeGH puts a gh on the path that writes each command it is given to a
-// file, a line each, prints output for gh run list, and fails as fail says
-// for the commands that start with its keys. It returns the file.
+// Record gh calls and fail commands by prefix.
 func fakeGH(t *testing.T, runs string, fail map[string]string) string {
 	t.Helper()
 	bin := t.TempDir()

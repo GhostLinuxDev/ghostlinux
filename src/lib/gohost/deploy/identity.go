@@ -30,24 +30,20 @@ type Identity interface {
 	Certificate() *x509.Certificate
 	// Request returns a PEM certificate request for the node's key.
 	Request() ([]byte, error)
-	// Rekey makes the key the node switches to once a certificate for it is
-	// installed, and returns its fingerprint and a PEM request for it.
+	// Rekey returns the pending key's fingerprint and PEM request.
+	// Installation activates it.
 	Rekey() (string, []byte, error)
-	// Install checks a PEM certificate chain, for the node's key or the one
-	// Rekey made, and starts serving it.
+	// Install verifies and serves a chain for the current or pending key.
 	Install(chain []byte) error
 }
 
-// nodeTrust is what a node's status says about the keys it trusts and the
-// one it is: the roots of each list it holds, its own key, and the deploy
-// key in its lists that signed its certificate.
+// Report list roots, the node key and its certificate signer.
 type nodeTrust struct {
 	Lists       []keys.TrustedRoots `json:"lists,omitempty"`
 	NodeKey     string              `json:"node_key,omitempty"`
 	NodeKeyKind string              `json:"node_key_kind,omitempty"`
-	// CertificateSigner is the fingerprint of the deploy key that signed the
-	// node's certificate, or "unknown" when no key in its lists did, as for a
-	// key since removed. It is empty for a node not enrolled.
+	// CertificateSigner is the deploy key fingerprint, "unknown" for an
+	// unlisted signer or empty before enrolment.
 	CertificateSigner string `json:"certificate_signer,omitempty"`
 }
 
@@ -72,11 +68,8 @@ func (s *Server) trust() nodeTrust {
 	return trust
 }
 
-// rekey has the node make the key it will switch to, for ghost enrol --rekey,
-// and returns a certificate request for it. It needs a client that may enrol.
-// The node goes on with its own key until PUT /v1/identity installs a
-// certificate for the new one, which needs a statement signed as for any
-// certificate.
+// Require enrolment rights to generate a pending key. Keep serving the old key
+// until a signed identity update installs the new certificate.
 func (s *Server) rekey(w http.ResponseWriter, r *http.Request) {
 	if s.Identity == nil {
 		fail(w, 404, "identity", "this host has no identity of its own")
@@ -123,14 +116,8 @@ func (s *Server) identity(w http.ResponseWriter, r *http.Request) {
 // SettingsFile is where a node keeps its settings, in the release store.
 const SettingsFile = "node.json"
 
-// putIdentity installs a certificate for the node's key, and the node
-// settings sent with it. It needs a statement signed with the deploy key,
-// naming the chain, the settings and the host's one-time value, so a captured
-// statement cannot be replayed or sent to another host.
-//
-// A node with no settings takes its app from the first ones it is sent. From
-// then on the app is fixed, and other settings that change are stored for the
-// next restart.
+// Bind the chain and settings to the host nonce to prevent replay. First settings
+// fix the app name. Later changes apply on restart.
 func (s *Server) putIdentity(w http.ResponseWriter, r *http.Request) {
 	if s.Identity == nil {
 		fail(w, 404, "identity", "this host has no identity of its own")
@@ -138,11 +125,9 @@ func (s *Server) putIdentity(w http.ResponseWriter, r *http.Request) {
 	}
 	var request struct {
 		Certificate string `json:"certificate"`
-		// Settings are the encoded node settings, or empty to keep what the
-		// node has.
+		// Empty Settings preserves the current settings.
 		Settings []byte `json:"settings,omitempty"`
-		// Force takes settings whose deploy_from leaves out the address
-		// they came from.
+		// Force permits deploy_from to exclude the caller.
 		Force bool `json:"force,omitempty"`
 		intent.Signed
 	}
@@ -216,8 +201,6 @@ func (s *Server) putIdentity(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]string{"settings": outcome})
 }
 
-// deployAllows reports whether node's deploy_from allows remote, a request's
-// remote address.
 func deployAllows(node settings.Node, remote string) bool {
 	if len(node.DeployFrom) == 0 {
 		return true
@@ -229,10 +212,8 @@ func deployAllows(node settings.Node, remote string) bool {
 	return node.DeployAllows(address.Addr())
 }
 
-// takeSettings stores a node's settings and reports what became of them:
-// "applied" for a node's first settings, which take effect at once, "stored"
-// for a change that waits for the next restart, and "unchanged". The caller
-// holds mu.
+// Caller holds mu. First settings apply immediately, changes wait for restart and
+// identical settings return "unchanged".
 func (s *Server) takeSettings(data []byte, node settings.Node) (string, error) {
 	current, err := os.ReadFile(filepath.Join(s.Root, SettingsFile))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -257,8 +238,7 @@ func (s *Server) takeSettings(data []byte, node settings.Node) (string, error) {
 	}
 	s.App = node.App
 	log.Printf("GoHost deploy: this node now runs %s", node.App)
-	// What a new node lacks now is a release. One that lost its settings
-	// may still hold releases, which nothing has started.
+	// A node that lost settings may still have unstarted releases.
 	if s.running == "" {
 		id, err := Selected(s.Root)
 		if err == nil {

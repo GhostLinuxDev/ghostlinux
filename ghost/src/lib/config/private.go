@@ -7,8 +7,7 @@ import (
 	"path/filepath"
 )
 
-// CheckIgnored refuses to use a private key that Git would commit.
-// It checks the repository containing the key, if there is one.
+// CheckIgnored rejects keys Git could commit in the containing repository.
 func CheckIgnored(path string) error {
 	path, err := filepath.Abs(path)
 	if err != nil {
@@ -29,8 +28,7 @@ func CheckIgnored(path string) error {
 	}
 }
 
-// CheckPrivateDir refuses path unless it is a directory only its owner can
-// read, as a folder of secrets must be.
+// CheckPrivateDir requires mode 0700.
 func CheckPrivateDir(path string) error {
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -57,9 +55,7 @@ func MakePrivateDirs(dirs ...string) error {
 	return nil
 }
 
-// ReadPrivateKey returns the contents of a private key file after
-// checking that Git ignores it, that it and the folders holding it are
-// private.
+// ReadPrivateKey checks Git exclusion and file and directory permissions first.
 func ReadPrivateKey(path string, directories ...string) ([]byte, error) {
 	err := CheckIgnored(path)
 	if err != nil {

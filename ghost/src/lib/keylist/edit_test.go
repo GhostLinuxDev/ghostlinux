@@ -12,8 +12,6 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
-// testList is a first key list, with a root labelled "main" and a deploy
-// key labelled "laptop", written to secrets and signed by the root.
 func testList(t *testing.T, secrets string) (*keys.HybridKey, *keys.List) {
 	t.Helper()
 	root, err := keys.GenerateHybridKey()

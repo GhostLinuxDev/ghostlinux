@@ -12,15 +12,12 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/tests/qemu"
 )
 
-// service is a temporary copy of the canary app, with a ghost.json of its own
-// that names only the check's nodes.
+// Each canary copy targets only test nodes.
 type service struct {
 	name, dir string
 	build     int
 }
 
-// prepare copies the image twice, the credentials and the app's source, and
-// builds ghost.
 func (c *checker) prepare(temp, image string) error {
 	err := fixture.CopyCredentials(c.secrets, c.keyList)
 	if err != nil {
@@ -51,8 +48,6 @@ func (c *checker) prepare(temp, image string) error {
 	return c.configure(&c.app)
 }
 
-// hostEntries returns the host entries for a service's nodes. They are all
-// that tells a node what it is.
 func (c *checker) hostEntries(s *service) map[string]any {
 	hosts := map[string]any{}
 	for _, n := range c.nodes() {
@@ -70,8 +65,6 @@ func (c *checker) hostEntries(s *service) map[string]any {
 	return hosts
 }
 
-// configure writes a service's ghost.json and its Makefile. Its only hosts
-// are the check's own nodes, so the check can never deploy anywhere else.
 func (c *checker) configure(s *service) error {
 	data, err := json.MarshalIndent(map[string]any{
 		"schema":  1,
@@ -87,8 +80,7 @@ func (c *checker) configure(s *service) error {
 	if err != nil {
 		return err
 	}
-	// ghost builds the app with make ghost-build. The build number gives each
-	// of its releases its own hash.
+	// Vary the build number to give each release a unique hash.
 	makefile := fmt.Sprintf("ghost-build:\n\tmkdir -p bin\n\tCGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags='-s -w -X main.build=%s-%d' -o bin/app .\n", c.nonce, s.build)
 	return os.WriteFile(filepath.Join(s.dir, "Makefile"), []byte(makefile), 0644)
 }
@@ -98,16 +90,13 @@ func (c *checker) run(dir string, args ...string) ([]byte, error) {
 	return c.ghost.Run(c.ctx, c.log, dir, args...)
 }
 
-// deploy builds a new release of a service and deploys it to both of its
-// nodes in turn. It returns the release.
 func (c *checker) deploy(s *service) (string, error) {
 	s.build++
 	err := c.configure(s)
 	if err != nil {
 		return "", err
 	}
-	// Build separately, to learn the SHA-256 of the executable, which the
-	// app reports as its version.
+	// Build separately to record the executable hash the app reports.
 	output, err := c.run(s.dir, "build", "--json")
 	if err != nil {
 		return "", err
@@ -123,8 +112,7 @@ func (c *checker) deploy(s *service) (string, error) {
 	return manifest.SHA256, err
 }
 
-// deployBuilt deploys a service's built release to each of its nodes in
-// turn, naming each, so that a failure says which node it was on.
+// Deploy by name so failures identify the node.
 func (c *checker) deployBuilt(s *service) error {
 	for _, n := range c.nodes() {
 		if n.service != s {

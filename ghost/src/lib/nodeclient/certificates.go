@@ -17,9 +17,8 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
-// tlsConfig returns the TLS config for a host's deploy API, at name. It
-// presents the deploy key of secrets, and accepts a host whose certificate is
-// signed by a deploy key in the key list that may enrol.
+// Present the deploy key and accept node certificates signed by keys with
+// enrolment permission.
 func tlsConfig(secrets, name string) (*tls.Config, error) {
 	err := config.CheckPrivateDir(secrets)
 	if err != nil {
@@ -50,8 +49,7 @@ func tlsConfig(secrets, name string) (*tls.Config, error) {
 	return node, nil
 }
 
-// nodeSigners returns the deploy keys in the key list of secrets that may
-// enrol, and so sign node certificates.
+// Only keys with enrolment permission may sign node certificates.
 func nodeSigners(secrets string) ([]ed25519.PublicKey, error) {
 	_, list, err := keylist.Read(secrets)
 	if err != nil {
@@ -70,10 +68,8 @@ func nodeSigners(secrets string) ([]ed25519.PublicKey, error) {
 	return signers, nil
 }
 
-// ReissueDue reports whether the host's certificate should be replaced at
-// this deploy although it is not past half its life: when another key than
-// the deploy key of secrets signed it. That moves nodes off a deploy key that
-// is being rolled.
+// ReissueDue detects certificates signed by a different deploy key so rotation
+// needn't wait for normal renewal.
 func (client *Client) ReissueDue(secrets string) bool {
 	if client.Peer == nil {
 		return false
@@ -89,8 +85,7 @@ func (client *Client) ReissueDue(secrets string) bool {
 	return !deploykey.SignedBy(client.Peer, key.Public().(ed25519.PublicKey))
 }
 
-// RenewalDue reports whether a host's certificate is past half its life,
-// which is when ghost deploy renews it.
+// RenewalDue reports whether the certificate is past half its lifetime.
 func RenewalDue(certificate *x509.Certificate, now time.Time) bool {
 	if certificate == nil {
 		return false

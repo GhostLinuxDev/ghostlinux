@@ -17,8 +17,7 @@ import (
 
 const maxSystemUpload = 32 << 20
 
-// RestartDelay is how long the node waits to restart after accepting a boot
-// file or a restart, so that its answer reaches ghost first. Tests shorten it.
+// RestartDelay lets the response reach ghost before shutdown.
 var RestartDelay = 250 * time.Millisecond
 
 var (
@@ -27,8 +26,7 @@ var (
 	errActivating    = errors.New("an activation is in progress")
 )
 
-// canTry returns why the node cannot try a new kernel and initramfs now, or
-// nil if it can. Call it with uploading and s.mu held.
+// Caller holds uploading and s.mu.
 func (s *Server) canTry(kernel, initramfs []byte) error {
 	if !bootfiles.IsSystemPair(kernel, initramfs) {
 		return errNotSystemPair
@@ -56,9 +54,8 @@ func (s *Server) tryPair(name string, kernel, initramfs, manifest []byte, proof 
 	return nil
 }
 
-// TryRelease puts a release's kernel and initramfs in place for GRUB to boot
-// once together, and restarts the node, as the update client asks in the
-// node's window. It refuses while an upload or an activation is under way.
+// TryRelease restarts into both staged files for one trial boot, refusing during
+// uploads or activation.
 func (s *Server) TryRelease(kernel, initramfs []byte) error {
 	if !uploading.TryLock() {
 		return errors.New("an upload is in progress")
@@ -76,15 +73,9 @@ func (s *Server) TryRelease(kernel, initramfs []byte) error {
 // maxManifestUpload bounds a release's manifest.
 const maxManifestUpload = 256 << 10
 
-// upgradeRelease installs a project release or a local build that ghost
-// upgrade sends: its signed manifest, its kernel and its initramfs, which the
-// node boots once together. It is the only way to replace a node's system: the
-// kernel and GoHost are built and tested as a pair, and go together. A
-// statement signed for this host's one-time value names the manifest, so the
-// upload cannot be replayed or sent to another host, and Release checks the
-// manifest's own signature, that a release is newer than the node runs, and
-// the files against it. The node keeps its current files until it is up on
-// the new ones; if they do not boot, the next boot runs the current ones.
+// Upgrade the kernel and initramfs only as a tested pair. A host nonce binds the
+// signed request to this manifest. Release verifies signatures, version and file
+// contents. Keep the current pair for fallback until the trial succeeds.
 func (s *Server) upgradeRelease(w http.ResponseWriter, r *http.Request) {
 	if !uploading.TryLock() {
 		fail(w, 409, "upload_busy", "another upload is in progress; try again when it has finished")
@@ -153,8 +144,6 @@ func (s *Server) upgradeRelease(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]string{"component": intent.ComponentRelease, "release": name})
 }
 
-// failRestarting answers a request that arrives after the node has agreed to
-// restart.
 func failRestarting(w http.ResponseWriter) {
 	fail(w, 409, "restarting", "the node is restarting")
 }

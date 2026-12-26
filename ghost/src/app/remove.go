@@ -14,10 +14,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 )
 
-// ghost remove
-// Stops a background service on a host and deletes its releases. The host
-// needs a deploy intent, signed with the release signing key, that names the
-// service and asks for its removal.
+// Service removal requires a signed deploy intent naming the service.
 func runRemove(app config.App, options hosts.Options) error {
 	if !app.Background() {
 		return exit.Usage(fmt.Errorf("ghost remove is for background services and helpers; %s is the node's app", app.Name))

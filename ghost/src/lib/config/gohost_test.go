@@ -8,8 +8,6 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/internal/testutil"
 )
 
-// gohost.env is read only when private, and a name it does not know is
-// refused. An app with none has no values.
 func TestReadGohost(t *testing.T) {
 	dir := t.TempDir()
 	values, err := ReadGohost(dir)

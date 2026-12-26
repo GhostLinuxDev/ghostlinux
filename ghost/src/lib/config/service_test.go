@@ -41,8 +41,6 @@ func TestReadService(t *testing.T) {
 	}
 }
 
-// A config under its old name stops a deploy, with or without one under the
-// new name, rather than the app being sent an empty config.
 func TestReadServiceRefusesTheOldName(t *testing.T) {
 	dir := t.TempDir()
 	testutil.NoError(t, os.Mkdir(filepath.Join(dir, "secrets"), 0700))

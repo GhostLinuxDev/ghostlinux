@@ -19,14 +19,9 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
 )
 
-// ghost upgrade
-// Replaces the kernel and GoHost's initramfs on each host in turn, together,
-// restarting the node, and stops at the first host that fails. A node boots
-// the new pair once, and falls back to the pair it had if the new one does
-// not come up. With no options it sends the release the hosts' channel
-// names; with choice.release a given release, from GitHub and checked
-// against its signed manifest; with choice.local what make image built,
-// under a manifest ghost signs for it.
+// Upgrade hosts sequentially with a kernel and initramfs pair. Nodes try the pair
+// once and fall back on boot failure. Use the channel by default, a verified
+// GitHub release by name, or a locally signed build.
 func runUpgrade(dir string, app config.App, options hosts.Options, choice upgradeOptions) error {
 	if choice.local && choice.release != "" {
 		return exit.Usage(fmt.Errorf("ghost upgrade takes --local or --release, not both"))
@@ -54,8 +49,7 @@ func runUpgrade(dir string, app config.App, options hosts.Options, choice upgrad
 		return exit.Failed(err)
 	}
 
-	// Every file is read and checked before any host is asked to take it,
-	// so a missing one stops the upgrade before it starts.
+	// Verify all files before upgrading any host.
 	var pair systemrelease.Pair
 	if choice.local {
 		pair, err = systemrelease.Local(dir, app.Secrets, choice.kernel, choice.initramfs)
@@ -94,24 +88,19 @@ func runUpgrade(dir string, app config.App, options hosts.Options, choice upgrad
 	})
 }
 
-// projectReleases is where ghost upgrade fetches releases and channel files.
-// A test replaces it.
 var projectReleases systemrelease.Host = github.Releases{Repo: github.Project}
 
-// upgradeOptions are ghost upgrade's own options. With none, it sends the
-// release the hosts' channel names.
+// By default, upgrade follows the hosts' channel.
 type upgradeOptions struct {
 	// release is a project release to send, such as 2026.12.4.
 	release string
-	// local sends what make image built, as a local build. kernel and
-	// initramfs name other files to send in place of either.
+	// local uses make image outputs unless individual paths override them.
 	local             bool
 	kernel, initramfs string
 }
 
-// channelRelease returns the release the channel of every host names, and
-// the SHA-256 of its manifest, from the channel's file, signed. The hosts
-// must follow one channel.
+// channelRelease requires one shared channel and returns the release and manifest
+// hash from its signed channel file.
 func channelRelease(app config.App, hosts []string, options hosts.Options, fetched string) (release.Version, string, error) {
 	channel := ""
 	for _, host := range hosts {
@@ -155,8 +144,7 @@ func readHostStatus(app config.App, host string, options hosts.Options) (nodecli
 	return client.Status(ctx)
 }
 
-// upgradeHost sends pair's manifest, kernel and initramfs to one host, which
-// boots them once together, and waits for it to come back running both.
+// upgradeHost waits for the node to boot both uploaded files.
 func upgradeHost(app config.App, host string, pair systemrelease.Pair, options hosts.Options) (report.Upgrade, error) {
 	result := report.Upgrade{Host: host, Release: pair.Name}
 	var before nodeclient.Status
@@ -176,8 +164,7 @@ func upgradeHost(app config.App, host string, pair systemrelease.Pair, options h
 	if !options.JSON {
 		fmt.Printf("%s: sending %s. The node restarts when it has it.\n", host, pair.Name)
 	}
-	// Any boot after the request was sent is the restart, however soon the
-	// node restarts after it answers.
+	// Measure from the request because the node may reboot immediately.
 	sent := time.Now()
 	err = client.Request(ctx, http.MethodPut, "/v1/system/release", contentType, body, nil)
 	if err != nil && strings.Contains(err.Error(), "has no version") {
@@ -189,8 +176,7 @@ func upgradeHost(app config.App, host string, pair systemrelease.Pair, options h
 	agreed := time.Now()
 	result.Previous, result.PreviousKernel, result.PreviousKernelRelease = before.GoHost, before.Kernel, before.KernelRelease
 
-	// The node runs the pair only once it reports both files. One that
-	// answers from a new boot and reports either old file fell back.
+	// Either old file after reboot indicates fallback.
 	after, err := client.WaitForRestart(ctx, sent, nodeclient.RestartPoll)
 	if err != nil {
 		return result, exit.Timeout(fmt.Errorf("the node took %s, but did not come back running it within %s: %w", pair.Name, options.Timeout, err))

@@ -98,8 +98,7 @@ func TestKeyringWithRoots(t *testing.T) {
 		t.Fatal("releases by an expired key no longer start")
 	}
 
-	// Version 2 drops the laptop key: it can no longer connect, but its
-	// releases still start.
+	// Revocation blocks new connections but preserves restarts.
 	second := first
 	second.Version = 2
 	second.Keys = []Entry{first.Keys[0], first.Keys[2]}

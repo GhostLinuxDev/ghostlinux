@@ -1,9 +1,5 @@
-// Package release names the release a program is, and reads the signed
-// files of the project's releases of the kernel and GoHost: each release's
-// manifest, the channel files that point at a release, and the maintainer
-// list. A manifest or channel file is trusted only if the node's keyring lets
-// its signer sign releases: a key in a list the node took, under a root the
-// node was given with the release scope.
+// Package release identifies executables and verifies release manifests, channels
+// and maintainer lists. Manifest and channel signers require release scope.
 package release
 
 import (
@@ -13,9 +9,8 @@ import (
 	"os"
 )
 
-// OfExecutable returns the SHA-256 of this process's executable, which is the
-// name GoHost gives the release. slog has its own copy, as it imports only the
-// standard library.
+// OfExecutable hashes the running executable with SHA-256. slog duplicates this to
+// avoid external dependencies.
 func OfExecutable() (string, error) {
 	path, err := os.Executable()
 	if err != nil {

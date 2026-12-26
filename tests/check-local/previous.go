@@ -1,5 +1,4 @@
-// The previous-release check uses the same operator, checkout snapshot and
-// cleanup as check-local. Only the boot disk comes from the release tag.
+// Only the boot disk comes from the tag. Reuse the check-local snapshot.
 package main
 
 import (
@@ -48,8 +47,8 @@ func previousTag(ctx context.Context) (string, error) {
 	return chooseRelease(string(tags), os.Getenv("PREVIOUS_RELEASE"))
 }
 
-// Older releases keep the QEMU scripts under src. Git archive rejects
-// a path that does not exist in the tag, so select inputs from that tree.
+// Select paths from the tag because older releases kept QEMU scripts under src and
+// git archive rejects absent paths.
 func previousInputs(ctx context.Context, ref string) ([]string, error) {
 	inputs := []string{"Makefile", "go.mod", "go.sum", "apps/canary", "src", "ghost", "gohost"}
 	cmd := exec.CommandContext(ctx, "git", "ls-tree", "--name-only", ref, "--", "tests")
@@ -92,8 +91,7 @@ func checkPrevious(ctx context.Context, work *fixture.Workspace, env []string, l
 		return err
 	}
 
-	// Build the actual candidate boot pair. The earlier tree can reuse
-	// its kernel only if that tree's build verifies the same cache key.
+	// The earlier build must verify the cache key before reuse.
 	if err := run(work.Dir, "make", "--silent", "build", "NODE_RELEASE=", "NODE_LIST="+list); err != nil {
 		return err
 	}

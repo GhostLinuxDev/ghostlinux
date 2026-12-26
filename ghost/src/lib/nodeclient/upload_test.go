@@ -11,8 +11,6 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/internal/testutil"
 )
 
-// The signed manifest goes before the executable, so that a node can take
-// the executable's limit from it, and the executable is read from its file.
 func TestReleaseBody(t *testing.T) {
 	binary := filepath.Join(t.TempDir(), "app")
 	testutil.NoError(t, os.WriteFile(binary, []byte("the app"), 0755))

@@ -6,10 +6,8 @@ import (
 	"os"
 )
 
-// FileBody is a request body that is a file between a head and a tail,
-// read from the file as it is sent. It has a known length and can be read
-// again from the start, so a request whose connection fails before it is
-// sent can be retried.
+// FileBody streams a file between a header and trailer with a known length and
+// supports replay for retries.
 type FileBody struct {
 	io.Reader
 	io.Closer
@@ -17,8 +15,7 @@ type FileBody struct {
 	again  func() (io.ReadCloser, error)
 }
 
-// NewFileBody opens the file at path as a body between head and tail. The
-// caller closes it.
+// NewFileBody opens path between head and tail. The caller must close it.
 func NewFileBody(path string, head, tail []byte) (*FileBody, error) {
 	file, err := os.Open(path)
 	if err != nil {

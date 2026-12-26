@@ -28,10 +28,8 @@ type KeyListResult struct {
 	Changed bool   `json:"changed"`
 }
 
-// GiveRoots gives a node the operator's roots and key list, if this machine
-// has a list and the node has none. The node then trusts only the list, so
-// it must name the deploy key ghost connects with, which the node checks. A
-// node that holds the list already is sent a newer version, if there is one.
+// GiveRoots installs initial roots and a list that must authorize the connected
+// deploy key. Existing lists receive only newer versions.
 func (client *Client) GiveRoots(ctx context.Context, secrets string, status Status) (*KeyListResult, error) {
 	_, err := os.Stat(keylist.Path(secrets))
 	if err != nil {
@@ -65,9 +63,7 @@ func (client *Client) GiveRoots(ctx context.Context, secrets string, status Stat
 	return client.PutKeyList(ctx, KeyListRequest{List: envelope, Roots: roots, Scopes: keys.OperatorScopes, Grant: sig})
 }
 
-// UpdateKeyList sends a node that holds the operator's key list the version
-// this machine has, if it is newer. A deploy matters more than the list, so
-// a failure is only reported.
+// UpdateKeyList sends newer lists without blocking deploy on failure.
 func (client *Client) UpdateKeyList(ctx context.Context, secrets string, host string, status Status, quiet bool) {
 	_, err := os.Stat(keylist.Path(secrets))
 	if err != nil {
@@ -99,8 +95,7 @@ func (client *Client) UpdateKeyList(ctx context.Context, secrets string, host st
 	}
 }
 
-// PutKeyList gives the node a key list, and the roots and scopes to trust
-// it with if it holds none.
+// PutKeyList supplies roots and scopes only for the first list.
 func (client *Client) PutKeyList(ctx context.Context, request KeyListRequest) (*KeyListResult, error) {
 	var result KeyListResult
 	err := client.RequestJSON(ctx, http.MethodPut, "/v1/keys", request, &result)

@@ -13,11 +13,8 @@ import (
 	"time"
 )
 
-// fieldLimits are the limits on the fields of a multipart upload: the size of
-// each, by name, and the time to send them all. before, if set, is called
-// before each field is read, with the fields read so far, and may change the
-// limits; an error from it refuses the upload's manifest. A field in disk
-// is written to its file in place of memory.
+// Limit each field under a shared deadline. The before callback can adjust limits
+// or reject the manifest using earlier fields. Stream disk fields to files.
 type fieldLimits struct {
 	sizes   map[string]int64
 	timeout time.Duration
@@ -25,8 +22,7 @@ type fieldLimits struct {
 	disk    map[string]*diskField
 }
 
-// diskField is a field of an upload written to the file at path, with mode.
-// readFields sets its size and SHA-256, as hex, once it has arrived.
+// readFields records the streamed field's size and hex SHA-256.
 type diskField struct {
 	path   string
 	mode   os.FileMode
@@ -34,8 +30,7 @@ type diskField struct {
 	sha256 string
 }
 
-// writeFailure is a failure to write a field to disk, where other failures
-// in reading a field are the client's.
+// Distinguish local disk errors from invalid client input.
 type writeFailure struct{ error }
 
 // failingWriter marks the failures of w as writeFailures.
@@ -49,8 +44,7 @@ func (f failingWriter) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-// readToDisk writes part to field's file, up to limit and one byte more to
-// show that it is too large, and returns how much it read.
+// Read one extra byte to detect oversized fields.
 func readToDisk(part io.Reader, field *diskField, limit int64) (int64, error) {
 	f, err := os.OpenFile(field.path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, field.mode)
 	if err != nil {
@@ -69,10 +63,9 @@ func readToDisk(part io.Reader, field *diskField, limit int64) (int64, error) {
 	return read, nil
 }
 
-// readFields reads the fields of a multipart upload, each up to its size in
-// limits. It answers the request and returns false if the upload cannot be
-// read, or has a field that is unknown, repeated or too large. A caller
-// checks that every field arrived: one written to disk is nil in the map.
+// Reject unknown, repeated or oversized parts and send the HTTP error on failure.
+// Callers must check required fields by presence since disk fields have nil
+// values.
 func readFields(w http.ResponseWriter, r *http.Request, limits *fieldLimits) (map[string][]byte, bool) {
 	parts, err := r.MultipartReader()
 	if err != nil {
@@ -139,8 +132,7 @@ func readFields(w http.ResponseWriter, r *http.Request, limits *fieldLimits) (ma
 	}
 }
 
-// extendUploadDeadlines gives this request longer than the rest of the API,
-// leaving time to store the release and respond.
+// Allow time to store the upload and respond.
 func extendUploadDeadlines(w http.ResponseWriter, timeout time.Duration) {
 	control := http.NewResponseController(w)
 	deadline := time.Now().Add(timeout)

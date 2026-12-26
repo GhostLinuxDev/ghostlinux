@@ -174,9 +174,6 @@ func TestNodeSettings(t *testing.T) {
 		}
 		return data
 	}
-	// put sends a chain and settings, with a statement for app and signed,
-	// and asks for them to be forced past the deploy_from check if force is
-	// set.
 	force := false
 	put := func(app string, sent, signed []byte) *httptest.ResponseRecorder {
 		t.Helper()
@@ -251,8 +248,7 @@ func TestNodeSettings(t *testing.T) {
 	if err != nil || stored.HTTPS != "other.example.com" {
 		t.Fatalf("stored settings after a change: %+v, %v", stored, err)
 	}
-	// Settings whose deploy_from leaves out the address they came from,
-	// 192.0.2.1 for httptest, are refused unless forced.
+	// httptest uses 192.0.2.1. Excluding the caller requires force.
 	elsewhere := encode(settings.Node{App: "demo", HTTPS: "other.example.com", DeployFrom: []string{"203.0.113.0/24"}})
 	w = put("demo", elsewhere, elsewhere)
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "deploy_from") {
@@ -277,8 +273,6 @@ func TestNodeSettings(t *testing.T) {
 	}
 }
 
-// TestRekeyAPI has an enrolled node make its next key for a client that may
-// enrol, and for no other.
 func TestRekeyAPI(t *testing.T) {
 	node := &fakeIdentity{}
 	s := &Server{Root: brokenStore(t, goodRelease+"\n\n"), App: "demo", Identity: node,

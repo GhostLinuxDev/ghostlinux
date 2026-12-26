@@ -1,6 +1,4 @@
-# ghost build and ghost deploy run make ghost-build, which writes the canary
-# as a static Linux executable to bin/app. make build-app at the root of the
-# repository runs it too, for the initramfs of make check.
+# The diskless boot checks also use this static canary build.
 .PHONY: ghost-build
 ghost-build:
 	mkdir -p bin

@@ -11,13 +11,10 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
-// maxKeyList is the largest request PUT /v1/keys takes. A hybrid root's
-// public key is about 2 KB and its signature about 3 KB.
+// Allow about 2 KB per hybrid root key and 3 KB per signature.
 const maxKeyList = 256 << 10
 
-// keyListRequest gives the node a key list. With roots, it is the node's
-// first list of that name, which it trusts within scopes. Without, it is the
-// next version of a list the node holds.
+// Roots establish initial trust and scopes. Later revisions use existing roots.
 type keyListRequest struct {
 	Grant  []byte           `json:"grant,omitempty"`
 	List   keys.Envelope    `json:"list"`
@@ -25,10 +22,8 @@ type keyListRequest struct {
 	Scopes []string         `json:"scopes,omitempty"`
 }
 
-// putKeyList takes a key list. Giving the node roots needs a client that may
-// enrol, and the list must name that client as one that may still enrol, so
-// that the operator is not shut out. A later version needs only a root's
-// signature, checked against the version the node holds.
+// Initial enrolment must preserve the caller's enrolment rights. Updates require a
+// signature trusted by the current list.
 func (s *Server) putKeyList(w http.ResponseWriter, r *http.Request) {
 	var request keyListRequest
 	r.Body = http.MaxBytesReader(w, r.Body, maxKeyList)

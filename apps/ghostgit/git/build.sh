@@ -1,7 +1,5 @@
 #!/bin/sh
-# Builds a static git from /git/build/git-$VERSION.tar.xz into /git/bin/app,
-# with musl and a zlib built here from /git/build/zlib-$ZLIB_VERSION.tar.xz.
-# Run in GoHost's build image by the Makefile.
+# Build static git with musl and pinned zlib inside GoHost's builder.
 set -eu
 
 # zlib first, for musl: Debian's own is built for glibc.
@@ -19,13 +17,9 @@ mkdir -p "$src"
 tar -xJf "/git/build/git-$VERSION.tar.xz" -C "$src" --strip-components 1
 cd "$src"
 
-# Only the git binary is built: upload-pack, receive-pack, pack-objects,
-# index-pack, init, gc and maintenance are all built into it. The prefix is
-# fixed so that the build's own paths stay out of the binary. The fsmonitor
-# daemon, which watches a working tree, is left out: a server has none. So is
-# git's Rust code, which is optional until git 3.0 and needs cargo to build.
-# musl-gcc sees only musl's headers, so the kernel's, which git includes, are
-# added after them from Debian's.
+# Git includes the server subcommands. Fix the prefix for reproducibility and omit
+# fsmonitor and optional Rust code on this bare server. Search Debian kernel
+# headers after musl headers.
 make -j"$(nproc)" git \
 	prefix=/usr sysconfdir=/etc gitexecdir=/helpers \
 	CC=musl-gcc ZLIB_PATH=/tmp/zlib-musl \

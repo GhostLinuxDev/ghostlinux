@@ -13,8 +13,6 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
 )
 
-// commandLine is what the command line says, for any command: its options,
-// and the arguments that are not options.
 type commandLine struct {
 	asJSON, verbose bool
 	subcommand      string
@@ -33,9 +31,7 @@ type commandLine struct {
 	release          releaseOptions
 }
 
-// readOptions reads the options command takes from args. A command may name
-// what it acts on before its options, such as ghost deploy production or
-// ghost keys add, or after them.
+// Options may precede or follow the target.
 func readOptions(command string, args []string) (commandLine, error) {
 	var line commandLine
 	rest := args[min(1, len(args)):]
@@ -46,9 +42,7 @@ func readOptions(command string, args []string) (commandLine, error) {
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.BoolVar(&line.asJSON, "json", false, "print machine-readable output")
 	flags.BoolVar(&line.verbose, "v", false, "show diagnostic details")
-	// A deploy includes a slow upload and the health check, an upgrade a slow
-	// upload and a restart, and a restart the time a node takes to stop and
-	// boot, so they wait longer than other commands that act on hosts.
+	// Allow extra time for uploads, health checks and reboots.
 	switch command {
 	case "help", "-h", "--help", "version":
 	case "init":
@@ -135,8 +129,6 @@ func readOptions(command string, args []string) (commandLine, error) {
 	return line, nil
 }
 
-// hostFlags adds the options of a command that acts on hosts, which waits
-// for each host for timeout unless told otherwise.
 func hostFlags(flags *flag.FlagSet, options *hosts.Options, timeout time.Duration) {
 	flags.StringVar(&options.Host, "host", "", "the one host in ghost.json to act on, in place of every host not marked manual")
 	flags.DurationVar(&options.Timeout, "timeout", timeout, "timeout for remote operations")

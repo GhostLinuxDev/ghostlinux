@@ -1,5 +1,4 @@
-// Package app holds the commands of ghost, which sets up nodes and deploys
-// releases to them.
+// Package app implements the ghost CLI.
 package app
 
 import (
@@ -24,8 +23,7 @@ func Run(args []string) int {
 	return exit.Code(err)
 }
 
-// run runs the command. It starts log once it knows the folder to keep it in,
-// and leaves stopping it to the caller, so that the log holds an error too.
+// The caller closes the log so it includes the final error.
 func run(args []string, log *outputlog.Log) error {
 	command := "help"
 	if len(args) != 0 {

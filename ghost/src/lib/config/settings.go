@@ -11,9 +11,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
 )
 
-// NodeSettings returns the encoded settings for a host: what ghost.json says
-// about it, where GoHost sends its events and with what key, from the app's
-// gohost.env, and the CA certificates it needs from the secrets folder.
+// NodeSettings encodes host settings, event credentials and CA certificates.
 func NodeSettings(secrets, app string, target Host, gohost map[string]string) ([]byte, error) {
 	logURL := target.LogURL
 	if logURL == "" && !target.Manual {
@@ -41,8 +39,7 @@ func NodeSettings(secrets, app string, target Host, gohost map[string]string) ([
 		node.HTTPS = host
 	}
 	if logURL != "" {
-		// Both are optional: a log URL may check no key, and one with a
-		// publicly trusted certificate needs no CA.
+		// Public CAs and open log endpoints need no credentials.
 		ca, err := os.ReadFile(filepath.Join(secrets, "host", "log-ca.pem"))
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, err

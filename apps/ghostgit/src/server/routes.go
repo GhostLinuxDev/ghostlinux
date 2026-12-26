@@ -5,9 +5,6 @@ import (
 	"net/http"
 )
 
-// routes serves the health check, the admin routes that create a
-// repository and delete an empty one, and git's smart HTTP protocol for
-// every repository.
 func routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", HandleHealth)
@@ -17,9 +14,7 @@ func routes() http.Handler {
 	return logRequests(mux)
 }
 
-// HandleHealth answers GoHost's health check: 200 when the git helper ran at
-// start and the volume holds the repositories, and 503 with the reason when
-// not, which fails a deploy.
+// HandleHealth returns 503 if the git startup check or volume check failed.
 func HandleHealth(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")

@@ -1,6 +1,5 @@
-// Command web serves ghostlinux.dev: the project's home page, and the update
-// files nodes fetch through updates.ghostlinux.dev, which GoHost redirects
-// to ghostlinux.dev with its path.
+// Command web serves ghostlinux.dev and the update feed redirected from
+// updates.ghostlinux.dev.
 package main
 
 import (

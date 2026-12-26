@@ -8,8 +8,6 @@ import (
 
 const module = "github.com/ghostlinuxdev/ghostlinux/"
 
-// dependencies returns the packages of this module that the program at path
-// is built from, as it is built for a node.
 func dependencies(t *testing.T, path string) []string {
 	t.Helper()
 	cmd := exec.Command("go", "list", "-deps", "-f", "{{.ImportPath}}", module+path)
@@ -27,8 +25,7 @@ func dependencies(t *testing.T, path string) []string {
 	return packages
 }
 
-// Each program must stand alone. The HTTP and TLS stacks belong only
-// in the two unprivileged programs. The proxy has no init protocol.
+// Keep HTTP and TLS out of init and the init protocol out of the proxy.
 func TestBoundary(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs go list")

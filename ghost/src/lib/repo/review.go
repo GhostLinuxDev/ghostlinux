@@ -14,9 +14,8 @@ import (
 // originMain is the checkout's copy of main as it is on GitHub.
 const originMain = "refs/remotes/origin/main"
 
-// CheckSource returns nil if the release's tag is signed and its commit is on
-// main on GitHub. CI builds whatever is tagged, so a build that matches CI's
-// does not show where the code came from.
+// CheckSource requires a signed tag on GitHub main. Matching CI alone is
+// insufficient because CI builds any tag.
 func CheckSource(root string, version release.Version, commit string) error {
 	err := checkTag(root, version)
 	if err != nil {
@@ -26,8 +25,7 @@ func CheckSource(root string, version release.Version, commit string) error {
 	if err != nil {
 		return err
 	}
-	// With --is-ancestor git would report no and a failure alike as errors,
-	// so this counts the tag's commits that main lacks.
+	// Distinguish divergence from Git errors by counting missing commits.
 	missing, err := Git(root, "rev-list", "--count", commit, "^"+originMain)
 	if err != nil {
 		return err
@@ -38,9 +36,8 @@ func CheckSource(root string, version release.Version, commit string) error {
 	return nil
 }
 
-// checkTag returns nil if the release's tag is signed by a key this
-// machine's git trusts, and was signed as that tag: a signed tag can be
-// pushed again under another name.
+// Verify both signer and signed tag name because a signed tag can be republished
+// under another name.
 func checkTag(root string, version release.Version) error {
 	tag := version.Tag()
 	_, err := Git(root, "verify-tag", tag)
@@ -58,9 +55,7 @@ func checkTag(root string, version release.Version) error {
 	return nil
 }
 
-// previousRelease returns the tag of the newest release before version, or ""
-// if there is none. It passes over a tag that checkTag refuses, as one pushed
-// by someone else would hide the commits before it from ReviewCommits.
+// An untrusted tag could hide commits by shortening the review range.
 func previousRelease(root string, version release.Version) (string, error) {
 	tags, err := Git(root, "tag", "--list", "r*")
 	if err != nil {
@@ -84,10 +79,8 @@ func previousRelease(root string, version release.Version) (string, error) {
 	return previous.Tag(), nil
 }
 
-// ReviewCommits returns nil if every commit since the release before version is
-// signed by a key this machine's git trusts. It lists any that are not, and
-// returns nil only if the user says yes to them. GitHub signs commits made on
-// its website with a key of its own, so those are listed too.
+// ReviewCommits requires confirmation for commits since the previous release
+// without a locally trusted signature, including GitHub web signatures.
 func ReviewCommits(root string, version release.Version, commit string, out io.Writer) error {
 	previous, err := previousRelease(root, version)
 	if err != nil {
@@ -130,9 +123,7 @@ func ReviewCommits(root string, version release.Version, commit string, out io.W
 	return nil
 }
 
-// printable returns text with characters that do not print replaced, as a
-// commit message could otherwise use a terminal's control codes to hide lines
-// of the list.
+// Replace control characters so commit messages cannot hide review output.
 func printable(text string) string {
 	return strings.Map(func(r rune) rune {
 		if unicode.IsPrint(r) {
@@ -142,10 +133,8 @@ func printable(text string) string {
 	}, text)
 }
 
-// BuildAtTag runs build in the checkout at root with commit, the tag's,
-// checked out. A checkout at head, another commit, is checked out at the tag
-// first and returned to its branch, or to head if it was on none, afterwards,
-// whether or not the build succeeded.
+// BuildAtTag builds at the tagged commit and restores the original branch or
+// detached HEAD even on failure.
 func BuildAtTag(root, tag, commit, head string, build func() error, out io.Writer) error {
 	if head == commit {
 		fmt.Fprintf(out, "Building %s here with make release-hashes, to compare with CI's build.\n", tag)

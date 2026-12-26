@@ -13,8 +13,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
-// Next is the version of the list after current, with the same keys, for a
-// change to be made to.
+// Next copies the current keys into a new list version.
 func Next(current *keys.List) keys.List {
 	next := *current
 	next.Version++
@@ -22,8 +21,7 @@ func Next(current *keys.List) keys.List {
 	return next
 }
 
-// SignNext signs next with root and writes it in place of current, once
-// current would accept it, as a node holding current would.
+// SignNext replaces current only if nodes on current would accept next.
 func SignNext(secrets string, current *keys.List, next keys.List, root *keys.HybridKey) error {
 	envelope, err := keys.SignList(next, root)
 	if err != nil {
@@ -36,8 +34,7 @@ func SignNext(secrets string, current *keys.List, next keys.List, root *keys.Hyb
 	return Write(secrets, envelope, true)
 }
 
-// Write writes envelope as the key list, replacing the one there only
-// if replace is set.
+// Write saves the envelope, overwriting only when replace is set.
 func Write(secrets string, envelope keys.Envelope, replace bool) error {
 	path := Path(secrets)
 	err := os.MkdirAll(filepath.Dir(path), 0700)
@@ -56,8 +53,7 @@ func Write(secrets string, envelope keys.Envelope, replace bool) error {
 	return signing.ReplaceFile(path, data, 0644)
 }
 
-// ReadPublicKey reads the public key in the file at path, written as
-// algorithm:hex.
+// ReadPublicKey reads an algorithm:hex file.
 func ReadPublicKey(path string) (keys.PublicKey, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -65,8 +61,7 @@ func ReadPublicKey(path string) (keys.PublicKey, error) {
 	}
 	text := strings.TrimSpace(string(data))
 	if !strings.Contains(text, ":") {
-		// ghost wrote Ed25519 keys as bare hex before keys named their
-		// algorithm, as the deploy key made then still is.
+		// Legacy deploy keys contain bare Ed25519 hex.
 		old, err := hex.DecodeString(text)
 		if err != nil || len(old) != ed25519.PublicKeySize {
 			return keys.PublicKey{}, fmt.Errorf("%s: not an Ed25519 public key", path)
@@ -80,10 +75,8 @@ func ReadPublicKey(path string) (keys.PublicKey, error) {
 	return key, nil
 }
 
-// Remove takes out of next the key that match names, by its label,
-// fingerprint or text, and returns it. With root it removes only a root, and
-// without it only a key that is not one. The list must still be valid
-// without it.
+// Remove matches by label, fingerprint or text and returns the removed key. The
+// root flag selects roots exclusively. The remaining list must be valid.
 func Remove(next *keys.List, match string, root bool) (keys.Entry, error) {
 	var removed, other []keys.Entry
 	next.Keys = slices.DeleteFunc(next.Keys, func(e keys.Entry) bool {

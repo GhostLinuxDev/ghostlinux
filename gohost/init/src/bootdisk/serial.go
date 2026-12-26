@@ -5,10 +5,7 @@ import (
 	"strings"
 )
 
-// unitSerial returns the serial number in a SCSI disk's answer to an inquiry
-// for its Unit Serial Number page, 0x80: a header of four bytes, whose last
-// is the serial's length, then the serial in ASCII, padded with spaces. Some
-// hosts give an attached volume its name as its serial.
+// Some hosts use the volume name as the space-padded SCSI page 0x80 serial.
 func unitSerial(page []byte) (string, bool) {
 	const header, pageCode = 4, 0x80
 	if len(page) < header || page[1] != pageCode {
@@ -22,15 +19,9 @@ func unitSerial(page []byte) (string, bool) {
 	return serial, serial != ""
 }
 
-// deviceNames returns the names in a SCSI disk's answer to an inquiry for
-// its Device Identification page, 0x83: a header of four bytes, whose last
-// two are the length of what follows, then designators, each a header of
-// four bytes, whose last is the designator's length. A name is a designator
-// in ASCII or UTF-8 that is vendor specific, of type 0, or a T10 vendor ID,
-// of type 1, less its vendor's eight bytes. DigitalOcean answers no inquiry
-// for a serial number, and gives a volume's name here, as a vendor-specific
-// designator: Ubuntu calls the disk of volume-ghost
-// /dev/disk/by-id/scsi-0DO_Volume_volume-ghost, where the 0 is its type.
+// SCSI page 0x83 carries ASCII or UTF-8 vendor-specific names (type 0) and T10 IDs
+// (type 1, skip the eight-byte vendor prefix). DigitalOcean supplies a type 0
+// volume name instead of a serial.
 func deviceNames(page []byte) []string {
 	const header, pageCode = 4, 0x83
 	if len(page) < header || page[1] != pageCode {

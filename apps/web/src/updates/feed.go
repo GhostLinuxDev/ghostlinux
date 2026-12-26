@@ -1,8 +1,6 @@
-// Package updates serves the project's channel files and manifests to nodes,
-// once it has checked them and the files they name, and sends nodes to
-// GitHub Releases for the files themselves. It holds no key and signs
-// nothing: nodes check every signature themselves, so the most a server
-// taken over can do is hold updates back.
+// Package updates serves verified channels and manifests and redirects downloads
+// to GitHub Releases. Nodes verify signatures independently, so a compromised feed
+// can withhold updates but cannot sign them.
 package updates
 
 import (
@@ -22,11 +20,10 @@ import (
 )
 
 const (
-	// DefaultUpstream is where releases are published: GitHub's fixed
-	// download URLs for the project's releases.
+	// DefaultUpstream is the GitHub Releases download base.
 	DefaultUpstream = "https://github.com/GhostLinuxDev/ghostlinux/releases/download"
-	// SyncEvery is how often the feed reads its upstream. A sync that finds
-	// no change fetches only the channel files.
+	// SyncEvery sets the poll interval. Only changed channels need more
+	// downloads.
 	SyncEvery = 5 * time.Minute
 
 	maxChannelFile = 64 << 10
@@ -38,8 +35,7 @@ const (
 // Channels are the channels the feed follows.
 var Channels = []string{release.Testing, release.Stable}
 
-// A Feed follows the project's channels on its upstream, and holds what it
-// has checked in memory: it rebuilds it from the upstream when it starts.
+// A Feed caches verified channels in memory and rebuilds them on startup.
 type Feed struct {
 	// Upstream is the base URL releases are read from.
 	Upstream string
@@ -94,8 +90,7 @@ func (f *Feed) Run(ctx context.Context) {
 	}
 }
 
-// Sync reads each channel's file from the upstream, and takes a new revision
-// only once the release it names checks out.
+// Sync accepts newer signed channel files only after verifying their releases.
 func (f *Feed) Sync(ctx context.Context) error {
 	f.syncing.Lock()
 	defer f.syncing.Unlock()
@@ -123,8 +118,6 @@ func (f *Feed) Sync(ctx context.Context) error {
 	return err
 }
 
-// syncChannel takes the upstream's file for a channel if it is signed, newer
-// than the one the feed serves, and names a release that checks out.
 func (f *Feed) syncChannel(ctx context.Context, name string) error {
 	data, err := f.get(ctx, f.Upstream+"/channels/"+name+".json", maxChannelFile)
 	if errors.Is(err, errNotFound) {
@@ -164,9 +157,8 @@ func (f *Feed) syncChannel(ctx context.Context, name string) error {
 	return nil
 }
 
-// checkRelease fetches the manifest the channel file names and every file it
-// lists, and keeps the manifest once each file matches it. A release already
-// checked is not fetched again.
+// checkRelease caches a manifest only after verifying all its files. Previously
+// verified releases skip the download.
 func (f *Feed) checkRelease(ctx context.Context, named *release.Channel) error {
 	tag := named.Version.Tag()
 	f.mu.RLock()
@@ -269,8 +261,7 @@ type Status struct {
 	Channels    map[string]ChannelStatus `json:"channels"`
 }
 
-// ChannelStatus is what the feed serves for one channel, and why its last
-// sync failed, if it did.
+// ChannelStatus reports the current release and last sync error.
 type ChannelStatus struct {
 	Revision uint64 `json:"revision,omitempty"`
 	Version  string `json:"version,omitempty"`

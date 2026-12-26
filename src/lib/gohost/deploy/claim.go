@@ -13,8 +13,6 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
-// maxWrongCodes is how many wrong codes a node takes before it makes a new
-// one.
 const maxWrongCodes = 5
 
 // claimInterval is how often a node takes a claim.
@@ -35,8 +33,7 @@ type Claim struct {
 	last  time.Time
 }
 
-// DelegatedClaim keeps the console secret in init. Manager checks the
-// client against the offered list before init commits it.
+// DelegatedClaim keeps the code in init while manager checks client access.
 func DelegatedClaim(fingerprint string, offer func() ([]byte, error), take func(claim.Request) (string, error)) (*Claim, error) {
 	if offer == nil || take == nil {
 		return nil, errors.New("claim requires both init callbacks")
@@ -55,15 +52,12 @@ func (c *Claim) renew() error {
 	return err
 }
 
-// unclaimed reports whether the node holds no roots and waits to be claimed
-// with its code. It then serves only the claim API, to any client.
+// While rootless, accept any client but expose only the claim API.
 func (s *Server) unclaimed() bool {
 	return s.Claim != nil && !s.Keyring.HasRoots()
 }
 
-// AllowClient returns nil if a client presenting key may connect to the
-// deploy API: any client while the node waits to be claimed, and after that
-// only a key the node's lists allow.
+// AllowClient accepts any key until claimed, then only authorized keys.
 func (s *Server) AllowClient(key ed25519.PublicKey) error {
 	if s.Keyring == nil {
 		return errors.New("missing deploy keyring")
@@ -74,8 +68,7 @@ func (s *Server) AllowClient(key ed25519.PublicKey) error {
 	return s.Keyring.Client(key)
 }
 
-// claimGate answers every request but a claim with 403 while the node waits
-// to be claimed, since it then takes any client.
+// Unclaimed nodes admit any TLS client, so block all non-claim routes.
 func (s *Server) claimGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/claim" && s.unclaimed() {
@@ -86,8 +79,6 @@ func (s *Server) claimGate(next http.Handler) http.Handler {
 	})
 }
 
-// claimOffer says whether the node may be claimed, and gives the salt that
-// goes with its code.
 func (s *Server) claimOffer(w http.ResponseWriter, r *http.Request) {
 	if !s.unclaimed() {
 		writeJSON(w, 200, claim.Offer{Claimed: true})
@@ -99,10 +90,8 @@ func (s *Server) claimOffer(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, claim.Offer{Salt: salt})
 }
 
-// takeClaim takes the roots and key list of the first client to prove it read
-// the code on the node's console, for the node key it saw. The node takes one
-// claim a second, makes a new code after five wrong ones, and once claimed
-// refuses any other claim.
+// Accept the first valid proof for this node key. Limit claims to one per second
+// and rotate the code after five failures.
 func (s *Server) takeClaim(w http.ResponseWriter, r *http.Request) {
 	var request claim.Request
 	r.Body = http.MaxBytesReader(w, r.Body, maxKeyList)
@@ -135,8 +124,7 @@ func (s *Server) takeClaim(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "claim", "the claim's payload is not one this node can read")
 		return
 	}
-	// ghost checked the key it reached against the console, so this guards
-	// only against a code read from one node's console sent to another.
+	// Guard against using another node's console code.
 	if payload.Fingerprint != c.fingerprint {
 		fail(w, 403, "claim", "the claim is for another node key: what ghost reached was not this node")
 		return
@@ -173,8 +161,7 @@ func (s *Server) takeClaim(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, claim.Result{Name: list.Name, Version: list.Version, MAC: reply})
 }
 
-// allowsClaimer returns nil if the key list a claim gives lets the client
-// making it enrol, so that it is not shut out of the node it claims.
+// Require enrolment rights so claiming cannot lock out the client.
 func (s *Server) allowsClaimer(r *http.Request, payload claim.Payload) error {
 	if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 {
 		return errors.New("the client presented no deploy key")

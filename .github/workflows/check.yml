@@ -1,7 +1,4 @@
-# check runs on every push to main and every pull request, from a fork too.
-# It holds no secret and can only read the repository, so a pull request's code
-# has nothing to steal and nothing it can change. The boot and deploy checks
-# need QEMU and stay on the operator's machine: make check-deploy.
+# Keep fork PRs read-only and secret-free. Run QEMU checks locally.
 name: check
 
 on:
@@ -25,8 +22,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # go.mod's toolchain line names the Go that builds a release. The go
-      # command downloads it, checked against the Go checksum database.
+      # Use the release toolchain pinned in go.mod.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -59,9 +55,7 @@ jobs:
             GOOS=${target%/*} GOARCH=${target#*/} CGO_ENABLED=0 go build -trimpath -mod=readonly -o /dev/null ./ghost
           done
 
-  # builders builds the images the release build runs in and keeps their
-  # layers in the Actions cache, for release-hashes to read on a tag. It runs
-  # only on a push to main, as a pull request's cache is its own.
+  # Populate the release build cache on main. PR caches are isolated.
   builders:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
@@ -71,8 +65,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # The docker CLI reaches the Actions cache with the job's runtime token,
-      # which only a JavaScript action sees, so this hands it to the steps after it.
+      # Expose the Actions runtime token to Docker for cache access.
       - name: Cache access for Docker
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
@@ -84,8 +77,7 @@ jobs:
               }
             }
 
-      # Docker's own builder cannot use the Actions cache, so docker build
-      # runs in a buildx builder, which loads each image into Docker as usual.
+      # Use buildx for Actions caching and load the images into Docker.
       - name: Docker builder
         run: docker buildx create --name gohost --driver docker-container --driver-opt default-load=true --use
 

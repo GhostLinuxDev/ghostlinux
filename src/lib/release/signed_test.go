@@ -23,8 +23,6 @@ func edSigner(letter string) keys.Signer {
 	return keys.Ed25519Signer(ed25519.NewKeyFromSeed(bytes.Repeat([]byte(letter), ed25519.SeedSize)))
 }
 
-// maintainers returns version of the maintainer list, with root and each of
-// maintainers allowed to sign releases.
 func maintainers(version uint64, root keys.Signer, maintainers ...keys.Signer) keys.List {
 	list := keys.List{Name: MaintainersList, Version: version}
 	list.Keys = append(list.Keys, keys.Entry{Key: root.Public(), Label: "project root", Scopes: []string{keys.ScopeRoot}})
@@ -85,8 +83,6 @@ func signChannel(t *testing.T, channel Channel, signer keys.Signer) []byte {
 	return data
 }
 
-// projectNode returns the keyring of a node enrolled with the project root,
-// whose maintainer list names maintainer.
 func projectNode(t *testing.T, root keys.Signer, maintainer keys.Signer) *keys.Keyring {
 	t.Helper()
 	keyring, err := keys.NewKeyring(nil, nil, nil)
@@ -133,8 +129,7 @@ func TestProjectRelease(t *testing.T) {
 		t.Fatalf("Check: %v", err)
 	}
 
-	// Another manifest validly signed is refused, as the channel names
-	// another.
+	// The signed manifest must also match the channel.
 	other := signManifest(t, testManifest("2026.04.3"), hybrid(t, "a"))
 	other = append(other, '\n')
 	_, err = channel.OpenManifest(other, keyring)
@@ -159,8 +154,7 @@ func TestProjectRelease(t *testing.T) {
 		t.Fatal("read a channel file as a manifest")
 	}
 
-	// The project's keys may sign releases and nothing else on the node,
-	// though the list gives the maintainer the deploy scope.
+	// Project scope limits even a maintainer listed with deploy rights.
 	if keyring.Allows(alice.Public(), keys.ScopeDeploy, "demo") == nil {
 		t.Fatal("a maintainer may deploy")
 	}

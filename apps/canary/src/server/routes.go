@@ -14,8 +14,6 @@ func routes() http.Handler {
 	return logRequests(mux)
 }
 
-// logRequests prints a line for each request but the health checks, which
-// GoHost sends often.
 func logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/health" {

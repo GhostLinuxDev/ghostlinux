@@ -18,9 +18,7 @@ import (
 // rootOptions are the options of ghost root.
 type rootOptions struct {
 	// root is the label of the root that signs, in the secrets folder.
-	root string
-	// rootFile is the path of the root that signs, kept elsewhere, such as
-	// on a USB stick.
+	root     string
 	rootFile string
 }
 
@@ -33,15 +31,13 @@ func (options rootOptions) signNext(secrets string, current *keys.List, next key
 	return keylist.SignNext(secrets, current, next, signer.Key)
 }
 
-// makeRoot makes the operator's first root and signs the first version of
-// the key list with it, naming the deploy key, if there is one, with the
-// scopes of a deploy key.
+// makeRoot signs the initial key list, including any existing deploy key with
+// deploy scopes.
 func makeRoot(secrets, label string, out io.Writer) error {
 	if config.Exists(keylist.Path(secrets)) {
 		return fmt.Errorf("%s exists: add another root with ghost root add", keylist.Path(secrets))
 	}
-	// The deploy key is read first, so that a fault in it leaves no root
-	// behind.
+	// Validate the deploy key before leaving a root on disk.
 	deploy, err := keylist.ReadPublicKey(signing.Path(secrets) + ".pub")
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -75,8 +71,7 @@ func makeRoot(secrets, label string, out io.Writer) error {
 	return nil
 }
 
-// addRoot makes another root and signs the next version of the list, with
-// it added, using the root options name.
+// addRoot signs the updated list with the selected existing root.
 func addRoot(secrets, label string, options rootOptions, out io.Writer) error {
 	_, current, err := keylist.Read(secrets)
 	if err != nil {

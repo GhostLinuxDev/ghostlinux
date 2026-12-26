@@ -14,18 +14,13 @@ import (
 // redirectHost is the hostname GoHost serves HTTPS for.
 var redirectHost string
 
-// redirectFrom holds the other hostnames that reach the node, which are all
-// sent to redirectHost.
 var redirectFrom []string
 
-// redirectLocal, if set, serves requests from this machine in place of a
-// redirect.
+// Local event delivery bypasses redirects.
 var redirectLocal http.Handler
 
-// SetupRedirect returns the plain HTTP server for port 80. It redirects
-// requests for host, or for one of redirects, to host over HTTPS. With local,
-// it passes requests from this machine to local instead, so that GoHost can
-// post its events to the app on its own node at http://127.0.0.1.
+// SetupRedirect serves HTTP redirects on port 80. An optional loopback handler
+// lets GoHost post events to its own app.
 func SetupRedirect(host string, redirects []string, local http.Handler) *http.Server {
 	redirectHost, redirectFrom, redirectLocal = host, redirects, local
 	// No mux: it would answer some paths with a redirect of its own.
@@ -38,12 +33,9 @@ func SetupRedirect(host string, redirects []string, local http.Handler) *http.Se
 	}
 }
 
-// HandleRedirect answers plain HTTP. It sends GET and HEAD requests for the
-// configured host, or for a hostname redirected to it, to the same path and
-// query on that host over HTTPS. It forwards a request to the app only from
-// this machine, and only when SetupRedirect was given the app. The
-// destination is built from the configured host, not from what the client
-// sent, and uses port 443.
+// HandleRedirect preserves path and query for GET and HEAD on known hosts. Always
+// use the configured HTTPS destination. Only local requests may reach the optional
+// app handler.
 func HandleRedirect(w http.ResponseWriter, r *http.Request) {
 	if redirectLocal != nil && fromLoopback(r) {
 		redirectLocal.ServeHTTP(w, r)
@@ -65,17 +57,14 @@ func HandleRedirect(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, onHost(redirectHost, r), http.StatusPermanentRedirect)
 }
 
-// refusedEvents limits the events for refused requests to one a minute for
-// the whole node, since anyone can send such requests to port 80.
+// Anyone can trigger these events, so throttle them node-wide.
 var refusedEvents = ratelimit.New(1, time.Minute)
 
 // Proxy events go to the console. Only the manager has log credentials.
 var sendEvent = events.Send
 
-// reportRefused sends an event for a request that was refused for its method,
-// which is most often a client set up with http:// in place of https://, whose
-// requests are all lost. It names where the request came from, and reads no
-// header or body: a key that arrived unencrypted is not looked at.
+// Flag possible HTTP misconfiguration without reading headers or bodies that may
+// contain plaintext credentials.
 func reportRefused(r *http.Request, host string) {
 	if refusedEvents.Check("", time.Now()) != 0 {
 		return
@@ -99,9 +88,7 @@ func reportRefused(r *http.Request, host string) {
 	})
 }
 
-// redirectNames answers HTTPS requests for one of names with a redirect to
-// the same path and query on host, whatever the method, and passes every
-// other request to next.
+// Redirect aliases for every method, preserving path and query.
 func redirectNames(host string, names []string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !named(names, requestHost(r)) {
@@ -112,9 +99,7 @@ func redirectNames(host string, names []string, next http.Handler) http.Handler 
 	})
 }
 
-// fromLoopback reports whether a request came from this machine. Port 80
-// listens on IPv4, where the kernel drops packets from outside that claim a
-// loopback address.
+// The IPv4 listener relies on the kernel dropping spoofed loopback sources.
 func fromLoopback(r *http.Request) bool {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
@@ -143,8 +128,6 @@ func named(names []string, host string) bool {
 	return false
 }
 
-// onHost returns the address of a request's path and query on host, over
-// HTTPS.
 func onHost(host string, r *http.Request) string {
 	path := r.URL.EscapedPath()
 	if !strings.HasPrefix(path, "/") {

@@ -24,13 +24,10 @@ func (client *Client) Releases(ctx context.Context) ([]Release, error) {
 	return list.Releases, err
 }
 
-// minReleasePrefix is the fewest characters of a release ID ghost rollback
-// -to accepts: as many as ghost status shows. A shorter prefix could match a
-// release by a typo, or the start of an ID pasted by half.
+// Require the full ghost status prefix to avoid accidental matches.
 const minReleasePrefix = 12
 
-// ResolveReleasePrefix returns the ID of the one release on the host that
-// begins with prefix.
+// ResolveReleasePrefix requires a unique match on the host.
 func (client *Client) ResolveReleasePrefix(ctx context.Context, prefix string) (string, error) {
 	err := checkReleasePrefix(prefix)
 	if err != nil {
@@ -43,8 +40,6 @@ func (client *Client) ResolveReleasePrefix(ctx context.Context, prefix string) (
 	return matchRelease(releases, strings.ToLower(prefix))
 }
 
-// checkReleasePrefix refuses a release prefix that is not hex or is shorter
-// than minReleasePrefix.
 func checkReleasePrefix(prefix string) error {
 	notHex := strings.TrimLeft(prefix, "0123456789abcdefABCDEF") != ""
 	if notHex || len(prefix) > 64 {
@@ -74,8 +69,7 @@ func matchRelease(releases []Release, prefix string) (string, error) {
 	return match, nil
 }
 
-// Inspect includes stored release IDs and certificate expiry for ghost status.
-// This read-only command also works on old nodes that Status refuses.
+// Inspect includes release IDs and certificate expiry even on older nodes.
 func (client *Client) Inspect(ctx context.Context) (Status, error) {
 	status, err := client.readStatus(ctx)
 	if err != nil {
@@ -101,15 +95,11 @@ func (client *Client) Inspect(ctx context.Context) (Status, error) {
 	return status, nil
 }
 
-// ActivationPoll is how often ghost asks a node whether the release it
-// activated is running. It asks once straight away, for a release that
-// needs no start or fails at once, and then leaves the app twice this long
-// before it asks again, since a start takes two or three seconds. The node
-// limits how often a key may ask.
+// ActivationPoll sets the regular interval. Probe immediately for failures, then
+// wait twice the interval for startup to respect per-key rate limits.
 var ActivationPoll = time.Second
 
-// WaitForActivation returns the last status when the requested release reaches
-// a final state or the deadline passes. Each command reports the outcome itself.
+// WaitForActivation returns the last status at completion or timeout.
 func (client *Client) WaitForActivation(ctx context.Context, target string) (Status, error) {
 	wait := time.NewTimer(2 * ActivationPoll)
 	defer wait.Stop()

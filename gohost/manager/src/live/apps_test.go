@@ -17,8 +17,6 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/route"
 )
 
-// fakeApp stands in for a release process. It fails health checks until it is
-// marked healthy.
 type fakeApp struct {
 	handle  uint64
 	id      string
@@ -150,8 +148,7 @@ func TestActiveAppRestartsDuringHealthCheck(t *testing.T) {
 	restarted.exit()
 }
 
-// A candidate that passes while the active app is waiting to restart takes
-// over, and the pending restart is dropped.
+// A successful activation supersedes a pending restart.
 func TestSwitchWhileRestartIsPending(t *testing.T) {
 	apps, l, first, _ := booted(t)
 	result := activate(apps, "v2", func() error { return nil })
@@ -251,8 +248,6 @@ func TestShutdownDuringHealthCheck(t *testing.T) {
 	}
 }
 
-// A restart for a new helper release starts the same release again, moves
-// requests to it and stops the old process, which is not then restarted.
 func TestRestartReplacesTheActiveApp(t *testing.T) {
 	apps, l, first, _ := booted(t)
 	err := apps.Restart()
@@ -283,8 +278,6 @@ func TestRestartReplacesTheActiveApp(t *testing.T) {
 	}
 }
 
-// A deploy's events name the key that signed it. A switch the node makes by
-// itself names none.
 func TestDeployEventsNameTheSigner(t *testing.T) {
 	signer := deploy.Signer{Key: "sha256:abc", Label: "laptop"}
 	named := ` key="sha256:abc" key_label="laptop"`

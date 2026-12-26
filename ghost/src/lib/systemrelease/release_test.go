@@ -25,8 +25,6 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
 )
 
-// buildRelease stands for make release-hashes in the checkout at root: it
-// writes the files in builtFiles as the release's build, and counts its runs.
 func buildRelease(root string, runs *int) func() error {
 	return func() error {
 		*runs++
@@ -34,10 +32,8 @@ func buildRelease(root string, runs *int) func() error {
 	}
 }
 
-// releaseCheckout makes a Git checkout at signed tag r2026.12.2, with v0.1.0
-// before it, and the operator's secrets beside it. Its origin is itself, so
-// each commit to main is on origin's main too. Commits are signed, so
-// nothing is asked about them, and a question fails.
+// Use a signed release checkout as its own origin so main is always current.
+// Unexpected review prompts fail the test.
 func releaseCheckout(t *testing.T) (root, secrets string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -116,8 +112,6 @@ func channelAt(t *testing.T, hub *githubtest.GitHub, keyring *keys.Keyring, chan
 }
 
 func TestRelease(t *testing.T) {
-	// TestRelease verifies a build against CI's, publishes it to the testing
-	// channel and promotes it to stable, as a maintainer does.
 	t.Run("publish and promote", func(t *testing.T) {
 		root, secrets := releaseCheckout(t)
 		version, err := release.ParseVersion("2026.12.2")
@@ -159,8 +153,8 @@ func TestRelease(t *testing.T) {
 			t.Fatalf("verified after a failed build: %v", err)
 		}
 
-		// The same build is signed, with the node's files only and the newest v
-		// tag as the oldest ghost.
+		// Only node files enter the manifest. The newest v tag sets the
+		// minimum ghost version.
 		hub.Builds["r2026.12.2"] = builtFiles
 		err = Verify(root, secrets, version, "", built, hub, &out)
 		if err != nil || builds != 1 {
@@ -196,8 +190,6 @@ func TestRelease(t *testing.T) {
 			t.Fatal("publishing moved stable")
 		}
 
-		// Promoting names the published release in stable, and again in
-		// testing with the next revision.
 		testutil.NoError(t, Promote(secrets, release.Stable, version, hub, &out))
 		stable := channelAt(t, hub, keyring, release.Stable)
 		if stable.Revision != 1 || stable.Version != version {
@@ -214,8 +206,7 @@ func TestRelease(t *testing.T) {
 			t.Fatalf("promoted a release that was not published: %v", err)
 		}
 
-		// A channel file signed by a key the list does not hold is not taken
-		// as the last revision.
+		// Untrusted signatures cannot establish the previous revision.
 		_, stranger, err := ed25519.GenerateKey(rand.Reader)
 		testutil.NoError(t, err)
 		forged, err := release.SignChannel(release.Channel{Channel: release.Stable, Revision: 99, Version: version, Manifest: release.HashFile(data)}, keys.Ed25519Signer(stranger))
@@ -234,9 +225,6 @@ func TestRelease(t *testing.T) {
 			t.Fatalf("published a file that does not match the manifest: %v", err)
 		}
 	})
-	// TestVerifyReleaseAtTag builds a checkout that is not at the release's tag
-	// at the tag, and returns it afterwards to the branch it was on, or to the
-	// commit it was at, whether or not the build succeeded.
 	t.Run("verify at a tag", func(t *testing.T) {
 		root, secrets := releaseCheckout(t)
 		version, _ := release.ParseVersion("2026.12.2")
@@ -292,8 +280,6 @@ func TestRelease(t *testing.T) {
 			t.Fatalf("verified a changed checkout: %v, %d builds", err, builds)
 		}
 	})
-	// TestFetchRelease gives ghost upgrade --release a published release's files
-	// only when they match a manifest that a key in the list signed.
 	t.Run("fetch", func(t *testing.T) {
 		root, secrets := releaseCheckout(t)
 		version, _ := release.ParseVersion("2026.12.2")
@@ -343,8 +329,7 @@ func TestRelease(t *testing.T) {
 			t.Fatalf("fetched an unpublished release: %v", err)
 		}
 	})
-	// TestNoPrivateFiles checks that a release refuses the private image and its
-	// boot file, which carry the key list, and keeps the image with no keys.
+	// Private images and boot files carry the operator's key list.
 	t.Run("no private files", func(t *testing.T) {
 		for _, name := range []string{"gohost-linux-7.3.8-keys.img", "initramfs-keys.cpio.gz"} {
 			if isNodeFile(name) {

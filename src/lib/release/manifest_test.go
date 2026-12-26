@@ -19,8 +19,6 @@ func TestParseVersion(t *testing.T) {
 	}
 }
 
-// TestPaddedVersions checks that N has two digits from 2027, and that 2026's
-// releases keep their names.
 func TestPaddedVersions(t *testing.T) {
 	for text, want := range map[string]Version{
 		"2026.12.9":   {2026, 12, 9},

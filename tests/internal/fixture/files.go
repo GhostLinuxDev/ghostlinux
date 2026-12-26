@@ -12,8 +12,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/operator"
 )
 
-// Workspace keeps build inputs inside the Go module and logs outside the
-// temporary directory so they survive a failed check.
+// Workspace keeps build inputs in the module and logs outside the temp folder.
 type Workspace struct {
 	Dir string
 	Log *os.File
@@ -72,8 +71,8 @@ func CopyDisk(to, from string) error {
 	return os.Truncate(to, DiskSize)
 }
 
-// CopyCredentials copies only the operator's deploy key and the signed
-// list used to build the private image. Never copy the operator's roots.
+// CopyCredentials copies only the deploy key and signed image list. Never copy
+// operator roots.
 func CopyCredentials(to, keyList string) error {
 	credentials, err := operator.Dir()
 	if err != nil {
@@ -93,8 +92,8 @@ func CopyCredentials(to, keyList string) error {
 	return nil
 }
 
-// CopySource copies the app's top-level Go sources and any named fixtures.
-// Start with an empty secrets directory, never the app's own configuration.
+// CopySource copies top-level Go sources and named fixtures with an empty secrets
+// directory.
 func CopySource(to, from string, others ...string) error {
 	if err := os.MkdirAll(filepath.Join(to, "secrets"), 0700); err != nil {
 		return err

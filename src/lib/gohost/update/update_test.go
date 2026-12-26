@@ -22,8 +22,6 @@ import (
 
 const base = "https://feed.example.com/releases"
 
-// feed serves files by URL, as a fake http.RoundTripper, and 404 for the
-// rest.
 type feed map[string][]byte
 
 func (f feed) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -86,8 +84,6 @@ func files(text string) (kernel, initramfs []byte) {
 	return []byte("kernel " + text), []byte("initramfs " + text)
 }
 
-// publish puts a release's files and manifest in the feed, signed by
-// signer, and returns the manifest.
 func (p *project) publish(text string, signer keys.Signer) []byte {
 	p.t.Helper()
 	v := version(p.t, text)
@@ -161,8 +157,7 @@ func (n *node) staged() string {
 	return status.Staged.String()
 }
 
-// boot is the node restarting into what it was last asked to try, kept or
-// fallen back from, with a new client reading the state from the disk.
+// Simulate a successful trial or fallback by reopening state from disk.
 func (n *node) boot(t *testing.T, p *project, kept bool) *node {
 	t.Helper()
 	booted := n.Booted
@@ -185,8 +180,6 @@ func (n *node) boot(t *testing.T, p *project, kept bool) *node {
 
 var imageBoot = Booted{Kernel: release.HashFile([]byte("image kernel")), Initramfs: release.HashFile([]byte("image initramfs"))}
 
-// TestUpgrade stages the release the channel names, installs it only in the
-// window, and runs it after the restart.
 func TestUpgrade(t *testing.T) {
 	p := newProject(t)
 	p.publish("2026.12.2", p.signer)
@@ -231,8 +224,7 @@ func TestUpgrade(t *testing.T) {
 	}
 }
 
-// TestWindowChecks runs the timer across two windows. Only boot and the
-// ten minutes before each opening should cause a channel request.
+// Expect requests only at boot and ten minutes before each window.
 func TestWindowChecks(t *testing.T) {
 	for _, window := range []string{"daily 07:00", "wed 03:00", "daily 00:00"} {
 		t.Run(window, func(t *testing.T) {
@@ -384,8 +376,7 @@ func TestRefusals(t *testing.T) {
 		t.Fatal("took a manifest signed by a stranger")
 	}
 
-	// A file that does not match the manifest, and then a missing one: the
-	// node tries again and stages the release once it is whole.
+	// Retry corrupt and missing files until the release is complete.
 	p.publish("2026.12.2", p.signer)
 	p.point("stable", 2, "2026.12.2", p.signer)
 	tag := base + "/r2026.12.2/"
@@ -489,8 +480,6 @@ func TestNone(t *testing.T) {
 	}
 }
 
-// TestPush takes a release ghost upgrade sends only if it is newer and
-// whole.
 func TestPush(t *testing.T) {
 	p := newProject(t)
 	n := newNode(t, p, t.TempDir(), imageBoot)
@@ -537,9 +526,8 @@ func (p *project) localBuild(build string, kernel, initramfs []byte) []byte {
 	return data
 }
 
-// TestPushLocalBuild takes a local build whatever release the node runs, and
-// then any release, from ghost upgrade or the channel, in its place. A build
-// that does not boot is not remembered as failed.
+// Local builds bypass version ordering in both directions and never mark a channel
+// release failed.
 func TestPushLocalBuild(t *testing.T) {
 	p := newProject(t)
 	n := newNode(t, p, t.TempDir(), imageBoot)
@@ -576,8 +564,6 @@ func TestPushLocalBuild(t *testing.T) {
 	}
 	n.state.Trying = nil
 
-	// One that does not boot leaves the node on the build it had, and no
-	// release marked as failed.
 	kernel, initramfs = []byte("kernel bad"), []byte("initramfs bad")
 	_, err = n.Push(p.localBuild("local-2", kernel, initramfs), kernel, initramfs)
 	if err != nil {
@@ -637,9 +623,7 @@ func (d during) RoundTrip(r *http.Request) (*http.Response, error) {
 	return d.next.RoundTrip(r)
 }
 
-// TestCheckTimes checks that a check is recorded only when it ends, so that
-// one under way does not look failed, and that a check that got a channel
-// file it could take is a success at the time it started.
+// Record only completed checks, using their start time.
 func TestCheckTimes(t *testing.T) {
 	p := newProject(t)
 	p.publish("2026.12.2", p.signer)
@@ -674,8 +658,6 @@ func TestCheckTimes(t *testing.T) {
 	}
 }
 
-// TestBootedRelease names the release or build the state says the node
-// boots, or the one it tried when GRUB tried one, for the node's apps.
 func TestBootedRelease(t *testing.T) {
 	dir := t.TempDir()
 	if got := BootedRelease(dir, false); got != "" {
@@ -702,9 +684,7 @@ func TestBootedRelease(t *testing.T) {
 	}
 }
 
-// TestImageOfARelease takes nothing older than the release a node's image was
-// built as, though no release the client installed gave it its files, and
-// stages a newer one as usual.
+// The image tag sets a version floor even before the first managed update.
 func TestImageOfARelease(t *testing.T) {
 	p := newProject(t)
 	p.publish("2026.12.7", p.signer)

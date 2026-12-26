@@ -47,9 +47,8 @@ func (h *supervisor) shutdown() {
 	}
 }
 
-// activate resolves a supervisor handle, never a manager-supplied address.
-// Publishing and marking the old app for retirement are one operation even
-// if the manager exits before reading its reply.
+// Use only supervisor handles. Switch and retire atomically even if the manager
+// exits before reading the reply.
 func (h *supervisor) activate(id uint64, limits route.Limits) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -87,8 +86,7 @@ func (h *supervisor) setRoute(id uint64, target route.Target) {
 	}
 }
 
-// The caller holds h.mu. Withdraw the port before notifying the manager,
-// even when the manager is down. An older app's exit cannot undo a switch.
+// Hold h.mu. Withdraw the port before notification and ignore superseded apps.
 func (h *supervisor) exited(c *workload) {
 	delete(h.children, c.ID)
 	if h.active == c.ID {

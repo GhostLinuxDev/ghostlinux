@@ -9,9 +9,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
 )
 
-// A node sends its events where gohost.env says, with its key, unless its
-// host entry names another log URL. A manual host, such as a local one, takes
-// no log URL from gohost.env.
+// Manual hosts omit the default log URL.
 func TestNodeSettingsTakeTheLogFromGohostEnv(t *testing.T) {
 	secrets := t.TempDir()
 	gohost := map[string]string{"LOGD_URL": "https://logs.example.com", "LOGD_KEY": "shop-key"}
@@ -44,8 +42,6 @@ func TestNodeSettingsTakeTheLogFromGohostEnv(t *testing.T) {
 	}
 }
 
-// A host's private address reaches the node, and a bad one is refused before
-// anything is sent.
 func TestNodeSettingsHoldThePrivateAddress(t *testing.T) {
 	secrets := t.TempDir()
 	target := Host{Address: "203.0.113.10:44678", HTTPS: "app.example.com", Private: "10.131.0.7/16"}
@@ -91,8 +87,6 @@ func TestNodeSettingsHoldPort80(t *testing.T) {
 	}
 }
 
-// A host's update channel and window reach the node, and a bad one stops
-// ghost enrol before it sends anything.
 func TestNodeSettingsHoldTheUpdates(t *testing.T) {
 	secrets := t.TempDir()
 	target := Host{Address: "203.0.113.10:44678", HTTPS: "app.example.com", UpdateChannel: "testing", UpdateWindow: "thu 02:00"}

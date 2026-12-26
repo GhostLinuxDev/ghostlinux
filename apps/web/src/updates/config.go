@@ -7,9 +7,8 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
-// LoadKeyring returns a keyring holding the list in data, which the root
-// with fingerprint root must have signed, and trusts its keys only to sign
-// releases.
+// LoadKeyring verifies the list against the pinned root and trusts its keys only
+// for releases.
 func LoadKeyring(data []byte, root string) (*keys.Keyring, error) {
 	var envelope keys.Envelope
 	err := json.Unmarshal(data, &envelope)

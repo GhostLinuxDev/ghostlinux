@@ -18,22 +18,18 @@ import (
 const (
 	// knockSkew is how far a knock's time may be from the node's.
 	knockSkew = 2 * time.Minute
-	// knocksPerAddress and knocksPerMinute bound the signatures the node
-	// checks, from one address and from all.
+	// Bound signature checks per source and across the node.
 	knocksPerAddress = 5
 	knocksPerMinute  = 600
-	// maxUnlocked is how many addresses may be let in at once, and
-	// maxNonces how many knocks the node remembers, to refuse each again.
+	// Bound temporary access grants and replay history.
 	maxUnlocked = 64
 	maxNonces   = 4096
 )
 
-// Unlocks lets the addresses of signed knocks reach the deploy API for a
-// while, past deploy_from.
+// Unlocks grants signed knocks temporary exceptions to deploy_from.
 type Unlocks struct {
 	Keyring *keys.Keyring
-	// App returns the app the node runs, which a knock is signed for, or
-	// "" if it runs none yet.
+	// App returns the required knock target or "" before configuration.
 	App func() string
 	// Unlocked is told of each address let in, by which key and until when.
 	Unlocked func(address netip.Addr, key string, until time.Time)
@@ -48,8 +44,7 @@ type Unlocks struct {
 	logged     time.Time
 }
 
-// NewUnlocks returns Unlocks that checks knocks against keyring, for the app
-// that app returns.
+// NewUnlocks verifies knocks against keyring and the current app.
 func NewUnlocks(keyring *keys.Keyring, app func() string) *Unlocks {
 	return &Unlocks{
 		Keyring: keyring, App: app, clock: time.Now,
@@ -70,8 +65,7 @@ func (u *Unlocks) Allows(address netip.Addr) bool {
 
 // Serve takes knocks from conn until it is closed. It never answers.
 func (u *Unlocks) Serve(conn net.PacketConn) {
-	// One byte more than a knock, so that a longer datagram is not cut to
-	// the length of one.
+	// Read one extra byte to detect oversized datagrams.
 	buffer := make([]byte, unlock.Size+1)
 	for {
 		n, from, err := conn.ReadFrom(buffer)
@@ -92,8 +86,8 @@ func (u *Unlocks) Serve(conn net.PacketConn) {
 	}
 }
 
-// Take lets from in if packet is a knock signed for the node's app by a key
-// that may deploy it, made within knockSkew of now, and not seen before.
+// Take admits only fresh, unreplayed knocks signed by an authorized deploy key for
+// this app.
 func (u *Unlocks) Take(packet []byte, from netip.Addr) error {
 	knock, err := unlock.Parse(packet)
 	if err != nil {
@@ -146,8 +140,7 @@ func (u *Unlocks) Take(packet []byte, from netip.Addr) error {
 	return nil
 }
 
-// forget drops the unlocks that have expired, and the nonces of knocks too
-// old to be taken again. The caller holds mu.
+// Caller holds mu. Keep nonces until their knocks are too old to replay.
 func (u *Unlocks) forget(now time.Time) {
 	for address, until := range u.open {
 		if !now.Before(until) {

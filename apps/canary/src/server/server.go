@@ -46,9 +46,8 @@ func Setup() (*Server, error) {
 	return &Server{http: newHTTPServer(), listener: listener, uid: uid, gid: gid}, nil
 }
 
-// The canary app's limits on one request. They are long, as
-// an app that takes uploads would need, and within GoHost's own for port
-// 443, which no app can exceed. Each covers a whole request or response.
+// Allow long uploads within GoHost's port 443 limits. Timeouts cover the entire
+// request or response.
 const (
 	readTimeout  = 2 * time.Minute
 	writeTimeout = 5 * time.Minute
@@ -64,9 +63,7 @@ func newHTTPServer() *http.Server {
 	}
 }
 
-// appListener listens on the loopback port in PORT, which GoHost sets and
-// forwards requests to. Without PORT it listens on port 8080 on every
-// interface, for the plain HTTP boot checks.
+// appListener uses loopback on PORT or all interfaces on 8080 for boot checks.
 func appListener() (net.Listener, error) {
 	port := os.Getenv("PORT")
 	if port == "" {

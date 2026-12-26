@@ -1,7 +1,4 @@
-# DigitalOcean's metrics agent, deployed to a node as a background service.
-# ghost deploy, run in this folder, runs make ghost-build, which builds bin/app
-# from this pinned release of the agent's source, then signs it and puts it on
-# a node.
+# Build DigitalOcean's background metrics agent from pinned source.
 
 VERSION ?= 3.18.17
 SHA256 ?= b5f3af1678ae4456ff5bddeb68aebe0fc49f4b1478f54929067a1ff0b253d0b2

@@ -11,9 +11,7 @@ import (
 	"time"
 )
 
-// revertServer runs a store whose current release is "bad", activated with a
-// /ready health check. The returned channel releases each activation with its
-// result.
+// Send an activation result on the channel to unblock each attempt.
 func revertServer(t *testing.T, selection string) (*Server, chan error) {
 	t.Helper()
 	root := t.TempDir()
@@ -88,8 +86,7 @@ func TestRevertSwitchesToPrevious(t *testing.T) {
 	}
 }
 
-// A staged config has no signed intent behind it, so a revert must not start
-// the previous release with it or keep it.
+// Revert must discard unsigned staged config.
 func TestRevertIgnoresStagedConfig(t *testing.T) {
 	s, results := revertServer(t, "bad\ngood\n")
 	err := os.WriteFile(filepath.Join(s.Root, configFile), []byte("A=signed\n"), 0600)

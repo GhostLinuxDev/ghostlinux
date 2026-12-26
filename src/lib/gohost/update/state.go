@@ -17,11 +17,10 @@ const stateFile = "state.json"
 
 // State is what the client remembers between checks and boots.
 type State struct {
-	// Revisions is the last revision taken for each channel, so that an
-	// older channel file is never taken again.
+	// Revisions tracks the latest accepted revision per channel.
 	Revisions map[string]uint64 `json:"revisions,omitempty"`
-	// LastCheck is when the client last began a check that has ended, and
-	// LastSuccess when it last got one it could take.
+	// LastCheck records the start of the last completed check. LastSuccess
+	// tracks accepted responses.
 	LastCheck   time.Time `json:"last_check,omitzero"`
 	LastSuccess time.Time `json:"last_success,omitzero"`
 	// Failures counts the checks in a row that got no channel file.
@@ -30,14 +29,11 @@ type State struct {
 	Newest *release.Version `json:"newest,omitempty"`
 	// Staged is a release downloaded and checked, waiting for the window.
 	Staged *Staged `json:"staged,omitempty"`
-	// Trying is the release the node restarted to boot once. It is cleared
-	// at the next boot, which either runs it or fell back.
+	// Clear Trying at the next boot, even on fallback.
 	Trying *Installed `json:"trying,omitempty"`
-	// Installed is the release the node keeps booting, and the hashes of
-	// its files, so that a file replaced since is seen.
+	// Installed includes hashes to detect replaced boot files.
 	Installed *Installed `json:"installed,omitempty"`
-	// Failed is the last release the node fell back from. It is not tried
-	// again; a newer one is.
+	// Skip Failed until a newer release arrives.
 	Failed *release.Version `json:"failed,omitempty"`
 }
 
@@ -48,8 +44,7 @@ type Staged struct {
 	Manifest string `json:"manifest"`
 }
 
-// Installed is a release on the boot disk, or a local build that ghost
-// upgrade --local sent, which has a build name and no version.
+// Installed identifies a release or an unversioned local build on disk.
 type Installed struct {
 	Version   release.Version `json:"version,omitzero"`
 	Build     string          `json:"build,omitempty"`
@@ -73,13 +68,9 @@ func (i Installed) attributes() map[string]any {
 	return map[string]any{"version": i.Version.String()}
 }
 
-// BootedRelease names the release or build the node booted, by the client's
-// state in dir, for its apps: a release's version, such as 2026.12.6, or
-// "build " and a local build's name. A node that tried a release, as
-// tried says GRUB booted, names that one. It is empty for an image's own
-// files, or when the state cannot be read. It reads the state before the
-// app starts and Open checks it, and it does not hash the files, so that
-// the app's start need not wait for that.
+// BootedRelease names the current or trial version, or "build " plus its local
+// name. Image boots and unreadable state return "". Defer hashing to Open so apps
+// can start promptly.
 func BootedRelease(dir string, tried bool) string {
 	state, err := loadState(dir)
 	if err != nil {

@@ -19,24 +19,18 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 )
 
-// A release runs in a root of its own, which holds only what it needs: its
-// release, its config for a moment after it starts, the CA certificates, the
-// DNS resolvers and /dev/null. A background service also gets /proc and an
-// empty /sys, and an app the helpers its release lists. Nothing else on the
-// node, such as other releases or GoHost's own files, is there to be reached.
+// Release roots expose only runtime files, temporary config and selected mounts.
+// Services also get /proc and an empty /sys. Apps get their listed helpers.
 
 const (
 	dataDir = "data"
-	// configDir holds GoHost's copy of each process's config, in a folder of
-	// its own for each start. Only root can reach it.
+	// Root-only staging area with a fresh directory per start.
 	configDir = "/run/private/config"
-	// configLife is how long a process has to read its config after it
-	// starts. Then its copy is removed.
+	// Config disappears after this startup interval.
 	configLife = 10 * time.Second
 	// appConfigDir is where a release finds its config, read-only.
 	appConfigDir = "/run/config"
-	// releaseRoot is where a release's root is built, in its own mount
-	// namespace, before it becomes /.
+	// Build the new root here in the private mount namespace.
 	releaseRoot = "/run/root"
 )
 
@@ -74,9 +68,8 @@ func StageConfig(data []byte, uid int) (string, error) {
 	return dir, nil
 }
 
-// ExpireConfig removes the config folder dir after configLife, or as soon as
-// done is closed when the process exits sooner. The release sees the same
-// folder, so the config is gone from its root too.
+// ExpireConfig removes the shared config directory after configLife or earlier
+// process exit.
 func ExpireConfig(dir string, done <-chan struct{}) {
 	select {
 	case <-time.After(configLife):
@@ -96,15 +89,8 @@ func checkConfigDir(dir string) error {
 	return nil
 }
 
-// enterReleaseRoot builds the release's root and makes it /. The release in
-// src is at /app, and the config folder, if config is not empty, at
-// appConfigDir. A service also gets /proc and an empty /sys. Each of
-// helpers, a helper's executable by its name, is at /helpers/<name>: a
-// helper keeps its name there because some tools, such as git, find
-// themselves by it. The caller is root, in a mount namespace of its own
-// whose mounts are private.
-//
-// The release cannot leave it: it keeps no capabilities.
+// Requires root in a private mount namespace. Preserve helper names under /helpers
+// because tools like git locate themselves by name.
 func enterReleaseRoot(src, config string, service bool, helpers map[string]string, data string) error {
 	err := newRoot("0755")
 	if err != nil {
@@ -135,8 +121,7 @@ func enterReleaseRoot(src, config string, service bool, helpers map[string]strin
 	if err != nil {
 		return fmt.Errorf("mount release: %w", err)
 	}
-	// Like /app, a helper is mounted without MS_NOEXEC, so that the release
-	// can run it.
+	// Helpers need executable mounts like /app.
 	for name, executable := range helpers {
 		target := filepath.Join("helpers", name)
 		err = os.WriteFile(filepath.Join(releaseRoot, target), nil, 0555)
@@ -149,8 +134,7 @@ func enterReleaseRoot(src, config string, service bool, helpers map[string]strin
 		}
 	}
 	if data != "" {
-		// The one place a release can write: its volume, which holds data
-		// and runs nothing.
+		// Only the data volume is writable. Disable execution there.
 		err = bindReadOnly(data, dataDir, bootdisk.VolumeFlags)
 		if err != nil {
 			return fmt.Errorf("mount volume: %w", err)
@@ -290,10 +274,8 @@ func newRoot(mode string) error {
 	return nil
 }
 
-// switchRoot makes releaseRoot /. GoHost runs from the initramfs, whose root
-// pivot_root cannot replace, so the new root is moved over / and entered
-// with chroot, as switch_root does. A process that then gives up root
-// cannot leave it: it keeps no capabilities.
+// initramfs cannot use pivot_root. Move the new root over / and chroot before
+// dropping privileges and capabilities.
 func switchRoot() error {
 	err := syscall.Mount("", releaseRoot, "", syscall.MS_REMOUNT|syscall.MS_RDONLY|rootFlags, "")
 	if err != nil {
@@ -314,8 +296,7 @@ func switchRoot() error {
 	return nil
 }
 
-// bindReadOnly mounts source at target, a path in releaseRoot, with flags,
-// which include MS_RDONLY for everything but a release's volume.
+// All bind mounts except the release volume require MS_RDONLY.
 func bindReadOnly(source, target string, flags uintptr) error {
 	target = filepath.Join(releaseRoot, target)
 	err := syscall.Mount(source, target, "", syscall.MS_BIND, "")
@@ -325,8 +306,6 @@ func bindReadOnly(source, target string, flags uintptr) error {
 	return syscall.Mount("", target, "", syscall.MS_BIND|syscall.MS_REMOUNT|flags, "")
 }
 
-// bindFile mounts the file at path, read-only, at the same path in
-// releaseRoot.
 func bindFile(path string, flags uintptr) error {
 	_, err := os.Stat(path)
 	if err != nil {
@@ -339,9 +318,7 @@ func bindFile(path string, flags uintptr) error {
 	return bindReadOnly(path, path, flags)
 }
 
-// checkReleaseRoot runs as the release's user, just before the release
-// starts, and returns an error if the root holds what a release must not
-// reach. A service needs /proc, and an app must not have it.
+// Check as the final user. Only services should see /proc.
 func checkReleaseRoot(service bool) error {
 	absent := []string{"/run/private", "/init", "/run/root"}
 	if !service {

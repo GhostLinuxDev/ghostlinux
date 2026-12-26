@@ -1,21 +1,11 @@
-// Package claim lets an operator claim a node that holds no roots, with the
-// code the node prints on its console. Whoever reads the console runs ghost
-// enrol with the code, which sends the operator's roots and key list with a
-// MAC under the code over the node key ghost saw. The node answers with a MAC
-// of its own, so neither side can be impersonated or relayed.
+// Package claim enrols a node without roots using its console code.
+// The code combines a 50-bit secret and a 40-bit check of the node key.
+// Each code has a fresh salt for deriving the MAC key with PBKDF2.
 //
-// Before a claim, ghost cannot verify the node's certificate, so something
-// between them could pose as the node to collect ghost's MAC and search the
-// codes offline. The console code therefore has two parts: a secret of 50
-// bits, and a check of 40 bits, a MAC under the secret over the node key's
-// fingerprint. ghost sends nothing that depends on the code until the key it
-// reached gives the check the console shows, and without the secret no key can
-// be made to give it. The node sends its own MAC only after ghost's checks, so
-// posing as ghost gains nothing either.
-//
-// The MAC key comes from the secret through PBKDF2 with a salt the node makes
-// with each code, so that even a MAC that did leak could not be checked
-// against every secret in any useful time.
+// To prevent offline guessing by an impostor, ghost verifies the fingerprint
+// check before sending anything derived from the code. The request MAC binds
+// the observed node key to the operator's roots and key list. The node sends
+// its own proof only after verifying the request.
 package claim
 
 import (
@@ -30,8 +20,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
-// alphabet is Crockford's base 32: no I, L, O or U, so a code read from a
-// console is not mistyped.
+// Crockford base32 avoids ambiguous console characters.
 const alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
 // length is the number of characters in a code's secret, 5 bits each.
@@ -43,8 +32,7 @@ const checkLength = 8
 // saltSize is the size of the salt a node makes with each code.
 const saltSize = 16
 
-// Iterations is how many rounds of PBKDF2 make a code's key. Each side
-// derives it once per code. Tests lower it.
+// Iterations sets the PBKDF2 cost per code. Tests lower it.
 var Iterations = 600_000
 
 // The labels that keep a MAC from one use being taken for another.
@@ -63,19 +51,16 @@ type Offer struct {
 	Salt []byte `json:"salt,omitempty"`
 }
 
-// A Payload is what ghost sends to claim a node: the node key it saw, and
-// what the node is to trust, as in PUT /v1/keys with roots.
+// Payload binds the operator's roots and key list to the observed node key.
 type Payload struct {
-	// Fingerprint is the key of the node ghost reached, as identity
-	// fingerprints it. A node refuses a claim naming another key.
+	// Fingerprint must match the receiving node's key.
 	Fingerprint string           `json:"fingerprint"`
 	Roots       []keys.PublicKey `json:"roots"`
 	Scopes      []string         `json:"scopes"`
 	List        keys.Envelope    `json:"list"`
 }
 
-// A Request is the body of POST /v1/claim. The MAC is over the payload's
-// bytes as sent, so neither side encodes it again to check it.
+// Request authenticates payload bytes as sent. Verify before re-encoding.
 type Request struct {
 	Payload []byte `json:"payload"`
 	MAC     string `json:"mac"`
@@ -113,15 +98,12 @@ func NewSalt() ([]byte, error) {
 	return salt, nil
 }
 
-// Console returns the code a node shows on its console: the secret and the
-// check, in groups of five, five, four and four.
+// Console formats the secret and check in groups of 5, 5, 4 and 4.
 func Console(secret, check string) string {
 	return secret[:5] + "-" + secret[5:] + "-" + check[:4] + "-" + check[4:]
 }
 
-// Split returns the secret and the check of a console code, from how a person
-// may type it: any case, with or without dashes and spaces, and O, I and L for
-// 0 and 1.
+// Split ignores case, spaces and dashes and accepts O for 0 and I or L for 1.
 func Split(code string) (string, string, error) {
 	var b strings.Builder
 	for _, r := range strings.ToUpper(code) {
@@ -156,8 +138,7 @@ func Key(secret string, salt []byte) ([]byte, error) {
 	return pbkdf2.Key(sha256.New, secret, append([]byte(keyLabel), salt...), Iterations, sha256.Size)
 }
 
-// Check returns the check of the node key with fingerprint, under key: what
-// the console shows after the secret.
+// Check computes the fingerprint check printed after the console secret.
 func Check(key []byte, fingerprint string) string {
 	h := hmac.New(sha256.New, key)
 	h.Write([]byte(checkLabel))

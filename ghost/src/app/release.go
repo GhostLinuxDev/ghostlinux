@@ -17,11 +17,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
 )
 
-// ghost release
-// verify, publish and promote check, publish and move a GoHost release, in
-// the ghostlinux checkout, with the operator's deploy key and key list. It
-// keeps a log of what it prints in the checkout's output/log, beside the logs
-// make writes. command is the whole command line, to head the log.
+// Log release commands alongside make in output/log.
 func runRelease(log *outputlog.Log, command []string, subcommand string, args []string, options releaseOptions) error {
 	usage := exit.Usage(errors.New("usage: ghost release verify <version>, ghost release publish <version> or ghost release promote <channel> <version>"))
 	want := 1
@@ -81,10 +77,7 @@ type releaseOptions struct {
 	channel string
 }
 
-// makeReleaseHashes returns a build that runs make release-hashes in the
-// checkout at root, which builds a release's files into output/release and
-// their hashes into output/log/release-hashes.log. Its output is shown as it
-// runs.
+// Stream make release-hashes output during the build.
 func makeReleaseHashes(root string) func() error {
 	return func() error {
 		cmd := exec.Command("make", "release-hashes")

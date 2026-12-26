@@ -14,8 +14,6 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
-// claimNode is a node that holds no roots, with a simulated console
-// and a clock the test moves.
 type claimNode struct {
 	server    *Server
 	handler   http.Handler
@@ -115,8 +113,6 @@ func TestClaim(t *testing.T) {
 	if node.authority.Offers != 1 {
 		t.Fatalf("the console showed %d codes at first", node.authority.Offers)
 	}
-	// The code ends with a check of the node's key that ghost can work out
-	// from the secret and the key it reached.
 	secret, check, err := claim.Split(node.authority.Code)
 	if err != nil {
 		t.Fatal(err)

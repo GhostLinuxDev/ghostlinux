@@ -47,8 +47,6 @@ func signedBody(t *testing.T, key ed25519.PrivateKey, request intent.Intent) str
 	return string(body)
 }
 
-// signedIntent returns the request body a correct ghost sends to activate
-// release with the config now on the host.
 func signedIntent(t *testing.T, s *Server, release string) string {
 	t.Helper()
 	nonce := statusNonce(t, s)

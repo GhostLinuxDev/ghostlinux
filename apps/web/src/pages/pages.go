@@ -28,27 +28,23 @@ const (
 const (
 	// layoutFile is the template every page is shown in.
 	layoutFile = "src/pages/views/app/layout.html"
-	// homeFile is the home page, and blogFile the page that lists every post.
-	// Unlike a post, each is also a template, given a listing.
+	// Only the home and blog pages use listing templates.
 	homeFile = "src/pages/views/app/home.md"
 	blogFile = "src/pages/views/app/blog.md"
-	// postsFolder holds the posts. Each .md file in it is served, and listed
-	// on the blog page and in sitemap.xml and llms.txt.
+	// Each post also appears in the blog index, sitemap.xml and llms.txt.
 	postsFolder = "src/pages/views/blog"
 	// homePosts is how many posts the home page lists, the newest.
 	homePosts = 10
 )
 
-// file is a file the site serves, read when the app starts. A template is
-// given the posts, and any other file is served as it is.
+// Templates receive the post list. Other files are served verbatim.
 type file struct {
 	name, contentType, cache string
 	template                 bool
 	body                     []byte
 }
 
-// staticFiles is each file the site serves beside its pages, by its path.
-// Only files listed here are served.
+// staticFiles lists the only static assets the site serves.
 var staticFiles = map[string]file{
 	"/sitemap.xml": {name: "src/pages/views/app/sitemap.xml", contentType: "application/xml; charset=utf-8", cache: hour, template: true},
 	"/robots.txt":  {name: "public/robots.txt", contentType: "text/plain; charset=utf-8", cache: hour},
@@ -58,9 +54,8 @@ var staticFiles = map[string]file{
 	"/assets/style.css":   {name: "assets/styles/style.css", contentType: "text/css; charset=utf-8", cache: hour},
 	"/assets/ghost.svg":   {name: "assets/images/ghost.svg", contentType: svgType, cache: hour},
 	"/assets/favicon.svg": {name: "assets/images/favicon.svg", contentType: svgType, cache: hour},
-	// Raleway's Latin variable font, weights 300 to 700, from Google Fonts
-	// under the SIL Open Font License 1.1. It is served from the site, so that
-	// a visit sends nothing to another site.
+	// Self-host Raleway Latin (300–700, Google Fonts, SIL OFL 1.1) to avoid
+	// third-party requests.
 	"/assets/raleway-latin.woff2": {name: "assets/fonts/raleway-latin.woff2", contentType: "font/woff2", cache: forever},
 }
 
@@ -72,9 +67,8 @@ var (
 	home   listPage
 )
 
-// Configure reads the files the site serves from files, the web app's
-// folder, and renders the posts. It fails if a file is missing or a page
-// doesn't render. Call it before Register.
+// Configure loads files and renders posts before Register. Missing files and
+// render errors fail startup.
 func Configure(files fs.FS) error {
 	var err error
 	layout, err = template.ParseFS(files, layoutFile)
@@ -167,8 +161,7 @@ func renderPage(d document, content []byte) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// listing is what a page or file that lists posts shows. Only the home page
-// is given the releases.
+// Only the home page receives releases in its listing.
 type listing struct {
 	Stable, Testing string
 	Posts           []document
@@ -203,8 +196,6 @@ func (p listPage) render(l listing) ([]byte, error) {
 	return renderPage(p.document, content.Bytes())
 }
 
-// renderHome returns the home page, with the releases stable and testing and
-// the newest posts.
 func renderHome(stable, testing string) ([]byte, error) {
 	newest := posts[:min(homePosts, len(posts))]
 	return home.render(listing{Stable: stable, Testing: testing, Posts: newest})

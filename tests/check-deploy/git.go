@@ -20,12 +20,9 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/tests/qemu"
 )
 
-// The git group deploys the git helper and ghostgit, from apps/ghostgit, to
-// a node with a volume, and clones and pushes through the node's HTTPS port
-// with this machine's git.
+// Exercise real HTTPS clones and pushes against ghostgit on a mounted volume.
 const (
-	// gitHelperBinary is the helper ghost build makes in apps/ghostgit/git.
-	// The check deploys it as it is: building git needs Docker.
+	// Reuse the prebuilt helper because compiling git requires Docker.
 	gitHelperBinary = "apps/ghostgit/git/bin/app"
 	gitAppSource    = "apps/ghostgit"
 )
@@ -93,8 +90,6 @@ func (c *checker) checkGit() error {
 	return c.cloneAndPush(admin, reader)
 }
 
-// writeGitHelper makes the helper's folder: ghost.json, and a Makefile that
-// copies in the helper already built.
 func (c *checker) writeGitHelper(dir, binary string) error {
 	err := os.MkdirAll(filepath.Join(dir, "secrets"), 0700)
 	if err != nil {
@@ -116,9 +111,7 @@ func (c *checker) writeGitHelper(dir, binary string) error {
 	return os.WriteFile(filepath.Join(dir, "secrets", "ghost.json"), data, 0600)
 }
 
-// writeGitApp makes ghostgit's folder: ghost.json, which lists the helper and
-// names the volume, app.env with two tokens, and a Makefile that builds
-// ghostgit. It returns the tokens.
+// Prepare ghostgit with a volume and helper and return both test tokens.
 func (c *checker) writeGitApp() (admin, reader string, err error) {
 	err = os.MkdirAll(filepath.Join(c.appDir, "secrets"), 0700)
 	if err != nil {
@@ -161,8 +154,6 @@ func (c *checker) writeGitApp() (admin, reader string, err error) {
 	return admin, reader, os.WriteFile(filepath.Join(c.appDir, "secrets", "app.env"), []byte(env), 0600)
 }
 
-// gitRequest sends a request to ghostgit through the node's HTTPS port,
-// signed in with secret, and checks its status.
 func (c *checker) gitRequest(method, path, secret, body string, want int) error {
 	client, err := qemu.Client(c.httpsPort, 30*time.Second)
 	if err != nil {
@@ -186,8 +177,7 @@ func (c *checker) gitRequest(method, path, secret, body string, want int) error 
 	return nil
 }
 
-// cloneAndPush checks push permissions and reads the committed README back
-// through the node's HTTPS port with a read-only token.
+// Verify push permissions and read the committed README with a read-only token.
 func (c *checker) cloneAndPush(admin, reader string) error {
 	temp, err := os.MkdirTemp(filepath.Dir(c.appDir), "git-client-")
 	if err != nil {

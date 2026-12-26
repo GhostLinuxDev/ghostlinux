@@ -10,23 +10,17 @@ import (
 )
 
 const (
-	// MaxConnections is how many connections port 443 holds open at once. It
-	// bounds the memory and file descriptors that clients can take from the
-	// proxy, each of which may also hold a connection to the app.
+	// Each client may tie up an upstream connection and its descriptor too.
 	MaxConnections = 2000
-	// MaxConnectionsPerAddress is how many of those one address may hold on a
-	// node that faces the public, so that one client cannot take them all. A
-	// browser opens one or two, and an office behind one address a few dozen.
+	// Leave room for shared office addresses without letting one client
+	// exhaust the pool.
 	MaxConnectionsPerAddress = 100
-	// refusalLogInterval is the least time between log lines about refused
-	// connections, so that a flood of them does not become a flood of lines.
+	// Rate-limit refusal logs during floods.
 	refusalLogInterval = time.Minute
 )
 
-// LimitConnections returns a listener that holds open at most total
-// connections from listener, and at most perAddress of them from one
-// address. A connection past a limit is accepted and closed at once, before
-// any TLS handshake, and one that is closed makes room for another.
+// LimitConnections enforces total and per-address caps. Excess connections close
+// before TLS and closed connections release their slots.
 func LimitConnections(listener net.Listener, total, perAddress int) net.Listener {
 	return &limitListener{Listener: listener, total: total, perAddress: perAddress, byAddress: map[string]int{}}
 }
@@ -35,9 +29,7 @@ type limitListener struct {
 	net.Listener
 	total, perAddress int
 
-	mu sync.Mutex
-	// open counts every connection held, and byAddress those of each address
-	// that holds one.
+	mu        sync.Mutex
 	open      int
 	byAddress map[string]int
 	// refused counts connections closed since the last log line.
@@ -61,8 +53,6 @@ func (l *limitListener) Accept() (net.Conn, error) {
 	}
 }
 
-// admit counts a connection from address if it is within the limits and the
-// address is not banned.
 func (l *limitListener) admit(address string) bool {
 	banned := bans.has(address, time.Now())
 	l.mu.Lock()
@@ -83,8 +73,7 @@ func (l *limitListener) admit(address string) bool {
 	return true
 }
 
-// refuse notes a refused connection, and logs at most once in each
-// refusalLogInterval. The caller holds mu.
+// Caller holds mu. Rate-limit refusal logs.
 func (l *limitListener) refuse(address, reason string) {
 	l.refused++
 	now := time.Now()

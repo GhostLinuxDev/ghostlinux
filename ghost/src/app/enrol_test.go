@@ -39,13 +39,9 @@ import (
 )
 
 func TestEnrol(t *testing.T) {
-	// TestEnrol enrols a real node identity behind the deploy API, then renews
-	// it.
 	t.Run("a new node", func(t *testing.T) {
 		dir := t.TempDir()
 		public, private := testkeys.DeployKey(t, filepath.Join(dir, "credentials"))
-		// The host: a new node, with an empty release store, no settings, and
-		// a key it has just made.
 		store, node := newStore(t, dir)
 		var configured []settings.Node
 		agent := &fakeService{}
@@ -66,9 +62,7 @@ func TestEnrol(t *testing.T) {
 		options := hosts.Options{Host: "test", Timeout: 10 * time.Second, JSON: true}
 		asked := answers(t)
 
-		// A host that cannot be verified is not enrolled on a wrong fingerprint,
-		// and with no terminal it needs one.
-		// A host is enrolled one at a time, so it must be named.
+		// Noninteractive enrolment needs a host and matching fingerprint.
 		err := runEnrol(dir, app, hosts.Options{Timeout: 10 * time.Second}, enrolOptions{fingerprint: node.Fingerprint()})
 		if exit.Code(err) != exit.CodeUsage {
 			t.Fatalf("enrol with no host named: %v", err)
@@ -96,8 +90,6 @@ func TestEnrol(t *testing.T) {
 			t.Fatalf("a node with no settings: %v, configured %+v", err, configured)
 		}
 
-		// Confirmed, it gets a certificate for its address and serves it, and
-		// takes its settings: the app, and the public name it serves.
 		err = runEnrol(dir, app, options, enrolOptions{fingerprint: node.Fingerprint(), names: "node.example.com"})
 		if err != nil || !node.Enrolled() {
 			t.Fatalf("enrol: %v", err)
@@ -118,8 +110,7 @@ func TestEnrol(t *testing.T) {
 			t.Fatalf("status after enrolment: %v", err)
 		}
 
-		// Enrolling again renews it, keeping its names, with no fingerprint. The
-		// same settings are not applied twice.
+		// Renewal preserves names and skips unchanged settings.
 		err = runEnrol(dir, app, options, enrolOptions{})
 		if err != nil || len(configured) != 1 {
 			t.Fatalf("renew: %v, configured %+v", err, configured)
@@ -138,8 +129,6 @@ func TestEnrol(t *testing.T) {
 		if exit.Code(err) != exit.CodeUsage {
 			t.Fatalf("rekey with a fingerprint: %v", err)
 		}
-		// Rekeyed, the node switches to a new key with a certificate for it,
-		// keeping its names, and the old key is gone.
 		oldKey := node.Fingerprint()
 		err = runEnrol(dir, app, options, enrolOptions{rekey: true})
 		if err != nil {
@@ -209,8 +198,6 @@ func TestEnrol(t *testing.T) {
 			t.Fatalf("asked for a passphrase %d times", *asked)
 		}
 
-		// A background service is signed from its own folder, as it was built,
-		// and deployed beside the app.
 		serviceDir, service := serviceFolder(t, app.Secrets, app.Hosts)
 		err = runEnrol(serviceDir, service, options, enrolOptions{})
 		if err == nil || !strings.Contains(err.Error(), "background service") {
@@ -236,8 +223,6 @@ func TestEnrol(t *testing.T) {
 			t.Fatalf("service status: %v", err)
 		}
 	})
-	// TestClaimEnrol claims a node from an image with no roots, with the code on
-	// its console, and enrols it.
 	t.Run("claim", func(t *testing.T) {
 		iterations := claim.Iterations
 		claim.Iterations = 1
@@ -290,8 +275,8 @@ func TestEnrol(t *testing.T) {
 		if exit.Code(err) != exit.CodeUsage {
 			t.Fatalf("enrol with the secret alone: %v", err)
 		}
-		// A code whose check is not of the key ghost reached, as when something
-		// poses as the node, is not used: ghost sends no claim.
+		// A mismatched key must stop the claim before any code-derived
+		// data leaves.
 		code := authority.Code
 		last := code[len(code)-1:]
 		other := "0"
@@ -310,8 +295,6 @@ func TestEnrol(t *testing.T) {
 		if keyring.Versions()[keylist.Name] != 1 {
 			t.Fatalf("the node holds %v", keyring.Versions())
 		}
-		// Claimed, the node takes the operator's key alone, and ghost verifies it
-		// as any enrolled node.
 		err = runStatus(dir, app, options)
 		if err != nil {
 			t.Fatalf("status after claiming: %v", err)
@@ -322,8 +305,7 @@ func TestEnrol(t *testing.T) {
 			t.Fatal("a claimed node took a client in no list")
 		}
 	})
-	// A helper is deployed as a service is: to a store of its own, with no
-	// config and none of the node's settings.
+	// Helpers have separate stores without config or node settings.
 	t.Run("helper", func(t *testing.T) {
 		helper := config.App{Name: "git", Kind: config.KindHelper}
 		if !helper.Background() || helper.What() != "helper" {
@@ -342,9 +324,7 @@ func TestEnrol(t *testing.T) {
 			t.Fatalf("enrol from a helper's folder: %v", err)
 		}
 	})
-	// TestGiveKeyList gives a node that trusts only a deploy key the
-	// operator's roots and key list with ghost enrol, and a newer version of the
-	// list with a deploy.
+	// Enrol installs the initial trust list. Deploy can advance it.
 	t.Run("key list", func(t *testing.T) {
 		dir := t.TempDir()
 		secrets := filepath.Join(dir, "credentials")
@@ -373,8 +353,6 @@ func TestEnrol(t *testing.T) {
 			t.Fatalf("enrolled with no key list: %v", err)
 		}
 
-		// The operator makes a root, and enrol gives the node the list and a
-		// certificate from the deploy key.
 		rootAnswers(t, "", "root passphrase")
 		testutil.NoError(t, makeRoot(secrets, "root", &strings.Builder{}))
 		err = runEnrol(dir, app, options, enrolOptions{fingerprint: node.Fingerprint()})

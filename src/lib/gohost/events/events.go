@@ -1,6 +1,5 @@
-// Package events prints GoHost's own events on the console and, when the
-// node's settings name a log URL, also posts them there in the background, as
-// a JSON array to <url>/events.
+// Package events prints node events and optionally posts JSON batches to
+// <url>/events in the background.
 package events
 
 import (
@@ -61,8 +60,7 @@ type Options struct {
 	URL string
 	// Key is sent as a bearer token, if set.
 	Key string
-	// CA is the PEM certificate of a private CA that signs the URL's
-	// certificate, if it has one.
+	// CA supplies an optional private PEM trust anchor for the log URL.
 	CA []byte
 	// Source and Node are added to each event.
 	Source, Node string
@@ -75,9 +73,8 @@ const (
 	batchSize = 100
 	// maxError keeps an event within a receiver's size limit.
 	maxError = 500
-	// A batch that fails as if the log app were restarting is sent once more,
-	// after a random delay between these, so that a fleet does not retry at
-	// once. The receiver drops events it already has by their EventID.
+	// Jitter one retry to spread fleet traffic after a restart. The receiver
+	// deduplicates by EventID.
 	retryMin = 2 * time.Second
 	retryMax = 5 * time.Second
 )
@@ -128,8 +125,7 @@ func Setup(options Options) error {
 	return nil
 }
 
-// Send prints an event on the console and, with a log URL set, queues it to
-// be posted there. It never waits for the network.
+// Send prints and queues an event without waiting for network I/O.
 func Send(event Event) {
 	s := current.Load()
 	if s == nil {
@@ -203,8 +199,7 @@ func Line(event Event) string {
 	return line.String()
 }
 
-// Attributes encodes values as an event's attributes, leaving out any that
-// cannot be encoded.
+// Attributes omits values that fail to encode.
 func Attributes(values map[string]any) map[string]json.RawMessage {
 	encoded := map[string]json.RawMessage{}
 	for name, value := range values {
@@ -285,16 +280,14 @@ func post(s *sender, batch []Event) error {
 	return nil
 }
 
-// retryError is a failure worth one more try: the log URL could not be
-// reached, or answered as if its app were starting, restarting or busy.
+// Retry once on connection failure, startup or overload.
 type retryError struct{ err error }
 
 func (e retryError) Error() string { return e.err.Error() }
 
 func (e retryError) Unwrap() error { return e.err }
 
-// Local reports whether a log URL is plain HTTP to this machine's loopback
-// address, such as http://127.0.0.1 on the node that runs the log app.
+// Local matches plain HTTP loopback log endpoints.
 func Local(raw string) bool {
 	address, err := url.Parse(raw)
 	if err != nil || address.Scheme != "http" {
@@ -304,8 +297,7 @@ func Local(raw string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// checkURL refuses a log URL that would send the key unencrypted: plain HTTP
-// is allowed only to this machine, and to names ending in .test.
+// Allow plain HTTP only locally or for .test names to protect the log key.
 func checkURL(raw string) error {
 	address, err := url.Parse(raw)
 	if err != nil || address.Host == "" {

@@ -1,9 +1,5 @@
 package main
 
-// The recovery group: rejected and crashing releases, rollback, recovery
-// from a bad boot, interrupted uploads, a power cut and a crash during a slow
-// health check.
-
 import (
 	"bytes"
 	"errors"
@@ -14,20 +10,16 @@ import (
 	"time"
 )
 
-// The slow health check case. The candidate takes longer to start than the
-// running release takes to crash and restart, even after one earlier crash,
-// so a restart falls inside the check. GoHost's fixed restart delays of 2s
-// then 4s, and its switch back after three crashes in a minute, set these.
+// Keep the candidate pending through a restart of the active app. Allow for 2s
+// then 4s backoff and rollback after three crashes in a minute.
 const (
 	activeCrashAfter  = "4s"
 	slowStartDelay    = "12s"
 	slowHealthTimeout = "15s"
 )
 
-// checkRejectionAndRollback deploys a release that fails its health check,
-// rolls back, deploys a crashing release and then a good one, with second
-// running and first kept to start. It returns the good release, which runs
-// with first kept.
+// Start with second active and first retained. Return the final healthy release
+// with first still available for rollback.
 func (c *checker) checkRejectionAndRollback(second, first string) (string, error) {
 	c.healthTimeout = rejectHealthTimeout
 	bad, err := c.deploy("", "/missing")
@@ -78,8 +70,7 @@ func (c *checker) checkRejectionAndRollback(second, first string) (string, error
 	return last, nil
 }
 
-// checkCrashingRelease deploys a release that crashes after passing its
-// health check, and checks that GoHost puts previous back.
+// Trigger rollback by crashing only after the health check passes.
 func (c *checker) checkCrashingRelease(previous string) error {
 	crashing, err := c.deploy("-X main.crashAfter="+crashAfter, healthPath)
 	if err != nil {
@@ -97,9 +88,7 @@ func (c *checker) checkCrashingRelease(previous string) error {
 	return nil
 }
 
-// checkRecovery boots the powered-off image, running last with first kept,
-// with a missing release and a damaged selection, cuts uploads off and
-// power with them, and crashes a release during a slow health check.
+// Start from a stopped image with last active and first retained for recovery.
 func (c *checker) checkRecovery(last, first string) (err error) {
 	// The image is not running, so its selection can be changed safely.
 	err = selectMissingRelease(c.image, last, first)
@@ -203,8 +192,6 @@ func (c *checker) checkRecovery(last, first string) (err error) {
 	return vm.Shutdown(stopTimeout)
 }
 
-// recoverByRollback checks a boot with a missing selected release, then rolls
-// back to the previous release.
 func (c *checker) recoverByRollback(previous string) error {
 	err := c.expectUnavailable("release directory is unavailable")
 	if err != nil {
@@ -224,9 +211,8 @@ func (c *checker) recoverByRollback(previous string) error {
 	return errors.Join(c.expect(previous, "", "active"), c.expectReleases(previous))
 }
 
-// crashDuringSlowCheck deploys a release that crashes, then one that is slow to
-// pass its health check. The first must restart and serve while the second is
-// still being checked.
+// The active release must restart and serve while the candidate is still awaiting
+// health checks.
 func (c *checker) crashDuringSlowCheck() error {
 	crashing, err := c.deploy("-X main.crashAfter="+activeCrashAfter, healthPath)
 	if err != nil {
@@ -290,14 +276,11 @@ func (c *checker) crashDuringSlowCheck() error {
 	return errors.Join(c.expect(slow, crashing, "active"), c.expectReleases(slow, crashing))
 }
 
-// damageSelection makes the release selection in a stopped disk image
-// unreadable.
 func damageSelection(image, current, previous string) error {
 	return rewriteSelection(image, current, previous, "!"+current[1:])
 }
 
-// selectMissingRelease makes the selection in a stopped disk image name a
-// release the image does not have, and keeps the previous release.
+// Simulate a missing release while preserving the rollback target.
 func selectMissingRelease(image, current, previous string) error {
 	first := "0"
 	if strings.HasPrefix(current, first) {
@@ -306,9 +289,7 @@ func selectMissingRelease(image, current, previous string) error {
 	return rewriteSelection(image, current, previous, first+current[1:])
 }
 
-// rewriteSelection changes the current release in a stopped disk image's
-// selection. The replacement must be as long as current. Rewriting the file's
-// contents in place leaves the filesystem consistent.
+// Replace equal-length bytes on a stopped disk to preserve filesystem metadata.
 func rewriteSelection(image, current, previous, replacement string) error {
 	data, err := os.ReadFile(image)
 	if err != nil {
@@ -322,8 +303,6 @@ func rewriteSelection(image, current, previous, replacement string) error {
 	return os.WriteFile(image, bytes.ReplaceAll(data, selection, changed), 0600)
 }
 
-// waitForRevert waits for GoHost to replace a crashing release and checks that
-// its logs explain why.
 func (c *checker) waitForRevert(id string) error {
 	deadline := time.Now().Add(crashTimeout)
 	for {

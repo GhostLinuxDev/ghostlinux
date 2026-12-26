@@ -7,12 +7,8 @@ import (
 	"time"
 )
 
-// Middleware returns a handler that passes a request to next while its client
-// is within the limit. Past the limit it answers 429 with a Retry-After header
-// and never calls next. The client function names who a request counts
-// against, such as ByAddress. Name a client only by something that has been
-// checked: a client that can invent the name, as it can an API key nobody has
-// looked up yet, gets a new limit with each one.
+// Middleware returns 429 with Retry-After for excess requests. Use a verified
+// client identifier so clients cannot reset limits by inventing new names.
 func (l *Limiter) Middleware(client func(*http.Request) string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		wait := l.Check(client(r), time.Now())
@@ -25,8 +21,7 @@ func (l *Limiter) Middleware(client func(*http.Request) string, next http.Handle
 	}
 }
 
-// ByAddress counts a request against the address it came from. Behind a
-// proxy every request comes from the proxy, so they all share one limit.
+// ByAddress groups by peer address. Clients behind one proxy share a limit.
 func ByAddress(r *http.Request) string {
 	return "address " + AddressKey(r.RemoteAddr)
 }

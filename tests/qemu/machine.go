@@ -13,8 +13,7 @@ import (
 	"time"
 )
 
-// Config describes one boot of a disposable disk. Only the deploy checks
-// need guest reboots, extra port forwards, a second NIC or an attached volume.
+// Config describes one disposable boot with optional deploy-test devices.
 type Config struct {
 	Image, Console        string
 	DeployPort, HTTPSPort int // HTTPSPort is zero for the rotation checks.
@@ -43,8 +42,7 @@ func (c Config) args() []string {
 	return append(args, c.ExtraArgs...)
 }
 
-// Machine owns a running QEMU process. Call Kill on cleanup even when
-// expecting the guest to shut down cleanly.
+// Machine owns QEMU. Always call Kill on cleanup, even after guest shutdown.
 type Machine struct {
 	Console string
 	cmd     *exec.Cmd
@@ -77,8 +75,8 @@ func Start(ctx context.Context, log io.Writer, config Config) (*Machine, error) 
 	return vm, nil
 }
 
-// Wait retries a readiness check until success, cancellation or guest exit.
-// Report the last failure and the console for this particular boot.
+// Wait retries until ready, cancelled or the guest exits and reports the last
+// failure with this boot's console.
 func (vm *Machine) Wait(ctx context.Context, timeout time.Duration, check func() error) error {
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
@@ -116,8 +114,7 @@ func (vm *Machine) exitError() error {
 	return fmt.Errorf("QEMU stopped before ready (%s)", vm.Console)
 }
 
-// Listening checks the console before making a connection, which can stall
-// for seconds while the guest is still booting.
+// Listening checks the console first to avoid stalled connections during boot.
 func (vm *Machine) Listening() error {
 	console, err := os.ReadFile(vm.Console)
 	if err != nil {

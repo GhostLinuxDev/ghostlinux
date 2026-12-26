@@ -18,19 +18,15 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
-// stopFile holds how long the node took to stop before its last restart, on
-// the boot disk, for the next boot to report.
+// Persist shutdown duration for the next boot report.
 const stopFile = "last-stop"
 
-// BootTimes says how long the node took to come up, stage by stage, in
-// milliseconds. Each stage starts where the one before it ended.
+// BootTimes reports consecutive boot stages in milliseconds.
 type BootTimes struct {
-	// Stopping is from the restart request to the boot disk being left
-	// clean, on the node's run before this one. It is zero when that run did
-	// not end in a restart GoHost made.
+	// Stopping spans restart request through disk cleanup, or zero after an
+	// external restart.
 	Stopping int64 `json:"stopping_ms,omitempty"`
-	// Kernel is from the kernel starting to GoHost starting. The kernel
-	// takes its address by DHCP in this time.
+	// Kernel includes DHCP before GoHost starts.
 	Kernel int64 `json:"kernel_ms"`
 	// Disk is until the boot disk is mounted.
 	Disk int64 `json:"disk_ms"`
@@ -40,8 +36,7 @@ type BootTimes struct {
 	API int64 `json:"api_ms"`
 }
 
-// restart restarts the node when a statement signed for this host's
-// one-time value asks it to. It answers before the node stops.
+// Verify the signed host nonce and respond before stopping.
 func (s *Server) restart(w http.ResponseWriter, r *http.Request) {
 	var request intent.Signed
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
@@ -81,8 +76,7 @@ func (s *Server) restart(w http.ResponseWriter, r *http.Request) {
 	time.AfterFunc(RestartDelay, s.Restart)
 }
 
-// WriteStopping records on the disk at root how long the node took to stop,
-// for the next boot to report. Call it just before the disk is unmounted.
+// WriteStopping records shutdown duration just before unmount.
 func WriteStopping(root string, stopping time.Duration) error {
 	path := filepath.Join(root, stopFile)
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
@@ -96,9 +90,7 @@ func WriteStopping(root string, stopping time.Duration) error {
 	return storage.SyncDir(filepath.Dir(path))
 }
 
-// ReadStopping returns how long the node took to stop before this boot, in
-// milliseconds, and removes the record, so that a boot that follows a power
-// cycle reports none. It returns zero when there is no record.
+// ReadStopping consumes shutdown milliseconds or returns zero if absent.
 func ReadStopping(root string) int64 {
 	path := filepath.Join(root, stopFile)
 	data, err := os.ReadFile(path)

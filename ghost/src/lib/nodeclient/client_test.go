@@ -28,8 +28,6 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-// A body read from a file is sent with its length, and can be read again
-// from the start, so that a request whose connection fails can be retried.
 func TestRequestSendsFileBody(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "app")
 	testutil.NoError(t, os.WriteFile(path, []byte("the app"), 0755))
@@ -78,8 +76,6 @@ func TestRenewalDue(t *testing.T) {
 	}
 }
 
-// A refused connection says that the node may be restarting, with its window
-// when ghost.json names one, and other errors say nothing more.
 func TestRestartHint(t *testing.T) {
 	refused := &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}
 	hint := restartHint(refused, "mon 22:30")
@@ -99,8 +95,7 @@ func TestRestartHint(t *testing.T) {
 func TestMeasureRestart(t *testing.T) {
 	boot := BootTimes{Stopping: 1200, Kernel: 900, Disk: 100, App: 2200, API: 100}
 	uptime := int64(3800)
-	// ghost heard back 10.5s after the node agreed, 500ms after its API was
-	// ready.
+	// The reply arrived 500ms after the API became ready.
 	times := MeasureRestart(10500*time.Millisecond, Status{Boot: boot, UptimeMS: uptime})
 	// 10s to the API, less 0.25s waiting, 1.2s stopping and 3.3s booting.
 	if times.Total != 10000 || times.BeforeKernel != 5250 {
@@ -118,8 +113,6 @@ func TestMeasureRestart(t *testing.T) {
 	}
 }
 
-// A node with no certificate from the deploy key is trusted by its key alone,
-// and a host presenting any other key is refused.
 func TestTrustKey(t *testing.T) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	testutil.NoError(t, err)

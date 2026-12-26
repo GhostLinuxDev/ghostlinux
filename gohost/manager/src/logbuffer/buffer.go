@@ -9,14 +9,12 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/terminal"
 )
 
-// MaxLine caps the bytes kept from one line. It keeps a status response within
-// the size ghost reads, even if every byte needs escaping in JSON.
+// MaxLine keeps even fully escaped JSON within ghost's response limit.
 const MaxLine = 500
 
 const truncated = "..."
 
-// Buffer holds the last lines written through its writers. It is safe for
-// concurrent use.
+// Buffer retains recent lines and supports concurrent use.
 type Buffer struct {
 	mu    sync.Mutex
 	limit int
@@ -36,9 +34,7 @@ func (b *Buffer) Lines() []string {
 	return lines
 }
 
-// Writer returns a writer that adds each complete line to the buffer after
-// prefix. Give every source its own writer so that partial lines from
-// different sources do not mix.
+// Writer prefixes complete lines. Use one per source to isolate partial lines.
 func (b *Buffer) Writer(prefix string) *Writer {
 	return &Writer{buffer: b, prefix: prefix}
 }

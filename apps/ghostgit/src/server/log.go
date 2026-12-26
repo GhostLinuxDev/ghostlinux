@@ -7,8 +7,7 @@ import (
 	"time"
 )
 
-// requestLog is what a handler learns about a request for its log line: the
-// token's name, never the token, and the repository.
+// requestLog records the token name and repository, never the token.
 type requestLog struct {
 	token, repo, service string
 }
@@ -49,14 +48,12 @@ func (s *statusWriter) Write(p []byte) (int, error) {
 	return s.ResponseWriter.Write(p)
 }
 
-// Unwrap lets http.ResponseController reach the server's own writer, to
-// flush and to read while writing.
+// Unwrap lets http.ResponseController flush and enable full duplex.
 func (s *statusWriter) Unwrap() http.ResponseWriter {
 	return s.ResponseWriter
 }
 
-// logRequests logs a line for each request but the health check's. It logs
-// no header, so no token.
+// logRequests skips health checks and omits headers to keep tokens out of logs.
 func logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/health" {

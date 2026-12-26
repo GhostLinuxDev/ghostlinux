@@ -1,15 +1,7 @@
-// Package update is GoHost's update client. At boot and shortly before each
-// window it fetches the signed channel file. When that names a newer release
-// than the node runs, it downloads the release's kernel and initramfs, checks
-// them against the release's signed manifest, and keeps them until the
-// node's window, weekly or daily. In the window it restarts the node to boot
-// both once together; the node keeps them only if its app runs again on
-// them, and otherwise falls back to the files it had.
-//
-// It takes only what it can check: a channel file signed by a key the node's
-// key lists let sign releases, with a higher revision than the last it took,
-// a manifest whose hash the channel file gives, and files the manifest
-// gives. Failed checks are retried during the window.
+// Package update checks signed channels after boot and before each update window,
+// retrying failures during the window. For newer releases it verifies the channel
+// revision, manifest hash and signed file hashes. It boots the kernel and
+// initramfs together once and falls back unless the app recovers.
 package update
 
 import (
@@ -32,8 +24,7 @@ const (
 	KernelFile    = "bzImage"
 	InitramfsFile = "initramfs-node.cpio.gz"
 	manifestFile  = "manifest.json"
-	// stagedDir holds a release's files and manifest, in the client's
-	// folder, until the window.
+	// Hold verified files and their manifest until the update window.
 	stagedDir = "staged"
 )
 
@@ -43,26 +34,21 @@ const (
 	maxManifest    = 256 << 10
 	// maxBootFile bounds a kernel or initramfs, as an upload's is bounded.
 	maxBootFile = 16 << 20
-	// FirstCheck is how long after boot the client first checks, once the
-	// node's network and app are up.
+	// FirstCheck allows time for networking and app startup.
 	FirstCheck = 10 * time.Second
 	// checkAhead gives the node time to download before the window opens.
 	checkAhead = 10 * time.Minute
 	// tick divides both checkAhead and the half-hour window settings.
 	tick = 5 * time.Minute
-	// failuresToReport is how many checks in a row must fail before each
-	// further failure is sent as a warning.
+	// Delay warnings until checks fail repeatedly.
 	failuresToReport = 3
 )
 
-// Booted is what the node started from: the SHA-256 of its kernel and
-// initramfs, and the release its GoHost was built as.
+// Booted records both boot files' SHA-256 hashes and GoHost's build version.
 type Booted struct {
 	Kernel, Initramfs string
-	// Release is the release the running GoHost was built as, from the tag
-	// it was built at, or zero for a build at no release tag. It says what
-	// a node runs when no release the client installed gave it its files,
-	// as when it booted an image.
+	// Release supplies the image version when no installed pair matches.
+	// Untagged builds use zero.
 	Release release.Version
 }
 
@@ -72,8 +58,7 @@ type Client struct {
 	AcceptChannel func([]byte) error
 	// Dir is the client's folder on the boot disk.
 	Dir string
-	// HTTP fetches the files. With NewHTTP set, each check replaces it with
-	// one made for the node's settings then, which may name a CA.
+	// NewHTTP refreshes HTTP for each check using current CA settings.
 	HTTP    *http.Client
 	NewHTTP func(settings.Node) (*http.Client, error)
 	// Keyring holds the key lists whose keys may sign releases.
@@ -82,9 +67,7 @@ type Client struct {
 	Settings func() settings.Node
 	// Booted is what the node started from.
 	Booted Booted
-	// Try puts a release's kernel and initramfs in place to boot once
-	// together, and restarts the node. It refuses while the node is busy,
-	// such as during an activation.
+	// Try stages one trial boot and restarts unless the node is busy.
 	Try func(kernel, initramfs []byte) error
 	// Now is the clock, time.Now unless a test sets it.
 	Now func() time.Time
@@ -98,9 +81,8 @@ type Client struct {
 	retry       bool
 }
 
-// Open reads the client's state, making its folder if need be, and settles
-// what the last boot did: if the node restarted to try a release, it either
-// runs that release now, when kept is true, or fell back from it.
+// Open loads state and resolves any trial boot as installed or rolled back
+// according to kept.
 func (c *Client) Open(kept bool) error {
 	if c.Now == nil {
 		c.Now = time.Now
@@ -113,8 +95,8 @@ func (c *Client) Open(kept bool) error {
 	defer c.mu.Unlock()
 	c.state, err = loadState(c.Dir)
 	if err != nil {
-		// The state is only a cache of what the channel and the disk say,
-		// apart from the revisions, so a bad file is started afresh.
+		// Reset corrupt state. Only revision history cannot be
+		// reconstructed from the channel and disk.
 		log.Printf("GoHost update: the update state cannot be read, so it starts afresh: %v", err)
 		c.state = State{}
 	}
@@ -134,8 +116,7 @@ func (c *Client) Open(kept bool) error {
 			Message:    "Upgraded to " + trying.name(),
 			Attributes: events.Attributes(trying.attributes())})
 	} else {
-		// A local build that failed is not remembered: only a release can
-		// come again through the channel.
+		// Failed local builds cannot recur via a channel.
 		if trying.Build == "" {
 			failed := trying.Version
 			c.state.Failed = &failed
@@ -162,8 +143,7 @@ func (c *Client) running() (release.Version, bool) {
 	return release.Version{}, false
 }
 
-// installed returns the release or build the node booted, or nil when it
-// runs files that none it installed gave it.
+// Return nil for boot files outside the client's installation history.
 func (c *Client) installed() *Installed {
 	installed := c.state.Installed
 	if installed == nil || installed.Kernel != c.Booted.Kernel || installed.Initramfs != c.Booted.Initramfs {
@@ -172,17 +152,14 @@ func (c *Client) installed() *Installed {
 	return installed
 }
 
-// newer reports whether version is newer than the release the node runs.
-// Any release is newer than files from no release, such as a local build's
-// or an image built at no release tag.
+// Treat any release as newer than an unversioned build.
 func (c *Client) newer(version release.Version) bool {
 	running, ok := c.running()
 	return !ok || version.Compare(running) > 0
 }
 
-// Run checks the channel FirstCheck after boot, then follows the node's
-// window. Align ticks to the clock so boot time and downloads don't shift
-// the next check or restart.
+// Run checks after FirstCheck and aligns ticks to wall time so boot and download
+// delays can't shift the window.
 func (c *Client) Run(ctx context.Context) {
 	timer := time.NewTimer(FirstCheck)
 	defer timer.Stop()
@@ -198,8 +175,7 @@ func (c *Client) Run(ctx context.Context) {
 	}
 }
 
-// Tick checks once before each window, catching up if the window is already
-// open. A failed check can retry on each tick while the window is open.
+// Tick catches up on missed checks and retries failures within the window.
 func (c *Client) Tick(ctx context.Context) {
 	node := c.Settings()
 	channel := node.Channel()

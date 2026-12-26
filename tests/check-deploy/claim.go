@@ -11,11 +11,8 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/tests/qemu"
 )
 
-// checkClaim boots a copy of the image that carries no key list, as one
-// public image would, and claims the node with the code on its console: ghost
-// refuses to enrol it without the code, and sends nothing for a code whose
-// check is of another key. Claimed, the node trusts the key list it was sent
-// and serves ghost as any enrolled node.
+// Verify console claiming on a public image, then check normal access using the
+// installed trust list.
 func (c *checker) checkClaim(unclaimed string) error {
 	claiming := *c
 	claiming.image = filepath.Join(filepath.Dir(c.image), "unclaimed.img")
@@ -47,9 +44,7 @@ func (c *checker) checkClaim(unclaimed string) error {
 	return vm.Shutdown(stopTimeout)
 }
 
-// claimNode enrols a node that holds no roots: ghost needs the code on its
-// console, and checks the key it reaches against the code before it sends
-// anything.
+// Verify the console code against the node key before sending a claim.
 func (c *checker) claimNode(vm *qemu.Machine) error {
 	code, err := vm.ClaimCode()
 	if err != nil {
@@ -61,8 +56,7 @@ func (c *checker) claimNode(vm *qemu.Machine) error {
 		return fmt.Errorf("enrolled a node that holds no roots without its code: %v", err)
 	}
 
-	// A code whose check is of another key, as when something poses as the
-	// node, is not used. The node's code still works after it.
+	// A mismatched fingerprint must leave the real code usable.
 	other := "0"
 	if strings.HasSuffix(code, "0") {
 		other = "1"

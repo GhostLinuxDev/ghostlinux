@@ -14,16 +14,13 @@ import (
 	"github.com/yuin/goldmark/renderer/html"
 )
 
-// markdown converts a page's Markdown, with tables and lists of terms. It lets
-// HTML through, for what Markdown can't say, as only the site's authors write
-// the pages.
+// Allow raw HTML because only site authors supply Markdown.
 var markdown = goldmark.New(
 	goldmark.WithExtensions(extension.Table, extension.DefinitionList),
 	goldmark.WithRendererOptions(html.WithUnsafe()),
 )
 
-// document is a page written in Markdown. The file starts with its details,
-// each on a line as "name: value", between two lines of "---".
+// document holds Markdown with name: value metadata between --- lines.
 type document struct {
 	// Path is the page's path on the site.
 	Path string
@@ -32,8 +29,7 @@ type document struct {
 	// Link is the text of a link to the page, the title unless it has another.
 	Link        string
 	Description string
-	// Published is the day of a post, from its file's name, and zero for any
-	// other page.
+	// Published comes from the post filename and is zero for other pages.
 	Published time.Time
 	// HTML is the page's content, converted.
 	HTML []byte
@@ -47,9 +43,8 @@ func (d document) Date() string {
 	return d.Published.Format("January 2, 2006")
 }
 
-// readPosts returns the posts in the folder dir, newest first. A post's file
-// is named by its day and its address: 2026-12-19-why-no-ssh.md is served at
-// /blog/why-no-ssh. Posts of one day are in reverse order of their names.
+// readPosts sorts newest first, breaking ties by descending filename. A file like
+// 2026-12-19-why-no-ssh.md maps to /blog/why-no-ssh.
 func readPosts(files fs.FS, dir string) ([]document, error) {
 	names, err := fs.Glob(files, path.Join(dir, "*.md"))
 	if err != nil {

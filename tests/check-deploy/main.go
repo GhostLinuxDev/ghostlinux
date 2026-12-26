@@ -1,37 +1,17 @@
-// Command check-deploy boots a copy of the image in QEMU and exercises a node
-// through ghost. Run it from the repository root.
+// Command check-deploy exercises a QEMU image through ghost. Run from the
+// repository root. Essential checks cover enrolment, deployment, networking,
+// service and proxy isolation, settings, restart persistence and shutdown.
 //
-// The essential checks show each feature working once on the real image: a
-// new node with no settings and no release, enrolment, deploys, the private
-// address, a background service, the proxy's confinement, changed settings,
-// ghost restart with the time it took through the new grub.cfg, everything
-// kept across that restart, and a clean power off. What the unit tests
-// already show is left to the groups that -check names, each for a kind of
-// change, run after the essential checks:
+// Select additional groups with -check.
 //
-//   - upgrade: the kernel and GoHost upgraded together with ghost upgrade,
-//     and upgrades from a local release feed and its refusals, including a
-//     release that cannot boot. For a change to boot, GRUB, the system
-//     upload or the update client.
+//   - upgrade tests paired boot files, feed verification and fallback.
+//   - recovery tests rollback, pruning, interrupted uploads and crashes.
+//   - claim tests console enrolment on a keyless image. On its own it skips
+//     the essential checks.
 //
-//   - recovery: a rejected release and service release, rollback and
-//     pruning through ghost, a crashing release, recovery from a bad boot by
-//     rollback and by deploy, interrupted uploads, a power cut and a crash
-//     during a slow health check. For a change to activation or uploads.
-//
-//   - claim: a node from an image that carries no key list, claimed with the
-//     code on its console. For a change to claiming or enrolment. Alone, it
-//     runs without the essential checks.
-//
-//   - git: the git helper built in apps/ghostgit/git and ghostgit deployed
-//     to a node with a volume, then clones and pushes through it with this
-//     machine's git. It runs alone, so make check-all calls make check-git
-//     separately from -check all.
-//
-//   - previous: boot a tagged image without modifying its boot loader, deploy
-//     an app and upgrade to the current build. Run with make check-previous.
-//
-// -check all skips git and previous, which each require their own inputs.
+// -check all excludes two standalone checks with separate inputs. Run
+// make check-git for HTTPS clones and pushes with the prebuilt helper, or
+// make check-previous to upgrade a tagged image with its original boot loader.
 package main
 
 import (
@@ -58,24 +38,18 @@ import (
 )
 
 const (
-	// appName is the app the check tells its node to run. An image is built
-	// for no app in particular.
 	appName  = "app"
 	logDir   = "output/log"
 	ghostLog = logDir + "/check-deploy.log"
-	// defaultKeyList is the project's signed key list, which make image
-	// builds into an image unless NODE_LIST names another.
+	// NODE_LIST overrides the private image's default key list.
 	defaultKeyList = "keys/operator.json"
 	hostName       = "check"
-	// privateAddress is the node's address on its second network card, which
-	// QEMU puts on a network of its own.
+	// QEMU isolates the second interface on its own network.
 	privateNetwork = "10.99.0.0/24"
 	privateAddress = "10.99.0.15"
-	// qemuHost is the address the node sees ghost connect from through
-	// QEMU's port forwards.
+	// The guest sees forwarded connections from this address.
 	qemuHost = "10.0.2.2"
-	// Every wait and timeout here is as short as a passing run allows. Raise
-	// one only if it causes a failure. A boot takes about 3s.
+	// Keep waits short. A normal boot takes about 3s.
 	bootTimeout  = 15 * time.Second
 	crashTimeout = 20 * time.Second
 	// GoHost gives the app 5s to stop and its log 2s to flush.
@@ -83,13 +57,10 @@ const (
 	healthPath  = "/health"
 	// healthTimeout is how long a release has to pass its health check.
 	healthTimeout = "3s"
-	// rejectHealthTimeout is shorter because that check is meant to fail. The
-	// release must still start and answer once in that time, so that the
-	// failure names its 404, and 1s was too short for that.
+	// One second was too short to observe the intended 404.
 	rejectHealthTimeout = "2s"
-	// crashAfter is how long the crashing release runs. It must pass its health
-	// check first, which GoHost polls every 200ms. The app takes about 200ms
-	// to listen, so 500ms left one poll in which to pass.
+	// The release must pass a 200ms health poll before crashing. At 500ms it
+	// had only one chance.
 	crashAfter = "1s"
 )
 
@@ -104,8 +75,7 @@ const (
 
 var allGroups = []string{groupUpgrade, groupRecovery, groupClaim}
 
-// parseGroups reads -check: groups separated by commas, or all, or nothing
-// for the essential checks alone.
+// An empty -check runs only essential checks.
 func parseGroups(text string) (map[string]bool, error) {
 	groups := map[string]bool{}
 	if text == "" {
@@ -193,8 +163,7 @@ type status struct {
 }
 
 type checker struct {
-	// releases are the app's releases built so far, by the SHA-256 of their
-	// executable, which the app reports as its version.
+	// The app reports its executable hash, so index built releases by hash.
 	releases   map[string]string
 	ctx        context.Context
 	log        io.Writer
@@ -209,8 +178,7 @@ type checker struct {
 	privatePort int
 	build       int
 	nonce       string
-	// enrolled is set once ghost has given the node a certificate. The node
-	// keeps it on the image copy, so later boots need no enrolment.
+	// Enrolment persists on the disk copy across boots.
 	enrolled bool
 	// healthTimeout replaces the default health check timeout when set.
 	healthTimeout string
@@ -218,41 +186,27 @@ type checker struct {
 	nodeName string
 	// deployFrom is the node's deploy_from, when set.
 	deployFrom []string
-	// feed serves releases to the node in the extended checks, on feedPort,
-	// with a certificate from the CA in the file feedCA. With updates set,
-	// the node follows the feed.
-	feed     *feed
-	feedPort int
-	feedCA   string
-	updates  bool
-	// serviceDir is the background service's folder, and serviceSource the
-	// Go package its executable is built from.
+	// Extended checks use a local TLS feed when updates is set.
+	feed                      *feed
+	feedPort                  int
+	feedCA                    string
+	updates                   bool
 	serviceDir, serviceSource string
-	// serviceRelease is the service release left running, with the label it
-	// prints, and servicePrevious the one kept for rollback.
+	// Keep the previous service release for rollback.
 	serviceRelease, serviceLabel, servicePrevious string
-	// helperDir is the helper's folder, and helperSource the Go package its
-	// executable is built from.
-	helperDir, helperSource string
-	// helpers are the helpers the app's ghost.json lists, once set, and
-	// helperRelease and helperLabel the helper release the node has selected
-	// and the label it prints.
+	helperDir, helperSource                       string
+	// Track dependencies separately from the selected helper and its label.
 	helpers                    []string
 	helperRelease, helperLabel string
-	// volumeSource is the empty ext4 image the node's volume is a copy of,
-	// or "" to skip the volume checks, and volumeImage that copy, which QEMU
-	// attaches as a SCSI disk. volume is the volume the app's ghost.json
-	// names, once set, and volumeData what the app first reported of it.
+	// An empty volumeSource skips volume checks. Attach a copy as a SCSI disk
+	// and retain the first app report to verify persistence.
 	volumeSource, volumeImage string
-	// volumeSourceBytes is the size of the volume's filesystem, which its
-	// disk is volumeGrowth larger than.
+	// The disk extends volumeGrowth bytes past the original filesystem.
 	volumeSourceBytes  int64
 	volume, volumeData string
 	// groups are the groups of checks to run beside the essential ones.
 	groups map[string]bool
-	// unclaimed is an image that carries no key list, which the claim group
-	// claims. claim is set on the checker for its node, which enrols by
-	// claiming it with the code on its console.
+	// Claim tests boot a keyless image and enrol using its console code.
 	unclaimed string
 	claim     bool
 }
@@ -295,8 +249,6 @@ func run(ctx context.Context, image, keyList, unclaimed, volume string, groups m
 	return c.scenario()
 }
 
-// prepare copies the image, the credentials and the app's source, and builds
-// ghost.
 func (c *checker) prepare(image string) error {
 	if err := fixture.CopyFile(c.image, image); err != nil {
 		return err
@@ -306,8 +258,7 @@ func (c *checker) prepare(image string) error {
 		if err != nil {
 			return fmt.Errorf("copy the volume (run make image first): %w", err)
 		}
-		// The disk is made larger than its filesystem, as a volume resized
-		// at its host is, for GoHost to grow the filesystem when it mounts it.
+		// Simulate provider resizing to test filesystem growth at mount.
 		info, err := os.Stat(c.volumeImage)
 		if err != nil {
 			return err
@@ -324,8 +275,7 @@ func (c *checker) prepare(image string) error {
 			return err
 		}
 	}
-	// The node's disk is larger than the image, as a droplet's is, so that
-	// GoHost grows its partition at the first boot.
+	// Leave room for first-boot partition growth.
 	err := os.Truncate(c.image, fixture.DiskSize)
 	if err != nil {
 		return err
@@ -368,8 +318,7 @@ func (c *checker) prepare(image string) error {
 	return c.configure("", healthPath)
 }
 
-// scenario runs the essential checks and the groups chosen. The claim group
-// alone needs nothing from the essential checks, so it runs without them.
+// The claim group can run alone without the essential checks.
 func (c *checker) scenario() (err error) {
 	if c.groups[groupPrevious] {
 		return c.checkPrevious()
@@ -383,8 +332,7 @@ func (c *checker) scenario() (err error) {
 	if len(c.groups) == 1 && c.groups[groupClaim] {
 		return c.checkClaim(c.unclaimed)
 	}
-	// The image carries no app and no settings. Enrolling the node tells it
-	// what it is, and then it has nothing to serve.
+	// After enrolment the node has settings but no release to serve.
 	vm, err := c.boot(1, false)
 	if err != nil {
 		return err
@@ -431,8 +379,7 @@ func (c *checker) scenario() (err error) {
 	if err != nil {
 		return fmt.Errorf("helper: %w", err)
 	}
-	// The last build is the running release, so a deploy with no build
-	// changes only its host's volume.
+	// Reuse the running build to isolate the volume change.
 	err = c.checkVolumeMissing(second)
 	if err != nil {
 		return fmt.Errorf("volume: %w", err)
@@ -470,8 +417,7 @@ func (c *checker) scenario() (err error) {
 	}
 	c.step("ok  the manager and proxy have separate users and roots, both with no_new_privs")
 
-	// A running node keeps the settings it started with. It refuses a
-	// deploy_from that leaves out the address ghost connects from.
+	// Settings wait for reboot. Reject changes that lock out ghost.
 	c.nodeName = "check-node"
 	err = c.refuseLockout()
 	if err != nil {
@@ -548,8 +494,7 @@ func (c *checker) scenario() (err error) {
 	return nil
 }
 
-// refuseLockout checks that the node refuses settings whose deploy_from
-// leaves out ghost's address, which ghost enrol sends only with --force.
+// Without --force, enrolment must reject settings that exclude the caller.
 func (c *checker) refuseLockout() error {
 	c.deployFrom = []string{"192.0.2.0/24"}
 	err := c.configure("", healthPath)
@@ -563,9 +508,7 @@ func (c *checker) refuseLockout() error {
 	return nil
 }
 
-// unlock sends the node a knock with ghost unlock, and checks the node took
-// it. ghost's address is in deploy_from, so the node answers either way:
-// the console says whether the knock let it in.
+// Only console output proves the knock worked when ghost is already allowed.
 func (c *checker) unlock(console string) error {
 	_, err := c.run("unlock", "--host", hostName, "--for", "1m", "--json")
 	if err != nil {
@@ -581,8 +524,6 @@ func (c *checker) unlock(console string) error {
 	return nil
 }
 
-// sendSettings enrols the node again, which renews its certificate and sends
-// the settings in ghost.json, and checks what the node did with them.
 func (c *checker) sendSettings(want string) error {
 	output, err := c.run("enrol", "--host", hostName, "--json")
 	if err != nil {
@@ -607,11 +548,9 @@ func (c *checker) step(format string, args ...any) {
 	fmt.Fprintln(c.log, line)
 }
 
-// configure writes the temporary app's ghost.json and its Makefile. Its only
-// host is the local image, so the check can never deploy anywhere else.
+// Restrict the temporary app to the local image to prevent external deploys.
 func (c *checker) configure(ldflags, health string) error {
-	// The check reaches it from one address many times a minute, so its
-	// settings lift the deploy API's limits.
+	// The checks exceed normal single-address limits.
 	node := map[string]any{
 		"address": net.JoinHostPort("127.0.0.1", strconv.Itoa(c.deployPort)), "https": qemu.Host, "debug": true, "relax_limits": true,
 		"private": privateAddress + privateNetwork[strings.Index(privateNetwork, "/"):],
@@ -649,13 +588,10 @@ func (c *checker) configure(ldflags, health string) error {
 	if err != nil {
 		return err
 	}
-	// ghost builds the app with make ghost-build. The build number gives
-	// every release its own hash.
+	// Vary the build number to give each release a unique hash.
 	return writeMakefile(c.appDir, ".", fmt.Sprintf("-s -w -X main.build=%s-%d %s", c.nonce, c.build, ldflags))
 }
 
-// writeMakefile writes a Makefile in dir whose ghost-build target builds the
-// Go package at source, relative to dir, to bin/app with ldflags.
 func writeMakefile(dir, source, ldflags string) error {
 	makefile := fmt.Sprintf("ghost-build:\n\tmkdir -p bin\n\tcd '%s' && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags='%s' -o '$(CURDIR)/bin/app' .\n", source, ldflags)
 	return os.WriteFile(filepath.Join(dir, "Makefile"), []byte(makefile), 0644)
@@ -666,8 +602,7 @@ func (c *checker) run(args ...string) ([]byte, error) {
 	return c.ghost.Run(c.ctx, c.log, c.appDir, args...)
 }
 
-// deploy builds and deploys a new release. It returns the release ID whenever
-// the build succeeded, even if the deploy then failed.
+// Return the release ID on successful build even if deployment fails.
 func (c *checker) deploy(ldflags, health string) (string, error) {
 	id, err := c.buildRelease(ldflags, health)
 	if err != nil {
@@ -688,8 +623,7 @@ func (c *checker) buildRelease(ldflags, health string) (string, error) {
 		return "", err
 	}
 	var manifest struct {
-		// Release is the release's ID, which a node names it by, and SHA256
-		// that of its executable.
+		// Distinguish the release ID from the executable hash.
 		Release string `json:"release"`
 		SHA256  string `json:"sha256"`
 	}
@@ -715,8 +649,7 @@ func (c *checker) status() (status, error) {
 	return state, json.Unmarshal(output, &state)
 }
 
-// expectGrownDisk checks that GoHost grew the boot disk's filesystem past
-// the image's 31 MiB partition into the larger test disk.
+// Growth beyond the image's 31 MiB partition confirms first-boot resizing.
 func (c *checker) expectGrownDisk() error {
 	state, err := c.status()
 	if err != nil {
@@ -771,8 +704,6 @@ func (c *checker) expectReleases(want ...string) error {
 	return nil
 }
 
-// expectUnavailable checks that no release is running and that the startup
-// error contains reason.
 func (c *checker) expectUnavailable(reason string) error {
 	state, err := c.status()
 	if err != nil {
@@ -802,8 +733,7 @@ func (c *checker) appVersion() (string, error) {
 	return c.appVersionOn(c.httpsPort)
 }
 
-// expectOnPrivate checks that the app answers on the node's private address,
-// which only a second network card that GoHost configured can carry.
+// A reply on the private address requires a configured second interface.
 func (c *checker) expectOnPrivate(release string) error {
 	version, err := c.appVersionOn(c.privatePort)
 	if err != nil {
@@ -818,9 +748,8 @@ func (c *checker) expectOnPrivate(release string) error {
 // checkConfig is the value of CHECK_CONFIG in the app's config.
 const checkConfig = "sent-with-deploy"
 
-// expectReleaseRoot checks what the running app read and can reach: it read
-// its config when it started, GoHost removed the config soon after, and its
-// root holds neither /proc nor GoHost's own files.
+// Check that config disappears after startup and /proc and private files remain
+// inaccessible.
 func (c *checker) expectReleaseRoot() error {
 	const want = "config=absent proc=absent private=absent"
 	// The config is removed ten seconds after the app starts.
@@ -854,16 +783,13 @@ type appHome struct {
 	Data string `json:"data"`
 }
 
-// appVersionOn asks for it through the local port that QEMU forwards to one of
-// the node's addresses. The app reports the SHA-256 of its executable, which
-// is given as the ID of the release built with it.
+// Map the executable hash reported through QEMU to its release ID.
 func (c *checker) appVersionOn(port int) (string, error) {
 	home, err := c.appHomeOn(port)
 	return c.releaseOf(home.AppVersion), err
 }
 
-// releaseOf returns the ID of the release built with the executable whose
-// SHA-256 is given, or the SHA-256 itself for one the check did not build.
+// Fall back to the executable hash for builds outside this check.
 func (c *checker) releaseOf(executable string) string {
 	id, ok := c.releases[executable]
 	if !ok {
@@ -882,8 +808,6 @@ func (c *checker) executableOf(id string) string {
 	return id
 }
 
-// appHomeOn asks for the app's /info through the local port that QEMU
-// forwards to one of the node's addresses.
 func (c *checker) appHomeOn(port int) (appHome, error) {
 	var home appHome
 	client, err := qemu.Client(port, 3*time.Second)

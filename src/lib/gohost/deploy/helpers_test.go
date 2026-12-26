@@ -16,8 +16,6 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 )
 
-// helperNode returns a set-up node with real helper stores, and a count of
-// the times a helper's selected release changed.
 func helperNode(t *testing.T) (*Server, http.Handler, *int) {
 	t.Helper()
 	ring := testKeyring(t, testPublic)
@@ -38,8 +36,6 @@ func helperNode(t *testing.T) (*Server, http.Handler, *int) {
 	return node, node.Handler(), changed
 }
 
-// manifestWithHelpers returns the manifest of a release that lists helpers,
-// and its ID.
 func manifestWithHelpers(app, kind string, binary []byte, helpers ...string) ([]byte, string) {
 	sum := sha256.Sum256(binary)
 	id := hex.EncodeToString(sum[:])
@@ -107,8 +103,7 @@ func TestHelperDeployAndRemove(t *testing.T) {
 		t.Fatalf("app release with an unselected helper: %d %s", w.Code, w.Body)
 	}
 
-	// The store now holds a helper's release, so the name is no service's,
-	// and a client that names no kind finds the helper.
+	// Stored kind reserves the name and supplies the default.
 	w = call(t, handler, http.MethodGet, base+"/status?kind=service", "")
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "other_kind") {
 		t.Fatalf("a helper's store asked for as a service: %d %s", w.Code, w.Body)
@@ -157,8 +152,6 @@ func TestHelperDeployAndRemove(t *testing.T) {
 			helpersRunning, servicesRunning, *changed)
 	}
 
-	// The node now takes the app's release, whose signed manifest names the
-	// helper to mount.
 	w = upload("/v1/releases/"+appID, app, appManifest)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("app release with its helper: %d %s", w.Code, w.Body)

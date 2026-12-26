@@ -1,7 +1,6 @@
 package main
 
-// ghost always sends a whole release, so these checks talk to the deploy API
-// directly to stop an upload halfway.
+// Use the API directly because ghost always sends complete releases.
 
 import (
 	"bufio"
@@ -27,8 +26,6 @@ const (
 	uploadWait = 10 * time.Second
 )
 
-// dropUpload starts uploading the built release, ends the upload halfway and
-// checks that the host rejects it.
 func (c *checker) dropUpload(id string) error {
 	conn, replies, err := c.startUpload(id)
 	if err != nil {
@@ -38,8 +35,7 @@ func (c *checker) dropUpload(id string) error {
 	return cutUpload(conn, replies)
 }
 
-// startUpload sends half of the built release. It returns the open connection
-// and the reader for the host's replies.
+// Leave the partial upload open so callers can interrupt it.
 func (c *checker) startUpload(id string) (*tls.Conn, *bufio.Reader, error) {
 	config, err := deployTLS(filepath.Join(c.secrets, "deploy"))
 	if err != nil {
@@ -67,8 +63,6 @@ func (c *checker) startUpload(id string) (*tls.Conn, *bufio.Reader, error) {
 	return conn, replies, nil
 }
 
-// sendHalf asks to upload a release and, once the host starts reading it,
-// sends the first half.
 func sendHalf(conn net.Conn, address, id, contentType string, body []byte) (*bufio.Reader, error) {
 	err := conn.SetDeadline(time.Now().Add(uploadWait))
 	if err != nil {
@@ -94,8 +88,6 @@ func sendHalf(conn net.Conn, address, id, contentType string, body []byte) (*buf
 	return replies, nil
 }
 
-// cutUpload closes the sending side of a partial upload and checks the host's
-// reply.
 func cutUpload(conn *tls.Conn, replies *bufio.Reader) error {
 	err := conn.CloseWrite()
 	if err != nil {

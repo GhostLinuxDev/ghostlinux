@@ -9,8 +9,7 @@ import (
 // imageSectors is the size of the image's partition: 31 MiB.
 const imageSectors = 31 * 2048
 
-// imageMBR returns sector 0 as the image's build writes it, with a boot code
-// byte that must survive.
+// Include a boot code byte to catch accidental overwrites.
 func imageMBR() []byte {
 	sector0 := make([]byte, SectorSize)
 	sector0[0] = 0xeb

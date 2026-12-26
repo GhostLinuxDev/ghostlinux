@@ -18,8 +18,7 @@ type reply struct {
 	AppVersion string `json:"app_version"`
 }
 
-// get asks a node for the app over HTTPS. Any HTTP status is a reply. Only a failed
-// request is an error.
+// Treat any HTTP status as a reply. Only transport errors fail.
 func (c *checker) get(n *node) (reply, error) {
 	status, body, err := c.request(n, http.MethodGet, "/info")
 	if err != nil {
@@ -36,8 +35,6 @@ func (c *checker) get(n *node) (reply, error) {
 	return answer, nil
 }
 
-// request sends one HTTPS request to a node and returns the status and the
-// start of the body.
 func (c *checker) request(n *node, method, path string) (int, []byte, error) {
 	client, err := qemu.Client(n.httpsPort, 5*time.Second)
 	if err != nil {

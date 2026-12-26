@@ -12,69 +12,45 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/ratelimit"
 )
 
-// The limits on connections to the deploy API, which is the one port GoHost
-// itself serves to the network. ghost opens one connection for a command, so
-// an operator needs a few in a minute. Every count is kept in memory and
-// starts again when GoHost restarts.
+// Deploy connection counts reset at restart.
 const (
-	// maxHandshakes is how many connections may be in their TLS handshake at
-	// once. One more closes the oldest of them and takes its place, so that
-	// clients who never finish a handshake cannot hold the port: a client
-	// with a key finishes in a fraction of a second.
+	// Evict the oldest incomplete handshake so stalled clients cannot
+	// monopolize the port.
 	maxHandshakes = 16
-	// maxHandshakesPerAddress is how many of those one address may hold.
-	// ghost enrol opens three connections to a new node in quick succession,
-	// and the node may not yet have seen the first two end when the third
-	// arrives, so one address may hold a few.
+	// Allow overlapping handshakes from one address during enrolment.
 	maxHandshakesPerAddress = 4
-	// maxEstablished is how many connections may be open once a client has
-	// proved it holds an accepted key. They are counted apart from the
-	// handshakes, so that no client without a key can take their places.
+	// Reserve authenticated slots separately so unauthenticated clients cannot
+	// occupy them.
 	maxEstablished = 32
-	// connectionsPerMinute and connectionsPerHour are how many connections
-	// one address may open. ghost enrol opens up to four for a new node, and
-	// claiming one takes it two or three times.
+	// Allow for multiple connections during enrolment and claiming.
 	connectionsPerMinute = 20
 	connectionsPerHour   = 60
-	// allowedFailures is how many handshakes from one address may fail in
-	// each connectionBan. The next one bans the address for that long, and
-	// its connections are then closed before TLS. ghost itself ends one
-	// handshake each time it enrols a node whose certificate it cannot check
-	// yet, so an operator needs a few.
+	// Enrolment rejects an unverified certificate on first contact. Allow a
+	// few failures before banning the address.
 	allowedFailures = 5
 	// handshakeTimeout is how long a client has to finish its TLS handshake.
 	handshakeTimeout = 5 * time.Second
 	connectionBan    = 30 * time.Minute
-	// maxConnectionBans is how many addresses are banned at once, which
-	// bounds the memory a scanner with many addresses can take.
+	// Bound memory use across many banned addresses.
 	maxConnectionBans = 4096
-	// connectionLogInterval is the least time between log lines about
-	// refused connections, and between reports of bans.
+	// Throttle refusal logs and ban reports separately.
 	connectionLogInterval = time.Minute
 )
 
-// Connections is a listener for the deploy API that limits the connections
-// it gives out. A connection past a limit is accepted and closed at once,
-// before any TLS handshake. It makes the handshakes itself, so that it knows
-// which clients proved they hold an accepted key, and gives a server the
-// connections that finished theirs.
+// Connections enforces limits before TLS and hands only completed handshakes to
+// the server.
 type Connections struct {
 	net.Listener
 	TLS *tls.Config
-	// Relaxed reports whether the node's settings lift the limits on each
-	// address, as the checks' do. The limits on the whole port stay.
+	// Relaxed disables per-address limits only.
 	Relaxed func() bool
-	// Allowed reports whether an address may connect at all. A connection
-	// from one it refuses is reset before anything else is done with it, and
-	// counts against nothing. With none, every address may.
+	// Allowed defaults to all addresses. Reset denied connections before
+	// counting them.
 	Allowed func(netip.Addr) bool
-	// Banned is told of a ban and how many there were since it was last
-	// told, at most once in each connectionLogInterval.
+	// Banned reports aggregate bans at most once per log interval.
 	Banned func(address string, bans uint64)
 
-	clock func() time.Time
-	// ready carries the connections that finished their handshake to Accept,
-	// failed the error that ended the listener, and done is closed with it.
+	clock  func() time.Time
 	start  sync.Once
 	stop   sync.Once
 	ready  chan net.Conn
@@ -82,22 +58,18 @@ type Connections struct {
 	done   chan struct{}
 
 	mu sync.Mutex
-	// handshaking holds the connections that have not finished their TLS
-	// handshake, oldest first.
+	// Keep pending handshakes oldest first for eviction.
 	handshaking          []*limitedConn
 	handshakingByAddress map[string]int
 	established          int
 	perMinute, perHour   *ratelimit.Limiter
 	failures             *ratelimit.Limiter
 	bans                 map[string]time.Time
-	// unlogged counts refusals since the last log line, and unreported bans
-	// since Banned was last told.
 	unlogged, unreported uint64
 	logged, reported     time.Time
 }
 
-// LimitConnections returns a listener that gives out the connections of
-// listener within the deploy API's limits.
+// LimitConnections applies deploy API connection limits.
 func LimitConnections(listener net.Listener) *Connections {
 	return &Connections{
 		Listener:             listener,
@@ -113,8 +85,7 @@ func LimitConnections(listener net.Listener) *Connections {
 	}
 }
 
-// Accept waits for the next connection that is within the limits and has
-// finished its TLS handshake.
+// Accept returns the next admitted connection after TLS completes.
 func (l *Connections) Accept() (net.Conn, error) {
 	l.start.Do(func() { go l.accept() })
 	select {
@@ -133,14 +104,12 @@ func (l *Connections) Close() error {
 	return l.Listener.Close()
 }
 
-// accept takes connections from the port until it closes, and starts the
-// handshake of each that is within the limits.
 func (l *Connections) accept() {
 	for {
 		conn, err := l.Listener.Accept()
 		if err != nil {
-			// The server asks again after an error that may pass, such as
-			// too many open files.
+			// Let the server retry transient errors such as descriptor
+			// exhaustion.
 			select {
 			case l.failed <- err:
 			case <-l.done:
@@ -189,9 +158,7 @@ func (l *Connections) allowed(conn net.Conn) bool {
 	return l.Allowed(remote.Addr())
 }
 
-// handshake makes the TLS handshake of conn and gives it to Accept. A
-// handshake that fails or takes too long closes the connection, which counts
-// against its address.
+// Failed or timed-out handshakes count against the address.
 func (l *Connections) handshake(conn *limitedConn) {
 	secured := tls.Server(conn, l.TLS)
 	_ = secured.SetDeadline(l.clock().Add(handshakeTimeout))
@@ -216,9 +183,7 @@ func (l *Connections) relaxed() bool {
 	return l.Relaxed != nil && l.Relaxed()
 }
 
-// admit returns conn as a connection in its handshake if its address is
-// within the limits, and the older handshake it takes the place of, if any,
-// for the caller to close.
+// The caller closes any older handshake displaced by admission.
 func (l *Connections) admit(conn net.Conn, address string) (admitted, dropped *limitedConn) {
 	now := l.clock()
 	relaxed := l.relaxed()
@@ -238,8 +203,8 @@ func (l *Connections) admit(conn net.Conn, address string) (admitted, dropped *l
 		}
 	}
 	if len(l.handshaking) >= maxHandshakes {
-		// No failure is counted against the one dropped, which may be an
-		// operator's among a flood.
+		// Eviction during a flood may affect legitimate users. Don't count
+		// it as failure.
 		dropped = l.handshaking[0]
 		l.forget(dropped)
 	}
@@ -264,9 +229,7 @@ func (l *Connections) forget(conn *limitedConn) {
 	conn.state = stateGone
 }
 
-// establish counts conn among the open connections once its handshake is
-// done, and reports whether there was room for it. The caller closes one
-// there was no room for, which counts nothing against its address.
+// Close excess connections without penalizing their address.
 func (l *Connections) establish(conn *limitedConn) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -282,8 +245,7 @@ func (l *Connections) establish(conn *limitedConn) bool {
 	return true
 }
 
-// release makes room for the connection that closed. One that closed during
-// its handshake failed it, and counts against its address.
+// Closing during the handshake counts as a failure for that address.
 func (l *Connections) release(conn *limitedConn) {
 	now := l.clock()
 	relaxed := l.relaxed()
@@ -313,8 +275,7 @@ func (l *Connections) release(conn *limitedConn) {
 	}
 }
 
-// refuse notes a refused connection, and logs at most once in each
-// connectionLogInterval. The caller holds mu.
+// Caller holds mu. Throttle refusal logs.
 func (l *Connections) refuse(address, reason string, now time.Time) {
 	l.unlogged++
 	if now.Sub(l.logged) < connectionLogInterval {
@@ -324,8 +285,7 @@ func (l *Connections) refuse(address, reason string, now time.Time) {
 	l.unlogged, l.logged = 0, now
 }
 
-// banned reports whether address is banned at the time now. The caller holds
-// mu.
+// Caller holds mu.
 func (l *Connections) banned(address string, now time.Time) bool {
 	until, ok := l.bans[address]
 	if !ok {
@@ -338,9 +298,8 @@ func (l *Connections) banned(address string, now time.Time) bool {
 	return true
 }
 
-// ban bans address from now for connectionBan, and reports whether it was
-// not banned already. A full list forgets the bans that have ended, or
-// failing that, one picked from the map's varying order. The caller holds mu.
+// Caller holds mu. Report only new bans and evict expired entries first, then an
+// arbitrary one.
 func (l *Connections) ban(address string, now time.Time) bool {
 	if l.banned(address, now) {
 		return false

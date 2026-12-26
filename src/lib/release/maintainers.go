@@ -7,17 +7,13 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
-// MaintainersList is the name of the project's key list, maintainers.json:
-// the maintainers who sign releases, under the project root.
+// MaintainersList names the project release signers' key list.
 const MaintainersList = "maintainers"
 
-// ProjectScopes are what the project root covers on a node enrolled with it:
-// releases only, so nothing the project signs can deploy, enrol or change
-// settings.
+// ProjectScopes limits project authority to release signing.
 var ProjectScopes = []string{keys.ScopeRelease}
 
-// SignMaintainers validates list, the next version of the maintainer list,
-// and signs it with a project root, and returns maintainers.json.
+// SignMaintainers validates and signs maintainers.json with a project root.
 func SignMaintainers(list keys.List, root keys.Signer) ([]byte, error) {
 	if list.Name != MaintainersList {
 		return nil, fmt.Errorf("the maintainer list must be named %q", MaintainersList)
@@ -29,9 +25,7 @@ func SignMaintainers(list keys.List, root keys.Signer) ([]byte, error) {
 	return envelope.Readable()
 }
 
-// InstallMaintainers gives keyring the maintainer list in data, signed by
-// root, the project root, which the node then trusts for releases only. It is
-// for enrolling a node with automatic updates.
+// InstallMaintainers verifies the project root signature for release-only trust.
 func InstallMaintainers(keyring *keys.Keyring, root keys.PublicKey, data []byte) (*keys.List, error) {
 	envelope, err := maintainersEnvelope(data)
 	if err != nil {
@@ -40,11 +34,8 @@ func InstallMaintainers(keyring *keys.Keyring, root keys.PublicKey, data []byte)
 	return keyring.Install(ProjectScopes, []keys.PublicKey{root}, envelope)
 }
 
-// UpdateMaintainers takes the maintainer list in data, maintainers.json as
-// fetched, in place of the version keyring holds, if a root in that version
-// signed it and its version is higher. The same version again is no change.
-// A node enrolled without the project root holds no maintainer list, and
-// takes none.
+// UpdateMaintainers accepts newer lists signed by a current root. Equal versions
+// do nothing. Nodes without a project root never adopt the list.
 func UpdateMaintainers(keyring *keys.Keyring, data []byte) (*keys.List, bool, error) {
 	envelope, err := maintainersEnvelope(data)
 	if err != nil {
@@ -53,9 +44,7 @@ func UpdateMaintainers(keyring *keys.Keyring, data []byte) (*keys.List, bool, er
 	return keyring.Update(envelope)
 }
 
-// maintainersEnvelope reads maintainers.json, and checks it names itself the
-// maintainer list, so that it cannot stand in for another list the node
-// holds.
+// Verify the list name to prevent substitution across lists.
 func maintainersEnvelope(data []byte) (keys.Envelope, error) {
 	var envelope keys.Envelope
 	err := json.Unmarshal(data, &envelope)

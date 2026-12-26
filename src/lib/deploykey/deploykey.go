@@ -1,7 +1,6 @@
-// Package deploykey lets one Ed25519 key both sign releases and identify its
-// holder to the deploy API. ghost presents the key in a certificate it makes
-// for each run, and GoHost accepts the key itself, so the certificate needs
-// no CA and none of its fields are trusted.
+// Package deploykey uses one Ed25519 key for signing and deploy API
+// authentication. GoHost trusts the presented key independently of certificate
+// fields or CA.
 package deploykey
 
 import (
@@ -15,8 +14,7 @@ import (
 	"time"
 )
 
-// ClientCertificate returns a self-signed certificate that presents key to
-// the deploy API.
+// ClientCertificate wraps key in a self-signed deploy API certificate.
 func ClientCertificate(key ed25519.PrivateKey) (tls.Certificate, error) {
 	now := time.Now()
 	template := &x509.Certificate{
@@ -34,8 +32,7 @@ func ClientCertificate(key ed25519.PrivateKey) (tls.Certificate, error) {
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, nil
 }
 
-// RequireClient makes config accept only clients holding the private half of
-// one of keys. TLS itself checks that a client holds the key it presents.
+// RequireClient accepts only clients that prove possession of a listed key.
 func RequireClient(config *tls.Config, keys []ed25519.PublicKey) {
 	RequireAllowedClient(config, func(presented ed25519.PublicKey) error {
 		for _, key := range keys {
@@ -47,9 +44,7 @@ func RequireClient(config *tls.Config, keys []ed25519.PublicKey) {
 	})
 }
 
-// RequireAllowedClient makes config accept only clients holding the private
-// half of a key that allowed accepts, asked at each connection so that what
-// it accepts may change.
+// RequireAllowedClient checks allowed on each connection to pick up changes.
 func RequireAllowedClient(config *tls.Config, allowed func(ed25519.PublicKey) error) {
 	config.ClientAuth = tls.RequireAnyClientCert
 	// VerifyConnection also runs when a session is resumed.
@@ -65,20 +60,15 @@ func RequireAllowedClient(config *tls.Config, allowed func(ed25519.PublicKey) er
 	}
 }
 
-// SignedBy reports whether key signed certificate, as a deploy key signs a
-// node's certificate. The key is no CA, so the check is of the signature
-// alone.
+// SignedBy verifies only the signature because deploy keys aren't CAs.
 func SignedBy(certificate *x509.Certificate, key ed25519.PublicKey) bool {
 	parent := &x509.Certificate{PublicKey: key, PublicKeyAlgorithm: x509.Ed25519}
 	return parent.CheckSignature(certificate.SignatureAlgorithm, certificate.RawTBSCertificate, certificate.Signature) == nil
 }
 
-// IssuerCertificate describes a deploy key as the issuer of node
-// certificates, to sign one with. A scanner sees the issuer's name on the
-// certificate a node serves, so it is the same for every key, and there is no
-// key ID, which would tell that two nodes share a deploy key. Go finds the
-// keys to try by this name and then checks the signature. Changing the name
-// has ghost refuse every node until it is enrolled again.
+// IssuerCertificate uses a common name and no key ID to avoid linking nodes by
+// signer. Go selects candidate roots by issuer name, so changing it would force
+// re-enrolment.
 func IssuerCertificate(key ed25519.PublicKey) *x509.Certificate {
 	return &x509.Certificate{
 		Subject:            pkix.Name{CommonName: "CA"},
@@ -87,9 +77,7 @@ func IssuerCertificate(key ed25519.PublicKey) *x509.Certificate {
 	}
 }
 
-// NodeClient returns a TLS config that accepts a node whose certificate one
-// of signers signed, for name. Go checks the certificate, with the deploy
-// keys as its only roots.
+// NodeClient verifies name using only the supplied deploy keys as roots.
 func NodeClient(signers []ed25519.PublicKey, name string) (*tls.Config, error) {
 	roots, err := nodeRoots(signers)
 	if err != nil {
@@ -98,11 +86,8 @@ func NodeClient(signers []ed25519.PublicKey, name string) (*tls.Config, error) {
 	return &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, ServerName: name}, nil
 }
 
-// nodeRoots returns a pool that holds each of signers as a CA, which is how
-// Go takes the keys it is to trust. The CA certificates are made here, for
-// this run, and need only the public keys: Go trusts a root for being in the
-// pool and does not check its signature, so a key made for the purpose and
-// then dropped signs them.
+// Go trusts pool entries without checking their self-signatures. A disposable key
+// can therefore sign local CA wrappers for the deploy public keys.
 func nodeRoots(signers []ed25519.PublicKey) (*x509.CertPool, error) {
 	_, throwaway, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {

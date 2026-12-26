@@ -22,8 +22,6 @@ func TestHost(t *testing.T) {
 	}
 }
 
-// With no host named a command acts on every host that is not marked manual,
-// in name order, and --host names one, which may be manual.
 func TestTargets(t *testing.T) {
 	app := App{Hosts: map[string]Host{
 		"production": {Address: "a:1"},

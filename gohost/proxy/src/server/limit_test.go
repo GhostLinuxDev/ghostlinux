@@ -60,8 +60,6 @@ func TestLimitConnectionsPerAddress(t *testing.T) {
 
 	first, second := source.offer("192.0.2.1"), source.offer("192.0.2.1")
 	held := []net.Conn{accept(), accept()}
-	// The third from one address is closed, and the next address is accepted
-	// by the same call.
 	third, other := source.offer("192.0.2.1"), source.offer("192.0.2.2")
 	elsewhere := accept()
 	if elsewhere.RemoteAddr() != other.remote {
@@ -71,8 +69,7 @@ func TestLimitConnectionsPerAddress(t *testing.T) {
 		t.Fatal("only the connection past its address's limit should be closed")
 	}
 
-	// Closing one makes room for one more from that address, and closing it
-	// twice makes room only once.
+	// Double close must free only one slot.
 	err := held[0].Close()
 	if err != nil {
 		t.Fatal(err)
@@ -160,8 +157,7 @@ func TestLimitConnectionsConcurrently(t *testing.T) {
 	}
 }
 
-// The proxy and the health check each bound their connections to the app,
-// and leave room under GoHost's open file limit for as many clients.
+// Leave enough descriptors for clients as well as upstream connections.
 func TestTransportLimitsAppConnections(t *testing.T) {
 	transport := Transport("127.0.0.1:1")
 	if transport.MaxConnsPerHost != MaxAppConnections || MaxAppConnections <= 0 {

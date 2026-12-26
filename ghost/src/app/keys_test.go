@@ -66,8 +66,7 @@ func mustEnvelope(t *testing.T, secrets string) keys.Envelope {
 	return envelope
 }
 
-// rootAnswers gives the signing root's passphrase from the environment, as
-// make check-deploy would, and a new root's at the prompt, twice.
+// Read the signing passphrase from the environment. Confirm the new one twice.
 func rootAnswers(t *testing.T, signing, made string) {
 	t.Helper()
 	answers(t, made, made)
@@ -87,9 +86,7 @@ func mustOwnList(t *testing.T, secrets string) *keys.List {
 	return list
 }
 
-// operatorSecrets runs the test outside any app, so that ghost root and
-// ghost keys use the operator's secrets folder, and returns that folder,
-// which holds a deploy key.
+// Run outside an app to select the operator's secrets folder.
 func operatorSecrets(t *testing.T) string {
 	t.Helper()
 	t.Chdir(t.TempDir())

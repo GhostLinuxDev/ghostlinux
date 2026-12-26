@@ -1,5 +1,4 @@
-// Package githubtest stands in for GitHub in tests: it holds the files CI
-// builds for each tag, and the files published with each release, in memory.
+// Package githubtest stores CI artifacts and release assets in memory.
 package githubtest
 
 import (
@@ -33,8 +32,7 @@ func (g *GitHub) CIRelease(tag, commit, dir string) error {
 	return WriteBuild(dir, files)
 }
 
-// Download writes the file name of release tag into dir, and reports false
-// when there is none.
+// Download returns false for missing assets.
 func (g *GitHub) Download(tag, name, dir string) (bool, error) {
 	data, ok := g.Releases[tag][name]
 	if !ok {
@@ -43,8 +41,7 @@ func (g *GitHub) Download(tag, name, dir string) (bool, error) {
 	return true, os.WriteFile(filepath.Join(dir, name), data, 0644)
 }
 
-// Publish adds files to release tag. Without replace, a file of the same
-// name is refused.
+// Publish rejects duplicate assets unless replace is set.
 func (g *GitHub) Publish(tag string, files []string, replace bool) error {
 	if g.Releases[tag] == nil {
 		g.Releases[tag] = map[string][]byte{}
@@ -63,8 +60,7 @@ func (g *GitHub) Publish(tag string, files []string, replace bool) error {
 	return nil
 }
 
-// WriteBuild writes files as make release-hashes leaves them under
-// dir: release/ and log/release-hashes.log.
+// WriteBuild reproduces the release-hashes output layout.
 func WriteBuild(dir string, files map[string][]byte) error {
 	err := os.MkdirAll(filepath.Join(dir, "release"), 0755)
 	if err == nil {

@@ -14,8 +14,7 @@ require (
 	golang.org/x/text v0.44.0 // indirect
 )
 
-// Directories with no Go packages of ours, which ./... skips. The sandbox
-// coding agents run in cannot open secrets.
+// Skip build output and restricted secrets directories in ./... searches.
 ignore (
 	./output
 	secrets

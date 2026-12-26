@@ -11,8 +11,6 @@ import (
 	"testing/fstest"
 )
 
-// TestPostsListed checks that the blog page, sitemap.xml and llms.txt list
-// every post, and that posts are newest first.
 func TestPostsListed(t *testing.T) {
 	err := Configure(os.DirFS("../.."))
 	if err != nil {
@@ -57,8 +55,6 @@ func TestHomePosts(t *testing.T) {
 	}
 }
 
-// TestLive checks that an edit and a new post show on the next request, and
-// that a mistake is shown until it is mended.
 func TestLive(t *testing.T) {
 	files := fstest.MapFS{}
 	err := fs.WalkDir(os.DirFS("../.."), ".", func(name string, d fs.DirEntry, err error) error {

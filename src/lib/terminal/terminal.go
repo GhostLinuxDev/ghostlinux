@@ -6,8 +6,7 @@ import (
 	"unicode"
 )
 
-// Clean removes control characters other than tabs, so app output cannot drive
-// the terminal that displays it.
+// Clean strips terminal controls except tabs from untrusted output.
 func Clean(line string) string {
 	return strings.Map(func(r rune) rune {
 		if r != '\t' && unicode.IsControl(r) {

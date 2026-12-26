@@ -1,9 +1,6 @@
-// ghostgit serves bare repositories over git's smart HTTP protocol, by
-// running the git helper that GoHost puts at /helpers/git.
-//
-// On a laptop, ghostgit token <name> <rights> makes a token, such as
-// ghostgit token <name> 'push=*:admin', and prints it with the line for
-// secrets/app.env that holds its hash.
+// Command ghostgit serves bare repositories over smart HTTP via /helpers/git. Run
+// ghostgit token <name> <rights> locally to print a token and its hashed
+// secrets/app.env entry.
 package main
 
 import (

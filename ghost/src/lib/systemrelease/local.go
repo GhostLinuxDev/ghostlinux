@@ -11,9 +11,8 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
 )
 
-// Local reads the kernel and initramfs make image built, or the files
-// the caller names in place of either, and signs a manifest for them with the
-// deploy key, as a local build named for the two files.
+// Local signs a manifest for make image outputs or explicit overrides. Both files
+// determine the local build name.
 func Local(dir, secrets, kernelPath, initramfsPath string) (Pair, error) {
 	kernel, err := readUpgradeFile(dir, Kernel, kernelPath, "kernel", "kernel")
 	if err != nil {
@@ -42,8 +41,6 @@ func Local(dir, secrets, kernelPath, initramfsPath string) (Pair, error) {
 	return Pair{Name: "build " + build, Manifest: manifest, Kernel: kernel, Initramfs: initramfs}, nil
 }
 
-// readUpgradeFile reads the file at path, or the one make image built at
-// built when path is "". what names it for a person to read.
 func readUpgradeFile(dir, built, path, what, flag string) (File, error) {
 	if path == "" {
 		var err error

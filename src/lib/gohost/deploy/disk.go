@@ -12,9 +12,8 @@ import (
 	"time"
 )
 
-// Only the breakdown is cached. Every poll still gets live free space.
-// Serialize walks separately from deployment, allowing concurrent changes
-// to invalidate the result even while a walk is in progress.
+// Cache only the breakdown. Keep free space live and serialize walks separately so
+// concurrent deploys can invalidate in-progress results.
 type usageCache struct {
 	mu       sync.Mutex
 	dirty    atomic.Bool
@@ -45,8 +44,7 @@ func (s *Server) diskChanged() {
 	s.usage.dirty.Store(true)
 }
 
-// disk is the space on the disk that holds a store, in bytes. Free counts
-// what GoHost, as root, can still write.
+// Free counts bytes available to root.
 type disk struct {
 	Size int64 `json:"size"`
 	Free int64 `json:"free"`
@@ -54,16 +52,12 @@ type disk struct {
 	Used []diskPart `json:"used,omitempty"`
 }
 
-// diskPart is the space one part of the boot disk takes: boot, the app's
-// releases, the services' releases, or the rest.
 type diskPart struct {
 	Name  string `json:"name"`
 	Bytes int64  `json:"bytes"`
 }
 
-// diskUsage returns the space each part of the store at root takes on disk:
-// boot for the kernel, initramfs and GRUB, releases for the app's releases,
-// services for every service's, and other for the rest.
+// Group disk usage by boot files, app releases, services and other data.
 func diskUsage(root string) ([]diskPart, error) {
 	parts := map[string]int64{}
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
@@ -97,8 +91,6 @@ func diskUsage(root string) ([]diskPart, error) {
 	return used, nil
 }
 
-// diskPartName names the part of the boot disk that the path rel, relative
-// to the store, is in.
 func diskPartName(rel string) string {
 	first, _, _ := strings.Cut(filepath.ToSlash(rel), "/")
 	switch first {
@@ -108,8 +100,7 @@ func diskPartName(rel string) string {
 	return "other"
 }
 
-// allocated returns the space a file takes on disk, which for a small file
-// is more than its size.
+// Count allocated space including block padding.
 func allocated(info fs.FileInfo) int64 {
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if ok {

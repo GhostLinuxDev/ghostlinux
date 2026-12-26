@@ -24,8 +24,7 @@ func (c *checker) boot(number int, serving bool) (*qemu.Machine, error) {
 		},
 	}
 	if c.volumeSource != "" {
-		// DigitalOcean exposes the volume name as a SCSI device ID
-		// alongside the virtio boot disk.
+		// DigitalOcean identifies attached volumes by SCSI device ID.
 		config.ExtraArgs = append(config.ExtraArgs,
 			"-device", "virtio-scsi-pci",
 			"-drive", "file="+c.volumeImage+",format=raw,if=none,id=volume",
@@ -65,9 +64,7 @@ func (c *checker) waitReady(vm *qemu.Machine, serving bool) error {
 	})
 }
 
-// enrol gives the node a certificate for its own key, as a new node needs
-// before ghost will talk to it. The fingerprint comes from the console, where
-// a person would read it. ghost signs its certificate with the deploy key.
+// Use the console fingerprint as an operator would during enrolment.
 func (c *checker) enrol(vm *qemu.Machine) error {
 	if c.claim {
 		return c.claimNode(vm)

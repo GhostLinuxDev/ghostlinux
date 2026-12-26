@@ -1,5 +1,4 @@
-// Package server holds the proxy's servers for ports 443 and 80: their
-// limits, the guard every request passes and the proxy to the app.
+// Package server guards and proxies HTTP and HTTPS requests to the app.
 package server
 
 import (
@@ -18,21 +17,15 @@ import (
 	"golang.org/x/crypto/acme"
 )
 
-// The limits on one request to port 443. They are a ceiling: an app's own
-// server may allow less, and allows more only by asking for it in its
-// ghost.json, which replaces ReadTimeout and WriteTimeout with one timeout.
-// Each covers a whole request or response and does not start again while
-// data is moving, so they also bound the largest upload and download. A
-// connection upgraded to a WebSocket has no limit.
+// Port 443 deadlines cover entire transfers, regardless of progress. Apps can
+// request one override for both in ghost.json. Upgraded WebSockets are exempt.
 const (
-	// headerTimeout is how long a client has to send a request's headers, and
-	// to finish the TLS handshake.
+	// headerTimeout also covers the TLS handshake.
 	headerTimeout = 5 * time.Second
 	// ReadTimeout is how long a client has to send a whole request.
 	ReadTimeout = 5 * time.Minute
-	// WriteTimeout is how long a response may take, counted from when the
-	// request's headers arrived. It is longer than ReadTimeout so that a slow
-	// upload still leaves time for the answer.
+	// WriteTimeout starts after headers and must leave time to reply after a
+	// slow upload.
 	WriteTimeout = 10 * time.Minute
 	// idleTimeout is how long a connection may wait for its next request.
 	idleTimeout = 90 * time.Second
@@ -69,8 +62,7 @@ func Setup(host string, redirects []string, certificate func(*tls.ClientHelloInf
 	if certificate == nil {
 		return nil, errors.New("the node has no certificate to serve")
 	}
-	// TLS 1.3 only: its key exchange is post-quantum, X25519MLKEM768, and an
-	// attacker cannot push a client down to an older version.
+	// Require TLS 1.3 to prevent version downgrade.
 	config := &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: certificate}
 	// Let's Encrypt uses TLS-ALPN-01 on this listener.
 	config.NextProtos = []string{"h2", "http/1.1", acme.ALPNProto}
@@ -80,17 +72,12 @@ func Setup(host string, redirects []string, certificate func(*tls.ClientHelloInf
 	return limit(&http.Server{Handler: guard(handler), TLSConfig: config}), nil
 }
 
-// StrictTransportSecurity is the HSTS header the proxy adds to the app's
-// responses for a hostname, telling browsers to use only HTTPS for it for a
-// year. It leaves out includeSubDomains, as the node cannot know whether the
-// domain's other names serve HTTPS, and preload, which only the domain's
-// owner can choose. An app that sends the header itself, with those or a
-// max-age of 0, keeps its own.
+// StrictTransportSecurity defaults hostname responses to one year of HSTS. Leave
+// subdomains and preload to the domain owner and preserve app headers, including
+// max-age=0.
 const StrictTransportSecurity = "max-age=31536000"
 
-// Proxy forwards requests to the app listening at address, on a loopback
-// port. The proxy faces the client itself, so it sets the forwarding headers
-// and ignores any the client sent.
+// Proxy forwards to loopback and replaces client-supplied forwarding headers.
 func Proxy(address string) *httputil.ReverseProxy {
 	upstream := &url.URL{Scheme: "http", Host: "app"}
 	debug := os.Getenv("GOHOST_APP_DEBUG") == "1"
@@ -109,8 +96,6 @@ func Proxy(address string) *httputil.ReverseProxy {
 	}
 }
 
-// addStrictTransport adds the HSTS header to a response from the app, on a
-// node that serves a hostname, unless the app sent its own.
 func addStrictTransport(response *http.Response) error {
 	if response.Header.Get("Strict-Transport-Security") == "" {
 		response.Header.Set("Strict-Transport-Security", StrictTransportSecurity)
@@ -118,8 +103,7 @@ func addStrictTransport(response *http.Response) error {
 	return nil
 }
 
-// HandleAppError answers a request the app did not, as a release that is
-// starting or has crashed does not, with 502, and logs why.
+// HandleAppError logs the upstream failure and returns 502.
 func HandleAppError(w http.ResponseWriter, r *http.Request, err error) {
 	if !errors.Is(err, context.Canceled) {
 		log.Printf("Proxy HTTPS: the app did not answer a %q request: %v", r.Method, err)
@@ -127,10 +111,8 @@ func HandleAppError(w http.ResponseWriter, r *http.Request, err error) {
 	w.WriteHeader(http.StatusBadGateway)
 }
 
-// MaxAppConnections is how many connections the proxy opens to one app process.
-// A client can send many requests at once on one HTTP/2 connection, so the
-// limit on clients does not bound these. A request past the limit waits for
-// a connection to come free.
+// MaxAppConnections bounds upstream concurrency separately because HTTP/2
+// multiplexes requests. Excess requests wait.
 const MaxAppConnections = MaxConnections
 
 // Transport reaches the app at address, whatever host a request names.

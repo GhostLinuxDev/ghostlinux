@@ -12,8 +12,7 @@ import (
 	"syscall"
 )
 
-// Direct children belong to their exec.Cmd. PID 1 also inherits children
-// orphaned by a release, for which no exec.Cmd will ever call Wait.
+// PID 1 must reap orphans that have no exec.Cmd waiting for them.
 var direct = struct {
 	sync.Mutex
 	children map[int]*exec.Cmd
@@ -39,8 +38,7 @@ func waitChild(cmd *exec.Cmd) error {
 	return err
 }
 
-// Never wait for an arbitrary child. That could steal an exit status
-// from a concurrent Cmd.Wait and break service supervision.
+// Waiting for any child could steal a concurrent Cmd.Wait's exit status.
 func reapOrphans(ctx context.Context) {
 	exits := make(chan os.Signal, 1)
 	signal.Notify(exits, syscall.SIGCHLD)

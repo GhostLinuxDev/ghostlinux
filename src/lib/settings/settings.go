@@ -1,7 +1,5 @@
-// Package settings is what a node is told about itself: the app it runs, how
-// it is reached, its name and where its logs go. An image holds none of
-// this. ghost enrol sends it, signed, with the node's certificate, and the
-// node keeps it on its boot disk.
+// Package settings defines signed node settings sent at enrolment and stored on
+// the boot disk outside the image.
 package settings
 
 import (
@@ -30,78 +28,53 @@ var ErrNone = errors.New("this node has no settings; run ghost enrol")
 // Node is one node's settings.
 type Node struct {
 	Schema int `json:"schema"`
-	// App is the name of the service the node accepts releases for. It is
-	// fixed once set: a node changes app by being wiped.
+	// Changing App after enrolment requires wiping the node.
 	App string `json:"app"`
 	// HTTPS is the public hostname for which the proxy obtains a certificate.
 	HTTPS string `json:"https,omitempty"`
-	// RedirectFrom lists more hostnames that reach the node. Each gets a
-	// Let's Encrypt certificate, and every request for one is redirected to
-	// HTTPS, which must be a hostname.
+	// RedirectFrom hosts get their own certificates and redirect to the HTTPS
+	// hostname.
 	RedirectFrom []string `json:"redirect_from,omitempty"`
-	// RedirectPort80 opens port 80 to the public, to redirect plain HTTP
-	// requests to HTTPS. Let's Encrypt checks names on port 443, so a new
-	// site has no need of it: it is for a site with old http:// links.
+	// RedirectPort80 supports legacy HTTP links. ACME uses port 443.
 	RedirectPort80 bool `json:"redirect_port_80,omitempty"`
 	// Name is the Linux hostname, and the node's name on its events.
 	Name string `json:"name,omitempty"`
-	// LogURL is where GoHost posts its own events, which it prints in any
-	// case. LogKey is its bearer token there, for the source LogSource, and
-	// LogCA, in PEM, the private CA that signed its certificate. All may be
-	// empty.
+	// LogURL enables optional event delivery alongside console output. LogKey
+	// authenticates LogSource and LogCA supplies a private PEM CA.
 	LogURL string `json:"log_url,omitempty"`
 	LogKey string `json:"log_key,omitempty"`
 	LogCA  string `json:"log_ca,omitempty"`
-	// Private is the node's address on a private network, with the size of
-	// that network, such as 10.131.0.7/16. GoHost gives it to the node's
-	// second network card. It may be empty.
+	// Private optionally sets the second interface's address and prefix, e.g.
+	// 10.131.0.7/16.
 	Private string `json:"private,omitempty"`
 	// Debug logs every request and lists the node's volumes at boot.
 	Debug bool `json:"debug,omitempty"`
-	// RelaxLimits lifts the deploy API's limits on how many connections an
-	// address may open and how many requests a key may send, and its bans
-	// for failed handshakes. It is for the checks, which reach a node from
-	// one address many times a minute: leave it unset on a real node.
+	// RelaxLimits disables per-address and per-key limits and handshake bans
+	// for checks only. Leave unset on production nodes.
 	RelaxLimits bool `json:"relax_limits,omitempty"`
-	// DeployFrom lists the IPv4 addresses and networks, such as 203.0.113.7
-	// or 198.51.100.0/24, that may connect to the deploy API. The node resets
-	// a connection from any other address before its TLS handshake. With
-	// none, any address may connect, and its key decides.
+	// DeployFrom filters IPv4 addresses and networks before TLS. Empty allows
+	// all addresses through to authentication.
 	DeployFrom []string `json:"deploy_from,omitempty"`
-	// UpdateChannel is the channel of the project's releases the node
-	// follows: stable, the default, testing, or none for no automatic
-	// upgrades.
+	// UpdateChannel selects stable (default), testing or none.
 	UpdateChannel string `json:"update_channel,omitempty"`
-	// UpdateWindow is when the node may restart into a new release, as a
-	// day and a time in UTC, such as "tue 03:00" each week, or "daily
-	// 03:00" each day. It lasts windowLength. With none, the node takes a
-	// weekly night-time slot from its name.
+	// UpdateWindow starts a UTC restart window of windowLength, e.g. "tue
+	// 03:00" or "daily 03:00". Empty uses a weekly slot based on node name.
 	UpdateWindow string `json:"update_window,omitempty"`
-	// UpdateURLs are where the node fetches releases from, tried in order,
-	// each laid out as GitHub's release download URLs are. With none, it
-	// fetches from defaultUpdateURLs.
+	// UpdateURLs overrides the default sources with ordered GitHub-style
+	// download bases.
 	UpdateURLs []string `json:"update_urls,omitempty"`
-	// UpdateCA, in PEM, is a private CA the node trusts for its update URLs
-	// as well as the public ones. It is for the checks' local feed, which
-	// can have no public certificate, and is empty on a real node, which
-	// fetches from servers with public ones. A release is trusted by its
-	// signature, not by where it came from, so a wrong CA can only hold
-	// updates back.
+	// UpdateCA adds a private PEM CA for test feeds. Releases still require
+	// valid signatures.
 	UpdateCA string `json:"update_ca,omitempty"`
 }
 
-// The channels a node can follow, and the one that turns automatic
-// upgrades off.
 const (
 	channelStable  = "stable"
 	channelTesting = "testing"
 	ChannelNone    = "none"
 )
 
-// defaultUpdateURLs are where a node with no update URLs of its own fetches
-// releases: the project's update feed, which serves only releases it has
-// checked against the project's keys, and GitHub, where the project
-// publishes them, for when the feed cannot be reached.
+// Try the verified project feed first, then GitHub Releases.
 var defaultUpdateURLs = []string{
 	"https://updates.ghostlinux.dev",
 	"https://github.com/GhostLinuxDev/ghostlinux/releases/download",
@@ -116,8 +89,7 @@ const windowLength = 2 * time.Hour
 // daily is how settings name a window that opens every day.
 const daily = "daily"
 
-// Window is an update window, in UTC, that opens each week on Day, or each
-// day when Daily is set.
+// Window opens weekly on Day or daily when Daily is set, always in UTC.
 type Window struct {
 	Day   time.Weekday
 	Daily bool
@@ -125,8 +97,7 @@ type Window struct {
 	Start time.Duration
 }
 
-// String gives the window as settings hold it, such as "tue 03:00" or
-// "daily 03:00".
+// String formats the schedule as "tue 03:00" or "daily 03:00".
 func (w Window) String() string {
 	day := daily
 	if !w.Daily {
@@ -163,8 +134,7 @@ func (w Window) openingBefore(t time.Time) time.Time {
 	return start
 }
 
-// Next returns the next time the window opens after t, or the time the
-// window opened if t is inside it.
+// Next returns the current window's start or the next opening after t.
 func (w Window) Next(t time.Time) time.Time {
 	start := w.openingBefore(t)
 	if t.UTC().Before(start.Add(windowLength)) {
@@ -173,9 +143,8 @@ func (w Window) Next(t time.Time) time.Time {
 	return start.AddDate(0, 0, w.period())
 }
 
-// ParseWindow reads a window as settings hold it: a day's first three
-// letters, or daily, and a time in UTC on the hour or half hour, such as
-// "tue 03:00" or "daily 03:00".
+// ParseWindow accepts a three-letter weekday or daily and a UTC time on the hour
+// or half hour.
 func ParseWindow(value string) (Window, error) {
 	bad := fmt.Errorf("the update window %q must look like tue 03:00 or daily 03:00: a day or daily, and a time in UTC on the hour or half hour", value)
 	day, clock, ok := strings.Cut(strings.ToLower(strings.TrimSpace(value)), " ")
@@ -206,9 +175,7 @@ func (n Node) Channel() string {
 	return n.UpdateChannel
 }
 
-// Window returns the node's weekly update window: the one its settings give,
-// or else a slot between 01:00 and 05:00 UTC picked from a hash of its name,
-// so that nodes left to the default do not all restart at once.
+// Window defaults to a weekly 01:00–05:00 UTC slot staggered by node name.
 func (n Node) Window() Window {
 	window, err := ParseWindow(n.UpdateWindow)
 	if n.UpdateWindow != "" && err == nil {
@@ -220,8 +187,7 @@ func (n Node) Window() Window {
 	}
 	sum := sha256.Sum256([]byte("gohost update window\n" + name))
 	slot := binary.BigEndian.Uint32(sum[:4]) % (7 * 5)
-	// Five half-hour starts a night, from 01:00 to 03:00, so the window
-	// ends by 05:00.
+	// Five half-hour start times allow the window to end by 05:00.
 	return Window{Day: time.Weekday(slot / 5), Start: time.Hour + time.Duration(slot%5)*30*time.Minute}
 }
 
@@ -236,8 +202,6 @@ func (n Node) URLs() []string {
 // maxDeployFrom is how many addresses and networks DeployFrom may list.
 const maxDeployFrom = 32
 
-// parseDeployFrom reads an entry of DeployFrom: an IPv4 address, or a network
-// such as 198.51.100.0/24.
 func parseDeployFrom(value string) (netip.Prefix, error) {
 	prefix, err := netip.ParsePrefix(value)
 	if err != nil {
@@ -252,8 +216,7 @@ func parseDeployFrom(value string) (netip.Prefix, error) {
 	return prefix.Masked(), nil
 }
 
-// DeployAllows reports whether address may connect to the deploy API: if
-// DeployFrom is empty, or lists it.
+// DeployAllows permits all addresses when DeployFrom is empty.
 func (n Node) DeployAllows(address netip.Addr) bool {
 	if len(n.DeployFrom) == 0 {
 		return true
@@ -268,9 +231,7 @@ func (n Node) DeployAllows(address netip.Addr) bool {
 	return false
 }
 
-// ParsePrivate reads a private address as settings hold it. The address must
-// be a host's in one of the IPv4 ranges kept for private networks, so that a
-// public address put here by mistake is refused.
+// ParsePrivate requires a host address in a private IPv4 network.
 func ParsePrivate(value string) (netip.Prefix, error) {
 	prefix, err := netip.ParsePrefix(value)
 	if err != nil || !prefix.Addr().Is4() || !prefix.Addr().IsPrivate() || prefix.Bits() < 8 || prefix.Bits() > 30 {
@@ -322,8 +283,7 @@ func Parse(data []byte) (Node, error) {
 	return node, node.check()
 }
 
-// Load reads the settings a node stored at path. It returns ErrNone when
-// there are none.
+// Load returns ErrNone for missing settings.
 func Load(path string) (Node, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -335,8 +295,7 @@ func Load(path string) (Node, error) {
 	return Parse(data)
 }
 
-// gohostEnding ends the source of GoHost's own events. No app's name may end
-// with it, or the two could share a source.
+// Reserve this suffix to keep app and GoHost event sources distinct.
 const gohostEnding = ".gohost"
 
 // LogSource is the source of GoHost's own events on the node.

@@ -11,14 +11,11 @@ import (
 	"time"
 )
 
-// OperatorScopes are what an operator's root covers on a node it enrols:
-// everything but releases from the project.
+// OperatorScopes bounds the authority granted to an operator's root.
 var OperatorScopes = []string{ScopeDeploy, ScopeEnrol, scopeSettings, ScopeRelease}
 
-// A Keyring is what a node trusts. Until the node is given a root, it trusts
-// the deploy keys its image carries with every scope, as nodes did before
-// roots. Once given one, it trusts only the keys in its lists, each within
-// the scopes the list was given at enrolment.
+// A Keyring trusts image deploy keys for all scopes until the first root is
+// installed. It then trusts only listed keys within each list's enrolled scopes.
 type Keyring struct {
 	mu    sync.RWMutex
 	image []ed25519.PublicKey
@@ -34,9 +31,8 @@ type trustedList struct {
 	// Scopes are the most the list's keys may do on this node.
 	Scopes   []string `json:"scopes"`
 	Envelope Envelope `json:"envelope"`
-	// Known is every key that may deploy that any version taken named. A
-	// release already on the node may be started if one of them signed it,
-	// so removing a key does not stop the apps it deployed.
+	// Retain historical deploy keys so removing a key doesn't prevent restarts
+	// of existing releases.
 	Known []Entry `json:"known"`
 	list  *List
 }
@@ -46,9 +42,8 @@ type keyringState struct {
 	Lists []*trustedList `json:"lists"`
 }
 
-// NewKeyring returns the keyring of a node whose image carries image, and
-// whose disk holds stored, empty if it has none. save is called with the new
-// state whenever it changes, and the change is kept only if it succeeds.
+// NewKeyring loads image keys and stored lists. Changes take effect only after
+// save succeeds.
 func NewKeyring(image []ed25519.PublicKey, stored []byte, save func([]byte) error) (*Keyring, error) {
 	keyring := &Keyring{image: image, save: save, clock: time.Now}
 	if len(stored) == 0 {
@@ -60,8 +55,7 @@ func NewKeyring(image []ed25519.PublicKey, stored []byte, save func([]byte) erro
 		return nil, fmt.Errorf("stored keys: %w", err)
 	}
 	for _, trusted := range state.Lists {
-		// The node checked each list as it took it. Checking that a root in
-		// it signed it again catches a damaged file.
+		// Recheck the stored signature to catch corruption.
 		list, err := AcceptFirst(trusted.Envelope, rootsOf(trusted.Envelope), time.Time{})
 		if err != nil {
 			return nil, fmt.Errorf("stored keys: %w", err)
@@ -87,8 +81,7 @@ func rootsOf(envelope Envelope) []PublicKey {
 	return roots
 }
 
-// HasRoots reports whether the node has been given a root, and so no longer
-// trusts its image's keys.
+// HasRoots reports whether scoped lists have replaced image trust.
 func (k *Keyring) HasRoots() bool {
 	k.mu.RLock()
 	defer k.mu.RUnlock()
@@ -106,9 +99,7 @@ func (k *Keyring) Versions() map[string]uint64 {
 	return versions
 }
 
-// TrustedRoots is one list a node holds: its name and version, the
-// fingerprints of the roots that may sign its next version, and the scopes
-// the node gave it.
+// TrustedRoots describes list version, scopes and trusted root fingerprints.
 type TrustedRoots struct {
 	List    string   `json:"list"`
 	Version uint64   `json:"version"`
@@ -116,8 +107,7 @@ type TrustedRoots struct {
 	Scopes  []string `json:"scopes"`
 }
 
-// Roots returns, for each list the node holds, the roots it trusts to sign
-// that list's next version, as ghost status reports them.
+// Roots reports the trusted signers of each list's next version.
 func (k *Keyring) Roots() []TrustedRoots {
 	k.mu.RLock()
 	defer k.mu.RUnlock()
@@ -132,8 +122,7 @@ func (k *Keyring) Roots() []TrustedRoots {
 	return trusted
 }
 
-// Allows returns nil if key may act with scope, for app when scope is
-// ScopeDeploy.
+// Allows checks scope and, for ScopeDeploy, app access.
 func (k *Keyring) Allows(key PublicKey, scope, app string) error {
 	k.mu.RLock()
 	defer k.mu.RUnlock()
@@ -165,8 +154,7 @@ func (k *Keyring) allows(key PublicKey, scope, app string) error {
 	return err
 }
 
-// Label returns what the node's lists call key, such as "laptop", or "" if
-// they give it no label, as for a key the image carries.
+// Label returns the key's assigned name or "" if unlabeled.
 func (k *Keyring) Label(key PublicKey) string {
 	k.mu.RLock()
 	defer k.mu.RUnlock()
@@ -179,8 +167,7 @@ func (k *Keyring) Label(key PublicKey) string {
 	return ""
 }
 
-// Keys returns the Ed25519 keys that may act with scope, for app when scope
-// is ScopeDeploy, to check a signature by one of them.
+// Keys returns authorized Ed25519 keys, filtering by app for ScopeDeploy.
 func (k *Keyring) Keys(scope, app string) []ed25519.PublicKey {
 	k.mu.RLock()
 	defer k.mu.RUnlock()
@@ -199,9 +186,8 @@ func (k *Keyring) Keys(scope, app string) []ed25519.PublicKey {
 	return allowed
 }
 
-// StartKeys returns the Ed25519 keys whose signature on a release of app
-// already on the node lets it start: any key that may deploy it in a version
-// of a list the node took, removed or expired since or not.
+// StartKeys includes removed or expired keys previously authorized to deploy this
+// app, for starting stored releases only.
 func (k *Keyring) StartKeys(app string) []ed25519.PublicKey {
 	k.mu.RLock()
 	defer k.mu.RUnlock()
@@ -223,8 +209,7 @@ func (k *Keyring) StartKeys(app string) []ed25519.PublicKey {
 	return allowed
 }
 
-// Client returns nil if key may connect to the deploy API: if it may do
-// anything at all on the node but sign a list.
+// Client requires at least one permission beyond signing lists.
 func (k *Keyring) Client(key ed25519.PublicKey) error {
 	public := Ed25519Key(key)
 	k.mu.RLock()
@@ -244,9 +229,8 @@ func (k *Keyring) Client(key ed25519.PublicKey) error {
 	return fmt.Errorf("key %s is in no key list this node holds, or has expired", public.Fingerprint())
 }
 
-// Install gives the node a list it has none of by that name, signed by one of
-// roots, which the node then trusts within scopes. Once a node has a list
-// of a name, only a later version of it, through Update, can change it.
+// Install establishes initial trust for a named list within scopes after checking
+// its root signature. Use Update for existing lists.
 func (k *Keyring) Install(scopes []string, roots []PublicKey, envelope Envelope) (*List, error) {
 	if len(scopes) == 0 {
 		return nil, errors.New("a list needs scopes on this node")
@@ -270,9 +254,8 @@ func (k *Keyring) Install(scopes []string, roots []PublicKey, envelope Envelope)
 	return list, k.store(append(slices.Clone(k.lists), trusted))
 }
 
-// Update takes the next version of a list the node holds. It is accepted only
-// if a root in the version the node holds signed it, and its version is
-// higher. A version the node already holds is no change, and no error.
+// Update accepts newer versions signed by a current root. Equal versions do
+// nothing.
 func (k *Keyring) Update(envelope Envelope) (*List, bool, error) {
 	var unchecked List
 	err := json.Unmarshal(envelope.Payload, &unchecked)
@@ -324,8 +307,7 @@ func (k *Keyring) find(name string) *trustedList {
 	return nil
 }
 
-// learn adds the keys of list that may deploy to those known, or widens the
-// apps of one already known.
+// Preserve prior deploy permissions when learning new app scopes.
 func (t *trustedList) learn(list *List) {
 	for _, entry := range list.Keys {
 		if !slices.Contains(entry.Scopes, ScopeDeploy) {

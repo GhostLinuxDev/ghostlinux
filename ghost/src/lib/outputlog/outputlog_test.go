@@ -10,8 +10,6 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/internal/testutil"
 )
 
-// What a command prints, on either stream, is in its log once it stops, and
-// the next run of the command replaces it.
 func TestOutputLogKeepsWhatIsPrinted(t *testing.T) {
 	dir := t.TempDir()
 	stdout, stderr := os.Stdout, os.Stderr

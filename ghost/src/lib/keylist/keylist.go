@@ -1,6 +1,4 @@
-// Package keylist keeps the operator's key list in the secrets folder: the
-// latest version ghost signed, which names the keys that may deploy, enrol
-// and sign, under the operator's roots.
+// Package keylist manages the operator's signed list of authorized keys.
 package keylist
 
 import (
@@ -16,15 +14,13 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
-// Name names the operator's key list. A node is given it, and its roots,
-// when it is enrolled.
+// Name identifies the list supplied with the roots at enrolment.
 const Name = "operator"
 
 // Clock is the time keys expire against. Tests replace it.
 var Clock = time.Now
 
-// Path returns the file of the signed key list, the latest version ghost
-// signed.
+// Path locates the latest signed key list.
 func Path(secrets string) string {
 	return filepath.Join(secrets, "keys", Name+".json")
 }
@@ -58,9 +54,8 @@ func Read(secrets string) (keys.Envelope, *keys.List, error) {
 	return envelope, list, nil
 }
 
-// EnrollingRoots returns the roots of list, the key list a node is to be
-// given, once it is known to let this machine's deploy key enrol, so that the
-// node does not shut it out.
+// EnrollingRoots checks the deploy key can enrol before returning roots to avoid
+// locking out the operator.
 func EnrollingRoots(secrets string, list *keys.List) ([]keys.PublicKey, error) {
 	deploy, err := signing.Load(secrets)
 	if err != nil {
@@ -79,8 +74,7 @@ func EnrollingRoots(secrets string, list *keys.List) ([]keys.PublicKey, error) {
 	return roots, nil
 }
 
-// Keyring returns a keyring holding the operator's key list, as a
-// node enrolled with it holds it.
+// Keyring loads the operator's list as an enrolled node would.
 func Keyring(secrets string) (*keys.Keyring, error) {
 	envelope, _, err := Read(secrets)
 	if err != nil {
@@ -101,11 +95,8 @@ func Keyring(secrets string) (*keys.Keyring, error) {
 	return keyring, nil
 }
 
-// CheckReleaseKey returns nil if the deploy key may sign releases in the
-// operator's key list, as a node that holds the list checks, so that a key
-// without the release scope, such as one for CI, is refused before any file
-// is sent. Without a key list there is nothing to check: a node then trusts
-// its image's deploy key with every scope.
+// CheckReleaseKey checks release scope before upload. Without a list, nodes grant
+// the image's deploy key every scope.
 func CheckReleaseKey(secrets string) error {
 	_, err := os.Stat(Path(secrets))
 	if err != nil {

@@ -1,6 +1,6 @@
 #!/bin/sh
-# Recreate local commits from their existing trees. Move the branch only
-# once every signature succeeds, without touching the index or worktree.
+# Move the branch only after every signature succeeds. Leave the index and worktree
+# untouched.
 set -eu
 
 branch=$(git symbolic-ref -q HEAD) || { echo "Check out a branch first." >&2; exit 1; }
@@ -22,8 +22,7 @@ if [ ! -s "$work/commits" ]; then
 	exit 0
 fi
 
-# Parents come first. Keep each merge's parent order and reuse the original
-# IDs for parents already on a remote branch.
+# Preserve merge parent order and reuse parents already on a remote.
 count=0
 while read -r commit parents; do
 	set --

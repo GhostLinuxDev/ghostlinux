@@ -16,9 +16,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
 )
 
-// Check fetches the channel's file from the first of the node's update URLs
-// that has one the client can take, and stages the release it names if
-// that is newer than the node runs.
+// Check uses the first acceptable channel file and stages its release if newer.
 func (c *Client) Check(ctx context.Context, node settings.Node) error {
 	channel := node.Channel()
 	if c.NewHTTP != nil {
@@ -28,8 +26,8 @@ func (c *Client) Check(ctx context.Context, node settings.Node) error {
 		}
 		c.HTTP = client
 	}
-	// The check is recorded when it ends, with the time it started, so
-	// that a check under way is not taken for one that failed.
+	// Record the start time only on completion so in-progress checks don't
+	// look like failures.
 	started := c.Now()
 	c.mu.Lock()
 	last := c.state.Revisions[channel]
@@ -64,9 +62,8 @@ func (c *Client) Check(ctx context.Context, node settings.Node) error {
 	return errors.Join(err, saveErr)
 }
 
-// fetchChannel returns the channel file at base, if a key in the keyring
-// signed it and its revision is no older than last. The same revision as
-// last is the file the client already took.
+// Require a trusted signature and reject revisions older than last. Equal
+// revisions are unchanged.
 func (c *Client) fetchChannel(ctx context.Context, base, channel string, last uint64) (*release.Channel, error) {
 	data, err := c.get(ctx, base+"/channels/"+channel+".json", maxChannelFile)
 	if err != nil {
@@ -91,9 +88,7 @@ func (c *Client) fetchChannel(ctx context.Context, base, channel string, last ui
 	return named, nil
 }
 
-// follow records the channel file's revision, discards a staged release the
-// channel no longer leads to, and stages the release it names when that is
-// newer than the node runs.
+// Record the revision, discard obsolete staging and stage newer releases.
 func (c *Client) follow(ctx context.Context, base string, named *release.Channel, started time.Time) error {
 	c.mu.Lock()
 	if c.state.Revisions == nil {
@@ -123,8 +118,6 @@ func (c *Client) follow(ctx context.Context, base string, named *release.Channel
 	return c.stage(ctx, base, named)
 }
 
-// stage downloads the release the channel file names and its manifest, and
-// checks them, before recording it as staged.
 func (c *Client) stage(ctx context.Context, base string, named *release.Channel) error {
 	prefix := base + "/" + named.Version.Tag() + "/"
 	data, err := c.get(ctx, prefix+manifestFile, maxManifest)

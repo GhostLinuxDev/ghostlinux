@@ -16,8 +16,7 @@ func NoError(t testing.TB, err error) {
 	}
 }
 
-// Executable returns the header of an x86-64 Linux executable, with a
-// loader when dynamic is true, followed by tag so that each differs.
+// Executable returns a tagged Linux amd64 header with an optional loader.
 func Executable(t *testing.T, dynamic bool, tag string) []byte {
 	t.Helper()
 	header := elf.Header64{

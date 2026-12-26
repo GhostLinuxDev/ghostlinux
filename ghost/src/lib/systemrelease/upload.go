@@ -12,8 +12,8 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
 )
 
-// UploadBody signs the node's one-time request and packages both boot files
-// and their manifest before the caller starts timing the restart.
+// UploadBody signs the nonce and packages both files and the manifest before
+// restart timing starts.
 func (pair Pair) UploadBody(secrets, nonce string) (*bytes.Buffer, string, error) {
 	key, err := signing.Load(secrets)
 	if err != nil {

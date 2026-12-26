@@ -17,8 +17,6 @@ func init() {
 	passphrase.Rounds = 1000
 }
 
-// noTerminal makes every question for a passphrase fail, so that only the
-// variables give one.
 func noTerminal(t *testing.T) {
 	t.Helper()
 	original := passphrase.Ask

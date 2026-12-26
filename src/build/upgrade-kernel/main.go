@@ -20,16 +20,12 @@ import (
 	"time"
 )
 
-// pinsFile holds the LINUX_VERSION and LINUX_SHA256 defaults, in the
-// repository's root, which is where this runs.
+// Run from the repository root to find the kernel pins.
 const pinsFile = "Makefile"
 
-// expectedFile holds the kernel's resolved options, which an upgrade may
-// change. It is committed with the pins.
+// Commit resolved kernel options with the pins.
 const expectedFile = "src/build/kernel.expected"
 
-// tagPrefix starts the tag on each commit that pins a kernel, such as
-// kernel_7.3.8.
 const tagPrefix = "kernel_"
 
 var (
@@ -50,8 +46,6 @@ func main() {
 	}
 }
 
-// upgrade pins the latest stable kernel once it passes the checks. With
-// dryRun it only says what it would do.
 func upgrade(ctx context.Context, dryRun bool) error {
 	source, err := os.ReadFile(pinsFile)
 	if err != nil {
@@ -251,8 +245,7 @@ func testAndPin(ctx context.Context, work, version, checksum string, source, pin
 		}
 	}()
 	fmt.Printf("Building and testing Linux %s…\n", version)
-	// The boot checks run the initramfs that carries the canary app, with no
-	// disk.
+	// Boot checks use the diskless canary image.
 	if err := runMake(ctx, "build", "LINUX_VERSION="+version, "LINUX_SHA256="+checksum); err != nil {
 		return err
 	}
@@ -269,10 +262,8 @@ func testAndPin(ctx context.Context, work, version, checksum string, source, pin
 	return os.Rename(staged, pinsFile)
 }
 
-// checkCommittable makes sure the upgrade's commit can hold the pins alone,
-// and that its tag is free, before anything is built. The kernel's expected
-// options may already be changed: that is how a difference the build reports
-// is accepted.
+// Check tag availability and isolate the pin commit before building. Allow edits
+// to expected options to acknowledge reported differences.
 func checkCommittable(ctx context.Context, version string) error {
 	_, err := runGit(ctx, "diff", "--quiet", "HEAD", "--", pinsFile)
 	if err != nil {
@@ -289,8 +280,7 @@ func checkCommittable(ctx context.Context, version string) error {
 	return nil
 }
 
-// commitAndTag commits the pins and the kernel's expected options, and
-// nothing else that is staged, and tags the commit with the kernel's version.
+// Exclude unrelated staged changes from the kernel pin commit.
 func commitAndTag(ctx context.Context, version, checksum string) (string, error) {
 	message := "Upgrade the kernel to Linux " + version
 	_, err := runGit(ctx, "commit", "--quiet", "--message", message, "--", pinsFile, expectedFile)

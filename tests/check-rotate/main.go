@@ -1,12 +1,7 @@
-// Command check-rotate boots two copies of the image with no key list in QEMU,
-// claims them with a root and deploy key of its own, and rotates every key
-// they trust through its phases: a second deploy key and root are added
-// (Overlap), ghost signs with the new deploy key and each node makes a new key
-// of its own (Switch), and the old deploy key and root are removed (Retire).
-// It then checks that the nodes refuse the old deploy key, an older list, and
-// a list signed by the old root, and that what they trust survives a
-// rollback and a restart. It reads none of the operator's credentials. Run
-// it from the repository root.
+// Command check-rotate claims two QEMU nodes with temporary credentials and
+// rotates deploy keys, roots and node keys. It checks revocation, rejects stale
+// lists and verifies trust across rollback and restart. Run from the repository
+// root.
 package main
 
 import (
@@ -59,19 +54,15 @@ type checker struct {
 	ctx context.Context
 	log io.Writer
 	// app is a copy of the canary app, which ghost builds and deploys.
-	app string
-	// secrets is the app's secrets folder: the check's roots, key list and
-	// the deploy key ghost uses.
+	app     string
 	secrets string
 	ghost   fixture.Ghost
 	temp    string
 	nonce   string
 	build   int
-	// The check's two deploy keys, A before the rotation and B after, and
-	// the one in the secrets folder now.
+	// Rotate from deploy key A to B.
 	keyA, keyB, using *deployKey
-	// The fingerprints of the check's roots, R1 before the rotation and R2
-	// after.
+	// Rotate from root R1 to R2.
 	root1, root2 string
 	nodeA, nodeB *node
 }
@@ -143,8 +134,6 @@ func (c *checker) scenario() error {
 	return nil
 }
 
-// claim makes deploy key A and root R1, boots both nodes, claims each with
-// the code on its console, and deploys to them.
 func (c *checker) claim() error {
 	var err error
 	c.keyA, err = newDeployKey(filepath.Join(c.temp, "keys"), "deploy-a")
@@ -202,8 +191,7 @@ func (c *checker) claim() error {
 	return nil
 }
 
-// overlap adds deploy key B and root R2 to the list, beside A and R1, and
-// deploys with A, which gives the nodes the new list.
+// Deploy with A while both generations of keys are trusted.
 func (c *checker) overlap() error {
 	_, err := c.keys(c.app, "keys", "add", "--label", c.keyB.label, c.keyB.encoded())
 	if err != nil {
@@ -226,8 +214,7 @@ func (c *checker) overlap() error {
 			return err
 		}
 	}
-	// Keep this machine's state as it is now, the last time R1 could sign
-	// the list, to try the nodes with later.
+	// Save the last state R1 could sign for later rejection tests.
 	err = fixture.CopyFile(filepath.Join(c.temp, "list-v3.json"), filepath.Join(c.secrets, "keys", "operator.json"))
 	if err != nil {
 		return err
@@ -240,8 +227,7 @@ func (c *checker) overlap() error {
 	return nil
 }
 
-// switchKeys has ghost use deploy key B, and each node make a new key of
-// its own, whose certificate B signs.
+// Use B to certify fresh node keys.
 func (c *checker) switchKeys() error {
 	err := c.useDeployKey(c.keyB)
 	if err != nil {
@@ -273,8 +259,7 @@ func (c *checker) switchKeys() error {
 	return nil
 }
 
-// retire removes deploy key A and root R1 from the list, signed by R2, and
-// deploys, which gives the nodes the list.
+// Distribute the R2-signed list without A or R1.
 func (c *checker) retire() error {
 	_, err := c.keys(c.app, "keys", "remove", "--root", "r2", "deploy")
 	if err != nil {
@@ -298,8 +283,7 @@ func (c *checker) retire() error {
 	return nil
 }
 
-// refusals checks that the nodes no longer take deploy key A, an older
-// list, or a newer list signed by R1, while B still works.
+// Retired keys and stale lists must fail while B still works.
 func (c *checker) refusals() error {
 	for _, n := range c.nodes() {
 		status, _, err := c.call(n, c.keyB, http.MethodGet, "/v1/status", nil)
@@ -316,8 +300,7 @@ func (c *checker) refusals() error {
 	}
 	c.step("ok  both nodes refuse deploy key A for status, rekey, restart, settings and key lists")
 
-	// The current list again changes nothing, which shows the nodes take
-	// lists from this client.
+	// Replay the list to confirm access without changing state.
 	for _, n := range c.nodes() {
 		status, _, err := c.putKeyList(n, filepath.Join(c.secrets, "keys", "operator.json"))
 		if err != nil {
@@ -336,8 +319,8 @@ func (c *checker) refusals() error {
 	}
 	c.step("ok  both nodes refuse version 3 of the list, older than theirs")
 
-	// R1, removed but not yet destroyed, signs three more versions from the
-	// state kept at version 3: version 6, newer than the nodes'.
+	// Advance the saved R1 state past the nodes' version to isolate signer
+	// rejection from version checks.
 	stale := filepath.Join(c.temp, "stale")
 	err := c.configure(stale, filepath.Join(c.temp, "stale-secrets"))
 	if err != nil {
@@ -370,8 +353,7 @@ func (c *checker) refusals() error {
 	return nil
 }
 
-// rollbackAndRestart rolls each node back, and stops and starts one, and
-// checks that what they trust is unchanged.
+// Trust must survive both rollback and reboot.
 func (c *checker) rollbackAndRestart() error {
 	for _, n := range c.nodes() {
 		before, err := c.status(n)

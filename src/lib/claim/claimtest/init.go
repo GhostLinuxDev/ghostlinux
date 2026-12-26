@@ -1,5 +1,5 @@
-// Package claimtest simulates the init callbacks used by the manager and
-// Ghost enrolment tests. The deploy server keeps its own keyring.
+// Package claimtest simulates init callbacks for enrolment. The deploy server
+// retains its own keyring.
 package claimtest
 
 import (

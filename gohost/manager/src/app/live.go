@@ -26,9 +26,7 @@ var nodeSettings atomic.Pointer[settings.Node]
 // updatesDir is the update client's folder on the boot disk.
 const updatesDir = "updates"
 
-// runNode runs a node from its boot disk: its key, its settings and its
-// releases are there. The deploy API starts whatever else fails, so that
-// ghost can set the node up, or recover it with a deploy or a rollback.
+// Keep the deploy API available even if startup fails so operators can recover.
 func runNode(ctx context.Context, stop context.CancelFunc) {
 	clock := newBootClock(deploy.ReadStopping(releaseMount))
 	loadNodeIdentity()
@@ -80,8 +78,8 @@ func runNode(ctx context.Context, stop context.CancelFunc) {
 	}
 	host.mu.Unlock()
 	for _, c := range orphaned {
-		// Init already scheduled the previous active app for retirement.
-		// Other unclaimed apps were never serving traffic.
+		// Init retires the old active app. Other unclaimed apps never
+		// served traffic.
 		if c.ID != host.boot.Active {
 			c.stop()
 		}
@@ -105,8 +103,7 @@ func runNode(ctx context.Context, stop context.CancelFunc) {
 
 // bootReleases leaves the API available even if enrolment or boot failed.
 func bootReleases(store *deploy.Server, apps *live.Apps, tried bool) error {
-	// Apps are told the release the node booted, which a release changes
-	// only by restarting the node.
+	// The booted release changes only on restart.
 	if name := update.BootedRelease(filepath.Join(releaseMount, updatesDir), tried); name != "" {
 		os.Setenv("GOHOST_RELEASE", name)
 		log.Printf("GoHost init: running Ghost Linux %s", name)
@@ -137,9 +134,7 @@ func bootReleases(store *deploy.Server, apps *live.Apps, tried bool) error {
 	return bootErr
 }
 
-// applySettings makes the node what its settings say: its name, where its
-// logs go, and the proxy on port 443, which answers 503 until an app runs.
-// It runs once, at boot, or when ghost enrol sends a new node its settings.
+// Apply settings at boot or enrolment. Return 503 until an app runs.
 func applySettings(node settings.Node) error {
 	options := events.Options{
 		URL:    node.LogURL,
@@ -167,10 +162,8 @@ func applySettings(node settings.Node) error {
 	return err
 }
 
-// restartForHelper starts the app again when its running release lists the
-// helper called name, which has a new release selected, so that the app
-// runs that one. The app has no health check here: a helper that breaks it
-// is put right with ghost rollback, run for the helper.
+// Restart dependent apps without a health check to pick up the new helper. Roll
+// back the helper if it breaks startup.
 func restartForHelper(store *deploy.Server, apps *live.Apps, name string) {
 	if !store.ListsHelper(name) {
 		return

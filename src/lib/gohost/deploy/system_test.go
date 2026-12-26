@@ -32,8 +32,6 @@ func bzImage(content string) []byte {
 	return append(data, content...)
 }
 
-// systemNode returns a set-up node booted from a first boot file, its API,
-// and a channel that gets a value each time the node is told to restart.
 func systemNode(t *testing.T) (*Server, http.Handler, chan struct{}) {
 	t.Helper()
 	original := RestartDelay
@@ -140,9 +138,7 @@ func TestInstallBootLoader(t *testing.T) {
 	}
 }
 
-// releaseUpload returns an upload of a release to its route, with a statement
-// signed by key for the manifest. A zero field of statement is filled in to
-// match the manifest and the host.
+// Fill missing statement fields from the manifest and host before signing.
 func releaseUpload(t *testing.T, s *Server, key ed25519.PrivateKey, manifest, kernel, initramfs []byte, statement intent.System) *http.Request {
 	t.Helper()
 	sum := sha256.Sum256(manifest)
@@ -184,8 +180,6 @@ func releaseUpload(t *testing.T, s *Server, key ed25519.PrivateKey, manifest, ke
 	return r
 }
 
-// A release's kernel and initramfs are tried together, once Release has
-// checked them, and kept together.
 func TestUpgradeRelease(t *testing.T) {
 	s, _, restarts := systemNode(t)
 	manifest, kernel, next := []byte(`{"manifest":1}`), bzImage("release"), initramfs("release")
@@ -285,8 +279,6 @@ func TestUpgradeRelease(t *testing.T) {
 	}
 }
 
-// TryRelease stores both files and restarts, as the update client asks, and
-// a try boot of a release hashes and keeps both new files.
 func TestTryRelease(t *testing.T) {
 	s, _, restarts := systemNode(t)
 	err := s.TryRelease(initramfs("x"), bzImage("x"))

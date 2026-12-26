@@ -1,6 +1,5 @@
-// Package operator says where an operator's credentials live on this
-// machine: the deploy key, and the roots and key list. They are kept
-// apart from any checkout, so that no build or app folder holds them.
+// Package operator locates deploy credentials, roots and the key list outside
+// source checkouts.
 package operator
 
 import (
@@ -9,8 +8,7 @@ import (
 	"path/filepath"
 )
 
-// Dir returns the folder holding the operator's credentials:
-// $XDG_CONFIG_HOME/ghost, or ~/.config/ghost when that is unset.
+// Dir returns $XDG_CONFIG_HOME/ghost or ~/.config/ghost by default.
 func Dir() (string, error) {
 	config := os.Getenv("XDG_CONFIG_HOME")
 	if filepath.IsAbs(config) {

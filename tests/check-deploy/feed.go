@@ -26,21 +26,17 @@ import (
 )
 
 const (
-	// feedAddress is where the node reaches the check's release feed. QEMU
-	// forwards the node's connections to it to the feed on this machine.
+	// QEMU forwards this guest address to the local test feed.
 	feedAddress = "10.0.2.100"
 	// feedURL is the node's update URL in the check.
 	feedURL = "https://" + feedAddress
 	// feedChannel is the channel the node follows in the check.
 	feedChannel = release.Testing
-	// updateTimeout is how long a node has to check its channel, and to
-	// restart into a release it fetched, after it boots.
+	// Allow time for a channel check and a second boot into the update.
 	updateTimeout = 2 * time.Minute
 )
 
-// A feed serves releases as the project's download URLs do, over HTTPS with
-// a certificate from a CA of the check's own, which the node is given as its
-// update CA.
+// Mirror release URLs over HTTPS using the test update CA.
 type feed struct {
 	mu    sync.Mutex
 	files map[string][]byte
@@ -68,8 +64,7 @@ func (f *feed) put(prefix string, files map[string][]byte) {
 	}
 }
 
-// startFeed starts the release feed on a free port of this machine, and
-// writes its CA where ghost can send it to the node.
+// Use an ephemeral port and save the CA for enrolment.
 func (c *checker) startFeed() error {
 	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -121,9 +116,7 @@ func (c *checker) startFeed() error {
 	return nil
 }
 
-// feedForward is the option on QEMU's first card that sends the node's
-// connections to feedAddress:443 to the feed. The card is restricted, so
-// the node can reach nothing else on this machine.
+// On the restricted NIC, expose only the test feed to the guest.
 func (c *checker) feedForward() string {
 	if c.feedPort == 0 {
 		return ""
@@ -131,8 +124,7 @@ func (c *checker) feedForward() string {
 	return fmt.Sprintf(",guestfwd=tcp:%s:443-cmd:nc 127.0.0.1 %d", feedAddress, c.feedPort)
 }
 
-// updateWindow is a window that holds the time now, so that a node installs
-// a release as soon as it has staged it.
+// Include now so staged releases install immediately.
 func updateWindow(now time.Time) string {
 	now = now.UTC()
 	start := now.Truncate(30 * time.Minute)
@@ -147,10 +139,8 @@ type testRelease struct {
 	kernelHash, iHash string
 }
 
-// makeRelease builds a release of the image's kernel and boot file, each
-// with something after it so that its hash is its own, and signs its
-// manifest with the deploy key. A broken release's boot file has an /init
-// that cannot run.
+// Append data to give each signed pair unique hashes. Broken releases use an
+// unrunnable /init.
 func (c *checker) makeRelease(version string, broken bool) (*testRelease, error) {
 	v, err := release.ParseVersion(version)
 	if err != nil {
@@ -191,8 +181,6 @@ func (c *checker) makeRelease(version string, broken bool) (*testRelease, error)
 		kernelHash: release.HashFile(kernel), iHash: release.HashFile(initramfs)}, nil
 }
 
-// deploySigner returns the check's deploy key, which the operator's list
-// lets sign releases.
 func (c *checker) deploySigner() (keys.Signer, error) {
 	seed, err := os.ReadFile(filepath.Join(c.secrets, "deploy", "key"))
 	if err != nil {
@@ -204,9 +192,7 @@ func (c *checker) deploySigner() (keys.Signer, error) {
 	return keys.Ed25519Signer(ed25519.NewKeyFromSeed(seed)), nil
 }
 
-// publish puts a release on the feed, with kernel served in place of its
-// own when kernel is not nil, and points the channel at it with revision,
-// signed by signer.
+// Override the served kernel to test a mismatch with the signed manifest.
 func (c *checker) publish(r *testRelease, revision uint64, signer keys.Signer, kernel []byte) error {
 	served := r.kernel
 	if kernel != nil {
@@ -224,9 +210,8 @@ func (c *checker) publish(r *testRelease, revision uint64, signer keys.Signer, k
 	return nil
 }
 
-// waitForUpdates restarts the node, then waits until it has checked its
-// channel since, and until done, if it is not nil, says it is finished. A
-// node that fetches a release restarts again into it before done is true.
+// Wait for a fresh check after restart. An upgrade may reboot the node again
+// before done succeeds.
 func (c *checker) waitForUpdates(done func(nodeUpdates) bool) (nodeUpdates, error) {
 	before, err := c.status()
 	if err != nil {
@@ -261,11 +246,8 @@ func (c *checker) waitForUpdates(done func(nodeUpdates) bool) (nodeUpdates, erro
 	return last, fmt.Errorf("the node's updates did not settle in %s: %+v", updateTimeout, last)
 }
 
-// checkUpdates points the node at the feed and checks that it upgrades
-// itself to a release the channel names, in its window, and that it refuses
-// a channel file signed by a key it does not trust, a release whose kernel
-// does not match its manifest, and keeps the release it had when a new one
-// cannot boot.
+// Test scheduled updates, untrusted channels, kernel mismatches and boot fallback
+// against the local feed.
 func (c *checker) checkUpdates(current, previous string) error {
 	first, err := c.makeRelease("2026.01.1", false)
 	if err != nil {
@@ -340,8 +322,7 @@ func (c *checker) checkUpdates(current, previous string) error {
 	}
 	c.step("ok  the node refused release %s, whose kernel did not match its manifest", second.version)
 
-	// A release whose boot file cannot run: the node falls back to the
-	// release it had, and does not try it again.
+	// Never retry a failed trial release.
 	broken, err := c.makeRelease("2026.01.3", true)
 	if err != nil {
 		return err

@@ -19,9 +19,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/terminal"
 )
 
-// ghost deploy
-// Builds the app's signed release, unless choice.noBuild, and deploys it to
-// each host in turn, waiting for it to start there.
+// Deploy hosts sequentially, waiting for each to start the release.
 func runDeploy(dir string, app config.App, options hosts.Options, choice deployOptions) error {
 	names, err := options.Targets(app)
 	if err != nil {
@@ -52,8 +50,7 @@ func runDeploy(dir string, app config.App, options hosts.Options, choice deployO
 
 	var results []report.HostStatus
 	var deployErr error
-	// A release is tagged once, when every host named is running it. A deploy
-	// only to nodes on this machine is a test, and is not tagged.
+	// Tag only after all hosts switch. Local-only deploys are tests.
 	live := !choice.dryRun && !app.Background() && manifest.VCSRevision != "" && !appbuild.OnThisMachine(app, names)
 	for i, name := range names {
 		status, err := deployTo(dir, app, name, files, manifest, options, choice)
@@ -110,8 +107,6 @@ func runDeploy(dir string, app config.App, options hosts.Options, choice deployO
 
 // deployOptions are ghost deploy's own options.
 type deployOptions struct {
-	// noBuild deploys the signed release already built, in place of building
-	// one.
 	noBuild bool
 	// allowDirty deploys a build of an app folder with uncommitted changes.
 	allowDirty bool
@@ -167,8 +162,7 @@ func deployTo(dir string, app config.App, host string, files nodeclient.ReleaseF
 			return status, err
 		}
 	}
-	// A node says when it takes the ID apprelease gives a release. An older
-	// one takes the SHA-256 of its executable.
+	// Older nodes identify releases by executable hash.
 	release := manifest.IDOn(status)
 	running := status.Current == release
 	volume := app.Hosts[host].Volume
@@ -244,9 +238,8 @@ func deployTo(dir string, app config.App, host string, files nodeclient.ReleaseF
 	return status, nil
 }
 
-// checkReleaseLimitOn refuses a release whose max_release_mb the host
-// would not take: one larger than the host allows, or any to a GoHost from
-// before releases could set it, which would take the release for another.
+// Reject unsupported max_release_mb values. Older nodes would compute a different
+// release ID.
 func checkReleaseLimitOn(host string, manifest appbuild.Manifest, status nodeclient.Status) error {
 	if manifest.MaxReleaseMB <= status.MaxReleaseMB {
 		return nil

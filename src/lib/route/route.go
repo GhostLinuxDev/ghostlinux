@@ -17,23 +17,18 @@ type Config struct {
 	Host string `json:"host"`
 	// Redirects are the other hostnames sent to Host.
 	Redirects []string `json:"redirects,omitempty"`
-	// Plain is set when GoHost passed a listener for port 80, which
-	// redirects to HTTPS. GoHost opens it to the public only when the
-	// node's settings ask, and on loopback alone for Local.
+	// Plain indicates a port 80 listener, public for redirects or loopback for
+	// Local alone.
 	Plain bool `json:"plain,omitempty"`
-	// Local is set on a node whose log URL is http://127.0.0.1. Port 80
-	// then passes requests from the node itself, GoHost's events, to the
-	// app.
+	// Local forwards loopback events to the app on port 80.
 	Local bool `json:"local,omitempty"`
 }
 
-// Limits are the limits on a request that an app's release asked for in
-// place of the proxy's own. A zero field leaves the proxy's limit as it is.
+// Limits overrides proxy defaults only for nonzero fields.
 type Limits struct {
 	// MaxRequestBytes is the largest request body that reaches the app.
 	MaxRequestBytes int64 `json:"max_request_bytes,omitempty"`
-	// RequestTimeout is how long a whole request may take, from the arrival
-	// of its headers to the end of its response.
+	// RequestTimeout spans request headers through response completion.
 	RequestTimeout time.Duration `json:"request_timeout,omitempty"`
 }
 

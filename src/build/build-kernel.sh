@@ -7,10 +7,7 @@ if ! printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+(\.[0-9]+)?$'; then
 	exit 1
 fi
 if [ "${1:-}" = grub ]; then
-	# The GRUB modules grub.cfg loads, and the modules they need, from the
-	# GRUB that makes the image's boot code. The image carries them, and so
-	# does GoHost, to put them on the disks of nodes made before grub.cfg
-	# loaded them.
+	# Bundle matching GRUB modules with GoHost for older disks.
 	modules=/usr/lib/grub/i386-pc
 	out=/gohost/output/grub/i386-pc
 	rm -rf /gohost/output/grub
@@ -30,13 +27,8 @@ if [ "${1:-}" = grub ]; then
 	exit 0
 fi
 if [ "${1:-}" = image ]; then
-	# One image serves every node and every app. It holds the kernel and
-	# GoHost, and no key list: a new node waits to be claimed with the code on
-	# its console, and takes its operator's keys from ghost enrol. Its app
-	# arrives with ghost deploy. This image and its boot file are the release
-	# files. With a key list, a private image is built beside it that carries
-	# the list, so that a new node trusts its operator's roots at boot. It is
-	# never a release file.
+	# Publish only the keyless image and boot file. Private images carry
+	# operator roots and skip console claiming.
 	if [ ! -s /gohost/output/initramfs-node.cpio.gz ]; then
 		echo "No node initramfs in output. Run make build, which makes it." >&2
 		exit 1
@@ -54,21 +46,15 @@ if [ "${1:-}" = image ]; then
 	cp -R /gohost/output/grub/i386-pc root/boot/grub/
 	# GRUB's environment block: 1024 bytes, with no value set.
 	{ printf '# GRUB Environment Block\n'; printf '%999s' '' | tr ' ' '#'; } > root/boot/grub/grubenv
-	# The boot disk holds the boot files and room for one release. At its first
-	# boot a node grows the partition and filesystem to fill its disk, up to
-	# 2 GiB, for its key and settings, its releases and background services, so
-	# the image is kept small.
+	# Keep space for one release. First boot grows the partition and filesystem
+	# up to 2 GiB.
 	disk_mib=32
 
 	# Leave a 1 MiB gap for GRUB before the ext4 partition.
 	filesystem_mib=$((disk_mib - 1))
 	truncate -s "${disk_mib}M" disk.img
-	# The same files build the same image. sfdisk and mkfs.ext4 would pick a
-	# random disk ID, filesystem UUID and directory hash seed, and mkfs.ext4
-	# would stamp the time, so each is fixed. Every node is a copy of the
-	# image, so they already shared one of each. SOURCE_DATE_EPOCH, from the
-	# commit being built, is the time on the filesystem and on every file in
-	# it, and mkfs.ext4 adds the files in sorted order.
+	# Fix disk ID, filesystem UUID, directory hash seed and timestamps for
+	# reproducible images. mkfs.ext4 adds files in sorted order.
 	if ! printf '%s\n' "${SOURCE_DATE_EPOCH:-}" | grep -Eq '^[0-9]+$'; then
 		echo "Set SOURCE_DATE_EPOCH, as the Makefile does, to the time to give every file in the image." >&2
 		exit 1
@@ -85,9 +71,8 @@ if [ "${1:-}" = image ]; then
 		echo "GRUB core image does not fit in sectors 1 through 2047." >&2
 		exit 1
 	fi
-	# GRUB's BIOS boot image starts loading at sector 1 by default.
-	# grub-mkimage sets the length of the contiguous core starting there.
-	# Write only the boot code in sector 0 to preserve the MBR disk label.
+	# GRUB loads contiguous core sectors from sector 1. Preserve the MBR disk
+	# label when writing boot code to sector 0.
 	dd if=/usr/lib/grub/i386-pc/boot.img of=disk.img bs=440 count=1 conv=notrunc status=none
 	dd if=core.img of=disk.img bs=512 seek=1 conv=notrunc status=none
 	cp disk.img "/gohost/images/$name.tmp"
@@ -119,13 +104,8 @@ if ! printf '%s\n' "$checksum" | grep -Eq '^[0-9a-f]{64}$'; then
 	exit 1
 fi
 
-# The kernel only changes with its release, its checksum, the compiler and
-# linker, the configuration step between the BEGIN and END markers, or the
-# option lists in
-# src/build/kernel.config and src/build/kernel.expected. Reuse the cached kernel and
-# gen_init_cpio when those match, and rebuild just the initramfs.
-# output/kernel.hash holds the hash of all of those from the last build: it
-# is a cache key, not a key that signs anything.
+# Cache the kernel and gen_init_cpio by source version, checksum, toolchain, marked
+# config commands and option files. Rebuild initramfs independently.
 kernel_hash=$( { printf '%s %s %s\n' "$version" "$checksum" "$(uname -m)"; x86_64-linux-gnu-gcc --version | head -n 1; x86_64-linux-gnu-ld --version | head -n 1; sed -n '/^[[:space:]]*# BEGIN kernel config$/,/^[[:space:]]*# END kernel config$/p' "$0"; cat /gohost/src/build/kernel.config /gohost/src/build/kernel.expected; } | sha256sum | cut -d' ' -f1)
 if [ -f /gohost/output/bzImage ] && [ -x /gohost/output/gen_init_cpio ] && [ "$(cat /gohost/output/kernel.hash 2>/dev/null)" = "$kernel_hash" ]; then
 	echo "Reusing the cached Linux $version kernel."
@@ -136,8 +116,7 @@ else
 
 	cd /gohost/output
 	if [ ! -f "$archive" ]; then
-		# Retry any error, as a dropped HTTP/2 stream from the CDN is not one
-		# that curl retries by default. The checksum below catches a bad copy.
+		# Retry dropped HTTP/2 streams, then verify the checksum.
 		curl -fsSL --retry 3 --retry-all-errors "$base_url/$archive" -o "$archive.part"
 		printf '%s  %s\n' "$checksum" "$archive.part" | sha256sum -c -
 		mv "$archive.part" "$archive"
@@ -173,9 +152,8 @@ else
 	make -j"$(nproc)" bzImage
 	cp arch/x86/boot/bzImage /gohost/output/bzImage.tmp
 	mv /gohost/output/bzImage.tmp /gohost/output/bzImage
-	# Count the source this kernel was built from. Every compiled file has an
-	# object file beside it, and each object's .cmd file lists the headers it
-	# read. The build's own tools, in scripts and tools, are left out.
+	# Count compiled sources and headers via object and .cmd files, excluding
+	# build tools.
 	find . -path ./scripts -prune -o -path ./tools -prune -o -name '*.o' -print | sed 's/\.o$//' | while read -r base; do
 		for ext in c S; do
 			if [ -f "$base.$ext" ]; then
@@ -198,8 +176,7 @@ else
 		done | sort -rn
 	} > /gohost/output/log/kernel-lines.log
 	cat /gohost/output/log/kernel-lines.log
-	# Say which option each of those files was built for, to show what
-	# turning an option off would save. A failure here does not fail the build.
+	# Estimate per-option savings. Reporting errors are nonfatal.
 	if awk -f /gohost/src/build/kernel-option-lines.awk -v root=. -v config=.config < /tmp/kernel-sources.list > /tmp/kernel-option-lines.tsv; then
 		{
 			printf 'Linux %s as GoHost builds it: source lines by the option that builds them\n' "$version"
@@ -225,13 +202,8 @@ else
 	mv /gohost/output/gen_init_cpio.tmp /gohost/output/gen_init_cpio
 	printf '%s\n' "$kernel_hash" > /gohost/output/kernel.hash
 fi
-# Three initramfs files share the kernel. The first carries the canary app,
-# for make check and make check-dhcp, which boot with no disk. The others are
-# a node's, with no app. The node one carries no key list, so a new node waits
-# to be claimed with the code on its console; it is the release's boot file,
-# and the one ghost upgrade sends. The keys one, built only when make mounts a
-# key list, carries the operator's signed key list, so a new node booted from
-# the private image trusts its roots at boot. It is never a release file.
+# Diskless checks embed the canary. Releases and upgrades use the keyless node
+# archive. Only private images append the signed operator list.
 /gohost/output/gen_init_cpio -t 0 /gohost/src/build/initramfs.list > /tmp/initramfs.cpio
 gzip -n -9 -c /tmp/initramfs.cpio > /gohost/output/initramfs.cpio.gz.tmp
 mv /gohost/output/initramfs.cpio.gz.tmp /gohost/output/initramfs.cpio.gz
@@ -243,8 +215,7 @@ dir /grub 0755 0 0
 dir /grub/i386-pc 0755 0 0
 file /grub/grub.cfg /gohost/src/build/grub.cfg 0644 0 0
 EOF
-# GoHost puts its grub.cfg and GRUB's modules on the boot disk, so that a
-# node made before them can fall back from an upgrade.
+# Include GRUB files so older nodes can gain upgrade fallback.
 if ! ls /gohost/output/grub/i386-pc/*.mod > /dev/null 2>&1; then
 	echo "No GRUB modules in output/grub. Run make build, which copies them first." >&2
 	exit 1
@@ -258,18 +229,15 @@ mv /gohost/output/initramfs-node.cpio.gz.tmp /gohost/output/initramfs-node.cpio.
 # Builds before the node initramfs was keyless named it so.
 rm -f /gohost/output/initramfs-unclaimed.cpio.gz
 
-# The build sees no secrets. make mounts only the signed key list, NODE_LIST,
-# of public keys, which is all of the keys an image holds.
+# Mount only the signed public key list.
 key_list=/gohost/keys/keys.json
 rm -f /gohost/output/initramfs-keys.cpio.gz
 if [ ! -s "$key_list" ]; then
 	echo "No keys initramfs was built: there is no key list. NODE_LIST, keys/operator.json by default, names no file."
 	exit 0
 fi
-# The keys initramfs is the node one with a second archive after it that
-# holds only the key list. The kernel unpacks each gzipped cpio archive in
-# turn, so the key list lands in /run/private/deploy, which the node one
-# makes, and the node one is not packed a second time.
+# Append a second gzip cpio archive instead of repacking. Linux unpacks it into
+# /run/private/deploy created by the first archive.
 printf 'file /run/private/deploy/keys.json %s 0400 0 0\n' "$key_list" > /tmp/initramfs-keys.list
 /gohost/output/gen_init_cpio -t 0 /tmp/initramfs-keys.list > /tmp/initramfs-keys.cpio
 { cat /gohost/output/initramfs-node.cpio.gz; gzip -n -9 -c /tmp/initramfs-keys.cpio; } > /gohost/output/initramfs-keys.cpio.gz.tmp

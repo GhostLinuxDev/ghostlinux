@@ -1,5 +1,4 @@
-// Package initcontact is the bounded, private manager-to-init protocol.
-// There is one outstanding request. Only install carries a binary tail.
+// Package initcontact defines a private protocol with one outstanding request.
 package initcontact
 
 import (
@@ -20,14 +19,12 @@ const (
 	Version    = 2
 	MaxMessage = 2 << 20
 	MaxImage   = 32 << 20
-	// The manager waits for one reply at a time. Allow enough time for
-	// init to sync the two boot files after receiving an install.
+	// Allow init time to sync both boot files before replying.
 	ReplyTimeout = 45 * time.Second
 	writeTimeout = 15 * time.Second
 )
 
-// Operation names are shared by the manager and init. The wire format is
-// newline-delimited JSON followed, for install only, by kernel and initramfs.
+// Only install appends boot files to the newline-delimited JSON request.
 const (
 	OpBoot      = "boot"
 	OpStart     = "start"
@@ -163,16 +160,16 @@ func writeFull(out io.Writer, data []byte) error {
 	return err
 }
 
-// ErrImageFrame requires closing the session. The binary tail may still
-// contain bytes that would be mistaken for a new request.
+// ErrImageFrame requires closing the session to avoid parsing leftover binary data
+// as requests.
 var ErrImageFrame = errors.New("invalid install payload")
 
 func (q Request) validSizes() bool {
 	return q.KernelSize > 0 && q.KernelSize <= MaxImage && q.InitramfsSize > 0 && q.InitramfsSize <= MaxImage
 }
 
-// ReadImages consumes exactly the binary tail from the same buffered
-// reader as the request. The caller still authorizes the pair before use.
+// ReadImages consumes the tail from the request's buffered reader. The caller must
+// still authorize the pair.
 func (q Request) ReadImages(in io.Reader) (kernel, initramfs []byte, err error) {
 	if q.Op != OpInstall || !q.validSizes() {
 		return nil, nil, ErrImageFrame

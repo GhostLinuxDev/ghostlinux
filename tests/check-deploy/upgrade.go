@@ -16,23 +16,17 @@ import (
 )
 
 const (
-	// nodeInitramfs is the release's boot file, with no key list, which make
-	// image builds. The node under test, booted from the private image, keeps
-	// its key lists on its boot disk, so it trusts the same keys after it.
+	// The upgrade initramfs carries no keys. The private image's trust list
+	// must survive on disk.
 	nodeInitramfs = "output/initramfs-node.cpio.gz"
 	// nodeKernel is the kernel in the image under test.
 	nodeKernel = "output/bzImage"
-	// upgradeTimeout is how long the node has to take a kernel and boot
-	// file, stop, restart and answer again.
+	// Include upload, shutdown and boot in the timeout.
 	upgradeTimeout = "30s"
 )
 
-// upgradeSystem replaces the kernel and GoHost on the running node together,
-// with ghost upgrade --local, and checks that the node restarted on both with
-// its release still running. The node's status names the GoHost executable
-// it runs and the kernel it booted, so this shows that GRUB loaded the new
-// files and not the ones they replaced. Sending the same pair again is
-// nothing to do. checkUpdates tries a pair that cannot boot.
+// Verify both boot hashes and app recovery after a local upgrade. Repeating the
+// same pair must do nothing. checkUpdates covers failed boots.
 func (c *checker) upgradeSystem(current, previous string) error {
 	temp := filepath.Dir(c.ghost.Path)
 	executable := filepath.Join(temp, "gohost")
@@ -57,9 +51,8 @@ func (c *checker) upgradeSystem(current, previous string) error {
 	if err != nil {
 		return fmt.Errorf("read the node's kernel (run make image first): %w", err)
 	}
-	// The kernel unpacks every archive in an initramfs in turn, and a later
-	// file replaces an earlier one, so this is the image's boot file with
-	// another /gohost behind the /init symlink.
+	// Later archives override earlier files, so replacing /gohost also changes
+	// the target of /init.
 	replacement, err := initArchive(gohost)
 	if err != nil {
 		return err
@@ -69,9 +62,7 @@ func (c *checker) upgradeSystem(current, previous string) error {
 	if err != nil {
 		return err
 	}
-	// The other kernel is the image's with padding after it, which GRUB
-	// loads and the kernel never reads, so it boots as the image's does
-	// without a second kernel build.
+	// Padding changes the hash without another kernel build.
 	kernel := append(originalKernel, make([]byte, 4096)...)
 	copy(kernel[len(originalKernel):], "check-deploy "+c.nonce)
 	kernelFile := filepath.Join(temp, "bzImage-upgrade")
@@ -143,9 +134,7 @@ func (c *checker) upgradePair(current, previous, kernelFile, bootFile string, wa
 	return nil
 }
 
-// restartNode restarts the node with ghost restart, and checks that it comes
-// back with its release running and says how long each stage took. It
-// returns how long the node was away, in seconds.
+// Verify release recovery and stage timings, returning downtime in seconds.
 func (c *checker) restartNode(current, previous string) (float64, error) {
 	output, err := c.run("restart", "--host", hostName, "--timeout", upgradeTimeout, "--json")
 	if err != nil {
@@ -173,8 +162,6 @@ func (c *checker) restartNode(current, previous string) (float64, error) {
 	return float64(times.Total) / 1000, nil
 }
 
-// expectAfterRestart waits for the app on a node that has just restarted,
-// and checks it runs current with previous kept.
 func (c *checker) expectAfterRestart(current, previous string) error {
 	// The deploy API answers a moment before the app does.
 	quiet := *c
@@ -201,14 +188,11 @@ func (c *checker) expectAfterRestart(current, previous string) error {
 	return nil
 }
 
-// initArchive returns a compressed cpio archive, in the kernel's newc
-// format, holding executable as /gohost.
+// Package /gohost as a compressed newc archive.
 func initArchive(executable []byte) ([]byte, error) {
 	return fileArchive("gohost", 0100755, executable)
 }
 
-// fileArchive returns a compressed cpio archive, in the kernel's newc
-// format, holding one file.
 func fileArchive(path string, fileMode uint32, contents []byte) ([]byte, error) {
 	var archive bytes.Buffer
 	entry := func(name string, mode uint32, data []byte) {
@@ -216,9 +200,8 @@ func fileArchive(path string, fileMode uint32, contents []byte) ([]byte, error) 
 		if name != "TRAILER!!!" {
 			links = 1
 		}
-		// The fields are the inode, mode, owner, group, links, time, size,
-		// two device numbers twice over, the name's length with its
-		// terminator, and an unused checksum.
+		// newc fields are inode, mode, UID, GID, links, time, size, device
+		// and rdev pairs, NUL-inclusive name length and unused checksum.
 		fmt.Fprintf(&archive, "070701%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X",
 			0, mode, 0, 0, links, 0, len(data), 0, 0, 0, 0, len(name)+1, 0)
 		archive.WriteString(name)

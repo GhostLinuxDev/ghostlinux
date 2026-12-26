@@ -46,8 +46,7 @@ func handshake(t *testing.T, keys []ed25519.PublicKey, certificates ...tls.Certi
 	far.SetDeadline(deadline)
 	client := tls.Client(near, &tls.Config{MinVersion: tls.VersionTLS13, InsecureSkipVerify: true, Certificates: certificates})
 	go func() {
-		// Reading takes the server's session ticket or its alert, which
-		// would otherwise block the pipe.
+		// Drain session tickets or alerts to avoid blocking the pipe.
 		client.Read(make([]byte, 1))
 	}()
 	return tls.Server(far, config).Handshake()
@@ -102,8 +101,6 @@ func TestRequireClient(t *testing.T) {
 	}
 }
 
-// Go accepts a node when a trusted deploy key signed its certificate, and
-// refuses any other. Verify is what a TLS client calls in its handshake.
 func TestNodeClient(t *testing.T) {
 	public, private := newKey(t)
 	other, _ := newKey(t)

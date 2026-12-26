@@ -16,20 +16,14 @@ import (
 // serviceName is the background service the check deploys beside the app.
 const serviceName = "sleeper"
 
-// serviceSettle is how long a service release must stay up to be kept. The
-// sleeper starts at once.
+// The sleeper starts immediately, so a short settling period suffices.
 const serviceSettle = "1s"
 
-// serviceUID is the user GoHost gives the service, which comes from its
-// name alone and so is the same after every restart.
+// Name-derived UIDs must survive restarts.
 var serviceUID = uids.ServiceUser(serviceName)
 
-// sleeperSource is the background service: it reports how it was started,
-// then runs until it is stopped, or exits after exitAfter. A service runs as
-// a user of its own with an empty environment, and sees the host's /proc,
-// where PID 1 is GoHost. It also reports what it can do to the app, which
-// runs as another user: "app=denied" when it can neither read the app's
-// environment or files nor signal it.
+// The sleeper reports UID, environment, PID 1 and app isolation. Expect app=denied
+// when it cannot access another user's process. Set exitAfter to simulate failure.
 const sleeperSource = `package main
 
 import (
@@ -130,8 +124,6 @@ func main() {
 }
 `
 
-// prepareService writes the service's source and its folder, which holds
-// ghost.json and the Makefile that builds it.
 func (c *checker) prepareService() error {
 	err := os.MkdirAll(c.serviceSource, 0755)
 	if err != nil {
@@ -158,8 +150,6 @@ func (c *checker) prepareService() error {
 	return os.WriteFile(filepath.Join(c.serviceDir, "secrets", "ghost.json"), data, 0600)
 }
 
-// serviceStatus is a background service's status, and the app's list of
-// services.
 type serviceStatus struct {
 	status
 	Services map[string]string `json:"services"`
@@ -170,8 +160,6 @@ func (c *checker) runService(args ...string) ([]byte, error) {
 	return c.ghost.Run(c.ctx, c.log, c.serviceDir, args...)
 }
 
-// buildService has ghost build the sleeper with make and sign it, and
-// returns the release and its build label.
 func (c *checker) buildService(exitAfter string) (string, string, error) {
 	c.build++
 	label := fmt.Sprintf("%s-s%d", c.nonce, c.build)
@@ -179,8 +167,6 @@ func (c *checker) buildService(exitAfter string) (string, string, error) {
 	if exitAfter != "" {
 		ldflags += " -X main.exitAfter=" + exitAfter
 	}
-	// The service's Makefile builds it from its source folder, as a service
-	// such as DigitalOcean's agent builds from source of its own.
 	err := writeMakefile(c.serviceDir, c.serviceSource, ldflags)
 	if err != nil {
 		return "", "", err
@@ -204,8 +190,7 @@ func (c *checker) buildService(exitAfter string) (string, string, error) {
 	return manifest.Release, label, nil
 }
 
-// deployService builds and deploys the sleeper. A deploy waits for it to stay
-// up for serviceSettle.
+// Deployment waits for the sleeper to survive serviceSettle.
 func (c *checker) deployService(exitAfter string) (string, string, error) {
 	id, label, err := c.buildService(exitAfter)
 	if err != nil {
@@ -224,8 +209,6 @@ func (c *checker) serviceStatus() (serviceStatus, error) {
 	return state, json.Unmarshal(output, &state)
 }
 
-// expectService checks the service's releases and state, that it runs as a
-// service should, and that the app's status lists it.
 func (c *checker) expectService(current, previous, activation, label string) error {
 	state, err := c.serviceStatus()
 	if err != nil {
@@ -279,9 +262,8 @@ func (c *checker) checkService() error {
 	return nil
 }
 
-// checkServiceRollback has a service release that exits early rejected,
-// deploys another and rolls back. It leaves the service checkService
-// deployed running.
+// Reject an early exit, then roll back a successful deploy to leave the original
+// service running.
 func (c *checker) checkServiceRollback() error {
 	first, firstLabel := c.serviceRelease, c.serviceLabel
 	exiting, _, err := c.deployService("0s")
@@ -322,8 +304,6 @@ func (c *checker) checkServiceRollback() error {
 	return nil
 }
 
-// checkServiceAfterRestart checks the service started again at boot, then
-// removes it.
 func (c *checker) checkServiceAfterRestart() error {
 	err := c.expectService(c.serviceRelease, c.servicePrevious, "active", c.serviceLabel)
 	if err != nil {

@@ -53,8 +53,7 @@ func (s *Services) serve(handler func(*Server, http.ResponseWriter, *http.Reques
 	}
 }
 
-// remove stops a service and deletes its store. It needs a signed intent
-// that names the service and asks for its removal.
+// Removal requires a signed intent naming the service.
 func (s *Services) remove(server *Server, w http.ResponseWriter, r *http.Request) {
 	signed, ok := server.readIntent(w, r)
 	if !ok {

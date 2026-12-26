@@ -1,7 +1,5 @@
-// Package identity is a node's own TLS identity. The node makes its private
-// key at first boot and keeps it on its boot disk, so the key is in no image
-// and no other node holds it. ghost signs a certificate for the key, which
-// the node starts serving without a restart.
+// Package identity manages the node's TLS identity. Each node generates its own
+// key on first boot and installs certificates without restarting.
 package identity
 
 import (
@@ -28,11 +26,9 @@ import (
 const (
 	keyFile  = "node-key.pem"
 	certFile = "node-cert.pem"
-	// nextKeyFile is the key a node makes when ghost enrol --rekey asks it
-	// to, which it keeps beside its own until a certificate for it arrives.
+	// Keep the pending key alongside the active key until certification.
 	nextKeyFile = "node-key-next.pem"
-	// nextCertFile holds that certificate while the node switches keys, so
-	// that a restart part way through finishes the switch.
+	// A pending certificate lets boot resume an interrupted key switch.
 	nextCertFile = "node-cert-next.pem"
 )
 
@@ -42,8 +38,7 @@ type Node struct {
 	// mu guards key and next, which a rekey changes.
 	mu  sync.Mutex
 	key *ecdsa.PrivateKey
-	// next is the key the node switches to once a certificate for it is
-	// installed, or nil when no rekey is under way.
+	// next is nil outside rekeying.
 	next *ecdsa.PrivateKey
 	// serving is the certificate handed to TLS clients.
 	serving atomic.Pointer[tls.Certificate]
@@ -51,9 +46,7 @@ type Node struct {
 	enrolled atomic.Bool
 }
 
-// Load returns the identity kept in dir, creating the key at first boot. It
-// serves the certificate ghost installed, or until there is one, a
-// self-signed certificate for the node's key.
+// Load creates a key on first boot and self-signs until enrolment.
 func Load(dir string) (*Node, error) {
 	err := os.MkdirAll(dir, 0700)
 	if err != nil {
@@ -90,11 +83,8 @@ func Load(dir string) (*Node, error) {
 	return node, nil
 }
 
-// finishSwitch completes a switch to the next key that a restart cut short.
-// Install writes the next certificate, then moves the next key into place,
-// then the certificate, so a next certificate left behind is the one to
-// serve: with the next key if that is still beside it, or with the key it
-// was already moved to.
+// Resume interrupted installation. A pending certificate belongs to the pending
+// key or, if that key already moved, the current key.
 func finishSwitch(dir string) error {
 	chain, err := os.ReadFile(filepath.Join(dir, nextCertFile))
 	if errors.Is(err, os.ErrNotExist) {
@@ -111,8 +101,7 @@ func finishSwitch(dir string) error {
 		}
 	}
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		// The next certificate is not for the next key: keep what the node
-		// had, and let ghost rekey it again.
+		// On mismatch, preserve the current identity for a later rekey.
 		return os.Remove(filepath.Join(dir, nextCertFile))
 	}
 	current, err := readKey(filepath.Join(dir, keyFile))
@@ -169,8 +158,7 @@ func makeKey(path string) (*ecdsa.PrivateKey, error) {
 	return key, nil
 }
 
-// GetCertificate serves the node's current certificate. Use it as a
-// tls.Config's GetCertificate.
+// GetCertificate supplies the current certificate to tls.Config.
 func (n *Node) GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 	return n.serving.Load(), nil
 }
@@ -180,8 +168,7 @@ func (n *Node) Enrolled() bool {
 	return n.enrolled.Load()
 }
 
-// Fingerprint identifies the node's public key. The node prints it on its
-// console, and ghost shows the same value for the key a host presents.
+// Fingerprint returns the value compared between the console and ghost.
 func (n *Node) Fingerprint() string {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -198,8 +185,8 @@ func (n *Node) Certificate() *x509.Certificate {
 	return n.serving.Load().Leaf
 }
 
-// Fingerprint identifies a public key by the SHA-256 of its encoded form.
-// It returns "" for a key that cannot be encoded.
+// Fingerprint hashes the encoded public key with SHA-256 or returns "" on encoding
+// failure.
 func Fingerprint(public any) string {
 	der, err := x509.MarshalPKIXPublicKey(public)
 	if err != nil {
@@ -209,8 +196,7 @@ func Fingerprint(public any) string {
 	return "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:])
 }
 
-// Request returns a PEM certificate request for the node's key. The request
-// proves the node holds the key. ghost chooses the names on the certificate.
+// Request proves key possession in PEM form. ghost chooses certificate names.
 func (n *Node) Request() ([]byte, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -219,8 +205,7 @@ func (n *Node) Request() ([]byte, error) {
 
 // request returns a PEM certificate request for key.
 func request(key *ecdsa.PrivateKey) ([]byte, error) {
-	// The name says nothing of GoHost, as a scanner sees it on the
-	// certificate a node serves before a client proves it holds a key.
+	// Avoid identifying GoHost to unauthenticated scanners.
 	der, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{
 		Subject: pkix.Name{CommonName: "node"},
 	}, key)
@@ -230,10 +215,8 @@ func request(key *ecdsa.PrivateKey) ([]byte, error) {
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der}), nil
 }
 
-// Rekey makes the key the node will switch to, keeping it beside its own, and
-// returns its fingerprint and a certificate request for it. The node goes on
-// serving its own key until Install is given a certificate for the next one.
-// Asked again before then, it returns the same key.
+// Rekey returns the pending key's fingerprint and certificate request, reusing
+// that key until Install switches to it.
 func (n *Node) Rekey() (string, []byte, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -251,10 +234,8 @@ func (n *Node) Rekey() (string, []byte, error) {
 	return Fingerprint(&n.next.PublicKey), encoded, nil
 }
 
-// Install stores a PEM certificate chain for the node's key and starts
-// serving it. A chain for the next key that Rekey made switches the node to
-// that key, and the old key is deleted. It refuses a chain whose first
-// certificate is for neither key, is a CA, or is not valid now.
+// Install verifies the chain's leaf is current, non-CA and matches the active or
+// pending key. Installing the pending key replaces the old key.
 func (n *Node) Install(chain []byte) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -275,8 +256,7 @@ func (n *Node) Install(chain []byte) error {
 	if nextErr != nil {
 		return err
 	}
-	// The order lets finishSwitch complete it after a restart: the next
-	// certificate, then the key, then the certificate.
+	// Stage the certificate first so finishSwitch can recover.
 	err = writeSynced(filepath.Join(n.dir, nextCertFile), chain)
 	if err != nil {
 		return err
@@ -331,9 +311,7 @@ func pair(key *ecdsa.PrivateKey, chain []byte) (*tls.Certificate, error) {
 	return certificate, nil
 }
 
-// selfSigned returns a certificate for the node's key that no CA signed. A
-// node serves it until ghost enrols it. A client can only trust it by
-// checking the key's fingerprint.
+// Before enrolment, trust the self-signed certificate only by fingerprint.
 func (n *Node) selfSigned() (*tls.Certificate, error) {
 	now := time.Now()
 	template := &x509.Certificate{

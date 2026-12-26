@@ -203,8 +203,7 @@ func TestRoot(t *testing.T) {
 		secrets := filepath.Join(t.TempDir(), "secrets")
 		rootAnswers(t, "root passphrase", "root passphrase")
 		testutil.NoError(t, makeRoot(secrets, "root", &bytes.Buffer{}))
-		// The root goes to a USB stick, whose files have loose modes, without
-		// its public key.
+		// Simulate loose USB file modes and a missing public key.
 		stick := t.TempDir()
 		moved := filepath.Join(stick, "root.key")
 		testutil.NoError(t, os.Rename(rootkey.Path(secrets, "root"), moved))
@@ -227,8 +226,7 @@ func TestRoot(t *testing.T) {
 			t.Fatalf("version %d", list.Version)
 		}
 
-		// With its public key beside it, a root not in the list is refused before
-		// its passphrase is asked for.
+		// Reject unlisted roots before prompting.
 		other := filepath.Join(t.TempDir(), "other")
 		rootAnswers(t, "", "other passphrase")
 		_, err = rootkey.Create(other, "other", rootkey.NewPassphrase)
@@ -251,8 +249,7 @@ func TestRoot(t *testing.T) {
 			t.Fatalf("version %d after a refused root", list.Version)
 		}
 	})
-	// TestRootWithOldDeployKey makes the first list with a deploy key written as
-	// bare hex, as ghost wrote them before keys named their algorithm.
+	// Older deploy keys used bare hex without an algorithm.
 	t.Run("old deploy key", func(t *testing.T) {
 		secrets := filepath.Join(t.TempDir(), "secrets")
 		deployPublic, err := signing.Generate(secrets)
@@ -272,8 +269,6 @@ func TestRoot(t *testing.T) {
 			t.Fatalf("list: %+v", list)
 		}
 	})
-	// TestRootNeedsGoodDeployKey leaves no root behind when the deploy key
-	// cannot be read.
 	t.Run("needs a good deploy key", func(t *testing.T) {
 		secrets := filepath.Join(t.TempDir(), "secrets")
 		_, err := signing.Generate(secrets)
@@ -285,9 +280,7 @@ func TestRoot(t *testing.T) {
 			t.Fatalf("a bad deploy key: %v, root left %v", err, config.Exists(filepath.Dir(rootkey.Path(secrets, "root"))))
 		}
 	})
-	// A root made with no one to type takes its passphrase from
-	// GHOST_NEW_ROOT_PASSPHRASE, as make check-rotate does, and the deploy key's
-	// passphrase is never taken for a new one.
+	// Unattended root creation must never reuse the deploy passphrase.
 	t.Run("passphrase from the environment", func(t *testing.T) {
 		secrets := filepath.Join(t.TempDir(), "secrets")
 		answers(t)

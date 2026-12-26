@@ -22,13 +22,8 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
-// ghost enrol
-// Signs a certificate for a host's own key with the deploy key and gives it
-// to the host. Run again, it renews the certificate.
-//
-// A host that has no certificate from the deploy key cannot be verified, so the
-// first time ghost shows the fingerprint of the key the host presents. The
-// user checks it against the one on the host's console, as with SSH.
+// ghost enrol issues or renews a node certificate. On first contact, verify the
+// key fingerprint against the node console.
 func runEnrol(dir string, app config.App, options hosts.Options, enrolment enrolOptions) error {
 	if app.Background() {
 		return exit.Usage(fmt.Errorf("%s is a %s; run ghost enrol in the folder of the node's app", app.Name, app.What()))
@@ -167,21 +162,16 @@ type enrolOptions struct {
 	names string
 	// fingerprint is the node key the user read from the host's console.
 	fingerprint string
-	// code is the claim code the user read from the console of a node that
-	// holds no roots.
+	// code comes from the console of a node without roots.
 	code string
-	// rekey has an enrolled node make a new key and switch to it with its
-	// new certificate.
+	// rekey rotates an enrolled node's key and certificate.
 	rekey bool
-	// force has the node take settings whose deploy_from leaves out the
-	// address ghost connects from.
+	// force allows deploy_from to exclude the caller.
 	force bool
 }
 
-// presentedFingerprint returns the fingerprint of the key a host presented
-// in the certificate that could not be verified, which must be expected if
-// that is not empty. The host has not proved yet that it holds the key: it
-// does when ghost connects again, trusting only that key.
+// Check the unverified certificate against expected if supplied. Only the next
+// connection, pinned to this key, proves possession.
 func presentedFingerprint(unverified *tls.CertificateVerificationError, expected string) (string, error) {
 	if len(unverified.UnverifiedCertificates) == 0 {
 		return "", errors.New("the host presented no certificate")
@@ -193,9 +183,7 @@ func presentedFingerprint(unverified *tls.CertificateVerificationError, expected
 	return fingerprint, nil
 }
 
-// confirmFingerprint returns nil once the key a host presents, with this
-// fingerprint, is known to be the node's: it was given with --fingerprint,
-// or the user has compared it with the host's console and said yes.
+// Accept --fingerprint or interactive confirmation against the node console.
 func confirmFingerprint(fingerprint, expected string) error {
 	if expected != "" {
 		return nil
@@ -215,11 +203,8 @@ func confirmFingerprint(fingerprint, expected string) error {
 	return nil
 }
 
-// claimOrConfirm makes sure a host that ghost cannot verify yet, which
-// presents the key with fingerprint, is the node the user means. A node that
-// holds no roots is claimed with the code from its console, which proves it
-// is the node on that console. Any other is checked against its console's
-// fingerprint, as SSH does. client is pinned to fingerprint.
+// With the client pinned to fingerprint, claim a rootless node by code or confirm
+// the console fingerprint.
 func claimOrConfirm(ctx context.Context, client *nodeclient.Client, host, secrets, fingerprint string, enrolment enrolOptions) error {
 	var offer claim.Offer
 	err := client.Request(ctx, http.MethodGet, "/v1/claim", "", nil, &offer)
@@ -248,12 +233,9 @@ func claimOrConfirm(ctx context.Context, client *nodeclient.Client, host, secret
 	return nil
 }
 
-// claimNode gives a node that waits to be claimed the operator's roots and
-// key list, with a MAC under code over the node key ghost saw, and checks the
-// node's answer proves that it knows the code too. It first checks that the
-// key with fingerprint gives the check in the code, and sends nothing that
-// depends on the code to one that does not: something posing as the node
-// would search the MAC for the code offline.
+// Check the node key before sending a code-derived MAC to prevent offline guessing
+// by an impostor. The claim binds the roots and key list to the node key and
+// requires proof from both sides.
 func claimNode(ctx context.Context, client *nodeclient.Client, secrets, fingerprint, code string, offer claim.Offer) (*claim.Result, error) {
 	envelope, list, err := keylist.Read(secrets)
 	if err != nil {

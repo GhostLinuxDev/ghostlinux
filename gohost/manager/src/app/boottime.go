@@ -11,26 +11,21 @@ import (
 	ipc "github.com/ghostlinuxdev/ghostlinux/src/lib/initcontact"
 )
 
-// restartRequested is the uptime at which the node was asked to restart, in
-// nanoseconds, or zero.
+// restartRequested records uptime in nanoseconds at restart request, or zero.
 var restartRequested atomic.Int64
 
-// bootClock times the stages of a node's boot, each from the end of the one
-// before.
 type bootClock struct {
 	times deploy.BootTimes
 	last  time.Duration
 }
 
-// newBootClock starts timing a boot that followed a stop of stopping
-// milliseconds, or of an unknown time when it is zero.
+// A zero stopping time means the previous shutdown duration is unknown.
 func newBootClock(stopping int64) *bootClock {
 	b := host.boot
 	return &bootClock{times: deploy.BootTimes{Stopping: stopping, Kernel: b.Started.Milliseconds(), Disk: (b.Mounted - b.Started).Milliseconds()}, last: b.Mounted}
 }
 
-// stage returns the milliseconds since the last stage ended, and starts the
-// next.
+// stage returns elapsed milliseconds and starts the next interval.
 func (c *bootClock) stage() int64 {
 	now := ipc.Uptime()
 	elapsed := now - c.last
@@ -52,9 +47,7 @@ func seconds(milliseconds int64) float64 {
 	return float64(milliseconds) / 1000
 }
 
-// recordStopping writes how long the node took to stop, from the restart
-// request to now, to the boot disk for the next boot to report. Call it just
-// before the disk is unmounted.
+// Record shutdown duration just before unmount so the next boot can report it.
 func recordStopping() {
 	requested := restartRequested.Load()
 	if requested == 0 {

@@ -13,8 +13,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/tests/qemu"
 )
 
-// Ghost is built from the checkout into the check's temporary directory.
-// Env, if supplied, applies only to that CLI's child process.
+// Ghost runs a temporary CLI build. Env applies only to the child process.
 type Ghost struct {
 	Path string
 	Env  []string
@@ -59,8 +58,7 @@ func commandLine(args []string) string {
 	return strings.Join(args, " ")
 }
 
-// WaitStatus waits for a previously enrolled node to answer after a restart.
-// Keep transient connection errors out of the log while the guest boots.
+// WaitStatus suppresses transient connection errors during reboot.
 func (g Ghost) WaitStatus(ctx context.Context, vm *qemu.Machine, timeout time.Duration, dir, host string) error {
 	return vm.Wait(ctx, timeout, func() error {
 		if err := vm.Listening(); err != nil {

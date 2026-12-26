@@ -1,6 +1,4 @@
-// Package report prints what ghost's commands found on a node: its status,
-// its recent logs, and the releases and files it runs, named for a person to
-// read.
+// Package report formats node status, logs and releases for ghost.
 package report
 
 import (
@@ -13,15 +11,13 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/terminal"
 )
 
-// HostStatus is one host's status in the JSON of a command that acted on
-// every host. A command given --host prints that host's status alone.
+// HostStatus represents one host in a multi-host JSON response.
 type HostStatus struct {
 	Host string `json:"host"`
 	nodeclient.Status
 }
 
-// PrintResults writes the hosts reached so far. Only an explicit host
-// selection gives a single object, even if there is just one host.
+// PrintResults emits an array unless a host was explicitly selected.
 func PrintResults(w io.Writer, results []HostStatus, host string) error {
 	if len(results) == 0 {
 		return nil
@@ -41,8 +37,8 @@ func Print(status nodeclient.Status) {
 // LogLines is how many log lines deploy, rollback and status show.
 const LogLines = 20
 
-// Logs writes the last limit lines, or all of them when limit is zero.
-// App output is untrusted, so control characters are removed.
+// Logs strips untrusted control characters and prints the last limit lines, or all
+// for zero.
 func Logs(w io.Writer, lines []string, limit int) {
 	if len(lines) == 0 {
 		return
@@ -64,8 +60,8 @@ func OrNone(release string) string {
 	return release
 }
 
-// ShortRelease gives a release ID by its first 12 characters, which ghost
-// rollback -to accepts, or none. A name that is not a full ID is kept.
+// ShortRelease trims full IDs to 12 rollback-compatible characters and preserves
+// other names.
 func ShortRelease(id string) string {
 	if len(id) == 64 {
 		return id[:12]
@@ -73,8 +69,7 @@ func ShortRelease(id string) string {
 	return OrNone(id)
 }
 
-// KernelName names a kernel by its release, where the node gave one, and
-// its hash.
+// KernelName includes the hash and release when available.
 func KernelName(release, hash string) string {
 	if release == "" {
 		return hash

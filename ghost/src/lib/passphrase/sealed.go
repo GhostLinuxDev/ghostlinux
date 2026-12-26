@@ -57,8 +57,7 @@ func Seal(seed []byte, passphrase string) ([]byte, error) {
 	return aead.Seal(append(header, nonce...), nonce, seed, header), nil
 }
 
-// unseal returns the seed in a sealed file. It returns ErrWrong when the
-// passphrase does not open it.
+// unseal returns ErrWrong for an incorrect passphrase.
 func unseal(data []byte, passphrase string) ([]byte, error) {
 	headerSize := len(sealedMagic) + 4 + sealedSaltSize
 	if !IsSealed(data) || len(data) < headerSize {

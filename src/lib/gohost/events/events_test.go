@@ -118,8 +118,6 @@ func TestLocal(t *testing.T) {
 	}
 }
 
-// answers is a fake log URL that gives each request the next status in turn,
-// and fails to connect for a status of 0.
 type answers struct {
 	mu       sync.Mutex
 	statuses []int

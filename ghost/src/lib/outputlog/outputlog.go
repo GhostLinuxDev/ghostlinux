@@ -1,5 +1,4 @@
-// Package outputlog keeps a copy of what a ghost command prints, in the
-// folder of the app it was run in.
+// Package outputlog records ghost command output in the app folder.
 package outputlog
 
 import (
@@ -12,24 +11,20 @@ import (
 	"time"
 )
 
-// AppFolder is where, in the app folder dir, ghost keeps a copy of what its
-// commands printed. A node's logs may be among it, so keep it out of Git.
+// AppFolder may contain node logs and should stay out of Git.
 func AppFolder(dir string) string {
 	return filepath.Join(dir, "build", "log")
 }
 
-// Log copies what a command prints to a file as well as the terminal,
-// so that it can be read afterwards. Its zero value copies nothing.
+// Log mirrors terminal output to a file. Its zero value disables copying.
 type Log struct {
 	file           *os.File
 	stdout, stderr *os.File
 	copies         sync.WaitGroup
 }
 
-// Start sends standard output and standard error to both the terminal and
-// ghost-<command>.log in folder, replacing the file. Prompts for a
-// passphrase go to the terminal alone. A log that cannot be written is no
-// reason to fail the command, so start warns and copies nothing.
+// Start mirrors stdout and stderr to a fresh ghost-<command>.log, excluding
+// passphrase prompts. Log failures only warn.
 func (l *Log) Start(folder string, args []string) {
 	err := l.open(folder, args)
 	if err != nil {
@@ -94,8 +89,7 @@ func (l *Log) copy(from *os.File, terminal *os.File) {
 	}()
 }
 
-// Stop gives the terminal back and waits for the file to hold everything
-// printed.
+// Stop restores terminal output and waits for the log to drain.
 func (l *Log) Stop() {
 	if l.file == nil {
 		return

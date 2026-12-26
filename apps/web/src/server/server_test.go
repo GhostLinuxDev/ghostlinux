@@ -12,8 +12,6 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/apps/web/src/updates"
 )
 
-// testRoutes returns the site's routes, serving the files in the web app's
-// folder and a feed that has checked no channel.
 func testRoutes(t *testing.T) http.Handler {
 	t.Helper()
 	err := pages.Configure(os.DirFS("../.."))
@@ -24,8 +22,6 @@ func testRoutes(t *testing.T) http.Handler {
 	return routes()
 }
 
-// TestRoutes checks that the home page, its stylesheet and the update paths
-// share one mux, and that the home page says when a channel names nothing.
 func TestRoutes(t *testing.T) {
 	handler := testRoutes(t)
 	for path, want := range map[string]string{
@@ -57,8 +53,6 @@ func TestRoutes(t *testing.T) {
 	}
 }
 
-// TestSitemap checks that the sitemap parses and that each page it lists is
-// served.
 func TestSitemap(t *testing.T) {
 	handler := testRoutes(t)
 	var set struct {

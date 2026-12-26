@@ -29,9 +29,7 @@ var scopes = []string{ScopeRoot, ScopeDeploy, ScopeEnrol, scopeSettings, ScopeRe
 // DeployScopes are the scopes of an operator's deploy key.
 var DeployScopes = []string{ScopeDeploy, ScopeEnrol, scopeSettings, ScopeRelease}
 
-// A List is a version of a list of keys, each with its scopes and expiry.
-// It is signed by a root in the version before it, and a node takes it only
-// in place of a lower version.
+// List records a versioned set of keys with scopes and expiry dates.
 type List struct {
 	// Name says which list this is a version of, such as "operator".
 	Name    string  `json:"name"`
@@ -51,9 +49,8 @@ type Entry struct {
 	Expires time.Time `json:"expires,omitzero"`
 }
 
-// Validate checks that the list is well formed: a name, a version, each key
-// once with known scopes, a root's scope only ScopeRoot, and at least one
-// root, so that a next version can be signed.
+// Validate checks name, version, unique keys and known scopes. At least one root
+// is required, and roots may hold only ScopeRoot.
 func (l *List) Validate() error {
 	if l.Name == "" {
 		return errors.New("the key list has no name")
@@ -111,8 +108,7 @@ func (l *List) Find(key PublicKey) (Entry, bool) {
 	return Entry{}, false
 }
 
-// Allows returns nil if key is in the list, unexpired at now, with scope. For
-// ScopeDeploy, app names the app, and a key that names apps must name it.
+// Allows checks membership, expiry, scope and any deploy app restrictions.
 func (l *List) Allows(key PublicKey, scope, app string, now time.Time) error {
 	entry, found := l.Find(key)
 	if !found {
@@ -130,8 +126,7 @@ func (l *List) Allows(key PublicKey, scope, app string, now time.Time) error {
 	return nil
 }
 
-// SignList validates list and signs it with root. Whether the root may sign
-// it is for whoever accepts it to check.
+// SignList validates and signs the list. Recipients must verify root authority.
 func SignList(list List, root Signer) (Envelope, error) {
 	err := list.Validate()
 	if err != nil {
@@ -144,10 +139,8 @@ func SignList(list List, root Signer) (Envelope, error) {
 	return Seal(keyListPrefix, payload, root)
 }
 
-// ListRoots returns the roots that the list in envelope names, unchecked. It
-// is for a list whose source is trusted already, such as the operator's own
-// file or the one an image carries: AcceptFirst with them then shows it is
-// whole and signed by one of them.
+// ListRoots extracts unverified roots. Use only with trusted sources, then check
+// integrity with AcceptFirst.
 func ListRoots(envelope Envelope) ([]PublicKey, error) {
 	var list List
 	err := json.Unmarshal(envelope.Payload, &list)
@@ -163,9 +156,8 @@ func ListRoots(envelope Envelope) ([]PublicKey, error) {
 	return roots, nil
 }
 
-// AcceptFirst returns the list in envelope, for a node or operator that has
-// none of its name yet: it must be signed by one of roots, and name that key
-// as a root in it.
+// AcceptFirst requires a signature from a supplied root also listed as a root in
+// the new list.
 func AcceptFirst(envelope Envelope, roots []PublicKey, now time.Time) (*List, error) {
 	trusted := func(key PublicKey) error {
 		if !slices.ContainsFunc(roots, key.Equal) {
@@ -184,8 +176,8 @@ func AcceptFirst(envelope Envelope, roots []PublicKey, now time.Time) (*List, er
 	return list, nil
 }
 
-// Accept returns the list in envelope, as the next version of l: of the same
-// name, with a higher version, and signed by a root in l unexpired at now.
+// Accept requires the same name, a higher version and a signature from an
+// unexpired current root.
 func (l *List) Accept(envelope Envelope, now time.Time) (*List, error) {
 	trusted := func(key PublicKey) error {
 		return l.Allows(key, ScopeRoot, "", now)
@@ -203,8 +195,6 @@ func (l *List) Accept(envelope Envelope, now time.Time) (*List, error) {
 	return next, nil
 }
 
-// openList checks the envelope's signer with trusted and its signature, and
-// returns the valid list in it.
 func openList(envelope Envelope, trusted func(PublicKey) error) (*List, error) {
 	payload, err := envelope.Open(keyListPrefix, trusted)
 	if err != nil {

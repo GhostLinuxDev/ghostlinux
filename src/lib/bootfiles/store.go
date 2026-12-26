@@ -16,36 +16,29 @@ import (
 type Store struct{ Root string }
 
 const (
-	// BootFile is the initramfs GRUB loads, on the boot disk beside the
-	// releases. It holds GoHost, the CA bundle and the deploy public keys.
+	// BootFile contains GoHost, the CA bundle and deploy public keys.
 	BootFile = "boot/initramfs.cpio.gz"
 	// KernelFile is the kernel GRUB loads, beside the initramfs.
 	KernelFile = "boot/bzImage"
 	// GrubDir holds GRUB's grub.cfg, its modules and its environment block.
 	GrubDir = "boot/grub"
-	// GrubEnvFile is GRUB's environment block. GoHost sets try in it to boot
-	// a new file once, and GRUB clears it before booting that file.
+	// GRUB clears try in GrubEnvFile before a trial boot to allow fallback.
 	GrubEnvFile = GrubDir + "/grubenv"
 	// UpgradePrefix marks a boot file that is still being written.
 	UpgradePrefix = ".upgrade-"
-	// KernelTry and BootTry are the new kernel and initramfs that GRUB
-	// boots once, together, in place of KernelFile and BootFile.
+	// GRUB tries KernelTry and BootTry together for one boot.
 	KernelTry = "boot/bzImage.try"
 	BootTry   = "boot/initramfs.try.cpio.gz"
 )
 
-// IsSystemPair reports whether kernel is an x86 bzImage, starting with the
-// boot sector and the setup header that GRUB's linux command reads, and
-// initramfs is compressed with gzip, as every initramfs the build makes is.
+// IsSystemPair checks for x86 bzImage and gzip initramfs headers.
 func IsSystemPair(kernel, initramfs []byte) bool {
 	return len(kernel) > 0x206 && kernel[0x1fe] == 0x55 && kernel[0x1ff] == 0xaa && string(kernel[0x202:0x206]) == "HdrS" &&
 		bytes.HasPrefix(initramfs, []byte{0x1f, 0x8b})
 }
 
-// Booted returns the SHA-256 of the kernel and the initramfs on the disk at
-// root that the node started from: the new ones when tried, as the kernel
-// command line says. Read them at boot, before the deploy API can replace
-// them.
+// Booted hashes the current or trial pair. Call before the deploy API can replace
+// the files.
 func Booted(root string, tried bool) (kernel, initramfs string, err error) {
 	kernelPath, bootPath := KernelFile, BootFile
 	if tried {
@@ -62,9 +55,7 @@ func Booted(root string, tried bool) (kernel, initramfs string, err error) {
 	return kernel, initramfs, nil
 }
 
-// GrubEnv returns GRUB's environment block, with try=release set when try,
-// for GRUB to boot the new kernel and initramfs once. The block is always
-// 1024 bytes.
+// GrubEnv builds a 1024-byte environment block with optional try=release.
 func GrubEnv(try bool) []byte {
 	block := []byte("# GRUB Environment Block\n")
 	if try {
@@ -73,9 +64,7 @@ func GrubEnv(try bool) []byte {
 	return append(block, bytes.Repeat([]byte("#"), 1024-len(block))...)
 }
 
-// ConfirmTry makes the new kernel and initramfs the node booted its current
-// ones, once the node is up on them. Call it at boot when the kernel command
-// line says GRUB tried them. Until then, the next boot runs the current ones.
+// ConfirmTry promotes a trial pair. Until then the next boot falls back.
 func (s Store) ConfirmTry() error {
 	for _, file := range [][2]string{{KernelTry, KernelFile}, {BootTry, BootFile}} {
 		err := os.Rename(filepath.Join(s.Root, file[0]), filepath.Join(s.Root, file[1]))
@@ -86,10 +75,8 @@ func (s Store) ConfirmTry() error {
 	return storage.SyncDir(filepath.Join(s.Root, filepath.Dir(BootFile)))
 }
 
-// InstallBootLoader puts the GRUB modules and grub.cfg at source on the boot
-// disk, where they differ, and an empty environment block where there is
-// none, so that a node made before them can try a new file and fall back.
-// grub.cfg goes last, as it loads the modules.
+// InstallBootLoader updates changed modules and initializes missing GRUB state for
+// fallback. Install grub.cfg last because it loads the modules.
 func (s Store) InstallBootLoader(source string) error {
 	modules, err := filepath.Glob(filepath.Join(source, "i386-pc", "*.mod"))
 	if err != nil {
@@ -133,14 +120,12 @@ func (s Store) InstallBootLoader(source string) error {
 	return nil
 }
 
-// replaceBootFile puts data in place of the boot file at name, relative to
-// the boot disk, in one step, so that the disk always holds a whole one.
+// Replace the boot file atomically so GRUB always sees a complete file.
 func (s Store) replaceBootFile(name string, data []byte) error {
 	return storage.WriteFile(filepath.Join(s.Root, name), UpgradePrefix+"*", data)
 }
 
-// Cleanup deletes boot files left half written by an upload
-// that a restart interrupted. Call it only before uploads are accepted.
+// Cleanup removes interrupted uploads before the API starts accepting new ones.
 func (s Store) Cleanup() error {
 	var abandoned []string
 	for _, dir := range []string{filepath.Dir(BootFile), GrubDir, filepath.Join(GrubDir, "i386-pc")} {

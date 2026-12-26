@@ -17,14 +17,12 @@ const (
 	maxConfig = 64 << 10
 	// configFile is what the running service was started with.
 	configFile = "config"
-	// stagedConfigFile is a newer config, used by the next activation and kept
-	// once that activation succeeds.
+	// Promote staged config only after successful activation.
 	stagedConfigFile = "config.next"
 )
 
-// ConfigPath returns the config file for a new process, or "" when there is
-// none. A candidate gets a staged config. A restart of the running release
-// keeps the config it passed its health check with.
+// ConfigPath returns staged config for candidates, last healthy config for
+// restarts or "" if absent.
 func ConfigPath(root string, candidate bool) string {
 	names := []string{configFile}
 	if candidate {
@@ -40,9 +38,7 @@ func ConfigPath(root string, candidate bool) string {
 	return ""
 }
 
-// putConfig stages the service's config. The config takes effect with the
-// next activation, so a config that stops the service starting is rejected
-// like a bad release.
+// Stage until activation so failed starts preserve working settings.
 func (s *Server) putConfig(w http.ResponseWriter, r *http.Request) {
 	err := s.requireClient(r, keys.ScopeDeploy)
 	if err != nil {
@@ -77,8 +73,7 @@ func (s *Server) putConfig(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]bool{"pending": s.configPending()})
 }
 
-// stageConfig stores data as the staged config, or clears the staged config
-// when data is what the service already runs with.
+// Restaging the active config cancels any pending change.
 func (s *Server) stageConfig(data []byte) error {
 	current, err := os.ReadFile(filepath.Join(s.Root, configFile))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {

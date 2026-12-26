@@ -5,8 +5,6 @@ import (
 	"time"
 )
 
-// The canary app bounds each request, within the 5 and 10 minutes that GoHost
-// allows on port 443.
 func TestAppTimeouts(t *testing.T) {
 	server := newHTTPServer()
 	if server.ReadHeaderTimeout <= 0 || server.IdleTimeout <= 0 || server.Handler == nil {

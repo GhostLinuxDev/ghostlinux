@@ -1,20 +1,12 @@
-# ghost build and ghost deploy run make ghost-build, which writes ghostgit
-# as a static Linux executable to bin/app.
 .PHONY: ghost-build repo delete-repo
 ghost-build:
 	mkdir -p bin
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=readonly -trimpath -buildvcs=false -ldflags='-s -w' -o bin/app .
 
-# make repo <name> creates a repository, such as project or team/project, on
-# the ghostgit server GHOST_GIT_SERVER, such as https://git.example.com,
-# which secrets/local.env sets, or else the environment. It signs in as
-# $USER with a token that has the admin right, which curl asks for. A
-# repository is private unless PUBLIC=true, starts on the branch BRANCH,
-# takes force pushes unless DENY_FORCE_PUSH=true, and names its objects with
-# FORMAT, sha256 or sha1, which must match the repositories pushed to it.
-#
-# make delete-repo <name> deletes a repository with no branches or tags,
-# such as one made with the wrong FORMAT. The server refuses any other.
+# make repo <name> uses GHOST_GIT_SERVER from secrets/local.env or the environment.
+# Supply an admin token at curl's prompt. Set BRANCH, PUBLIC=true or
+# DENY_FORCE_PUSH=true as needed. FORMAT must match the pushing repository (sha256
+# or sha1). make delete-repo <name> requires no branches or tags.
 -include secrets/local.env
 BRANCH ?= main
 PUBLIC ?= false

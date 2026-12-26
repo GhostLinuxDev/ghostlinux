@@ -85,6 +85,5 @@ func ConfigurePrivate(address string) {
 			log.Printf("GoHost network: private IPv4 %s %s", privateCard, prefix)
 		}
 	}
-	// GoHost's events are printed, and also sent to the log URL if there is
-	// one, under a source and with a key of GoHost's own for each app.
+	// Each app has a separate event source and key for GoHost logs.
 }

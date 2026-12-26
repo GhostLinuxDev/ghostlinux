@@ -1,5 +1,4 @@
-// Package live keeps one app release serving requests. It restarts the release
-// when it exits and switches to another once it passes a health check.
+// Package live supervises apps and routes traffic after health checks.
 package live
 
 import (
@@ -32,23 +31,20 @@ type Process struct {
 	Done <-chan struct{}
 	// Output returns the last lines the process printed. It may be nil.
 	Output func() []string
-	// Stop ends the process, releases its resources and returns once it has
-	// exited.
+	// Stop waits for exit and releases resources.
 	Stop func()
 }
 
 // Apps checks releases and asks init to activate the selected process.
 type Apps struct {
-	// Revert replaces a release that keeps crashing. Set it before the first
-	// call to Activate.
+	// Set Revert before Activate to handle crash loops.
 	Revert func(failed, reason string) error
 
 	ctx   context.Context
 	start func(id string, candidate bool) (*Process, error)
 	// activation allows one switch at a time. Take it before mu.
 	activation sync.Mutex
-	// mu serialises changes of the active app. Never hold it while waiting for
-	// a health check, or a crashed app could not restart.
+	// Release mu during health checks so crashed apps can restart.
 	mu       sync.Mutex
 	active   *app
 	restarts atomic.Uint64
@@ -59,14 +55,12 @@ type app struct {
 	*Process
 	id      string
 	started time.Time
-	// crashes is shared by every restart of a release. Only the watcher of
-	// the active process uses it.
+	// Only the active watcher accesses crash history across restarts.
 	crashes *crashloop.Crashes
 }
 
-// New returns an Apps which launches releases with start. candidate is true
-// for a release being checked before activation, and false at boot and for a
-// restart. Cancelling ctx stops health checks and restarts.
+// New calls start with candidate=true only for pre-activation checks. Cancelling
+// ctx stops health checks and restarts.
 func New(ctx context.Context, start func(id string, candidate bool) (*Process, error)) *Apps {
 	return &Apps{ctx: ctx, start: start}
 }
@@ -89,8 +83,7 @@ func (m *Apps) Restarts() uint64 {
 	return m.restarts.Load()
 }
 
-// Serve reconciles the route after boot or manager restart. A zero
-// handle withdraws the previous route when no selected app could start.
+// Serve reconciles routing on startup. A zero handle withdraws the old route.
 func (m *Apps) Serve(activate func(uint64, route.Limits)) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -102,10 +95,8 @@ func (m *Apps) Serve(activate func(uint64, route.Limits)) {
 	activate(m.active.ID, m.active.Limits)
 }
 
-// Activate starts a release and switches requests to it once it passes the
-// health check and persist has saved the selection. The active release keeps
-// serving, and restarting if it exits, until then. The events it sends name
-// signer, the key that asked for the release.
+// Activate keeps the current app serving and restarting until the candidate passes
+// health checks and persist saves the selection. Events identify the signer.
 func (m *Apps) Activate(id, healthPath string, timeout time.Duration, signer deploy.Signer, persist func() error) error {
 	m.activation.Lock()
 	defer m.activation.Unlock()
@@ -163,8 +154,8 @@ func (m *Apps) promote(candidate *app, persist func() error) error {
 	return nil
 }
 
-// Shutdown stops routing requests and stops the active app. It waits for any
-// activation to finish, so cancel the context first.
+// Shutdown waits for activation before stopping routing and the app. Cancel the
+// context first.
 func (m *Apps) Shutdown() {
 	m.activation.Lock()
 	defer m.activation.Unlock()
@@ -182,8 +173,7 @@ func reportFailedActivation(id string, signer deploy.Signer, status int, err err
 		Release: id, Status: status, Attributes: withOutput(withSigner(events.ErrorAttributes(err), signer), output)})
 }
 
-// withSigner adds the key that signed a deploy to an event's attributes. A
-// switch the node makes by itself has none.
+// Automatic switches have no signer.
 func withSigner(attributes map[string]json.RawMessage, signer deploy.Signer) map[string]json.RawMessage {
 	values := map[string]any{}
 	if signer.Key != "" {
@@ -197,9 +187,8 @@ func withSigner(attributes map[string]json.RawMessage, signer deploy.Signer) map
 	return encoded
 }
 
-// reportOutput writes the last lines the app printed to GoHost's own log, and
-// returns them for an event. Routine app output is not kept, so this is how a
-// crash or a rejected release explains itself.
+// Keep the last lines for crash and rejection events because routine output isn't
+// retained.
 func (a *app) reportOutput() []string {
 	if a.Output == nil {
 		return nil
@@ -220,8 +209,7 @@ func (m *Apps) launch(id string, candidate bool) (*app, error) {
 	return &app{Process: process, id: id, started: time.Now()}, nil
 }
 
-// swap asks init to switch traffic and retire the previous process.
-// The caller holds mu.
+// Ask init to switch and retire the previous process while holding mu.
 func (m *Apps) swap(next *app) {
 	if m.serve != nil {
 		m.serve(next.ID, next.Limits)
@@ -230,9 +218,7 @@ func (m *Apps) swap(next *app) {
 	go m.watch(next)
 }
 
-// watch restarts the active app when it exits, waiting longer each time it
-// keeps exiting. A newly activated release that keeps exiting is replaced by
-// the previous release.
+// Back off on restart and revert new releases that crash repeatedly.
 func (m *Apps) watch(watched *app) {
 	select {
 	case <-m.ctx.Done():
@@ -273,8 +259,7 @@ func (m *Apps) watch(watched *app) {
 	}
 }
 
-// revert asks for the previous release in place of one that keeps crashing.
-// While another activation is running, it tries again after the next exit.
+// If another activation is in progress, retry rollback on the next exit.
 func (m *Apps) revert(crashing *app) {
 	reason := fmt.Sprintf("crashed %d times within %s of activation", crashloop.Limit, crashloop.Window)
 	log.Printf("GoHost app %s: %s, switching to the previous release", crashing.id, reason)
@@ -294,8 +279,7 @@ func (m *Apps) revert(crashing *app) {
 	crashing.crashes.Settle()
 }
 
-// restart replaces an exited app with a new process of the same release. It
-// does nothing if another app has become active.
+// Skip restart if another release has taken over.
 func (m *Apps) restart(exited *app) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -312,9 +296,8 @@ func (m *Apps) restart(exited *app) (bool, error) {
 	return true, nil
 }
 
-// Restart replaces the active app with a new process of the same release,
-// as after an exit and with no health check, and stops the old one once its
-// grace period ends. It does nothing when no app is active.
+// Restart replaces the active process without a health check and retires the old
+// one after its grace period. It does nothing if idle.
 func (m *Apps) Restart() error {
 	old, err := m.replaceActive()
 	if err != nil || old == nil {
@@ -326,8 +309,7 @@ func (m *Apps) Restart() error {
 	return nil
 }
 
-// replaceActive starts the active release again and returns the app it
-// replaced, or nil when none is active.
+// replaceActive returns the previous process or nil if idle.
 func (m *Apps) replaceActive() (*app, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

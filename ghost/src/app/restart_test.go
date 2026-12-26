@@ -22,8 +22,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
 )
 
-// TestRestart restarts an enrolled node behind the deploy API. The node's
-// restart is a new deploy API over the same store, as a boot is.
+// Simulate a reboot by reopening the deploy API over the same store.
 func TestRestart(t *testing.T) {
 	dir := t.TempDir()
 	secrets := filepath.Join(dir, "credentials")
@@ -38,8 +37,6 @@ func TestRestart(t *testing.T) {
 
 	var live atomic.Pointer[http.Handler]
 	var restarts atomic.Int32
-	// oldGoHost makes the node a GoHost too old for this ghost, which has no
-	// update client.
 	var oldGoHost atomic.Bool
 	var boot func(started time.Time, times *hostapi.BootTimes)
 	boot = func(started time.Time, times *hostapi.BootTimes) {

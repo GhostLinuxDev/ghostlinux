@@ -1,7 +1,5 @@
-// Package uids says which Linux user each process on a node runs as. The app
-// has one user, the proxy another, and every background service another
-// of its own, so the kernel stops one reading another's config and memory or
-// signalling it. No user here is root.
+// Package uids assigns distinct non-root identities to the app, proxy and services
+// to isolate config, memory and signals.
 package uids
 
 import (
@@ -16,40 +14,30 @@ const (
 	// App is the user and group the node's app runs as.
 	App     = 65534
 	Manager = 65532
-	// Proxy is the user and group of the proxy, which serves ports
-	// 443 and 80.
+	// Proxy serves ports 443 and 80.
 	Proxy = 65533
-	// FirstService and LastService bound the users given to services. The
-	// range holds no user the node uses for anything else.
+	// Reserve this UID range exclusively for services.
 	FirstService = 20000
 	LastService  = 29999
 )
 
-// ServiceUser is the user and group of the service called name: FirstService
-// plus the first eight bytes of the SHA-256 of its name, as a big-endian
-// number, modulo the size of the range. Nothing is stored, so a name has the
-// same user on every node and after every restart, and files that a service
-// keeps on a volume are still its own when the volume moves to another node.
-// Renaming a service changes its user. The number is no secret: what keeps
-// services apart is that their numbers differ, which Services checks.
+// ServiceUser derives a stable UID and GID from the service name so volume
+// ownership survives reboots and node moves. Renaming can change the UID. Services
+// checks for collisions.
 func ServiceUser(name string) int {
 	sum := sha256.Sum256([]byte(name))
 	return FirstService + int(binary.BigEndian.Uint64(sum[:8])%(LastService-FirstService+1))
 }
 
-// Services gives each background service its user, and refuses one whose
-// user another service on the node already has. The zero value is ready to
-// use, and safe for concurrent use.
+// Services rejects UID collisions. The zero value supports concurrent use.
 type Services struct {
 	mu sync.Mutex
 	// names holds the service that has each user.
 	names map[int]string
 }
 
-// For returns the user for the service called name, which is ServiceUser's.
-// Two names may give the same number, about once in a thousand nodes of
-// five services. The second to ask is refused, and keeps being refused until
-// the node restarts, even if the first is removed.
+// For reserves the service UID until reboot, even after removal. A second name
+// mapping to that UID is refused.
 func (s *Services) For(name string) (int, error) {
 	uid := ServiceUser(name)
 	s.mu.Lock()
@@ -65,10 +53,8 @@ func (s *Services) For(name string) (int, error) {
 	return uid, nil
 }
 
-// Parse reads a service's user as For returned it and one process passed it
-// to another. It refuses anything that is not a plain number in the range
-// for services, so a damaged value can never start a service as root or as
-// the app.
+// Parse accepts only decimal service IDs in range so corrupt input cannot select
+// root or the app.
 func Parse(text string) (int, error) {
 	uid, err := strconv.Atoi(text)
 	if err != nil || strconv.Itoa(uid) != text {

@@ -74,8 +74,7 @@ func TestConfigAppliesWithActivation(t *testing.T) {
 		t.Fatalf("activated again without a change: %q", activated)
 	}
 
-	// A config the candidate fails with stays staged, and restarts keep the old one.
-	// The first activation pruned the unused release, so upload it again.
+	// Failed config stays staged. Restore the pruned release.
 	candidate := filepath.Join(root, "releases", newRelease)
 	err = os.MkdirAll(candidate, 0755)
 	if err != nil {

@@ -1,7 +1,5 @@
-// Package intent is the signed statement that authorises one activation on
-// one host. ghost signs it with the deploy key, and GoHost checks it
-// before starting a release. An intent cannot be replayed or sent to another
-// host, or used to start a release with another config.
+// Package intent binds a signed activation to one host, nonce, release and config
+// to prevent replay or substitution.
 package intent
 
 import (
@@ -12,8 +10,7 @@ import (
 	"errors"
 )
 
-// The prefixes keep a signature on one kind of statement from being accepted
-// on another, or as a release manifest's, which the same key signs.
+// Separate signatures by statement type because one key also signs manifests.
 const (
 	prefix            = "gohost deploy intent v1\n"
 	certificatePrefix = "gohost node certificate v1\n"
@@ -21,10 +18,8 @@ const (
 	restartPrefix     = "gohost restart v1\n"
 )
 
-// ComponentRelease names a project release or a local build: a kernel and an
-// initramfs that the node boots together, sent with a signed manifest. A
-// statement for it gives the manifest's SHA-256 and size. It is the only
-// component, since a node takes its kernel and GoHost only together.
+// ComponentRelease binds both boot files to one signed manifest by hash and size.
+// Nodes always upgrade the pair together.
 const ComponentRelease = "release"
 
 // Intent says what to activate. Every field is required, except as noted.
@@ -32,32 +27,25 @@ type Intent struct {
 	Schema int `json:"schema"`
 	// App is the name of the service the host runs.
 	App string `json:"app"`
-	// Kind is "service" for a background service and empty for the node's
-	// HTTP app, so an intent for one cannot activate the other.
+	// Kind prevents reusing app intents for services or helpers.
 	Kind string `json:"kind,omitempty"`
-	// Release is the ID of the release to activate. It is empty when Remove
-	// is set.
+	// Release is empty for removal.
 	Release string `json:"release"`
 	// Remove asks the host to stop a background service and delete it.
 	Remove bool `json:"remove,omitempty"`
 	// Config is ConfigHash of the config the release starts with.
 	Config string `json:"config"`
-	// Nonce is the one-time value from the host's status. It ties the intent
-	// to that host and stops it being used twice.
+	// Nonce binds the intent to one host and prevents replay.
 	Nonce string `json:"nonce"`
-	// HealthPath and HealthTimeout are the check the release must pass. A
-	// background service has none: it must stay up for the host's settled
-	// time.
+	// Services must stay up for the settling period without a health path.
 	HealthPath    string `json:"health_path"`
 	HealthTimeout string `json:"health_timeout"`
-	// Volume names the volume attached to the host that the release keeps
-	// its data on, or is empty for none. It is the host's, not the
-	// release's: a later release and a rollback keep it.
+	// Volume belongs to the host and persists across releases and rollbacks.
+	// Empty means none.
 	Volume string `json:"volume,omitempty"`
 }
 
-// Signed is an intent as sent to the host. The signature covers the exact
-// bytes in Intent.
+// Signed authenticates the exact bytes in Intent.
 type Signed struct {
 	Intent    []byte `json:"intent,omitempty"`
 	Signature []byte `json:"signature,omitempty"`
@@ -73,8 +61,7 @@ func Sign(key ed25519.PrivateKey, intent Intent) (Signed, error) {
 	return Signed{Intent: data, Signature: ed25519.Sign(key, signedBytes(prefix, data))}, nil
 }
 
-// Verify returns the intent if key signed it. The caller checks its fields
-// against the host's own state.
+// Verify checks the signature. The caller checks host state.
 func (s Signed) Verify(key ed25519.PublicKey) (Intent, error) {
 	var intent Intent
 	if len(key) != ed25519.PublicKeySize || len(s.Intent) == 0 || !ed25519.Verify(key, signedBytes(prefix, s.Intent), s.Signature) {
@@ -87,15 +74,13 @@ func (s Signed) Verify(key ed25519.PublicKey) (Intent, error) {
 	return intent, nil
 }
 
-// ConfigHash identifies a service's config. A service with no config has the
-// hash of an empty one.
+// ConfigHash treats absent config as empty.
 func ConfigHash(config []byte) string {
 	sum := sha256.Sum256(config)
 	return hex.EncodeToString(sum[:])
 }
 
-// Certificate authorises a host to serve a new certificate for its own key,
-// and to take the node settings sent with it. Every field is required.
+// Certificate authorizes both chain and settings. All fields are required.
 type Certificate struct {
 	Schema int `json:"schema"`
 	// App is the name of the service the host runs.
@@ -104,8 +89,7 @@ type Certificate struct {
 	SHA256 string `json:"sha256"`
 	// Nonce is the one-time value from the host's status.
 	Nonce string `json:"nonce"`
-	// Settings is ConfigHash of the node settings sent with the chain, or of
-	// nothing when the host is to keep the settings it has.
+	// Settings hashes the new settings or empty input to keep existing ones.
 	Settings string `json:"settings"`
 }
 
@@ -119,8 +103,7 @@ func SignCertificate(key ed25519.PrivateKey, statement Certificate) (Signed, err
 	return Signed{Intent: data, Signature: ed25519.Sign(key, signedBytes(certificatePrefix, data))}, nil
 }
 
-// VerifyCertificate returns the statement if key signed it. The caller checks
-// its fields against the host's own state.
+// VerifyCertificate checks the signature. The caller checks host state.
 func (s Signed) VerifyCertificate(key ed25519.PublicKey) (Certificate, error) {
 	var statement Certificate
 	if len(key) != ed25519.PublicKeySize || len(s.Intent) == 0 || !ed25519.Verify(key, signedBytes(certificatePrefix, s.Intent), s.Signature) {
@@ -133,8 +116,7 @@ func (s Signed) VerifyCertificate(key ed25519.PublicKey) (Certificate, error) {
 	return statement, nil
 }
 
-// System authorises a host to replace its kernel and initramfs with those
-// the manifest sent beside it names, and to restart. Every field is required.
+// System authorizes a boot pair and restart. All fields are required.
 type System struct {
 	Schema int `json:"schema"`
 	// Component is ComponentRelease.
@@ -156,8 +138,7 @@ func SignSystem(key ed25519.PrivateKey, statement System) (Signed, error) {
 	return Signed{Intent: data, Signature: ed25519.Sign(key, signedBytes(systemPrefix, data))}, nil
 }
 
-// VerifySystem returns the statement if key signed it. The caller checks its
-// fields against the file and the host's own state.
+// VerifySystem checks the signature. The caller checks the file and host state.
 func (s Signed) VerifySystem(key ed25519.PublicKey) (System, error) {
 	var statement System
 	if len(key) != ed25519.PublicKeySize || len(s.Intent) == 0 || !ed25519.Verify(key, signedBytes(systemPrefix, s.Intent), s.Signature) {
@@ -187,8 +168,7 @@ func SignRestart(key ed25519.PrivateKey, statement Restart) (Signed, error) {
 	return Signed{Intent: data, Signature: ed25519.Sign(key, signedBytes(restartPrefix, data))}, nil
 }
 
-// VerifyRestart returns the statement if key signed it. The caller checks
-// its nonce against the host's own.
+// VerifyRestart checks the signature. The caller checks the host nonce.
 func (s Signed) VerifyRestart(key ed25519.PublicKey) (Restart, error) {
 	var statement Restart
 	if len(key) != ed25519.PublicKeySize || len(s.Intent) == 0 || !ed25519.Verify(key, signedBytes(restartPrefix, s.Intent), s.Signature) {

@@ -7,12 +7,10 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/apps/canary/src/server"
 )
 
-// crashAfter makes a test release exit after a delay, to try GoHost's crash
-// handling. Set it with -ldflags "-X main.crashAfter=3s".
+// crashAfter tests crash handling. Set with -ldflags "-X main.crashAfter=3s".
 var crashAfter string
 
-// startDelay makes a test release wait before serving requests, to test a slow
-// health check. Set it with -ldflags "-X main.startDelay=30s".
+// startDelay tests slow startup. Set with -ldflags "-X main.startDelay=30s".
 var startDelay string
 
 func main() {

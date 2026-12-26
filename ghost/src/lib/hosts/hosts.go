@@ -13,8 +13,7 @@ import (
 
 // Options say which hosts a command acts on and how it talks to them.
 type Options struct {
-	// Host is the one host in ghost.json to act on, in place of every host
-	// not marked manual. Empty means all of those.
+	// Host selects one host. Empty selects all non-manual hosts.
 	Host string
 	// JSON asks for what the command reports as JSON.
 	JSON bool
@@ -36,8 +35,7 @@ func (o Options) Targets(app config.App) ([]string, error) {
 	return names, nil
 }
 
-// Open gives one host its own deadline. The caller defers the returned cleanup
-// until it has finished all requests to that host.
+// Open sets a per-host deadline. Defer cleanup until all requests finish.
 func (o Options) Open(app config.App, host string) (*nodeclient.Client, context.Context, func(), error) {
 	client, err := nodeclient.New(app, host, o.Verbose)
 	if err != nil {
@@ -50,8 +48,7 @@ func (o Options) Open(app config.App, host string) (*nodeclient.Client, context.
 	}, nil
 }
 
-// OpenApp also checks the node serves this app before any change. Keep the
-// initial status even on failure so deploy can report what the node returned.
+// OpenApp checks app identity and keeps the initial status for error reporting.
 func (o Options) OpenApp(app config.App, host string, before *nodeclient.Status) (*nodeclient.Client, context.Context, func(), error) {
 	client, ctx, cleanup, err := o.Open(app, host)
 	if err != nil {

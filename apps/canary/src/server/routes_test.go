@@ -60,8 +60,6 @@ func TestFirstIPv4SkipsLoopbackAndIPv6(t *testing.T) {
 	}
 }
 
-// TestFormatMemory checks the memory line's figures, and that Kernel is not
-// below zero when free and the app's memory pass the total.
 func TestFormatMemory(t *testing.T) {
 	for _, c := range []struct {
 		total, free, app uint64
@@ -80,8 +78,6 @@ func TestFormatMemory(t *testing.T) {
 	}
 }
 
-// TestInstalledMemory checks that the memory the kernel manages is rounded up
-// to the size of memory installed.
 func TestInstalledMemory(t *testing.T) {
 	for total, want := range map[uint64]uint64{
 		494 << 20:   512 << 20,

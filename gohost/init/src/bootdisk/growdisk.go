@@ -21,10 +21,7 @@ const (
 	ext4ResizeFS = 0x40086610
 )
 
-// growPartition grows the GOHOST partition into the rest of the disk, up to
-// Target, before it is mounted. The image is a small disk, and a
-// node's own is larger. It does nothing once the partition is that large, and
-// a failure leaves the partition as it was, so the node boots either way.
+// Grow GOHOST before mounting. A failed resize must still allow boot.
 func growPartition(partition string) {
 	err := tryGrowPartition(partition)
 	if err != nil {
@@ -68,8 +65,7 @@ func tryGrowPartition(partition string) error {
 		return fmt.Errorf("write the partition table: %w", err)
 	}
 	log.Printf("GoHost storage: grew the boot disk's partition from %s to %s", mib(partitionBytes), mib(sectors*SectorSize))
-	// Nothing on the disk is open yet, so the kernel can read the table
-	// again now. If it cannot, it reads it at the next boot.
+	// Reread the table before opening the disk or wait until next boot.
 	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), blkRRPart, 0)
 	if errno != 0 {
 		return fmt.Errorf("the kernel takes the new partition at the next boot: %w", errno)
@@ -77,8 +73,7 @@ func tryGrowPartition(partition string) error {
 	return nil
 }
 
-// Grow the mounted filesystem if the host enlarged its device.
-// On failure the existing filesystem is still usable.
+// Resize failures leave the mounted filesystem usable.
 func growFilesystem(device, target, name string) {
 	from, to, err := growExt4(device, target)
 	if err != nil {
@@ -90,10 +85,8 @@ func growFilesystem(device, target, name string) {
 	}
 }
 
-// growExt4 grows the ext4 filesystem on device, mounted at mount, to fill
-// device, and returns its size in bytes before and after. It changes nothing
-// once the filesystem fills the device. The kernel grows a mounted
-// filesystem in place, so nothing on it is moved or stopped.
+// growExt4 expands the mounted filesystem in place and returns its old and new
+// sizes in bytes.
 func growExt4(device, mount string) (from, to uint64, err error) {
 	deviceBytes, err := deviceSize(device)
 	if err != nil {

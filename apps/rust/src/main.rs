@@ -1,7 +1,5 @@
-//! An example app in Rust for GoHost: it serves a crab at / and "ok" at
-//! /health. GoHost passes the loopback port to listen on in PORT, and stops
-//! the app with SIGTERM, whose default action ends it, as the app keeps no
-//! state to save.
+//! A stateless GoHost example. Listen on loopback at PORT and let SIGTERM
+//! stop the process without cleanup.
 
 use std::env;
 use std::io::{BufRead, BufReader, Write};
@@ -95,8 +93,7 @@ fn read_request<R: BufRead>(mut reader: R) -> Option<(String, String)> {
         return None;
     }
     let path = target.split('?').next()?.to_string();
-    // Read the headers to the blank line, so the client is not reset while
-    // it still sends them.
+    // Drain headers to avoid resetting a client still writing them.
     loop {
         let mut header = String::new();
         let n = reader.read_line(&mut header).ok()?;

@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 )
 
-// Replace syncs a private temporary file and renames it over path. The
-// caller must sync the directory. Pattern identifies abandoned writes at boot.
+// Replace syncs and renames a private temporary file. Pattern marks abandoned
+// writes. The caller syncs the directory.
 func Replace(path, pattern string, data []byte) error {
 	f, err := os.CreateTemp(filepath.Dir(path), pattern)
 	if err != nil {
@@ -41,8 +41,7 @@ func SyncDir(path string) error {
 	return dir.Sync()
 }
 
-// WriteAndClose syncs data to an open file, then closes it even on failure.
-// Callers choose creation flags and when to sync the containing directory.
+// WriteAndClose closes even on sync failure. Callers sync the directory.
 func WriteAndClose(f *os.File, data []byte) error {
 	_, err := f.Write(data)
 	if err == nil {

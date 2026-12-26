@@ -19,15 +19,12 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
-// exitOutputLines is how many of an app's last lines are reported when it
-// exits unexpectedly or is rejected.
 const exitOutputLines = 12
 
-// Start verifies the release, prepares its files and starts the app on a
-// loopback port of its own, alongside any currently serving release.
+// Start verifies and launches a release on its own loopback port alongside the
+// active release.
 func startRelease(trust deploy.Trust, id string, candidate bool) (*live.Process, error) {
-	// Checked at every start, not only on upload, so a release whose
-	// files changed on the disk does not run.
+	// Recheck on every start to catch changes since upload.
 	release, err := trust.Release(releaseMount, id)
 	if err != nil {
 		return nil, fmt.Errorf("verify release %s: %w", id, err)
@@ -36,9 +33,8 @@ func startRelease(trust deploy.Trust, id string, candidate bool) (*live.Process,
 	if err != nil {
 		return nil, fmt.Errorf("start release %s: %w", id, err)
 	}
-	// The volume is the host's, named in the deploy, not the release's.
-	// Mounted here, by GoHost, so that a release does not start without
-	// it: starting with no data would be worse.
+	// The deploy selects the host's volume. Fail startup rather than run
+	// without its data.
 	volume, err := deploy.VolumeName(releaseMount, candidate)
 	if err != nil {
 		return nil, fmt.Errorf("start release %s: %w", id, err)
@@ -63,8 +59,7 @@ func startRelease(trust deploy.Trust, id string, candidate bool) (*live.Process,
 	return &live.Process{ID: c.ID, Limits: release.Limits, Transport: healthTransport(address), Done: done, Stop: c.stop, Output: tail.Lines}, nil
 }
 
-// healthTransport reaches the release at address for GoHost's health checks,
-// whatever host a check names. The proxy has its own transport for requests.
+// Probe the release address regardless of the Host header.
 func healthTransport(address string) *http.Transport {
 	dialer := &net.Dialer{Timeout: 5 * time.Second}
 	return &http.Transport{
@@ -76,14 +71,12 @@ func healthTransport(address string) *http.Transport {
 	}
 }
 
-// selectHelpers returns the release to mount for each helper an app's
-// release lists, as name:release, after checking it as a service's release
-// is checked at every start. An app does not start without a helper it lists.
+// Verify every required helper on startup and return name:release pairs. Missing
+// helpers prevent startup.
 func selectHelpers(listed []string, keyring *keys.Keyring) ([]string, error) {
 	var helpers []string
 	for _, name := range listed {
-		// A helper's store is among the services', and its signed manifest
-		// says that it is a helper: a service is never mounted as one.
+		// Check signed kind because helpers share service storage.
 		root := filepath.Join(releaseMount+"/services", name)
 		id, err := deploy.Selected(root)
 		if errors.Is(err, deploy.ErrNoRelease) {

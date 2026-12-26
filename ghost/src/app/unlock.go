@@ -17,10 +17,8 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/unlock"
 )
 
-// ghost unlock
-// Sends a host a knock, signed with the deploy key, that lets this machine's
-// address reach its deploy API for duration past its deploy_from, and checks
-// that the host then answers.
+// ghost unlock temporarily bypasses deploy_from with a signed knock and checks
+// connectivity.
 func runUnlock(app config.App, options hosts.Options, duration time.Duration) error {
 	if app.Background() {
 		return exit.Usage(fmt.Errorf("%s is a %s; run ghost unlock in the folder of the node's app", app.Name, app.What()))
@@ -78,10 +76,7 @@ func runUnlock(app config.App, options hosts.Options, duration time.Duration) er
 	return nil
 }
 
-// unlockAttempts is how many times ghost unlock sends its knock, which may
-// be lost, before it gives up.
 const unlockAttempts = 3
 
-// unlockWait is how long ghost unlock gives a host to take its knock before
-// it checks that the host answers. Tests shorten it.
+// Wait for the node to process the knock before probing.
 var unlockWait = 500 * time.Millisecond

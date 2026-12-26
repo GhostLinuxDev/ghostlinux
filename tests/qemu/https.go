@@ -16,8 +16,8 @@ import (
 const Host = "app.localhost"
 const Certificate = "output/qemu/web.crt"
 
-// Client verifies the test certificate and hostname, but connects directly
-// to the port QEMU forwards on loopback without consulting DNS.
+// Client verifies the test hostname and certificate while dialing QEMU's loopback
+// port directly.
 func Client(port int, timeout time.Duration) (*http.Client, error) {
 	data, err := os.ReadFile(Certificate)
 	if err != nil {

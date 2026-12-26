@@ -8,8 +8,7 @@ import (
 // maxOutput keeps an event within the collector's size limit.
 const maxOutput = 900
 
-// withOutput adds the last lines a process printed to an event's attributes.
-// It keeps the end of the output, which is where a crash explains itself.
+// Keep the tail of the output where crash details usually appear.
 func withOutput(attributes map[string]json.RawMessage, lines []string) map[string]json.RawMessage {
 	if len(lines) == 0 {
 		return attributes

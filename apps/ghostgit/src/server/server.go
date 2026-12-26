@@ -19,14 +19,11 @@ type Server struct {
 	listener net.Listener
 }
 
-// requestTimeout is the longest one request may take, body and response. A
-// push or a clone of a large repository is one long request. It is the most
-// request_timeout in ghost.json may ask the node's proxy for, so that the
-// proxy's limit, which ghost.json sets, is the one that applies.
+// requestTimeout matches the proxy's maximum so ghost.json controls how long a
+// push or clone may take.
 const requestTimeout = 3 * time.Hour
 
-// Setup reads the tokens, checks the git helper and the volume, and listens
-// for requests.
+// Setup loads tokens, checks git and storage, and opens the listener.
 func Setup() (*Server, error) {
 	// Log lines go to stdout as JSON.
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
@@ -43,8 +40,7 @@ func Setup() (*Server, error) {
 	}
 	setStorage(err)
 
-	// The app starts without the helper, and fails its health check, so that
-	// a deploy to a node without it is refused with the reason.
+	// Surface missing helpers in deploy health checks.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	version, err := gitVersion(ctx, gitPath)
@@ -69,8 +65,7 @@ func Setup() (*Server, error) {
 	return &Server{http: server, listener: listener}, nil
 }
 
-// appListener listens on the loopback port in PORT, which GoHost sets and
-// forwards requests to.
+// appListener listens on the loopback port GoHost assigns.
 func appListener() (net.Listener, error) {
 	port := os.Getenv("PORT")
 	if port == "" {
@@ -79,8 +74,7 @@ func appListener() (net.Listener, error) {
 	return net.Listen("tcp4", net.JoinHostPort("127.0.0.1", port))
 }
 
-// Run serves requests until GoHost stops the app, then lets those under way
-// finish.
+// Run serves requests and drains them on shutdown.
 func Run(srv *Server) error {
 	stop, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM)
 	defer cancel()

@@ -17,8 +17,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
-// runKeys handles ghost keys and ghost root. Both edit the same list,
-// using the app's credentials or the operator's when outside an app.
+// Both commands use operator credentials outside an app.
 func runKeys(command, subcommand string, args []string, options keysOptions) error {
 	dir, err := os.Getwd()
 	if err != nil {
@@ -151,9 +150,7 @@ func addKey(secrets, text string, options keysOptions, out io.Writer) error {
 	return nil
 }
 
-// removeKey signs the next version of the list without the key that match
-// names, by its label, fingerprint or text. A root is removed with ghost root
-// remove.
+// Match by label, fingerprint or text. Remove roots with ghost root remove.
 func removeKey(secrets, match string, options rootOptions, root bool, out io.Writer) error {
 	_, current, err := keylist.Read(secrets)
 	if err != nil {
@@ -175,8 +172,7 @@ func removeKey(secrets, match string, options rootOptions, root bool, out io.Wri
 	return nil
 }
 
-// readKeyArgument reads a public key given as algorithm:hex or as the path of
-// a file holding one.
+// readKeyArgument accepts algorithm:hex or a file path.
 func readKeyArgument(text string) (keys.PublicKey, error) {
 	key, err := keys.ParsePublicKey(text)
 	if err == nil {

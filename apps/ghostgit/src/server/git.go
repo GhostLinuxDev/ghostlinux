@@ -20,8 +20,6 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/apps/ghostgit/src/tokens"
 )
 
-// git is what the helper said when the app started, which the health check
-// reports.
 var git struct {
 	mu      sync.Mutex
 	version string
@@ -42,8 +40,6 @@ func gitState() (string, error) {
 	return git.version, git.err
 }
 
-// gitVersion runs the helper at path with an empty environment and returns
-// the version it prints, such as "git version 2.56.1".
 func gitVersion(ctx context.Context, path string) (string, error) {
 	cmd := exec.CommandContext(ctx, path, "version")
 	// Nothing of the app's own environment reaches git.
@@ -59,9 +55,8 @@ func gitVersion(ctx context.Context, path string) (string, error) {
 	return version, nil
 }
 
-// gitCommand runs the helper with args and an environment of its own:
-// nothing of the app's reaches git. protocol is the client's Git-Protocol
-// header, already checked, or empty.
+// gitCommand isolates git from the app's environment. The caller validates the
+// optional Git-Protocol header.
 func gitCommand(ctx context.Context, protocol string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, gitPath, args...)
 	cmd.Env = []string{
@@ -72,8 +67,6 @@ func gitCommand(ctx context.Context, protocol string, args ...string) *exec.Cmd 
 	if protocol != "" {
 		cmd.Env = append(cmd.Env, "GIT_PROTOCOL="+protocol)
 	}
-	// Once the request ends git is killed, and its output is not waited for
-	// long after.
 	cmd.WaitDelay = 5 * time.Second
 	return cmd
 }
@@ -85,9 +78,7 @@ const (
 	receivePack = "/git-receive-pack"
 )
 
-// parseGitPath splits a request's path into the repository's name and the
-// rest, one of the paths above. The name may end in .git, as remotes'
-// URLs usually do.
+// Accept an optional .git suffix on smart HTTP paths.
 func parseGitPath(path string) (repo, action string, ok bool) {
 	for _, action := range []string{infoRefs, uploadPack, receivePack} {
 		rest, found := strings.CutSuffix(path, action)
@@ -108,20 +99,16 @@ func repoDir(repo string) string {
 	return filepath.Join(reposDir(), repo+".git")
 }
 
-// isPublic reports whether a repository may be read without a token. It
-// uses git's own mark for that, the file git daemon looks for.
+// isPublic checks git daemon's export marker for anonymous read access.
 func isPublic(dir string) bool {
 	_, err := os.Stat(filepath.Join(dir, "git-daemon-export-ok"))
 	return err == nil
 }
 
-// protocolPattern is what the Git-Protocol header may hold to be passed to
-// git, such as "version=2".
 var protocolPattern = regexp.MustCompile(`^[A-Za-z0-9=:._-]{1,64}$`)
 
-// HandleGit serves git's smart HTTP protocol: the list of refs, a fetch and
-// a push, for a repository the request may use. Every other path is a 404,
-// including git's dumb protocol.
+// HandleGit serves smart HTTP for authorized repositories. All other paths,
+// including dumb HTTP, return 404.
 func HandleGit(w http.ResponseWriter, r *http.Request) {
 	repo, action, ok := parseGitPath(r.URL.Path)
 	if !ok {
@@ -187,8 +174,7 @@ func HandleGit(w http.ResponseWriter, r *http.Request) {
 	serveRPC(w, r, dir, service, protocol)
 }
 
-// advertise answers info/refs with the refs git lists, after the line naming
-// the service that protocol v0 and v1 begin with.
+// advertise prefixes refs with the service line for protocol v0 and v1.
 func advertise(w http.ResponseWriter, r *http.Request, dir, service, protocol string) {
 	cmd := gitCommand(r.Context(), protocol, strings.TrimPrefix(service, "git-"), "--stateless-rpc", "--advertise-refs", dir)
 	var stderr bytes.Buffer
@@ -221,8 +207,7 @@ func pktLine(s string) string {
 	return fmt.Sprintf("%04x%s", len(s)+4, s)
 }
 
-// serveRPC runs a fetch or a push: the request's body goes to git, and git's
-// output to the response, neither held in memory.
+// serveRPC streams the request and response through git.
 func serveRPC(w http.ResponseWriter, r *http.Request, dir, service, protocol string) {
 	if r.Header.Get("Content-Type") != "application/x-"+service+"-request" {
 		http.Error(w, "the content type is not git's", http.StatusUnsupportedMediaType)
@@ -246,15 +231,12 @@ func serveRPC(w http.ResponseWriter, r *http.Request, dir, service, protocol str
 		return
 	}
 
-	// git may write progress while it still reads, which an HTTP/1 server
-	// allows only when asked. A test's recorder can't, which is fine.
+	// Git may write progress while reading the request body.
 	controller := http.NewResponseController(w)
 	controller.EnableFullDuplex()
 
-	// Send the headers before git runs, as git http-backend does. A push
-	// writes nothing until git has read and checked the whole pack, which for
-	// a large one takes longer than GoHost's proxy waits for headers. If git
-	// fails after this, the client sees a result cut short and says so.
+	// Send headers before git checks the pack to avoid the proxy's header
+	// timeout. Clients detect later failures as truncated responses.
 	w.Header().Set("Content-Type", "application/x-"+service+"-result")
 	w.WriteHeader(http.StatusOK)
 	controller.Flush()
@@ -270,8 +252,6 @@ func serveRPC(w http.ResponseWriter, r *http.Request, dir, service, protocol str
 	}
 }
 
-// flushWriter sends each write to the client at once, so that a long fetch
-// or push shows git's progress.
 type flushWriter struct {
 	w http.ResponseWriter
 }
@@ -285,8 +265,7 @@ func (f *flushWriter) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-// cappedReader reads at most left bytes from reader, and fails rather than
-// stopping short, so that a gzip body can't grow past the limit unseen.
+// cappedReader rejects oversized gzip output instead of silently truncating it.
 type cappedReader struct {
 	reader io.Reader
 	left   int64

@@ -7,9 +7,6 @@ import (
 	"runtime/debug"
 )
 
-// ghost version
-// Prints ghost's version and the Git revision it was built from, or with
-// asJSON the same as JSON.
 func runVersion(asJSON bool) error {
 	release := struct {
 		Version  string `json:"version"`

@@ -1,5 +1,4 @@
-// Package github fetches and publishes the project's releases on GitHub, and
-// the files CI builds for them, with gh, GitHub's command line tool.
+// Package github uses gh to fetch CI artifacts and manage GitHub releases.
 package github
 
 import (
@@ -15,15 +14,13 @@ import (
 // releaseWorkflow is the workflow that builds a release's files in CI.
 const releaseWorkflow = "release-hashes.yml"
 
-// Project is the project's repository on GitHub, whose releases ghost
-// upgrade --release fetches.
+// Project is the GitHub repository for ghost upgrade --release.
 const Project = "GhostLinuxDev/ghostlinux"
 
 // ChannelsRelease is the fixed release that holds the channel files.
 const ChannelsRelease = "channels"
 
-// Releases publishes releases on GitHub with gh, in Repo, or else in the
-// repository of the checkout at Dir, as gh finds it from the Git remote.
+// Releases uses Repo or the Git remote gh finds in Dir.
 type Releases struct {
 	Dir, Repo string
 }
@@ -46,8 +43,7 @@ func (g Releases) gh(args ...string) (string, error) {
 	return stdout.String(), nil
 }
 
-// CIRelease puts in dir what the release-hashes workflow built for tag at
-// commit: release/, its files, and log/release-hashes.log.
+// CIRelease fetches release/ and log/release-hashes.log for a tag and commit.
 func (g Releases) CIRelease(tag, commit, dir string) error {
 	output, err := g.gh("run", "list", "--workflow", releaseWorkflow, "--branch", tag, "--limit", "20",
 		"--json", "databaseId,headSha,status,conclusion")
@@ -85,8 +81,7 @@ func (g Releases) CIRelease(tag, commit, dir string) error {
 	return fmt.Errorf("CI has no successful %s run for %s; push the tag and wait for it", releaseWorkflow, tag)
 }
 
-// Download fetches the file name of release tag into dir, and reports false
-// when the release or the file is not there.
+// Download returns false if the release or file is missing.
 func (g Releases) Download(tag, name, dir string) (bool, error) {
 	_, err := g.gh("release", "download", tag, "--pattern", name, "--dir", dir, "--clobber")
 	if err != nil {
@@ -100,8 +95,7 @@ func (g Releases) Download(tag, name, dir string) (bool, error) {
 	return err == nil, nil
 }
 
-// Publish attaches files to release tag, making the release if there is
-// none. With replace, a file of the same name is replaced.
+// Publish creates missing releases and replaces assets only with replace.
 func (g Releases) Publish(tag string, files []string, replace bool) error {
 	_, err := g.gh("release", "view", tag, "--json", "tagName")
 	if err != nil && !strings.Contains(err.Error(), "release not found") {
@@ -110,8 +104,7 @@ func (g Releases) Publish(tag string, files []string, replace bool) error {
 	if err != nil {
 		args := []string{"release", "create", tag, "--title", tag}
 		if tag == ChannelsRelease {
-			// The channel files' release is never the latest release, and
-			// its tag is made where the default branch is.
+			// Channel releases never become latest.
 			args = append(args, "--notes", "The channel files, each naming the release its channel points at, signed.", "--latest=false")
 		} else {
 			args = append(args, "--verify-tag", "--notes", "Ghost Linux "+strings.TrimPrefix(tag, "r")+": the kernel and GoHost. ghost upgrade --release checks each file against the signed manifest.json.")

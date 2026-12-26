@@ -15,8 +15,6 @@ func (h appResponse) RoundTrip(r *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: http.StatusOK, Header: http.Header(h).Clone(), Body: io.NopCloser(strings.NewReader("ok")), Request: r}, nil
 }
 
-// proxied returns the HSTS headers a client gets from the app through the
-// proxy, when the app sends header.
 func proxied(t *testing.T, header http.Header) []string {
 	t.Helper()
 	proxy := Proxy("127.0.0.1:1")

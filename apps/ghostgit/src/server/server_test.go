@@ -24,9 +24,8 @@ import (
 // testTokens are the secrets of the tokens setupGit makes, by name.
 type testTokens map[string]string
 
-// setupGit points the app at this machine's git, in place of the helper,
-// and at a new volume, with tokens of each kind. It skips the test where
-// there is no git.
+// setupGit uses local git and a fresh volume with test tokens. It skips tests if
+// git is unavailable.
 func setupGit(t *testing.T) testTokens {
 	t.Helper()
 	output, err := exec.Command("git", "--exec-path").Output()
@@ -68,8 +67,6 @@ func setupGit(t *testing.T) testTokens {
 	return secrets
 }
 
-// serve sends a request through the app's routes, signed in with secret
-// when it isn't empty.
 func serve(method, target, secret string, body io.Reader, header map[string]string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, target, body)
 	if secret != "" {
@@ -257,8 +254,7 @@ func TestRPCChecksItsBody(t *testing.T) {
 	}
 }
 
-// watchedBody notes whether the response's headers had been sent when git
-// first read the body.
+// watchedBody records whether headers preceded the first body read.
 type watchedBody struct {
 	reader  io.Reader
 	w       *httptest.ResponseRecorder
@@ -274,8 +270,7 @@ func (b *watchedBody) Read(p []byte) (int, error) {
 	return b.reader.Read(p)
 }
 
-// GoHost's proxy waits only 10s for headers, and git answers a large push
-// only when it has checked the whole pack, so the headers go first.
+// Pack validation can exceed the proxy's 10s header timeout.
 func TestRPCSendsHeadersBeforeGitReads(t *testing.T) {
 	secrets := setupGit(t)
 	postRepo(t, secrets["admin"], `{"name":"demo"}`)
@@ -314,8 +309,6 @@ func TestCappedReader(t *testing.T) {
 	}
 }
 
-// A real git client clones and pushes through the app, which runs this
-// machine's git in place of the helper. httptest's server is on loopback.
 func TestCloneAndPush(t *testing.T) {
 	secrets := setupGit(t)
 	if w := postRepo(t, secrets["admin"], `{"name":"team/demo"}`); w.Code != http.StatusCreated {
@@ -330,8 +323,7 @@ func TestCloneAndPush(t *testing.T) {
 	work := t.TempDir()
 	must(work, "init", "--quiet", "--initial-branch=main", "--object-format=sha256")
 	os.WriteFile(filepath.Join(work, "README"), []byte("hello\n"), 0o644)
-	// A megabyte that doesn't compress, so the push takes more than one
-	// write.
+	// Use incompressible data to force multiple writes.
 	random := make([]byte, 1<<20)
 	for i := range random {
 		random[i] = byte(i*7919 ^ i>>3)
@@ -370,8 +362,6 @@ func TestCloneAndPush(t *testing.T) {
 	must(t.TempDir(), "clone", "--quiet", remote("open", ""), "public")
 }
 
-// remoteURL is the address of repo on server, signed in with secret when it
-// isn't empty.
 func remoteURL(server *httptest.Server, repo, secret string) string {
 	u, _ := url.Parse(server.URL + "/" + repo + ".git")
 	if secret != "" {
@@ -380,9 +370,7 @@ func remoteURL(server *httptest.Server, repo, secret string) string {
 	return u.String()
 }
 
-// localGit returns functions that run this machine's git as a client would,
-// with a home of its own: run returns git's output and error, and must stops
-// the test if git fails.
+// localGit runs git with an isolated home. Only must fails the test on errors.
 func localGit(t *testing.T) (func(dir string, args ...string) (string, error), func(dir string, args ...string)) {
 	home := t.TempDir()
 	run := func(dir string, args ...string) (string, error) {
@@ -406,8 +394,7 @@ func localGit(t *testing.T) (func(dir string, args ...string) (string, error), f
 	return run, must
 }
 
-// A repository takes pushes only from one of its own object format:
-// sha256, the default, or sha1, as git can't mix the two.
+// Git requires matching object formats on push.
 func TestObjectFormats(t *testing.T) {
 	secrets := setupGit(t)
 	if w := postRepo(t, secrets["admin"], `{"name":"demo"}`); w.Code != http.StatusCreated || !strings.Contains(w.Body.String(), `"object_format":"sha256"`) {

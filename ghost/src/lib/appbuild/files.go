@@ -43,8 +43,7 @@ func ReadRelease(bin string, app config.App) (nodeclient.ReleaseFiles, Manifest,
 	return files, manifest, nil
 }
 
-// LocalBuild returns the ID on the node whose status is given of the
-// release in the app's bin folder, or "" when there is none.
+// LocalBuild returns the local release ID for this node, or "" if absent.
 func LocalBuild(dir string, status nodeclient.Status) (string, error) {
 	data, err := os.ReadFile(filepath.Join(dir, "bin", "manifest.json"))
 	if os.IsNotExist(err) {

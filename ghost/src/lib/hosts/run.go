@@ -11,8 +11,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/report"
 )
 
-// Run runs restart or upgrade in order, stopping on the first error.
-// Both commands always report a JSON array, including for a single host.
+// Run stops at the first failed restart or upgrade. JSON is always an array.
 func Run[T interface{ Print() }](names []string, asJSON bool, run func(string) (T, error)) error {
 	var results []T
 	var runErr error

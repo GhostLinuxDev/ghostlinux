@@ -23,10 +23,8 @@ import (
 // node is this node's TLS identity, or nil when it could not be loaded.
 var node *identity.Node
 
-// loadNodeIdentity reads the node's key from the boot disk, making it at
-// first boot, and prints its fingerprint for ghost enrol to be checked
-// against. The image carries no key. A node not yet enrolled serves a
-// self-signed certificate, which ghost accepts only to enrol it.
+// Generate the node key on first boot and print its fingerprint for enrolment.
+// Only enrolment accepts the initial self-signed certificate.
 func loadNodeIdentity() {
 	loaded, err := identity.Load(filepath.Join(releaseMount, "identity"))
 	if err != nil {
@@ -43,16 +41,12 @@ func loadNodeIdentity() {
 	log.Printf("GoHost identity: node key %s, not enrolled. Run ghost enrol and check this fingerprint.", node.Fingerprint())
 }
 
-// relaxedLimits reports whether the node's settings lift the deploy API's
-// limits on each address and key, as the checks' do.
 func relaxedLimits() bool {
 	node := nodeSettings.Load()
 	return node != nil && node.RelaxLimits
 }
 
-// deployAllowed returns whether an address may connect to the deploy API: if
-// the node's settings list it in deploy_from, or list nothing, or a knock
-// from ghost unlock let it in.
+// An empty deploy_from allows all addresses. A knock grants temporary access.
 func deployAllowed(unlocks *deploy.Unlocks) func(netip.Addr) bool {
 	return func(address netip.Addr) bool {
 		node := nodeSettings.Load()
@@ -77,17 +71,13 @@ func reportUnlock(address netip.Addr, key string, until time.Time) {
 		Attributes: events.Attributes(map[string]any{"remote": address.String(), "key": key, "until": until.UTC()})})
 }
 
-// reportDeployBan sends an event about an address banned from the deploy
-// API, which the listener has logged.
 func reportDeployBan(address string, bans uint64) {
 	events.Send(events.Event{Level: events.LevelWarn, Event: "gohost.deploy_address_banned",
 		Message:    "Banned an address whose TLS handshakes with the deploy API failed",
 		Attributes: events.Attributes(map[string]any{"remote": address, "bans": bans})})
 }
 
-// startDeployAPI serves the deploy API from store, for the node's app, which
-// has no name on a node with no settings yet, and for its background
-// services. It calls listening once the port is open, before it serves.
+// Call listening after binding but before serving requests.
 func startDeployAPI(ctx context.Context, store *deploy.Server, apps *live.Apps, listening func()) error {
 	if node == nil {
 		return errors.New("the node has no identity to serve")
@@ -112,8 +102,7 @@ func startDeployAPI(ctx context.Context, store *deploy.Server, apps *live.Apps, 
 	if err != nil {
 		return err
 	}
-	// The listener makes the TLS handshakes, to know which clients hold a
-	// key, and the server gets the connections that finished theirs.
+	// Authenticate clients before handing connections to HTTP.
 	listener := deploy.LimitConnections(port)
 	listener.TLS = api.TLSConfig
 	listener.Relaxed = relaxedLimits

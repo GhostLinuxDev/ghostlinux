@@ -1,7 +1,5 @@
-// Package nodeclient talks to a node's deploy API for ghost: it connects
-// with the deploy key's client certificate, checks the certificate the node
-// presents against the key list, and sends requests and reads the node's
-// status.
+// Package nodeclient authenticates ghost to the deploy API and verifies node
+// certificates against the key list.
 package nodeclient
 
 import (
@@ -43,8 +41,7 @@ type Client struct {
 	window string
 }
 
-// New returns a client for the configured address of host in app. It
-// prints each request when verbose is set.
+// New configures a host client with optional request logging.
 func New(app config.App, host string, verbose bool) (*Client, error) {
 	address := app.Hosts[host].Address
 	name, port, err := net.SplitHostPort(address)
@@ -79,16 +76,13 @@ func New(app config.App, host string, verbose bool) (*Client, error) {
 	return client, nil
 }
 
-// Close closes the client's idle connections, so that the next request
-// connects again.
+// Close drops idle connections to force a new handshake on the next request.
 func (client *Client) Close() {
 	client.http.CloseIdleConnections()
 }
 
-// TrustKey makes the client accept only a host presenting the public key with
-// this fingerprint, whoever signed its certificate. It is for a node that has
-// no certificate from the deploy key yet: it signs its own, with no address
-// in it, so Go's checks would always refuse it.
+// TrustKey pins the host key regardless of signer for initial enrolment, when the
+// self-signed certificate lacks an address.
 func (client *Client) TrustKey(fingerprint string) {
 	config := client.http.Transport.(*http.Transport).TLSClientConfig
 	config.InsecureSkipVerify = true
@@ -102,8 +96,7 @@ func (client *Client) TrustKey(fingerprint string) {
 	}
 }
 
-// WarnBeforeExpiry tells the user when the host's certificate is close to
-// expiring. A deploy renews it long before, so this is for a dry run.
+// WarnBeforeExpiry flags expiring certificates during dry runs.
 func (client *Client) WarnBeforeExpiry(host string) {
 	if client.Peer == nil {
 		return
@@ -114,9 +107,8 @@ func (client *Client) WarnBeforeExpiry(host string) {
 	}
 }
 
-// ErrOldImage refuses a node whose GoHost is older than release 2026.12.3,
-// the oldest this ghost works with. A node from before it gives no update
-// client's status, and one from before signed deploy intents no one-time value.
+// ErrOldImage indicates a node predating 2026.12.3, missing update status or a
+// deploy nonce.
 var ErrOldImage = errors.New("the node runs a GoHost from before release 2026.12.3: upgrade it with the ghost of that release, using ghost upgrade --release 2026.12.3, or put a new image on it")
 
 func (client *Client) readStatus(ctx context.Context) (Status, error) {
@@ -125,9 +117,8 @@ func (client *Client) readStatus(ctx context.Context) (Status, error) {
 	return status, err
 }
 
-// Status returns the host's status, and refuses a node too old for this
-// ghost. A background service's status is its own and has no update client,
-// but its node gives a one-time value for it as for the app.
+// Status rejects unsupported nodes. Service status requires a nonce but omits
+// update information.
 func (client *Client) Status(ctx context.Context) (Status, error) {
 	status, err := client.readStatus(ctx)
 	if err != nil {
@@ -168,22 +159,18 @@ func (client *Client) RequestJSON(ctx context.Context, method, path string, valu
 	return client.Request(ctx, method, path, "application/json", bytes.NewReader(body), result)
 }
 
-// Request calls the deploy API, and decodes the JSON reply into result
-// unless it is nil. A client for a background service calls the service's
-// own routes, which mirror the app's under /v1/services/{name}.
+// Request calls the deploy API and optionally decodes JSON into result. Service
+// routes mirror app routes under /v1/services/{name}.
 func (client *Client) Request(ctx context.Context, method, path, contentType string, body io.Reader, result any) error {
 	if client.kind != "" && path != "/v1/identity" && path != "/v1/keys" && path != "/v1/claim" {
-		// A helper is kept among the services. The kind makes an empty store
-		// on the node one of this kind, and has a node refuse a name that it
-		// holds as the other.
+		// Helpers share service storage. Kind initializes empty stores and
+		// prevents name collisions across kinds.
 		path = "/v1/services/" + client.app + strings.TrimPrefix(path, "/v1") + "?kind=" + client.kind
 	}
 	req, err := http.NewRequestWithContext(ctx, method, client.baseURL+path, body)
 	if err != nil {
 		return err
 	}
-	// A body read from a file says its length and how to read it again, as
-	// one in memory does.
 	if file, ok := body.(*FileBody); ok {
 		req.ContentLength = file.length
 		req.GetBody = file.again
@@ -228,8 +215,7 @@ func (client *Client) Request(ctx context.Context, method, path, contentType str
 	return nil
 }
 
-// StatusError is a host's answer to a request that failed, with its HTTP
-// status.
+// StatusError preserves the host's HTTP status and error response.
 type StatusError struct {
 	Status  int
 	message string
@@ -237,9 +223,7 @@ type StatusError struct {
 
 func (e StatusError) Error() string { return e.message }
 
-// restartHint says, after an error that a host refused the connection, that
-// the node may be restarting, as it does to upgrade in its update window,
-// and is otherwise empty. GoHost's port for ghost is closed while it starts.
+// A refused connection may mean the deploy port is closed during restart.
 func restartHint(err error, window string) string {
 	if !errors.Is(err, syscall.ECONNREFUSED) {
 		return ""

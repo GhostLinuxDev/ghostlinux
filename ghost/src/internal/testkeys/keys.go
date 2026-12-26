@@ -25,9 +25,8 @@ func DeployKey(t *testing.T, secrets string) (ed25519.PublicKey, ed25519.Private
 	return public, private
 }
 
-// GiveKeyList writes the operator's key list in secrets, as ghost root new
-// would: a new root, and the deploy key in secrets with the deploy scopes.
-// It returns the list's envelope, which an image would carry.
+// GiveKeyList creates an initial root and deploy scopes as ghost root new would,
+// returning the envelope for the image.
 func GiveKeyList(t *testing.T, secrets string) keys.Envelope {
 	t.Helper()
 	root, err := keys.GenerateHybridKey()

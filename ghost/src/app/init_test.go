@@ -44,8 +44,6 @@ func TestInit(t *testing.T) {
 	}
 }
 
-// ghost init keeps a log once it has made the folder an app's, and none in a
-// folder it refuses.
 func TestInitKeepsLog(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)

@@ -30,8 +30,7 @@ func (s *Server) activate(w http.ResponseWriter, r *http.Request) {
 	s.beginActivation(w, signed)
 }
 
-// candidateConfigHash identifies the config a release activated now would
-// start with. The caller holds mu.
+// Caller holds mu. Hash the config a new activation would use.
 func (s *Server) candidateConfigHash() (string, error) {
 	var data []byte
 	path := ConfigPath(s.Root, true)
@@ -49,8 +48,7 @@ func validHealth(path string, timeout time.Duration) bool {
 	return timeout > 0 && timeout <= time.Minute && strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "//")
 }
 
-// beginActivation starts the activation a verified intent asks for. An
-// intent is accepted once, and only for the config now waiting on the host.
+// Accept each verified intent once and only for the pending config.
 func (s *Server) beginActivation(w http.ResponseWriter, signed verifiedIntent) {
 	id, healthPath := signed.Release, signed.HealthPath
 	// checkActivation has checked the timeout.
@@ -97,8 +95,7 @@ func (s *Server) beginActivation(w http.ResponseWriter, signed verifiedIntent) {
 		fail(w, 500, "storage", "could not read the volume")
 		return
 	}
-	// A staged config, or another volume, restarts the running release to
-	// apply it.
+	// Config or volume changes require restarting even the same release.
 	if s.running == id && !s.configPending() && signed.Volume == volume {
 		w.WriteHeader(http.StatusAccepted)
 		return
@@ -164,14 +161,9 @@ func (s *Server) beginActivation(w http.ResponseWriter, signed verifiedIntent) {
 // ErrBusy means another activation is in progress.
 var ErrBusy = errors.New("another release is being activated")
 
-// Revert switches back to the previous release because the running release,
-// failed, keeps crashing. It repeats the health check that release passed
-// and returns once the switch has started. The failed release stays on disk
-// until the next successful activation, but is no longer a rollback target.
-//
-// No intent signs this switch, so it never applies a staged config, which a
-// client may send without one. The previous release starts with the
-// stored config, and a staged one is deleted.
+// Revert rechecks the previous release and returns once rollback starts. The
+// failed release stays on disk but loses rollback eligibility. Without a signed
+// intent, discard staged config and use the stored one.
 func (s *Server) Revert(failed, reason string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

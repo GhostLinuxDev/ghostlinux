@@ -20,25 +20,20 @@ import (
 const tlsDir = "/tls"
 
 const (
-	// failureEvery bounds how often a failure to get one name's
-	// certificate is sent as an event. Each connection asks again, and
-	// autocert tries again a minute after a failure.
+	// Throttle failure events per name because every connection asks for a
+	// certificate.
 	failureEvery = time.Hour
 	// checkEvery is how often Watch checks the certificates' expiry.
 	checkEvery = 24 * time.Hour
-	// firstCheck is how long after boot Watch first checks, once the
-	// proxy is serving.
+	// Wait for the proxy to start serving before checking.
 	firstCheck = 5 * time.Minute
-	// ExpiryWarning is how long before a certificate expires Watch warns.
-	// autocert renews 30 days before, so a certificate this close to
-	// expiry has failed to renew for over two weeks.
+	// autocert renews 30 days ahead. A warning means renewal has failed for
+	// over two weeks.
 	ExpiryWarning = 14 * 24 * time.Hour
 )
 
-// Certificates returns the Let's Encrypt certificate for host and for each
-// of names, getting one when a client first asks for it. The proxy owns the ACME cache. A
-// failure to get one of these names' certificates is sent as an event, at
-// most once an hour for each name.
+// Certificates obtains Let's Encrypt certificates on demand using the proxy's ACME
+// cache. Failures generate at most one event per name per hour.
 func Certificates(host string, names []string) func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 	allowed := append([]string{host}, names...)
 	manager := &autocert.Manager{
@@ -65,10 +60,7 @@ func Certificates(host string, names []string) func(*tls.ClientHelloInfo) (*tls.
 	}
 }
 
-// reportFailure sends an event for a failure to get the certificate for
-// name, if it is one of the node's own names and none has been sent for it
-// in the last hour. A scanner asks for names the node does not have, or
-// none, and those are left out.
+// Throttle failures per configured name and ignore unknown names.
 func reportFailure(failures *ratelimit.Limiter, allowed []string, name string, err error, now time.Time) bool {
 	name = strings.ToLower(strings.TrimSuffix(name, "."))
 	if !slices.ContainsFunc(allowed, func(a string) bool { return strings.EqualFold(a, name) }) {
@@ -87,10 +79,8 @@ func reportFailure(failures *ratelimit.Limiter, allowed []string, name string, e
 	return true
 }
 
-// Watch checks the certificate get returns for each of names a few minutes
-// after it starts and then once a day, until ctx is done, and sends a
-// warning event for one that expires within ExpiryWarning. A name whose
-// certificate cannot be had is reported by get itself.
+// Watch warns about upcoming expiry after startup and daily until cancellation.
+// get reports retrieval failures.
 func Watch(ctx context.Context, get func(*tls.ClientHelloInfo) (*tls.Certificate, error), names []string) {
 	wait := firstCheck
 	for {
@@ -118,9 +108,8 @@ func Watch(ctx context.Context, get func(*tls.ClientHelloInfo) (*tls.Certificate
 	}
 }
 
-// probe is a ClientHello for name from a client that supports ECDSA, as
-// every browser does, so that autocert returns the certificate it serves to
-// them rather than getting an RSA one.
+// Advertise ECDSA like a browser so autocert probes the served certificate without
+// requesting an RSA one.
 func probe(name string) *tls.ClientHelloInfo {
 	return &tls.ClientHelloInfo{
 		ServerName:        name,
@@ -131,8 +120,7 @@ func probe(name string) *tls.ClientHelloInfo {
 	}
 }
 
-// expiring returns a warning event if the certificate for name expires
-// within ExpiryWarning of now, and nil if it does not.
+// expiring returns nil outside the expiry warning window.
 func expiring(name string, cert *tls.Certificate, now time.Time) (*events.Event, error) {
 	leaf := cert.Leaf
 	if leaf == nil {

@@ -19,8 +19,6 @@ func init() {
 	passphrase.Rounds = 1000
 }
 
-// answers replaces the passphrase prompt with replies given in turn, and
-// returns a count of the times ghost asked.
 func answers(t *testing.T, replies ...string) *int {
 	t.Helper()
 	asked := new(int)

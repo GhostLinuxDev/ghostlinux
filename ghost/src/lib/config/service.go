@@ -10,21 +10,16 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 )
 
-// serviceFileName is the app's settings and secrets, relative to its
-// folder. ghost sends it with every deploy, and only the app reads it.
+// Only the app receives this file on deploy.
 const serviceFileName = "secrets/app.env"
 
-// oldServiceFileName is what serviceFileName was called before. ghost
-// refuses to deploy while it is there, so that an app is never sent an empty
-// config because its file was not renamed.
+// Reject the legacy filename to avoid silently deploying an empty config.
 const oldServiceFileName = "secrets/env"
 
 // maxServiceConfig matches the limit the host enforces.
 const maxServiceConfig = 64 << 10
 
-// ReadService returns the service's config, or false when it has none.
-// The file holds secrets, so it and its folder must be private, and Git must
-// ignore it.
+// ReadService requires private, Git-ignored config and returns false if absent.
 func ReadService(dir string) ([]byte, bool, error) {
 	old := filepath.Join(dir, oldServiceFileName)
 	if Exists(old) {
@@ -33,8 +28,7 @@ func ReadService(dir string) ([]byte, bool, error) {
 	return readPrivateFile(dir, serviceFileName)
 }
 
-// readPrivateFile returns a file of secrets in the app's folder, or false when
-// there is none. It and its folder must be private, and Git must ignore it.
+// readPrivateFile requires a Git-ignored file in private storage if present.
 func readPrivateFile(dir, name string) ([]byte, bool, error) {
 	path := filepath.Join(dir, name)
 	info, err := os.Lstat(path)

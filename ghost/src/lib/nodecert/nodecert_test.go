@@ -31,8 +31,6 @@ func nodeRequest(t *testing.T) (*x509.CertificateRequest, *ecdsa.PrivateKey) {
 	return request, key
 }
 
-// checkNode checks the certificates a node presents as Go does when ghost
-// connects to name, trusting signers.
 func checkNode(t *testing.T, presented []*x509.Certificate, signers []ed25519.PublicKey, name string) error {
 	t.Helper()
 	config, err := deploykey.NodeClient(signers, name)
@@ -48,8 +46,6 @@ func checkNode(t *testing.T, presented []*x509.Certificate, signers []ed25519.Pu
 	return err
 }
 
-// TestNodeIssuer signs node certificates with the deploy key, and checks
-// them as ghost does when it connects.
 func TestNodeIssuer(t *testing.T) {
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	testutil.NoError(t, err)

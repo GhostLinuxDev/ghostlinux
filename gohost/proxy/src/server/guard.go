@@ -16,29 +16,21 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/route"
 )
 
-// The guard on a node that faces the public. It is fixed, and is a ceiling
-// for floods and a filter for scanners: an app's own rules, such as proxyd's,
-// belong behind it. Every count is kept in memory and starts again when
-// GoHost restarts.
+// The public guard caps floods and filters probes before app-specific rules.
+// Counters reset on restart.
 const (
-	// requestLimit is how many requests one address may send in each
-	// requestWindow. It is far above what a browser sends, and leaves room
-	// for a service such as logd, whose producers each send from one address.
+	// Leave room for high-volume producers sharing one address.
 	requestLimit  = 10000
 	requestWindow = time.Minute
-	// allowedProbes is how many requests for scanner paths or malformed
-	// paths one address may send in each probeWindow. The next one bans it.
+	// Ban an address on the first probe over this window's allowance.
 	allowedProbes = 4
 	probeWindow   = time.Minute
-	// banLength is how long a banned address is refused, before its
-	// connections reach TLS.
+	// Reject banned addresses before TLS.
 	banLength = 10 * time.Minute
-	// maxBodyBytes is the largest request body that reaches an app, unless
-	// its release asks for another limit. It is a ceiling, far above what an
-	// app should accept, and an app or proxyd should set its own lower limit.
+	// Releases can override the default body ceiling. Apps should enforce
+	// their own lower limits.
 	maxBodyBytes = 100 << 20
-	// maxBans is how many addresses are banned at once, which bounds the
-	// memory a scanner with many addresses can take.
+	// Bound memory use across many source addresses.
 	maxBans = 4096
 )
 
@@ -51,13 +43,9 @@ var (
 	unreportedBans atomic.Int64
 )
 
-// appLimits are the limits the active release asked for, which SetLimits
-// sets.
 var appLimits atomic.Pointer[route.Limits]
 
-// SetLimits makes limits those of every request from now on, in place of
-// maxBodyBytes, ReadTimeout and WriteTimeout where it sets one. GoHost sends
-// them with the address of each release it routes to, and has checked them.
+// SetLimits applies validated release overrides to subsequent requests.
 func SetLimits(limits route.Limits) {
 	appLimits.Store(&limits)
 }
@@ -71,10 +59,7 @@ func bodyLimit() int64 {
 	return limits.MaxRequestBytes
 }
 
-// allowTime gives a request the time the active release asked for, to send
-// its body and to be answered, in place of the server's ReadTimeout and
-// WriteTimeout. Like them it covers the whole request and does not start
-// again while data moves.
+// The override covers the whole transfer. Progress never resets deadlines.
 func allowTime(w http.ResponseWriter) {
 	limits := appLimits.Load()
 	if limits == nil || limits.RequestTimeout <= 0 {
@@ -91,12 +76,9 @@ func allowTime(w http.ResponseWriter) {
 	}
 }
 
-// guard refuses requests that no app should see before they reach next: a
-// path that only scanners ask for gets a 404, a malformed path a 400, a body
-// declared larger than the limit a 413, and an address past its limit a 429.
-// A body that does not declare its size is cut off at the limit, which is
-// maxBodyBytes unless the active release asked for another. An address that
-// keeps probing is banned, and its connections are then closed before TLS.
+// Reject scanner paths, malformed requests, oversized bodies and excess traffic
+// before forwarding. Cap unknown-length bodies while reading and block repeat
+// probes before TLS.
 func guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// An IPv4 address, or an IPv6 /64, as for the connection limits.
@@ -133,17 +115,14 @@ func guard(next http.Handler) http.Handler {
 	})
 }
 
-// scannerNames are path segments, anywhere in a path, that name files a
-// server should never serve.
+// Match scanner names in any path segment.
 var scannerNames = []string{".git", ".svn", ".hg", ".aws", ".ssh", ".htaccess", ".htpasswd", ".ds_store"}
 
-// scannerRoots are first path segments that scanners try, for software no
-// GoHost app is.
+// Match these scanner targets only at the path root.
 var scannerRoots = []string{"wp-admin", "wp-content", "wp-includes", "phpmyadmin", "cgi-bin", "actuator", "server-status"}
 
-// probe returns the status for a request to path, which is already decoded
-// once, that only a scanner or an attack would send: 400 for a malformed path
-// and 404 for a scanner path. It returns 0 for a path to pass on.
+// For a once-decoded path, return 400 for malformed input, 404 for probes or zero
+// to forward.
 func probe(path string) int {
 	if strings.ContainsAny(path, "\x00\\") {
 		return http.StatusBadRequest
@@ -171,8 +150,6 @@ func probe(path string) int {
 	return 0
 }
 
-// countProbe counts a probe from address, and bans the address when it has
-// sent too many.
 func countProbe(address string, now time.Time) {
 	if probes.Check(address, now) == 0 {
 		return
@@ -181,8 +158,7 @@ func countProbe(address string, now time.Time) {
 	reportBan(address, now)
 }
 
-// reportBan logs and sends an event about a ban, at most once a minute for
-// the whole node, counting the bans since the last.
+// Aggregate bans into at most one event per node per minute.
 func reportBan(address string, now time.Time) {
 	unreportedBans.Add(1)
 	if banEvents.Check("", now) != 0 {
@@ -204,8 +180,7 @@ type banList struct {
 	until map[string]time.Time
 }
 
-// add bans address from now for banLength. A full list forgets the bans that
-// have ended, or failing that, one picked from the map's varying order.
+// When full, evict expired bans first, then an arbitrary entry.
 func (b *banList) add(address string, now time.Time) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

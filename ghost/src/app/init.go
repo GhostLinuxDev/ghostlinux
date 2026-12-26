@@ -15,11 +15,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/operator"
 )
 
-// ghost init
-// Makes dir an app's folder: it writes ghost.json, a Makefile that builds a
-// Go app when the folder has none, and with keys a deploy key, and says what
-// it made, or with asJSON the same as JSON. Once dir is an app's folder it
-// starts log, headed by the command line in args.
+// Start logging only after the directory becomes an app.
 func runInit(log *outputlog.Log, args []string, dir string, keys, asJSON bool) error {
 	publicKey, makefile, err := initialize(dir, keys)
 	if err != nil {
@@ -45,8 +41,6 @@ func runInit(log *outputlog.Log, args []string, dir string, keys, asJSON bool) e
 	return nil
 }
 
-// makefileName is the Makefile ghost init writes for a Go app when the
-// folder has none.
 const makefileName = "Makefile"
 
 const goMakefile = `# ghost build and ghost deploy run make ghost-build, which must write a static
@@ -57,9 +51,8 @@ ghost-build:
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -mod=readonly -ldflags='-s -w' -o bin/app .
 `
 
-// initialize writes ghost.json, and a Makefile that builds a Go app when the
-// folder has none, which it reports in makefile. With keys it also makes a
-// deploy key, and returns its public key.
+// initialize creates ghost.json, adds a missing Makefile and optionally generates
+// a deploy key.
 func initialize(dir string, keys bool) (publicKey string, makefile bool, err error) {
 	err = config.CheckRuntime(dir)
 	if err != nil {
@@ -87,8 +80,7 @@ func initialize(dir string, keys bool) (publicKey string, makefile bool, err err
 		return "", false, err
 	}
 	if keys {
-		// A new ghost.json names no secrets folder, so the key goes in the
-		// operator's.
+		// New apps default to the operator's secrets folder.
 		secrets, err := operator.Dir()
 		if err == nil {
 			publicKey, err = signing.Generate(secrets)

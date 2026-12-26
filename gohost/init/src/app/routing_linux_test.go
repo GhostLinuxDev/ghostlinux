@@ -78,8 +78,7 @@ func TestProxySnapshotAndBackpressure(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	h := supervisor{ctx: ctx, target: route.Target{Port: 31000}}
-	// The child holds fd 3 open without reading. Even a full pipe cannot
-	// block the supervisor. Init must kill the stalled proxy and retain state.
+	// A stalled proxy must be killed without blocking init or losing state.
 	done := make(chan error, 1)
 	go func() { done <- h.runProxy(exec.Command("sleep", "30")) }()
 	for {

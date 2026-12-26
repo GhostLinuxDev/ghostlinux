@@ -1,22 +1,11 @@
-# Says which kernel option caused each compiled source file to be built, by
-# reading the kernel's own Makefiles. build-kernel.sh runs it after a build.
+# awk -f kernel-option-lines.awk -v root=<source tree> -v config=<.config> < list
 #
-#   awk -f kernel-option-lines.awk -v root=<source tree> -v config=<.config> < list
+# Read one relative source path per line. Emit the nearest controlling kernel
+# option, line count and path as tab-separated fields. Search parent Makefiles
+# for unguarded objects and mark unconditional files "always built".
 #
-# The list on standard input names one compiled source file a line, relative
-# to the tree, such as ./drivers/scsi/sd.c. Each output line holds the option,
-# the file's line count and its path, separated by tabs.
-#
-# A file belongs to the nearest option that guards it: the one on its own
-# line in its folder's Makefile, such as obj-$(CONFIG_BLK_DEV_SD) += sd.o, or
-# else the one that guards its folder in the Makefile above, and so on up. A
-# file with no option on the way up is "always built". This is an estimate: a
-# file two options ask for goes to the first one found, and headers are not
-# counted.
-#
-# With -v strict=1 a file that no Makefile names is left out, which turns a
-# list of every source file into a guess at the ones a build compiles. That is
-# for testing this script without a build.
+# Estimates exclude headers and use the first matching option. For tests
+# without a build, -v strict=1 skips files absent from Makefiles.
 
 BEGIN {
 	while ((getline line < config) > 0) {
@@ -62,8 +51,7 @@ function basename(p) {
 	return p
 }
 
-# owner returns the option that guards the object or folder named token in
-# dir's Makefile, looking further up when that Makefile names no option.
+# Search parent Makefiles for the nearest controlling option.
 function owner(dir, token, depth,    entry, parts, base, option) {
 	load(dir)
 	if (!((dir, token) in entries) && dir != ".") {
@@ -86,8 +74,7 @@ function owner(dir, token, depth,    entry, parts, base, option) {
 	if (base ~ /^(obj|lib|core|libs|drivers|head|extra|always)$/ || depth > 8) {
 		return above(dir)
 	}
-	# The object is one part of a larger one, as in ext4-y += inode.o. The
-	# larger one has its own line.
+	# Follow composite objects such as ext4-y to their own rule.
 	return owner(dir, base ".o", depth + 1)
 }
 
@@ -109,8 +96,7 @@ function above(dir,    parent) {
 	return owner(parent, basename(dir) "/", 0)
 }
 
-# load reads dir's Kbuild file or Makefile once and records, for each object
-# and folder it names, the variable it was added to and the option on it.
+# Cache Kbuild or Makefile assignments and guards per directory.
 function load(dir,    file, line, more, depth, stack, i, active, condition, lhs, rhs, option, base, n, words, word, sub_dir, where) {
 	if (dir in loaded) {
 		return
@@ -219,8 +205,7 @@ function load(dir,    file, line, more, depth, stack, i, active, condition, lhs,
 	close(file)
 }
 
-# guard returns the option a conditional line tests for, "" when it tests
-# something else, and "!" when it tests that an option is off.
+# Return the tested option, "!" for a disabled test or "" for other conditions.
 function guard(line,    option) {
 	if (!match(line, /CONFIG_[A-Za-z0-9_]+/)) {
 		return ""

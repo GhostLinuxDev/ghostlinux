@@ -12,8 +12,6 @@ import (
 
 var builtTag string
 
-// triedRelease reports whether GRUB booted a new kernel and initramfs once,
-// from gohost.try=release on the kernel command line.
 func triedRelease() bool {
 	cmdline, err := os.ReadFile("/proc/cmdline")
 	if err != nil {

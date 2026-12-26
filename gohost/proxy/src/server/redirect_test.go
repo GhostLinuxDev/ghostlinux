@@ -11,8 +11,6 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/ratelimit"
 )
 
-// collectRefused returns the events sent for refused requests, with a new
-// limit of one a minute.
 func collectRefused(t *testing.T) *[]events.Event {
 	var sent []events.Event
 	send, limit := sendEvent, refusedEvents
@@ -48,8 +46,7 @@ func TestRedirect(t *testing.T) {
 	}
 }
 
-// A request refused for its method is told to use HTTPS, and reported once a
-// minute without its query, headers or body.
+// Reports must exclude queries, headers and bodies.
 func TestRedirectReportsRefused(t *testing.T) {
 	sent := collectRefused(t)
 	server := SetupRedirect("app.test", nil, nil)
@@ -114,8 +111,6 @@ func TestRedirectNames(t *testing.T) {
 	}
 }
 
-// With the app given, a request from this machine reaches it, whatever its
-// method or host, and every other request is still only redirected.
 func TestRedirectForwardsLocalRequests(t *testing.T) {
 	collectRefused(t)
 	var reached []string

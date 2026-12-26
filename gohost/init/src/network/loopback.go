@@ -10,9 +10,7 @@ import (
 	"unsafe"
 )
 
-// BringUpLoopback makes 127.0.0.1 usable. GoHost reaches an app on a loopback
-// port, and nothing else on the node configures the interface. The kernel
-// usually brings it up while configuring eth0, so this is mostly a safeguard.
+// BringUpLoopback ensures apps are reachable even if eth0 setup skipped it.
 func BringUpLoopback() error {
 	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_DGRAM, 0)
 	if err != nil {
@@ -46,13 +44,10 @@ func bringUp(fd int, name string) error {
 	return nil
 }
 
-// privateCard is the network card a node's private address goes on. The
-// kernel configures eth0, the public one, from DHCP, and configures no other.
+// Kernel DHCP configures only the public interface.
 const privateCard = "eth1"
 
-// configurePrivate gives the node's second network card its address on a
-// private network and brings it up. The kernel then routes that network's
-// addresses through the card, and everything else still leaves by eth0.
+// The private subnet uses the second interface. Default traffic stays on eth0.
 func configurePrivate(prefix netip.Prefix) error {
 	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_DGRAM, 0)
 	if err != nil {
@@ -73,11 +68,8 @@ func configurePrivate(prefix netip.Prefix) error {
 	return bringUp(fd, privateCard)
 }
 
-// setAddress sets an interface's IPv4 address or netmask, whichever the
-// ioctl command names.
 func setAddress(fd int, name string, command uintptr, address [4]byte) error {
-	// struct ifreq: a 16 byte interface name, then a union holding a struct
-	// sockaddr_in.
+	// ifreq starts with a 16-byte name, then a union with sockaddr_in.
 	var request struct {
 		name    [syscall.IFNAMSIZ]byte
 		family  uint16

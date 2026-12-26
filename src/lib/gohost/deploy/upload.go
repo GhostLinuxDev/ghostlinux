@@ -15,24 +15,18 @@ import (
 )
 
 const (
-	// maxUpload bounds the executable of an app, a background service or a
-	// helper, unless its manifest sets max_release_mb. Few need more.
+	// max_release_mb can override the default executable limit.
 	maxUpload = apprelease.DefaultReleaseBytes
 	// uploadUnit is the size a client has uploadTimeout to send.
 	uploadUnit = 16 << 20
-	// maxUploadFields is room in a request for the manifest, the signature
-	// and the multipart framing.
+	// Reserve space for metadata and multipart framing.
 	maxUploadFields = 128 << 10
 )
 
-// uploadTimeout is how long a client has to send each uploadUnit of a
-// release or a system upgrade, which fits at about 1.1 Mbit/s. It replaces
-// the server's shorter timeouts.
+// Override API deadlines to allow uploads at about 1.1 Mbit/s.
 var uploadTimeout = 2 * time.Minute
 
-// uploadWaitFor is how long a client has to send a release whose executable
-// may be as large as size: uploadTimeout for each uploadUnit, and at least
-// uploadTimeout.
+// Allow one timeout per upload unit, with a minimum of one.
 func uploadWaitFor(size int64) time.Duration {
 	if size <= uploadUnit {
 		return uploadTimeout
@@ -56,9 +50,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer uploading.Unlock()
-	// The executable is written to a staging folder as it arrives, and never
-	// held in memory. The folder becomes the release once it is checked, and
-	// is removed otherwise.
+	// Publish the streamed files only after verification.
 	dir, err := s.stageRelease()
 	if err != nil {
 		log.Printf("GoHost deploy: stage %s release %s: %v", app, id, err)
@@ -97,8 +89,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusCreated)
 }
 
-// readRelease streams the binary into dir and checks the signed metadata
-// against the bytes received. It writes the HTTP error on failure.
+// Stream to dir, check the signed metadata and write HTTP errors on failure.
 func (s *Server) readRelease(w http.ResponseWriter, r *http.Request, dir, app, id string) (map[string][]byte, bool) {
 	executable := &diskField{path: filepath.Join(dir, "app"), mode: 0755}
 	sizes := map[string]int64{"app": maxUpload, "manifest": 64 << 10, "signature": ed25519.SignatureSize}
@@ -141,9 +132,8 @@ func (s *Server) readRelease(w http.ResponseWriter, r *http.Request, dir, app, i
 	return files, true
 }
 
-// Only an authenticated manifest that arrived before the executable can
-// raise its transfer limit. Older clients send the executable first.
-// Always verify the complete release again after reading the last part.
+// Only an authenticated manifest sent first can raise the limit. Older clients
+// send binaries first. Recheck the complete release after the last part.
 func (s *Server) applyUploadLimit(w http.ResponseWriter, limits *fieldLimits, files map[string][]byte) error {
 	if !s.signedBy(files["manifest"], files["signature"]) {
 		return nil

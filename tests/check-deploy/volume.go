@@ -7,18 +7,14 @@ import (
 	"time"
 )
 
-// volumeName is the name of the volume QEMU attaches to the node, which is
-// the serial number of its disk, as a host makes a volume's name.
+// QEMU uses the volume name as the SCSI serial.
 const volumeName = "volume-check"
 
-// volumeGrowth is how much larger the volume's disk is than its filesystem,
-// as after a volume is resized at its host.
+// Simulate a provider expanding the disk beyond the filesystem.
 const volumeGrowth = 16 << 20
 
-// checkVolumeMissing deploys the running release again with its host
-// naming a volume the node does not have, which must not start, then with
-// the one it has, which restarts the same release with it. The app's
-// ghost.json is left naming that one, so every later deploy does.
+// A missing volume must block startup. Retry with the attached volume and keep it
+// in ghost.json for later deploys.
 func (c *checker) checkVolumeMissing(running string) error {
 	if c.volumeSource == "" {
 		c.step("--  volume checks skipped: no -volume image")
@@ -36,8 +32,7 @@ func (c *checker) checkVolumeMissing(running string) error {
 	if !strings.Contains(err.Error(), "volume-missing") {
 		return fmt.Errorf("a release that names a missing volume failed without naming it: %w", err)
 	}
-	// The release was uploaded and then failed to start, so the node went
-	// back to the one it was running.
+	// Failed startup restores the previous release.
 	state, err := c.status()
 	if err != nil {
 		return err
@@ -70,8 +65,7 @@ func (c *checker) checkVolumeMissing(running string) error {
 		return fmt.Errorf("after naming the volume: current %q, activation %+v, volume %+v; want %q active on %s, with its size",
 			state.Current, state.Activation, state.Volume, running, volumeName)
 	}
-	// The filesystem was made for a disk volumeGrowth smaller, so it is
-	// larger than that disk only if GoHost grew it.
+	// Only filesystem growth can exceed the original disk size.
 	if state.Volume.Size <= c.volumeSourceBytes {
 		return fmt.Errorf("the volume's filesystem is %d bytes, on a disk of %d: it was not grown from the %d it was made with",
 			state.Volume.Size, c.volumeSourceBytes+volumeGrowth, c.volumeSourceBytes)
@@ -98,9 +92,7 @@ func (c *checker) appData() (string, error) {
 	}
 }
 
-// checkVolume checks that the app whose release names the volume finds it
-// at /data, as its own, and can write to it. first is the first release that
-// named the volume the node has, and so the one that wrote to it.
+// The first writer at /data identifies the original release.
 func (c *checker) checkVolume(first string) error {
 	if c.volumeSource == "" {
 		return nil
@@ -119,8 +111,6 @@ func (c *checker) checkVolume(first string) error {
 	return nil
 }
 
-// checkVolumeAfterRestart checks that what the app wrote to its volume is
-// still there once the node has restarted.
 func (c *checker) checkVolumeAfterRestart() error {
 	if c.volumeSource == "" {
 		return nil

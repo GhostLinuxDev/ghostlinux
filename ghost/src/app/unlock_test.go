@@ -29,8 +29,6 @@ func TestUnlock(t *testing.T) {
 		t.Errorf("unlock for a second: %v", err)
 	}
 
-	// The knock goes to the host's address over UDP; the node itself is on
-	// a pipe.
 	knocks, err := net.ListenPacket("udp", "127.0.0.1:0")
 	testutil.NoError(t, err)
 	defer knocks.Close()

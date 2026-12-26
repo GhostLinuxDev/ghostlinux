@@ -35,8 +35,8 @@ func readPowerEvents(path string, shutdown func()) {
 	}
 	defer file.Close()
 
-	// Linux x86-64 input_event contains two 64-bit timestamp fields,
-	// a 16-bit type, a 16-bit code, and a 32-bit value.
+	// Linux amd64 input_event has a 16-byte timestamp, then a 16-bit type and
+	// code and a 32-bit value.
 	const evKey, keyPower, pressed = 1, 116, 1
 	var event [24]byte
 	for {

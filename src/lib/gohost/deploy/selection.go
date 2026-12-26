@@ -13,13 +13,10 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/storage"
 )
 
-// ErrNoRelease means the store has no selection, as on a new node before its
-// first deploy.
+// ErrNoRelease indicates an empty selection before first deploy.
 var ErrNoRelease = errors.New("no release has been deployed")
 
-// Selected returns the release to start at boot from the store at root. It
-// returns an error if the selection or that release is unusable, along with
-// the release ID when the selection names one.
+// Selected returns the boot release ID even on validation failure if known.
 func Selected(root string) (string, error) {
 	store := &Server{Root: root}
 	current, _, err := store.selection()
@@ -36,8 +33,6 @@ func Selected(root string) (string, error) {
 	return current, nil
 }
 
-// selection reads the current release and the previous one, which is empty
-// before a second activation.
 func (s *Server) selection() (string, string, error) {
 	data, err := os.ReadFile(filepath.Join(s.Root, "selection"))
 	if err != nil {
@@ -50,8 +45,7 @@ func (s *Server) selection() (string, string, error) {
 	return lines[0], lines[1], nil
 }
 
-// checkReleaseLayout checks only the directory and executable mode.
-// Trust.Release checks the signed contents before the executable runs.
+// Check layout and mode here. Trust.Release verifies contents before execution.
 func (s *Server) checkReleaseLayout(id string) error {
 	if !apprelease.ValidName(id) {
 		return errors.New("invalid release ID")
@@ -68,8 +62,7 @@ func (s *Server) checkReleaseLayout(id string) error {
 	return nil
 }
 
-// retainedReleases keeps the release being activated and the most recent
-// other release from history, which becomes the rollback target.
+// Retain the newest distinct predecessor for rollback.
 func retainedReleases(active string, history ...string) [2]string {
 	keep := [2]string{active}
 	for _, id := range history {
@@ -106,8 +99,8 @@ func (s *Server) saveSelection(keep [2]string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	// The selection has already changed after rename. Keep the live choice
-	// consistent with it even if the final directory sync reports an error.
+	// Rename made the selection visible. Keep runtime state consistent even if
+	// directory sync fails.
 	if err := storage.SyncDir(s.Root); err != nil {
 		log.Printf("GoHost deploy: sync release selection: %v", err)
 		return false, nil

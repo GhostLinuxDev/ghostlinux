@@ -13,18 +13,13 @@ import (
 )
 
 const (
-	// volumeFile names the volume the running release keeps its data on. A
-	// store with none has no volume.
 	volumeFile = "volume"
-	// stagedVolumeFile names the volume the next activation uses, which is
-	// kept once that activation succeeds. It is empty for none.
+	// Promote the staged volume on success. Empty means no volume.
 	stagedVolumeFile = "volume.next"
 )
 
-// VolumeName returns the volume a new process of the store at root keeps
-// its data on, or "" for none. A candidate gets the volume its deploy named.
-// A restart of the running release, and a rollback, keep the volume it
-// passed its health check with: the volume is the host's, not a release's.
+// VolumeName uses the deploy's volume for candidates or "" for none. Restarts and
+// rollbacks retain the host's last healthy volume.
 func VolumeName(root string, candidate bool) (string, error) {
 	names := []string{volumeFile}
 	if candidate {
@@ -47,14 +42,12 @@ func VolumeName(root string, candidate bool) (string, error) {
 	return "", nil
 }
 
-// stageVolume records the volume the next activation uses, "" for none.
-// The caller holds mu.
+// Caller holds mu. Stage "" to detach the volume.
 func (s *Server) stageVolume(volume string) error {
 	return WriteFileSynced(s.Root, stagedVolumeFile, []byte(volume))
 }
 
-// volumeReport is the volume the running release keeps its data on, for
-// status: its name, and its size and free space in bytes once mounted.
+// Report mounted capacity and free space in bytes.
 type volumeReport struct {
 	Name string `json:"name"`
 	Size int64  `json:"size,omitempty"`

@@ -40,8 +40,7 @@ func kernelRelease() string {
 	return string(release)
 }
 
-// setupUpdates wires upgrades before serving requests. The callback runs
-// once the API listens, before it accepts the first upload.
+// setupUpdates runs its callback after binding and before the first upload.
 func setupUpdates(ctx context.Context, store *deploy.Server, tried bool) func() {
 	built, err := builtRelease(builtTag)
 	if err != nil {
@@ -78,10 +77,9 @@ func setupUpdates(ctx context.Context, store *deploy.Server, tried bool) func() 
 	}
 	store.Release = updates.Push
 	store.Updates = func() any { return updates.Status() }
-	// A node that reaches its deploy API on a new file keeps it, before the
-	// API takes an upload that could replace that file. One that does not
-	// runs its current files at the next boot. A release is kept only if
-	// the app that ran before runs again on it, too.
+	// Commit trial boot files before uploads can replace them. Require API
+	// readiness and, for a release, recovery of the previously running app.
+	// Otherwise the next boot falls back.
 	return func() {
 		bootErr := store.BootError
 		kept := false
@@ -115,8 +113,7 @@ func setupUpdates(ctx context.Context, store *deploy.Server, tried bool) func() 
 	}
 }
 
-// updateClient returns the HTTP client the update client fetches with: the
-// public CAs, and the node's update CA if its settings give one.
+// Trust public CAs plus the node's optional update CA.
 func updateClient(node settings.Node) (*http.Client, error) {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	if node.UpdateCA != "" {

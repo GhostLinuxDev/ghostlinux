@@ -53,8 +53,7 @@ func homeHandler(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// nodeFacts describes the node. The app's root has no /proc, so the kernel
-// is asked through uname and sysinfo.
+// Use uname and sysinfo because the app has no /proc.
 func nodeFacts() []fact {
 	node := readNode()
 	facts := []fact{
@@ -87,9 +86,7 @@ type nodeInfo struct {
 	freeMemory  uint64
 }
 
-// appMemory is the memory the Go runtime holds from the kernel, less what it
-// has handed back: close to the canary's resident size, which it cannot read
-// without /proc.
+// appMemory approximates resident memory from Go runtime stats without /proc.
 func appMemory() uint64 {
 	samples := []metrics.Sample{
 		{Name: "/memory/classes/total:bytes"},
@@ -108,12 +105,9 @@ func appMemory() uint64 {
 	return total - released
 }
 
-// formatMemory describes the node's memory in megabytes, such as
-// "512MB Total Kernel:138MB App:8MB Free:366MB". total is the memory
-// the kernel manages, and the line gives the memory installed. Without /proc
-// the canary cannot see the kernel's own use, so Kernel is what is neither
-// free nor the app's: what boot reserved, the kernel, its file cache, GoHost
-// and any other apps.
+// formatMemory reports estimated installed memory. Without /proc, Kernel includes
+// everything outside free and app memory, including boot reservations, file cache,
+// GoHost and other apps.
 func formatMemory(total, free, app uint64) string {
 	installed := installedMemory(total)
 	kernel := uint64(0)
@@ -124,11 +118,8 @@ func formatMemory(total, free, app uint64) string {
 		installed>>20, kernel>>20, app>>20, free>>20)
 }
 
-// installedMemory guesses the memory installed from the memory the kernel
-// manages, which lacks what boot reserved: the kernel's image, its map of
-// pages and the firmware's regions, a few percent. Machines have a power of
-// two of memory or one and a half times one, such as 512MB, 768MB or 1GB,
-// so the next such size up is the one installed.
+// installedMemory rounds usable memory up to allow for boot reservations. It
+// assumes RAM sizes are powers of two or 1.5 times a power of two.
 func installedMemory(total uint64) uint64 {
 	for size := uint64(64 << 20); size != 0; size <<= 1 {
 		if total <= size {
@@ -141,8 +132,6 @@ func installedMemory(total uint64) uint64 {
 	return total
 }
 
-// formatUptime gives a duration in days, hours and minutes, such as
-// "3d 4h 12m".
 func formatUptime(d time.Duration) string {
 	minutes := int(d / time.Minute)
 	days, minutes := minutes/(24*60), minutes%(24*60)

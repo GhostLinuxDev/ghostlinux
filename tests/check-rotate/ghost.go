@@ -21,8 +21,7 @@ import (
 // passphrase seals the check's roots. They are thrown away with the check.
 const passphrase = "check-rotate roots are thrown away"
 
-// deployKey is one of the check's own deploy keys, kept outside the
-// secrets folder ghost reads.
+// Keep test keys outside ghost's active secrets folder.
 type deployKey struct {
 	label  string
 	dir    string
@@ -38,8 +37,6 @@ func (k *deployKey) encoded() string {
 	return keys.Ed25519Key(k.public).String()
 }
 
-// newDeployKey makes a deploy key with no passphrase, in the files ghost
-// writes: the seed, and the public key beside it.
 func newDeployKey(dir, label string) (*deployKey, error) {
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -61,8 +58,6 @@ func newDeployKey(dir, label string) (*deployKey, error) {
 	return key, nil
 }
 
-// useDeployKey makes key the one ghost signs and connects with, as an
-// operator does by putting it in the secrets folder.
 func (c *checker) useDeployKey(key *deployKey) error {
 	dir := filepath.Join(c.secrets, "deploy")
 	err := os.MkdirAll(dir, 0700)
@@ -83,8 +78,6 @@ func (c *checker) useDeployKey(key *deployKey) error {
 	return nil
 }
 
-// prepare copies the image twice, builds ghost, and makes the app's folder
-// with a secrets folder of the check's own.
 func (c *checker) prepare(temp, image string) error {
 	// Only the disposable roots' passphrase belongs in this CLI's environment.
 	c.ghost.Env = append(withoutGhostVariables(os.Environ()),
@@ -116,9 +109,7 @@ func (c *checker) prepare(temp, image string) error {
 	return c.configure(c.app, c.secrets)
 }
 
-// configure writes an app folder's ghost.json, naming secrets, and its
-// Makefile. Its only hosts are the check's own nodes, so the check can never
-// deploy anywhere else.
+// Restrict deployment to test nodes and their own credentials.
 func (c *checker) configure(dir, secrets string) error {
 	hosts := map[string]any{}
 	for _, n := range c.nodes() {
@@ -148,8 +139,7 @@ func (c *checker) configure(dir, secrets string) error {
 	if err != nil {
 		return err
 	}
-	// ghost builds the app with make ghost-build. The build number gives each
-	// of its releases its own hash.
+	// Vary the build number to give each release a unique hash.
 	makefile := fmt.Sprintf("ghost-build:\n\tmkdir -p bin\n\tCGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags='-s -w -X main.build=%s-%d' -o bin/app .\n", c.nonce, c.build)
 	return os.WriteFile(filepath.Join(dir, "Makefile"), []byte(makefile), 0644)
 }
@@ -172,8 +162,6 @@ func withoutGhostVariables(environment []string) []string {
 // madeRoot matches the line on which ghost names a root it made.
 var madeRoot = regexp.MustCompile(`Made root "([a-z0-9-]+)", (\S+)`)
 
-// keys runs ghost root or ghost keys in dir and returns the fingerprint of
-// the root it made, if it made one.
 func (c *checker) keys(dir string, args ...string) (string, error) {
 	output, err := c.run(dir, args...)
 	if err != nil {
@@ -186,9 +174,7 @@ func (c *checker) keys(dir string, args ...string) (string, error) {
 	return string(found[2]), nil
 }
 
-// deploy builds a new release of the app and deploys it to each node in
-// turn, which also gives each node the newest key list. It returns the
-// release.
+// Each deployment propagates the newest key list to both nodes.
 func (c *checker) deploy() (string, error) {
 	c.build++
 	err := c.configure(c.app, c.secrets)
@@ -250,8 +236,6 @@ func (c *checker) status(n *node) (nodeStatus, error) {
 	return status, nil
 }
 
-// expectTrust checks that a node holds version of the operator list, with
-// exactly roots, and a certificate signed by signer.
 func (c *checker) expectTrust(n *node, version uint64, roots []string, signer *deployKey) (nodeStatus, error) {
 	status, err := c.status(n)
 	if err != nil {

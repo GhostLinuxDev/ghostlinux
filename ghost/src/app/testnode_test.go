@@ -59,10 +59,8 @@ func serveTLS(t *testing.T, config *tls.Config, handler http.Handler) {
 	})
 }
 
-// pipeListener hands a server the far ends of socket pairs, so the test
-// needs no port. A socket pair has buffers, as a network connection does: a
-// client that refuses the server's certificate while the server is still
-// sending would hang an unbuffered pipe.
+// Use buffered socket pairs. An unbuffered pipe can deadlock if the client rejects
+// a certificate while the server is still writing.
 type pipeListener struct {
 	conns  chan net.Conn
 	closed chan struct{}
@@ -141,8 +139,7 @@ func served(t *testing.T, node *identity.Node) *x509.Certificate {
 	return certificate.Leaf
 }
 
-// bakedKeyring returns the keyring of a node whose image carried envelope:
-// it holds the list and its roots, as GoHost takes them at boot.
+// bakedKeyring loads roots and the list as GoHost would at boot.
 func bakedKeyring(t *testing.T, envelope keys.Envelope) *keys.Keyring {
 	t.Helper()
 	keyring, err := keys.NewKeyring(nil, nil, func([]byte) error { return nil })
@@ -154,8 +151,6 @@ func bakedKeyring(t *testing.T, envelope keys.Envelope) *keys.Keyring {
 	return keyring
 }
 
-// nodeCertificate returns a certificate for a new node key with names,
-// signed by the deploy key, as ghost enrol gives a node.
 func nodeCertificate(t *testing.T, deploy ed25519.PrivateKey, names ...string) tls.Certificate {
 	t.Helper()
 	request, key := nodeRequest(t)
@@ -164,8 +159,7 @@ func nodeCertificate(t *testing.T, deploy ed25519.PrivateKey, names ...string) t
 	return tls.Certificate{Certificate: [][]byte{certificate.Raw}, PrivateKey: key, Leaf: certificate}
 }
 
-// noUpdates stands for the update client every GoHost this ghost works with
-// has, for a fake node with no updates to report.
+// Simulate a supported node with no updates.
 func noUpdates() any {
 	return map[string]any{}
 }
@@ -182,8 +176,6 @@ func nodeRequest(t *testing.T) (*x509.CertificateRequest, *ecdsa.PrivateKey) {
 	return request, key
 }
 
-// testNode is a new node served over a pipe, with a fake background
-// service, that the app demo in dir has enrolled as the host test.
 type testNode struct {
 	dir     string
 	app     config.App
@@ -216,9 +208,7 @@ func enrolledNode(t *testing.T) *testNode {
 	return &testNode{dir: dir, app: app, options: options, agent: agent}
 }
 
-// serviceFolder makes the folder of a background service named agent, whose
-// make target copies a test executable into bin, and returns it and the
-// service's config.
+// serviceFolder builds a test agent by copying a fixture into bin.
 func serviceFolder(t *testing.T, secrets string, targets map[string]config.Host) (string, config.App) {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "agent")

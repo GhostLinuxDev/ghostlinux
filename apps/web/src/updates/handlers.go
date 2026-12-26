@@ -33,8 +33,7 @@ func HandleChannel(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, served.data)
 }
 
-// HandleReleaseFile serves a checked release's manifest, and redirects to
-// the upstream for a file the manifest names.
+// HandleReleaseFile serves verified manifests and redirects listed downloads.
 func HandleReleaseFile(w http.ResponseWriter, r *http.Request) {
 	tag, name := r.PathValue("tag"), r.PathValue("file")
 	held := feed.manifest(tag)
@@ -51,8 +50,7 @@ func HandleReleaseFile(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	// The tag and name are ones the manifest holds, not what the client
-	// sent, so the redirect can go only to the upstream's own files.
+	// Build redirects only from verified manifest fields.
 	w.Header().Set("Cache-Control", "public, max-age=300")
 	http.Redirect(w, r, feed.Upstream+"/"+held.manifest.Version.Tag()+"/"+name, http.StatusFound)
 }
@@ -67,8 +65,7 @@ func HandleReleases(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, data)
 }
 
-// HandleStatus says when the feed last read its upstream and what each
-// channel names.
+// HandleStatus reports the last sync time and current channels.
 func HandleStatus(w http.ResponseWriter, r *http.Request) {
 	data, err := json.MarshalIndent(feed.Status(), "", "  ")
 	if err != nil {

@@ -15,9 +15,8 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
 )
 
-// Publish attaches the release's files and its signed manifest to its
-// tag's release, and then points channel at it. The channel file goes last,
-// so that it never names files that are not there yet.
+// Publish uploads files and the signed manifest before updating the channel so
+// nodes never see an incomplete release.
 func Publish(root, secrets string, version release.Version, channel string, host Host, out io.Writer) error {
 	signer, keyring, err := releaseSigner(secrets)
 	if err != nil {
@@ -56,9 +55,7 @@ func Publish(root, secrets string, version release.Version, channel string, host
 	return moveChannel(channel, version, release.HashFile(data), signer, keyring, host, out)
 }
 
-// Promote points channel at a release already published, by its
-// manifest there. An older release than the channel names pulls a bad one
-// back.
+// Promote points a channel at a published release, including older versions.
 func Promote(secrets, channel string, version release.Version, host Host, out io.Writer) error {
 	signer, keyring, err := releaseSigner(secrets)
 	if err != nil {
@@ -79,8 +76,7 @@ func Promote(secrets, channel string, version release.Version, host Host, out io
 	return moveChannel(channel, version, release.HashFile(data), signer, keyring, host, out)
 }
 
-// moveChannel signs the next revision of channel's file, naming version and
-// its manifest, and puts it in place of the one published.
+// moveChannel signs and publishes the next channel revision.
 func moveChannel(channel string, version release.Version, manifest string, signer keys.Signer, keyring *keys.Keyring, host Host, out io.Writer) error {
 	dir, err := os.MkdirTemp("", "ghost-channel-")
 	if err != nil {
@@ -122,9 +118,7 @@ func moveChannel(channel string, version release.Version, manifest string, signe
 	return nil
 }
 
-// releaseSigner returns the deploy key as the signer of releases, if the
-// operator's key list lets it sign them, and a keyring that trusts what the
-// list does, to open what is published.
+// Check release scope before returning the signer and keyring.
 func releaseSigner(secrets string) (keys.Signer, *keys.Keyring, error) {
 	err := keylist.CheckReleaseKey(secrets)
 	if err != nil {
@@ -151,8 +145,7 @@ func checkFile(manifest *release.Manifest, name, path string) error {
 	return manifest.Check(name, f)
 }
 
-// ReadChannel downloads and verifies a channel. A missing channel is nil
-// so publish can create its first revision and upgrade can report it.
+// ReadChannel verifies the downloaded channel and returns nil if absent.
 func ReadChannel(host Host, dir, channel string, keyring *keys.Keyring) (*release.Channel, error) {
 	name := channel + ".json"
 	found, err := host.Download(github.ChannelsRelease, name, dir)

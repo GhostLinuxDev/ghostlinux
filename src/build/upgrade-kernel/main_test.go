@@ -47,8 +47,6 @@ func TestVerifyCachedArchive(t *testing.T) {
 	}
 }
 
-// gitRepo makes a repository in a new working folder with the pins and the
-// expected options committed.
 func gitRepo(t *testing.T) {
 	t.Helper()
 	t.Chdir(t.TempDir())

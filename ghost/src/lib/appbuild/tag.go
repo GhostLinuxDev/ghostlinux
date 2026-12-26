@@ -14,18 +14,14 @@ import (
 // releaseBranch is the branch whose commits are tagged as releases.
 const releaseBranch = "main"
 
-// Tag tags the commit a release was built from as <app>_r<n>, where n
-// is one more than the app's highest tag. It returns the tag and whether it
-// was made now. A commit that already has one of the app's tags keeps it, so
-// deploying a release again, or to another host, makes no second tag. A
-// release from ghost's own repository is not tagged, and gets no tag.
+// Tag reuses the app's tag for this commit or creates the next <app>_r<n> and
+// reports whether it was new. It skips ghost's own repository.
 func Tag(dir string, manifest Manifest) (string, bool, error) {
 	revision := manifest.VCSRevision
 	if manifest.VCSDirty {
 		return "", false, errors.New("the release was built with uncommitted changes")
 	}
-	// A copy of an app in an ignored folder, as the checks make, builds with
-	// the revision of the repository around it, which does not hold its code.
+	// Ignored copies inherit the parent repository's revision.
 	tracked, err := repo.Git(dir, "ls-files", "--", ".")
 	if err != nil {
 		return "", false, err
@@ -71,8 +67,7 @@ func Tag(dir string, manifest Manifest) (string, bool, error) {
 	return tag, true, nil
 }
 
-// OnThisMachine reports whether every named host is on this machine, as a
-// node in QEMU is. A deploy to those alone is a test, and is not tagged.
+// OnThisMachine identifies local-only test deployments, which skip tagging.
 func OnThisMachine(app config.App, names []string) bool {
 	for _, name := range names {
 		address := app.Hosts[name].Address
@@ -91,8 +86,7 @@ func OnThisMachine(app config.App, names []string) bool {
 	return true
 }
 
-// releaseNumber returns the number of a release tag with this prefix, or 0
-// for any other tag.
+// releaseNumber returns zero for unrelated tags.
 func releaseNumber(tag, prefix string) int {
 	digits, ok := strings.CutPrefix(tag, prefix)
 	if !ok || digits == "" || strings.Trim(digits, "0123456789") != "" || digits[0] == '0' {

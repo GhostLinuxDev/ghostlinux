@@ -11,8 +11,8 @@ import (
 )
 
 type serviceStore struct {
-	// Protected by Services.mu. A handler keeps the store registered even
-	// before its first upload has created a release on disk.
+	// Under Services.mu, keep the store registered while a handler uses it,
+	// even before first upload.
 	requests int
 	removing bool
 	server   *Server
@@ -21,15 +21,11 @@ type serviceStore struct {
 	added uint64
 }
 
-// maxEmptyStores is how many services with nothing on the disk the node
-// remembers. A request for any name makes a store, which a first deploy
-// needs: it reads the status, and its one-time value, before it uploads.
-// Without a limit, requests for made-up names would fill memory.
+// First deploys need a nonce before upload. Bound empty stores so arbitrary names
+// cannot exhaust memory.
 const maxEmptyStores = 10
 
-// storedKind returns the kind of the store at root, which its selected
-// release's manifest names. The manifest is checked, with its signature,
-// before the release is used, so a wrong answer here starts nothing.
+// The selected manifest suggests the kind. Verify its signature before use.
 func storedKind(root, id string) string {
 	if id == "" {
 		return KindService
@@ -73,8 +69,7 @@ func (s *Services) add(name, kind string, run Service, id string, bootErr error)
 	return store
 }
 
-// empty reports whether the store holds no release and runs nothing, so
-// that forgetting it loses only a one-time value.
+// Forgetting an empty store loses only its nonce.
 func (s *Server) empty() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -89,9 +84,7 @@ func (s *Server) empty() bool {
 	return len(entries) == 0
 }
 
-// forgetEmpty makes room for one more empty store by forgetting the oldest
-// ones past the limit. A deploy that had read the status of a forgotten
-// store is refused, and works when it is run again. The caller holds mu.
+// Caller holds mu. Evict oldest empty stores first. Stale nonces require retry.
 func (s *Services) forgetEmpty() {
 	var empty []*serviceStore
 	for _, store := range s.stores {
@@ -106,16 +99,12 @@ func (s *Services) forgetEmpty() {
 	}
 }
 
-// errOtherKind means a client asked for a store as one kind when it holds
-// releases of the other.
 var errOtherKind = errors.New("the name belongs to a store of another kind")
 
 var errStoreBusy = errors.New("service store is busy")
 
-// acquire returns the store for a background service or a helper, which need not exist
-// on the disk. kind is the kind the client asked for, or "" for whatever
-// the store is. An empty store becomes that kind, and one that holds
-// releases of the other kind is refused.
+// Empty stores adopt the requested kind. A blank kind accepts the existing one,
+// but explicit mismatches fail.
 func (s *Services) acquire(name, kind string) (*serviceStore, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -148,9 +137,8 @@ func (s *Services) release(store *serviceStore) {
 	store.requests--
 }
 
-// reserveRemoval excludes new handlers while Stop and disk operations run.
-// The caller owns one request and the node's upload lock. An activation
-// can outlive its HTTP request, so check its state under the store lock.
+// Block new handlers during removal. Caller holds a request and the upload lock.
+// Check activation under the store lock because it can outlive its request.
 func (s *Services) reserveRemoval(server *Server, nonce string) (*serviceStore, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

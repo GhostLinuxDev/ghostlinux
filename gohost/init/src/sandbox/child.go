@@ -45,8 +45,7 @@ func Service(name, id string, uid int, volume string) *exec.Cmd {
 func Manager() *exec.Cmd { return command("--manager") }
 func Proxy() *exec.Cmd   { return command(proxyArg) }
 
-// ExecChild replaces a child init with its confined process. It returns
-// nil only for normal boot.
+// ExecChild enters confinement on re-exec and returns nil only for normal boot.
 func ExecChild(args []string) error {
 	switch {
 	case len(args) >= 2 && args[1] == appArg:
@@ -71,9 +70,7 @@ func ExecChild(args []string) error {
 	return nil
 }
 
-// execServiceRelease runs in the child that a service's supervisor starts,
-// as root in a new mount namespace, and becomes the service as the user its
-// supervisor chose. A user that is not one for a service stops it here.
+// Validate the service UID before leaving root in the private mount namespace.
 func execServiceRelease(name, id, user, volume string) error {
 	if !apprelease.ValidName(name) || !apprelease.ValidName(id) {
 		return fmt.Errorf("invalid service or release ID")
@@ -89,9 +86,7 @@ func execServiceRelease(name, id, user, volume string) error {
 	return execRelease(filepath.Join(bootdisk.Services, name, "releases", id), "", uid, nil, data)
 }
 
-// execVolumeApp runs in the child that starts an app's release. volume is
-// the attached volume it names, which GoHost has mounted, or "". helpers are
-// the helper releases its supervisor chose for it, each as name:release.
+// volume is optional. The supervisor supplies helpers as name:release pairs.
 func execVolumeApp(id, config, volume string, helpers []string) error {
 	if !apprelease.ValidName(id) {
 		return fmt.Errorf("invalid release ID")
@@ -114,14 +109,10 @@ func execVolumeApp(id, config, volume string, helpers []string) error {
 	return execRelease(filepath.Join(bootdisk.Root, "releases", id), config, uids.App, mounts, data)
 }
 
-// execRelease runs as root in a new mount namespace and becomes the release
-// in src, as the user and group uid, in a root of its own with the release
-// read-only at /app and the config folder config, when that is not empty, at
-// /run/config, each of helpers, by name, at /helpers/<name>, and the volume
-// mounted at data, when that is not empty, writable at /data. It returns
-// an error, and the release does not start, unless uid is the app's
-// user or one for a service, and the process has become that user and no
-// other, in a root that holds nothing it should not.
+// Start as root in a private mount namespace. Mount /app read-only, optional
+// config at /run/config, named helpers under /helpers and writable storage at
+// /data. Fail closed unless both the new root and workload identity pass
+// validation.
 func execRelease(src, config string, uid int, helpers map[string]string, data string) error {
 	service := uid != uids.App
 	if service {
@@ -146,8 +137,7 @@ func execRelease(src, config string, uid int, helpers map[string]string, data st
 	return execConfined("/app/app", uid, service)
 }
 
-// becomeUser gives up root for the user and group uid, with no other group.
-// It returns an error unless the process is then that user and no other.
+// Drop root and supplementary groups, then verify the resulting UID and GID.
 func becomeUser(uid int) error {
 	err := syscall.Setgroups(nil)
 	if err != nil {
@@ -168,8 +158,6 @@ func becomeUser(uid int) error {
 	return nil
 }
 
-// execConfined replaces this process with the binary at path, which can
-// never gain privileges.
 func execConfined(path string, uid int, service bool) error {
 	if err := becomeUser(uid); err != nil {
 		return err
@@ -177,9 +165,8 @@ func execConfined(path string, uid int, service bool) error {
 	if err := checkReleaseRoot(service); err != nil {
 		return err
 	}
-	// The binary can never gain privileges, for example through a setuid
-	// file. The setting belongs to the thread that asks for it, so this
-	// goroutine stays on one thread until that thread becomes the binary.
+	// PR_SET_NO_NEW_PRIVS applies per thread. Stay on this thread through exec
+	// to prevent privilege gains from setuid binaries.
 	runtime.LockOSThread()
 	const prSetNoNewPrivs = 38
 	_, _, errno := syscall.Syscall6(syscall.SYS_PRCTL, prSetNoNewPrivs, 1, 0, 0, 0, 0)

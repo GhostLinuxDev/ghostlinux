@@ -14,8 +14,7 @@ dir /run/private 0700 0 0
 dir /run/private/releases 0700 0 0
 dir /run/private/tls 0700 0 0
 dir /proc 0555 0 0
-# Nothing is mounted on /sys, but DigitalOcean's metrics agent exits at once
-# if the folder does not exist.
+# DigitalOcean's agent requires /sys to exist even when empty.
 dir /sys 0555 0 0
 file /gohost /gohost/gohost/bin/gohost 0755 0 0
 slink /init /gohost 0777 0 0

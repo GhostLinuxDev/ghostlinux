@@ -47,8 +47,6 @@ h1 {
 	letter-spacing: -0.02em;
 }
 
-/* The home page has a large, faint ghost behind it, fixed at the bottom
-   right so it stays put as the page scrolls. */
 .home::before {
 	content: "";
 	position: fixed;

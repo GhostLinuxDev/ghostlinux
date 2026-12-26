@@ -1,10 +1,7 @@
 package app
 
-// plainAddress returns where to open port 80, or "" to leave it closed.
-// It is open to the public only when the node's settings ask for redirects
-// to HTTPS: Let's Encrypt checks names on port 443. A node that posts its
-// events to its own app at http://127.0.0.1 opens it on loopback alone, which
-// no other machine can reach.
+// Only HTTPS redirects need public port 80. Local event delivery can use loopback
+// alone. ACME validation uses port 443.
 func plainAddress(redirect, local bool) string {
 	switch {
 	case redirect:

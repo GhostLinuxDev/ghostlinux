@@ -13,10 +13,8 @@ import (
 
 const stagingPrefix = ".upload-"
 
-// makeRoom deletes every release of a background service or a helper but
-// its live one, before another is uploaded. Each keeps at most two releases on
-// the disk, its live one and one other, which is the new upload until it is
-// activated and the previous release after that. The caller holds mu.
+// Caller holds mu. Keep at most two service or helper releases by dropping
+// everything except the live release before upload.
 func (s *Server) makeRoom() error {
 	current, previous, err := s.selection()
 	if errors.Is(err, fs.ErrNotExist) {
@@ -44,8 +42,7 @@ func (s *Server) makeRoom() error {
 	return err
 }
 
-// removeAbandonedUploads deletes staging folders left by an upload that a
-// restart interrupted. Call it only before uploads are accepted.
+// Remove interrupted uploads only before accepting new ones.
 func (s *Server) removeAbandonedUploads() error {
 	releases := filepath.Join(s.Root, "releases")
 	entries, err := os.ReadDir(releases)
@@ -63,8 +60,6 @@ func (s *Server) removeAbandonedUploads() error {
 	return errors.Join(failures...)
 }
 
-// stageRelease makes a staging folder for an upload in the store's
-// releases, which removeAbandonedUploads removes if a restart interrupts it.
 func (s *Server) stageRelease() (string, error) {
 	releases := filepath.Join(s.Root, "releases")
 	// A service's store is made with its first release.
@@ -84,8 +79,7 @@ func (s *Server) stageRelease() (string, error) {
 	return dir, nil
 }
 
-// publishRelease writes the manifest and signature beside the executable in
-// the staging folder dir, and makes the folder the release id.
+// Publish the executable, manifest and signature together by directory rename.
 func (s *Server) publishRelease(id, dir string, files map[string][]byte) error {
 	defer s.diskChanged()
 	releases := filepath.Join(s.Root, "releases")
@@ -103,8 +97,7 @@ func (s *Server) publishRelease(id, dir string, files map[string][]byte) error {
 		return err
 	}
 	final := filepath.Join(releases, id)
-	// The caller found no usable release here. Remove any damaged copy, which
-	// would block the rename.
+	// Remove the damaged copy so it cannot block publication.
 	err = os.RemoveAll(final)
 	if err != nil {
 		return err
