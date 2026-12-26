@@ -4,14 +4,12 @@
 package nodecert
 
 import (
-	"bytes"
 	"context"
 	"crypto"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -123,75 +121,79 @@ type Identity struct {
 	Request     string `json:"request"`
 }
 
-// Install signs a certificate for the host's own key with the host
-// CA and gives it to the host, which serves it at once. It uses up nonce, the
-// host's one-time value. pinned is the fingerprint of the key the host
-// presented when it could not be verified, or empty. With rekey, the host
-// makes a new key and the certificate is for that one, which the host
-// switches to as it installs it. With force, the host takes settings whose
-// deploy_from leaves out ghost's address. node is the host's
-// encoded settings, or nil to leave the ones it has. It returns the node
-// key's fingerprint, the certificate's names, the certificate, and what the
-// host did with the settings.
-func Install(ctx context.Context, client *nodeclient.Client, secrets, app string, issuer Issuer, address, extraNames, nonce, pinned string, rekey, force bool, nodeSettings []byte) (string, []string, *x509.Certificate, string, error) {
+// InstallOptions describes the node and the settings to give it.
+type InstallOptions struct {
+	App, Address, Nonce string
+	ExtraNames          string
+	// Pinned is the fingerprint presented during first enrolment.
+	Pinned   string
+	Rekey    bool
+	Force    bool
+	Settings []byte // nil leaves existing settings alone
+}
+
+// InstallResult describes the certificate and what the host did with its settings.
+type InstallResult struct {
+	Fingerprint string
+	Names       []string
+	Certificate *x509.Certificate
+	Settings    string
+}
+
+// Install signs a certificate for the host's own key and installs it using
+// its one-time nonce. With Rekey the host switches to a new key as well.
+func (issuer Issuer) Install(ctx context.Context, client *nodeclient.Client, opts InstallOptions) (InstallResult, error) {
 	var node Identity
 	err := client.Request(ctx, http.MethodGet, "/v1/identity", "", nil, &node)
 	if err != nil {
-		return "", nil, nil, "", err
+		return InstallResult{}, err
 	}
-	if rekey {
+	if opts.Rekey {
 		if !node.Enrolled {
-			return "", nil, nil, "", errors.New("the host is not enrolled, so it cannot be rekeyed")
+			return InstallResult{}, errors.New("the host is not enrolled, so it cannot be rekeyed")
 		}
 		err = client.Request(ctx, http.MethodPost, "/v1/identity/rekey", "", nil, &node)
 		if err != nil {
-			return "", nil, nil, "", fmt.Errorf("have the host make a new key: %w", err)
+			return InstallResult{}, fmt.Errorf("have the host make a new key: %w", err)
 		}
 	}
 	request, err := ParseRequest(node.Request)
 	if err != nil {
-		return "", nil, nil, "", err
+		return InstallResult{}, err
 	}
 	requested := identity.Fingerprint(request.PublicKey)
-	if pinned != "" && requested != pinned {
-		return "", nil, nil, "", fmt.Errorf("the host asked for a certificate for key %s, not the key it presented", requested)
+	if opts.Pinned != "" && requested != opts.Pinned {
+		return InstallResult{}, fmt.Errorf("the host asked for a certificate for key %s, not the key it presented", requested)
 	}
-	names, err := certificateNames(address, extraNames, node.Enrolled, client.Peer)
+	names, err := certificateNames(opts.Address, opts.ExtraNames, node.Enrolled, client.Peer)
 	if err != nil {
-		return "", nil, nil, "", exit.Usage(err)
+		return InstallResult{}, exit.Usage(err)
 	}
 	chain, certificate, err := issuer.Issue(request, names)
 	if err != nil {
-		return "", nil, nil, "", err
+		return InstallResult{}, err
 	}
-	key, err := signing.Load(secrets)
-	if err != nil {
-		return "", nil, nil, "", exit.Failed(err)
-	}
-	signed, err := intent.SignCertificate(key, intent.Certificate{
-		App: app, SHA256: intent.CertificateHash(chain), Nonce: nonce,
-		Settings: intent.ConfigHash(nodeSettings),
+	signed, err := intent.SignCertificate(issuer.Key, intent.Certificate{
+		App: opts.App, SHA256: intent.CertificateHash(chain), Nonce: opts.Nonce,
+		Settings: intent.ConfigHash(opts.Settings),
 	})
 	if err != nil {
-		return "", nil, nil, "", err
+		return InstallResult{}, err
 	}
-	body, err := json.Marshal(struct {
+	body := struct {
 		Certificate string `json:"certificate"`
 		Settings    []byte `json:"settings,omitempty"`
 		Force       bool   `json:"force,omitempty"`
 		intent.Signed
-	}{string(chain), nodeSettings, force, signed})
-	if err != nil {
-		return "", nil, nil, "", err
-	}
+	}{string(chain), opts.Settings, opts.Force, signed}
 	var reply struct {
 		Settings string `json:"settings"`
 	}
-	err = client.Request(ctx, http.MethodPut, "/v1/identity", "application/json", bytes.NewReader(body), &reply)
+	err = client.RequestJSON(ctx, http.MethodPut, "/v1/identity", body, &reply)
 	if err != nil {
-		return "", nil, nil, "", err
+		return InstallResult{}, err
 	}
-	return requested, names, certificate, reply.Settings, nil
+	return InstallResult{requested, names, certificate, reply.Settings}, nil
 }
 
 // ParseRequest decodes the PEM certificate request a node sends.
@@ -280,6 +282,8 @@ func renewCertificate(ctx context.Context, client *nodeclient.Client, app config
 		return nil, err
 	}
 	// A renewal leaves the node's settings as they are.
-	_, _, certificate, _, err := Install(ctx, client, app.Secrets, app.Name, issuer, app.Hosts[host].Address, "", nonce, "", false, false, nil)
-	return certificate, err
+	result, err := issuer.Install(ctx, client, InstallOptions{
+		App: app.Name, Address: app.Hosts[host].Address, Nonce: nonce,
+	})
+	return result.Certificate, err
 }

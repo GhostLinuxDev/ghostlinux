@@ -105,7 +105,11 @@ func runEnrol(dir string, app config.App, options hosts.Options, enrolment enrol
 	if client.Peer != nil {
 		previous = identity.Fingerprint(client.Peer.PublicKey)
 	}
-	requested, names, certificate, outcome, err := nodecert.Install(ctx, client, app.Secrets, app.Name, issuer, target.Address, enrolment.names, status.Nonce, pinned, enrolment.rekey, enrolment.force, node)
+	installed, err := issuer.Install(ctx, client, nodecert.InstallOptions{
+		App: app.Name, Address: target.Address, Nonce: status.Nonce,
+		ExtraNames: enrolment.names, Pinned: pinned, Rekey: enrolment.rekey,
+		Force: enrolment.force, Settings: node,
+	})
 	if err != nil {
 		return err
 	}
@@ -125,12 +129,12 @@ func runEnrol(dir string, app config.App, options hosts.Options, enrolment enrol
 	if err != nil {
 		return fmt.Errorf("the host took the certificate but could not then be verified: %w", err)
 	}
-	if verified.Peer == nil || !verified.Peer.Equal(certificate) {
+	if verified.Peer == nil || !verified.Peer.Equal(installed.Certificate) {
 		return errors.New("the host took the certificate but is serving another")
 	}
 	if options.JSON {
 		result := map[string]any{
-			"host": host, "fingerprint": requested, "names": names, "expires": certificate.NotAfter, "settings": outcome,
+			"host": host, "fingerprint": installed.Fingerprint, "names": installed.Names, "expires": installed.Certificate.NotAfter, "settings": installed.Settings,
 		}
 		if enrolment.rekey {
 			result["previous_fingerprint"] = previous
@@ -141,15 +145,15 @@ func runEnrol(dir string, app config.App, options hosts.Options, enrolment enrol
 		return json.NewEncoder(os.Stdout).Encode(result)
 	}
 	if enrolment.rekey {
-		fmt.Printf("%s switched from node key %s to %s, and deleted the old key\n", host, previous, requested)
+		fmt.Printf("%s switched from node key %s to %s, and deleted the old key\n", host, previous, installed.Fingerprint)
 	} else {
-		fmt.Printf("%s is enrolled: node key %s\n", host, requested)
+		fmt.Printf("%s is enrolled: node key %s\n", host, installed.Fingerprint)
 	}
 	if given != nil {
 		fmt.Printf("It holds version %d of the %s key list, and trusts only the keys in it.\n", given.Version, given.Name)
 	}
-	fmt.Printf("Certificate for %s, valid until %s\n", strings.Join(names, ", "), certificate.NotAfter.Format("2 January 2006"))
-	switch outcome {
+	fmt.Printf("Certificate for %s, valid until %s\n", strings.Join(installed.Names, ", "), installed.Certificate.NotAfter.Format("2 January 2006"))
+	switch installed.Settings {
 	case "applied":
 		fmt.Printf("%s is set up to run %s. Run ghost deploy to put a release on it:\n  ghost deploy --host %s\n", host, app.Name, host)
 	case "stored":
