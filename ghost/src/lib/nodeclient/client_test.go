@@ -52,6 +52,11 @@ func TestRequestSendsFileBody(t *testing.T) {
 			if err != nil || string(replayed) != "head the app tail" {
 				t.Errorf("the body read again gave %q, %v", replayed, err)
 			}
+			testutil.NoError(t, os.Remove(path))
+			missing, err := r.GetBody()
+			if missing != nil || !os.IsNotExist(err) {
+				t.Errorf("retry without the file returned %T, %v", missing, err)
+			}
 		}
 		return &http.Response{StatusCode: http.StatusCreated, Body: io.NopCloser(strings.NewReader("")), Header: http.Header{}}, nil
 	})

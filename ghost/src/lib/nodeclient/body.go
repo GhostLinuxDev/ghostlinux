@@ -34,7 +34,11 @@ func NewFileBody(path string, head, tail []byte) (*FileBody, error) {
 		Closer: file,
 		length: int64(len(head)) + info.Size() + int64(len(tail)),
 		again: func() (io.ReadCloser, error) {
-			return NewFileBody(path, head, tail)
+			fresh, err := NewFileBody(path, head, tail)
+			if err != nil {
+				return nil, err
+			}
+			return fresh, nil
 		},
 	}, nil
 }
