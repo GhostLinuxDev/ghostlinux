@@ -82,7 +82,7 @@ func (h *supervisor) prepare(disk string) error {
 	}
 	network.SetAppIPv4()
 	b := &h.boot
-	b.Protocol, b.Tried, b.IPv4 = ipc.Version, triedRelease(), os.Getenv("GOHOST_APP_IPV4")
+	b.Protocol, b.Tried = ipc.Version, triedRelease()
 	var err error
 	b.GoHost, err = storage.HashFile("/init")
 	if err != nil {

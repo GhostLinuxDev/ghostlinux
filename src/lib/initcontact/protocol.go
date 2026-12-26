@@ -54,12 +54,12 @@ type Process struct {
 }
 
 type Boot struct {
-	Started, Mounted                time.Duration
-	Protocol                        int
-	Tried                           bool
-	GoHost, Kernel, Initramfs, IPv4 string
-	Active                          uint64 // Supervisor ID, zero when unavailable.
-	Processes                       []Process
+	Started, Mounted          time.Duration
+	Protocol                  int
+	Tried                     bool
+	GoHost, Kernel, Initramfs string
+	Active                    uint64 // Supervisor ID, zero when unavailable.
+	Processes                 []Process
 }
 
 type Message struct {

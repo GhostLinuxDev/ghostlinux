@@ -62,9 +62,6 @@ func Run() {
 			host.inherited[0], host.inherited[j] = host.inherited[j], host.inherited[0]
 		}
 	}
-	if host.boot.IPv4 != "" {
-		os.Setenv("GOHOST_APP_IPV4", host.boot.IPv4)
-	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	runNode(ctx, stop)
