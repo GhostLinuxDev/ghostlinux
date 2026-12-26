@@ -9,9 +9,7 @@ import (
 
 // node is one copy of the image and the QEMU that runs it.
 type node struct {
-	name string
-	// service is what the node is enrolled to run.
-	service               *service
+	name                  string
 	image                 string
 	httpsPort, deployPort int
 	boots                 int
@@ -58,7 +56,7 @@ func (c *checker) enrol(n *node) error {
 		return err
 	}
 	args := []string{"enrol", "--host", n.name, "--fingerprint", fingerprint, "--json"}
-	output, err := c.run(n.service.dir, args...)
+	output, err := c.run(args...)
 	if err != nil {
 		return err
 	}
@@ -66,6 +64,6 @@ func (c *checker) enrol(n *node) error {
 		return fmt.Errorf("%s did not apply its settings: %s", n.name, bytes.TrimSpace(output))
 	}
 	fmt.Fprintf(c.log, "%s key %s\n", n.name, fingerprint)
-	c.step("ok  %s enrolled from %s/", n.name, n.service.name)
+	c.step("ok  %s enrolled from %s/", n.name, appName)
 	return nil
 }

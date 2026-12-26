@@ -15,12 +15,12 @@ func testChecker(t *testing.T) *checker {
 	temp := t.TempDir()
 	c := &checker{
 		secrets: filepath.Join(temp, "secrets"),
-		app:     service{name: "app", dir: filepath.Join(temp, "app")},
+		appDir:  filepath.Join(temp, appName),
 		nonce:   "test",
 	}
-	c.appA = &node{name: "app-a", service: &c.app, deployPort: 1001}
-	c.appB = &node{name: "app-b", service: &c.app, deployPort: 1002}
-	err := os.MkdirAll(filepath.Join(c.app.dir, "secrets"), 0700)
+	c.appA = &node{name: "app-a", deployPort: 1001}
+	c.appB = &node{name: "app-b", deployPort: 1002}
+	err := os.MkdirAll(filepath.Join(c.appDir, "secrets"), 0700)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,9 +33,9 @@ type ghostConfig struct {
 	Secrets string                    `json:"secrets"`
 }
 
-func readConfig(t *testing.T, s service) ghostConfig {
+func readConfig(t *testing.T, dir string) ghostConfig {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(s.dir, "secrets", "ghost.json"))
+	data, err := os.ReadFile(filepath.Join(dir, "secrets", "ghost.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,12 +49,12 @@ func readConfig(t *testing.T, s service) ghostConfig {
 
 func TestConfigureNamesOnlyTheCheckNodes(t *testing.T) {
 	c := testChecker(t)
-	err := c.configure(&c.app)
+	err := c.configure()
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	app := readConfig(t, c.app)
+	app := readConfig(t, c.appDir)
 	if app.Name != "app" || len(app.Hosts) != 2 || app.Secrets != c.secrets {
 		t.Fatalf("unexpected app config: %+v", app)
 	}
@@ -69,18 +69,18 @@ func TestConfigureNamesOnlyTheCheckNodes(t *testing.T) {
 func TestBuildsDiffer(t *testing.T) {
 	c := testChecker(t)
 	read := func() string {
-		err := c.configure(&c.app)
+		err := c.configure()
 		if err != nil {
 			t.Fatal(err)
 		}
-		data, err := os.ReadFile(filepath.Join(c.app.dir, "Makefile"))
+		data, err := os.ReadFile(filepath.Join(c.appDir, "Makefile"))
 		if err != nil {
 			t.Fatal(err)
 		}
 		return string(data)
 	}
 	first := read()
-	c.app.build++
+	c.build++
 	if second := read(); second == first || !strings.Contains(second, "test-1") {
 		t.Fatalf("the second build's Makefile is %q", second)
 	}

@@ -18,6 +18,7 @@ import (
 )
 
 const (
+	appName  = "app"
 	logDir   = "output/log"
 	ghostLog = logDir + "/check-nodes.log"
 	// NODE_LIST overrides the private image's default key list.
@@ -46,13 +47,13 @@ func main() {
 }
 
 type checker struct {
-	ctx     context.Context
-	log     io.Writer
-	secrets string // temporary credentials folder ghost uses
-	keyList string // the signed key list the image was built with
-	ghost   fixture.Ghost
-	app     service
-	// The two nodes of the app.
+	ctx        context.Context
+	log        io.Writer
+	secrets    string // temporary credentials folder ghost uses
+	keyList    string // the signed key list the image was built with
+	ghost      fixture.Ghost
+	appDir     string
+	build      int
 	appA, appB *node
 	nonce      string
 }
@@ -74,7 +75,7 @@ func run(ctx context.Context, image, keyList string) (err error) {
 		secrets: filepath.Join(temp, "secrets"),
 		keyList: keyList,
 		ghost:   fixture.Ghost{Path: filepath.Join(temp, "ghost")},
-		app:     service{name: "app", dir: filepath.Join(temp, "app")},
+		appDir:  filepath.Join(temp, appName),
 		nonce:   strconv.FormatInt(time.Now().UnixNano(), 36),
 	}
 	c.step("Checking %s, built %s. The image itself is not changed.", image, info.ModTime().Format(time.DateTime))
@@ -124,7 +125,7 @@ func (c *checker) scenario() error {
 }
 
 func (c *checker) setUpAppNodes() (string, error) {
-	for _, n := range []*node{c.appA, c.appB} {
+	for _, n := range c.nodes() {
 		err := c.enrol(n)
 		if err != nil {
 			return "", err
@@ -140,35 +141,35 @@ func (c *checker) setUpAppNodes() (string, error) {
 	}
 	c.step("ok  both nodes answer 503 before their first deploy")
 
-	release, err := c.deploy(&c.app)
+	release, err := c.deploy()
 	if err != nil {
 		return "", err
 	}
-	for _, n := range []*node{c.appA, c.appB} {
-		reply, err := c.get(n)
+	for _, n := range c.nodes() {
+		err = c.checkRelease(n, release)
 		if err != nil {
 			return "", err
 		}
-		// The node's name comes from its settings.
-		if reply.status != 200 || reply.Hostname != n.name || reply.AppVersion != release {
-			return "", fmt.Errorf("%s answered %+v, want release %s", n.name, reply, release)
-		}
 	}
-	c.step("ok  one ghost deploy put the app on both nodes, each under its own name")
+	c.step("ok  both nodes serve the same release under their own names")
 	return release, nil
+}
+
+func (c *checker) checkRelease(n *node, release string) error {
+	reply, err := c.get(n)
+	if err != nil {
+		return err
+	}
+	if reply.status != 200 || reply.Hostname != n.name || reply.AppVersion != release {
+		return fmt.Errorf("%s answered %+v, want release %s", n.name, reply, release)
+	}
+	return nil
 }
 
 func (c *checker) expectRelease(release string, nodes ...*node) error {
 	for _, n := range nodes {
 		err := n.vm.Wait(c.ctx, bootTimeout, func() error {
-			reply, err := c.get(n)
-			if err != nil {
-				return err
-			}
-			if reply.status != 200 || reply.Hostname != n.name || reply.AppVersion != release {
-				return fmt.Errorf("%s answered %+v, want release %s", n.name, reply, release)
-			}
-			return nil
+			return c.checkRelease(n, release)
 		})
 		if err != nil {
 			return err
@@ -178,14 +179,14 @@ func (c *checker) expectRelease(release string, nodes ...*node) error {
 }
 
 func (c *checker) deployAgain(first string) (string, error) {
-	second, err := c.deploy(&c.app)
+	second, err := c.deploy()
 	if err != nil {
 		return "", err
 	}
 	if second == first {
 		return "", errors.New("the second build of the app has the first one's hash")
 	}
-	err = c.expectRelease(second, c.appA, c.appB)
+	err = c.expectRelease(second, c.nodes()...)
 	if err != nil {
 		return "", err
 	}
@@ -209,7 +210,7 @@ func (c *checker) restartAppNode(release string) error {
 	if err != nil {
 		return err
 	}
-	err = c.ghost.WaitStatus(c.ctx, c.appB.vm, bootTimeout, c.app.dir, c.appB.name)
+	err = c.ghost.WaitStatus(c.ctx, c.appB.vm, bootTimeout, c.appDir, c.appB.name)
 	if err != nil {
 		return err
 	}
