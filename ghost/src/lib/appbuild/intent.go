@@ -29,12 +29,8 @@ func WithHealth(app config.App) (config.App, error) {
 		}
 		return app, nil
 	}
-	if app.Health.Path == "" {
-		app.Health.Path = "/health"
-	}
-	if app.Health.Timeout == "" {
-		app.Health.Timeout = "15s"
-	}
+	app.Health.Path = cmp.Or(app.Health.Path, "/health")
+	app.Health.Timeout = cmp.Or(app.Health.Timeout, "15s")
 	timeout, err := time.ParseDuration(app.Health.Timeout)
 	if err != nil || timeout <= 0 || !strings.HasPrefix(app.Health.Path, "/") {
 		return app, exit.Usage(fmt.Errorf("invalid health path or timeout in %s", config.FileName))

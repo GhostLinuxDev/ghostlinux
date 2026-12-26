@@ -10,6 +10,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/internal/testutil"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/repo"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 )
 
 func TestTagRelease(t *testing.T) {
@@ -48,7 +49,7 @@ func TestTagRelease(t *testing.T) {
 
 	check := func(step, app, revision, want string, wantCreated bool) {
 		t.Helper()
-		tag, created, err := Tag(root, Manifest{App: app, SHA256: "abc", VCSRevision: revision})
+		tag, created, err := Tag(root, Manifest{Manifest: apprelease.Manifest{App: app, SHA256: "abc"}, VCSRevision: revision})
 		if err != nil {
 			t.Fatalf("%s: %v", step, err)
 		}
@@ -66,16 +67,16 @@ func TestTagRelease(t *testing.T) {
 	check("next release", "demo", second, "demo_r12", true)
 	check("next release again", "demo", second, "demo_r12", false)
 
-	_, _, err := Tag(root, Manifest{App: "demo", VCSRevision: side})
+	_, _, err := Tag(root, Manifest{Manifest: apprelease.Manifest{App: "demo"}, VCSRevision: side})
 	if err == nil {
 		t.Fatal("tagged a commit that is not on main")
 	}
-	_, _, err = Tag(root, Manifest{App: "demo", VCSRevision: second, VCSDirty: true})
+	_, _, err = Tag(root, Manifest{Manifest: apprelease.Manifest{App: "demo"}, VCSRevision: second, VCSDirty: true})
 	if err == nil {
 		t.Fatal("tagged a release built with uncommitted changes")
 	}
 	message := git("tag", "--list", "--format=%(contents:subject)", "demo_r12")
-	if message != "demo release "+(Manifest{App: "demo", SHA256: "abc"}).ID() {
+	if message != "demo release "+(Manifest{Manifest: apprelease.Manifest{App: "demo", SHA256: "abc"}}).ID() {
 		t.Fatalf("tag message %q", message)
 	}
 
@@ -88,7 +89,7 @@ func TestTagRelease(t *testing.T) {
 	copied := filepath.Join(root, "copy")
 	testutil.NoError(t, os.Mkdir(copied, 0755))
 	testutil.NoError(t, os.WriteFile(filepath.Join(copied, "main.go"), []byte("package main\n"), 0644))
-	_, _, err = Tag(copied, Manifest{App: "copy", VCSRevision: git("rev-parse", "HEAD")})
+	_, _, err = Tag(copied, Manifest{Manifest: apprelease.Manifest{App: "copy"}, VCSRevision: git("rev-parse", "HEAD")})
 	if err == nil {
 		t.Fatal("tagged a release built from an untracked folder")
 	}
@@ -98,7 +99,7 @@ func TestTagRelease(t *testing.T) {
 	testutil.NoError(t, os.WriteFile(filepath.Join(root, "go.mod"), []byte("module "+repo.Ghost+"\n\ngo 1.27.0\n"), 0644))
 	git("add", "go.mod")
 	git("commit", "-qm", "ghost")
-	tag, created, err := Tag(root, Manifest{App: "app", VCSRevision: git("rev-parse", "HEAD")})
+	tag, created, err := Tag(root, Manifest{Manifest: apprelease.Manifest{App: "app"}, VCSRevision: git("rev-parse", "HEAD")})
 	if err != nil || tag != "" || created {
 		t.Fatalf("ghost's repository: tag %q, created %t, error %v", tag, created, err)
 	}

@@ -18,6 +18,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 )
 
 // Target is the make target that builds the app's executable to Binary, in
@@ -66,7 +67,9 @@ func Build(dir string, app config.App, noSign, verbose bool) (Manifest, error) {
 	if err := os.WriteFile(filepath.Join(work, "manifest.json"), data, 0644); err != nil {
 		return manifest, err
 	}
+	files := []string{"app", "manifest.json"}
 	if key != nil {
+		files = append(files, "manifest.sig")
 		signature := ed25519.Sign(key, data)
 		if err := os.WriteFile(filepath.Join(work, "manifest.sig"), signature, 0644); err != nil {
 			return manifest, err
@@ -76,13 +79,8 @@ func Build(dir string, app config.App, noSign, verbose bool) (Manifest, error) {
 	if err := os.Remove(filepath.Join(bin, "manifest.sig")); err != nil && !os.IsNotExist(err) {
 		return manifest, err
 	}
-	for _, name := range []string{"app", "manifest.json"} {
+	for _, name := range files {
 		if err := os.Rename(filepath.Join(work, name), filepath.Join(bin, name)); err != nil {
-			return manifest, err
-		}
-	}
-	if key != nil {
-		if err := os.Rename(filepath.Join(work, "manifest.sig"), filepath.Join(bin, "manifest.sig")); err != nil {
 			return manifest, err
 		}
 	}
@@ -134,16 +132,10 @@ func makeRelease(dir string, app config.App, binary string, verbose bool) (Manif
 	manifest.MaxRequestBytes, manifest.RequestTimeout = app.MaxRequestBytes, app.RequestTimeout
 	manifest.MaxReleaseMB = app.MaxReleaseMB
 	manifest.VCSRevision, err = gitRevision(dir)
-	if err != nil {
-		return manifest, err
-	}
-	if manifest.VCSRevision != "" {
+	if err == nil && manifest.VCSRevision != "" {
 		manifest.VCSDirty, err = appChanged(dir)
-		if err != nil {
-			return manifest, err
-		}
 	}
-	return manifest, nil
+	return manifest, err
 }
 
 // checkExecutable refuses a file a node cannot run. A node has no C library
@@ -205,7 +197,7 @@ func appChanged(dir string) (bool, error) {
 // describeRelease hashes the executable at path, and names the Go version
 // that built it when it is a Go program.
 func describeRelease(path, name string) (Manifest, error) {
-	manifest := Manifest{Schema: 1, App: name, BuiltAt: time.Now().UTC()}
+	manifest := Manifest{Manifest: apprelease.Manifest{Schema: 1, App: name}, BuiltAt: time.Now().UTC()}
 	var err error
 	manifest.Size, manifest.SHA256, err = artifact.HashFile(path)
 	if err != nil {

@@ -23,6 +23,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/hosts"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 )
@@ -45,7 +46,7 @@ func TestDeploy(t *testing.T) {
 		binary := []byte("test app")
 		sum := sha256.Sum256(binary)
 		hash := hex.EncodeToString(sum[:])
-		manifest, err := json.Marshal(appbuild.Manifest{Schema: 1, App: "demo", SHA256: hash, Size: int64(len(binary))})
+		manifest, err := json.Marshal(apprelease.Manifest{Schema: 1, App: "demo", SHA256: hash, Size: int64(len(binary))})
 		testutil.NoError(t, err)
 		signature := ed25519.Sign(privateKey, manifest)
 		write(filepath.Join(bin, "app"), binary)
@@ -192,7 +193,7 @@ func TestDeploy(t *testing.T) {
 			{"some to an older node", 32, 0, "upgrade it first"},
 			{"more than the node takes", 64, 32, "up to 32"},
 		} {
-			manifest := appbuild.Manifest{MaxReleaseMB: test.asked}
+			manifest := appbuild.Manifest{Manifest: apprelease.Manifest{MaxReleaseMB: test.asked}}
 			status := nodeclient.Status{MaxReleaseMB: test.node}
 			err := checkReleaseLimitOn("production", manifest, status)
 			if test.wantErr == "" {

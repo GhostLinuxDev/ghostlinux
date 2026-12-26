@@ -14,34 +14,19 @@ import (
 // and from what it was built. ghost build writes it, signed, beside the
 // executable.
 type Manifest struct {
-	Schema int    `json:"schema"`
-	App    string `json:"app"`
-	Kind   string `json:"kind,omitempty"`
-	// Helpers are the helpers an app's release may run on a node.
-	Helpers []string `json:"helpers,omitempty"`
-	// MaxRequestBytes and RequestTimeout are the limits on a request the
-	// app asks a node's proxy for, in place of its own.
-	MaxRequestBytes int64  `json:"max_request_bytes,omitempty"`
-	RequestTimeout  string `json:"request_timeout,omitempty"`
-	// MaxReleaseMB is the largest executable the release asks a node to
-	// take, in MiB, in place of its own limit.
-	MaxReleaseMB int64     `json:"max_release_mb,omitempty"`
-	SHA256       string    `json:"sha256"`
-	Size         int64     `json:"size"`
-	GoVersion    string    `json:"go_version,omitempty"`
-	VCSRevision  string    `json:"vcs_revision"`
-	VCSDirty     bool      `json:"vcs_dirty"`
-	BuiltAt      time.Time `json:"built_at"`
+	// The node uses these fields for the release ID. Build metadata stays
+	// outside the ID so rebuilding the same executable keeps its identity.
+	apprelease.Manifest
+	GoVersion   string    `json:"go_version,omitempty"`
+	VCSRevision string    `json:"vcs_revision"`
+	VCSDirty    bool      `json:"vcs_dirty"`
+	BuiltAt     time.Time `json:"built_at"`
 }
 
 // ID is the release's ID: the SHA-256 of what its manifest asks of a
 // node, which changes with its executable, helpers or limits.
 func (m Manifest) ID() string {
-	return apprelease.ID(apprelease.Manifest{
-		Schema: m.Schema, App: m.App, Kind: m.Kind, Helpers: m.Helpers,
-		MaxRequestBytes: m.MaxRequestBytes, RequestTimeout: m.RequestTimeout, MaxReleaseMB: m.MaxReleaseMB,
-		SHA256: m.SHA256, Size: m.Size,
-	})
+	return apprelease.ID(m.Manifest)
 }
 
 // IDOn is the release's ID on the node whose status is given: its
