@@ -47,7 +47,7 @@ func runUnlock(app config.App, options hosts.Options, duration time.Duration) er
 		return err
 	}
 	defer conn.Close()
-	client, err := nodeclient.New(app, host, target.Address, options.Verbose)
+	client, err := nodeclient.New(app, host, options.Verbose)
 	if err != nil {
 		return err
 	}

@@ -61,18 +61,17 @@ func runEnrol(dir string, app config.App, options hosts.Options, enrolment enrol
 	ctx, cancel := context.WithTimeout(context.Background(), options.Timeout)
 	defer cancel()
 
-	client, err := nodeclient.New(app, host, target.Address, options.Verbose)
+	client, err := nodeclient.New(app, host, options.Verbose)
 	if err != nil {
 		return err
 	}
 	defer client.Close()
 	status, err := client.Status(ctx)
 	pinned := ""
-	var unverified *tls.CertificateVerificationError
-	if errors.As(err, &unverified) && enrolment.rekey {
-		return fmt.Errorf("%s cannot be verified, so it cannot be rekeyed: run ghost enrol without --rekey first: %w", host, err)
-	}
-	if errors.As(err, &unverified) {
+	if unverified, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
+		if enrolment.rekey {
+			return fmt.Errorf("%s cannot be verified, so it cannot be rekeyed: run ghost enrol without --rekey first: %w", host, err)
+		}
 		pinned, err = presentedFingerprint(unverified, enrolment.fingerprint)
 		if err != nil {
 			return err
@@ -120,7 +119,7 @@ func runEnrol(dir string, app config.App, options hosts.Options, enrolment enrol
 
 	// Connect again with the usual checks, to see the host serve it.
 	client.Close()
-	verified, err := nodeclient.New(app, host, target.Address, options.Verbose)
+	verified, err := nodeclient.New(app, host, options.Verbose)
 	if err != nil {
 		return err
 	}
@@ -225,8 +224,8 @@ func claimOrConfirm(ctx context.Context, client *nodeclient.Client, host, secret
 	err := client.Request(ctx, http.MethodGet, "/v1/claim", "", nil, &offer)
 	if err != nil {
 		// A GoHost from before claims has no such route, and holds roots.
-		var failed nodeclient.StatusError
-		if !errors.As(err, &failed) || failed.Status != http.StatusNotFound {
+		failed, ok := errors.AsType[nodeclient.StatusError](err)
+		if !ok || failed.Status != http.StatusNotFound {
 			return err
 		}
 		offer.Claimed = true

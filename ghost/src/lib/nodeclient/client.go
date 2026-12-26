@@ -43,9 +43,10 @@ type Client struct {
 	window string
 }
 
-// New returns a client for host of app at address, in host:port form. It
+// New returns a client for the configured address of host in app. It
 // prints each request when verbose is set.
-func New(app config.App, host, address string, verbose bool) (*Client, error) {
+func New(app config.App, host string, verbose bool) (*Client, error) {
+	address := app.Hosts[host].Address
 	name, port, err := net.SplitHostPort(address)
 	parsed, urlErr := url.Parse("https://" + address)
 	if err != nil || urlErr != nil || name == "" || port == "" || parsed.Host != address || parsed.User != nil {

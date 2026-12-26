@@ -33,15 +33,12 @@ func runRestart(app config.App, options hosts.Options) error {
 // restartHost restarts one host and waits for it to come back.
 func restartHost(app config.App, host string, options hosts.Options) (report.Restart, error) {
 	result := report.Restart{Host: host}
-	client, ctx, cleanup, err := options.Open(app, host)
+	var before nodeclient.Status
+	client, ctx, cleanup, err := options.OpenApp(app, host, &before)
 	if err != nil {
 		return result, err
 	}
 	defer cleanup()
-	before, err := client.AppStatus(ctx)
-	if err != nil {
-		return result, err
-	}
 	key, err := signing.Load(app.Secrets)
 	if err != nil {
 		return result, exit.Failed(err)

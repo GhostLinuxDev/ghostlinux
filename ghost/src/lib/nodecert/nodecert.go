@@ -5,7 +5,6 @@ package nodecert
 
 import (
 	"context"
-	"crypto"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/x509"
@@ -37,12 +36,6 @@ type Issuer struct {
 	Key ed25519.PrivateKey
 }
 
-// Issue signs a certificate for the key in a node's request, for names,
-// and returns it as PEM and parsed.
-func (d Issuer) Issue(request *x509.CertificateRequest, names []string) ([]byte, *x509.Certificate, error) {
-	return issueNodeCertificate(request, names, deploykey.IssuerCertificate(d.Key.Public().(ed25519.PublicKey)), d.Key)
-}
-
 // NewIssuer returns the deploy key as the issuer of node certificates, if
 // the key list lets it enrol.
 func NewIssuer(secrets string) (Issuer, error) {
@@ -65,9 +58,9 @@ func NewIssuer(secrets string) (Issuer, error) {
 // renews it, and so does ghost deploy once it is past half its life.
 const Days = 365
 
-// issueNodeCertificate signs a certificate for the key in a node's request
-// with signer, whose certificate or description is parent.
-func issueNodeCertificate(request *x509.CertificateRequest, names []string, parent *x509.Certificate, signer crypto.Signer) ([]byte, *x509.Certificate, error) {
+// Issue signs a certificate for the key in a node's request, for names,
+// and returns it as PEM and parsed.
+func (d Issuer) Issue(request *x509.CertificateRequest, names []string) ([]byte, *x509.Certificate, error) {
 	err := request.CheckSignature()
 	if err != nil {
 		return nil, nil, fmt.Errorf("the node's certificate request is not signed by its key: %w", err)
@@ -75,7 +68,7 @@ func issueNodeCertificate(request *x509.CertificateRequest, names []string, pare
 	if len(names) == 0 {
 		return nil, nil, errors.New("a node certificate needs at least one name")
 	}
-	serial, err := randomSerial()
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 127))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -99,7 +92,8 @@ func issueNodeCertificate(request *x509.CertificateRequest, names []string, pare
 			template.DNSNames = append(template.DNSNames, name)
 		}
 	}
-	der, err := x509.CreateCertificate(rand.Reader, template, parent, request.PublicKey, signer)
+	parent := deploykey.IssuerCertificate(d.Key.Public().(ed25519.PublicKey))
+	der, err := x509.CreateCertificate(rand.Reader, template, parent, request.PublicKey, d.Key)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -108,10 +102,6 @@ func issueNodeCertificate(request *x509.CertificateRequest, names []string, pare
 		return nil, nil, err
 	}
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), certificate, nil
-}
-
-func randomSerial() (*big.Int, error) {
-	return rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 127))
 }
 
 // Identity is the reply to GET /v1/identity.
@@ -258,11 +248,8 @@ func Renew(ctx context.Context, client *nodeclient.Client, app config.App, host 
 	// next one-time value.
 	client.Close()
 	status, err = client.Status(ctx)
-	if err != nil {
+	if err != nil || certificate == nil {
 		return status, err
-	}
-	if certificate == nil {
-		return status, nil
 	}
 	if client.Peer == nil || !client.Peer.Equal(certificate) {
 		fmt.Fprintf(os.Stderr, "ghost: %s took a new certificate but is serving another\n", host)

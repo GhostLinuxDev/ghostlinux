@@ -35,16 +35,12 @@ func runRollback(dir string, app config.App, options hosts.Options, target strin
 // It returns the host's status afterwards.
 func rollbackHost(dir string, app config.App, host string, options hosts.Options, target string) (nodeclient.Status, error) {
 	var none nodeclient.Status
-	client, ctx, cleanup, err := options.Open(app, host)
+	var before nodeclient.Status
+	client, ctx, cleanup, err := options.OpenApp(app, host, &before)
 	if err != nil {
 		return none, err
 	}
 	defer cleanup()
-
-	before, err := client.AppStatus(ctx)
-	if err != nil {
-		return none, err
-	}
 	nonce := before.Nonce
 	before.Nonce = ""
 	switch {

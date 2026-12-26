@@ -39,7 +39,7 @@ func (o Options) Targets(app config.App) ([]string, error) {
 // Open gives one host its own deadline. The caller defers the returned cleanup
 // until it has finished all requests to that host.
 func (o Options) Open(app config.App, host string) (*nodeclient.Client, context.Context, func(), error) {
-	client, err := nodeclient.New(app, host, app.Hosts[host].Address, o.Verbose)
+	client, err := nodeclient.New(app, host, o.Verbose)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -48,4 +48,19 @@ func (o Options) Open(app config.App, host string) (*nodeclient.Client, context.
 		cancel()
 		client.Close()
 	}, nil
+}
+
+// OpenApp also checks the node serves this app before any change. Keep the
+// initial status even on failure so deploy can report what the node returned.
+func (o Options) OpenApp(app config.App, host string, before *nodeclient.Status) (*nodeclient.Client, context.Context, func(), error) {
+	client, ctx, cleanup, err := o.Open(app, host)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	*before, err = client.AppStatus(ctx)
+	if err != nil {
+		cleanup()
+		return nil, nil, nil, err
+	}
+	return client, ctx, cleanup, nil
 }

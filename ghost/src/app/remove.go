@@ -9,6 +9,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/hosts"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 )
@@ -30,16 +31,12 @@ func runRemove(app config.App, options hosts.Options) error {
 	if err != nil {
 		return err
 	}
-	client, ctx, cleanup, err := options.Open(app, host)
+	var status nodeclient.Status
+	client, ctx, cleanup, err := options.OpenApp(app, host, &status)
 	if err != nil {
 		return err
 	}
 	defer cleanup()
-
-	status, err := client.AppStatus(ctx)
-	if err != nil {
-		return err
-	}
 	key, err := signing.Load(app.Secrets)
 	if err != nil {
 		return exit.Failed(err)

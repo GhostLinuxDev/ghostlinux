@@ -121,15 +121,11 @@ type deployOptions struct {
 
 func deployTo(dir string, app config.App, host string, files nodeclient.ReleaseFiles, manifest appbuild.Manifest, options hosts.Options, choice deployOptions) (nodeclient.Status, error) {
 	var status nodeclient.Status
-	client, ctx, cleanup, err := options.Open(app, host)
+	client, ctx, cleanup, err := options.OpenApp(app, host, &status)
 	if err != nil {
 		return status, err
 	}
 	defer cleanup()
-	status, err = client.AppStatus(ctx)
-	if err != nil {
-		return status, err
-	}
 	// A renewal sends the node's settings, which only the app's folder has.
 	if choice.dryRun || app.Background() {
 		client.WarnBeforeExpiry(host)

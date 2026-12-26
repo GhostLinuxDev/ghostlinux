@@ -158,7 +158,7 @@ func TestEnrol(t *testing.T) {
 		// A deploy leaves a certificate in the first half of its life alone.
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		client, err := nodeclient.New(app, "test", address, false)
+		client, err := nodeclient.New(app, "test", false)
 		testutil.NoError(t, err)
 		defer client.Close()
 		readStatus := func() nodeclient.Status {
@@ -388,7 +388,7 @@ func TestEnrol(t *testing.T) {
 		t.Setenv(rootkey.Passphrase.Variable, "root passphrase")
 		ci := keys.Ed25519Key(ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize)).Public().(ed25519.PublicKey))
 		testutil.NoError(t, addKey(secrets, ci.String(), keysOptions{label: "ci", scopes: "deploy", apps: "demo"}, &strings.Builder{}))
-		client, err := nodeclient.New(app, "test", "127.0.0.1:44678", false)
+		client, err := nodeclient.New(app, "test", false)
 		testutil.NoError(t, err)
 		defer client.Close()
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

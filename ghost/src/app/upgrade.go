@@ -159,15 +159,12 @@ func readHostStatus(app config.App, host string, options hosts.Options) (nodecli
 // boots them once together, and waits for it to come back running both.
 func upgradeHost(app config.App, host string, pair systemrelease.Pair, options hosts.Options) (report.Upgrade, error) {
 	result := report.Upgrade{Host: host, Release: pair.Name}
-	client, ctx, cleanup, err := options.Open(app, host)
+	var before nodeclient.Status
+	client, ctx, cleanup, err := options.OpenApp(app, host, &before)
 	if err != nil {
 		return result, err
 	}
 	defer cleanup()
-	before, err := client.AppStatus(ctx)
-	if err != nil {
-		return result, err
-	}
 	result.GoHost, result.Initramfs, result.Kernel, result.KernelRelease = before.GoHost, before.Initramfs, before.Kernel, before.KernelRelease
 	if before.Kernel == pair.Kernel.Hash && before.Initramfs == pair.Initramfs.Hash {
 		return result, nil
