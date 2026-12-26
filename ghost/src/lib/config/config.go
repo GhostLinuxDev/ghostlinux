@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
@@ -19,15 +18,12 @@ import (
 
 // KindService marks a background service in ghost.json, in its release
 // manifest and in its deploy intents.
-const KindService = "service"
+const KindService = apprelease.KindService
 
 // KindHelper marks a helper in the same places: a release a node stores
 // among its services and never starts, which an app that lists it in
 // "helpers" may run at /helpers/<name>.
-const KindHelper = "helper"
-
-// maxHelpers is how many helpers an app may list, which a node enforces.
-const maxHelpers = 8
+const KindHelper = apprelease.KindHelper
 
 // FileName is ghost's config file, relative to the app folder. Its
 // presence marks a folder as a GoHost app.
@@ -227,10 +223,21 @@ func (app App) validate(dir string) error {
 	if err != nil {
 		return err
 	}
-	for _, check := range []func(App) error{checkHelpers, checkRequestLimits, checkReleaseLimit, checkVolume} {
-		err = check(app)
-		if err != nil {
-			return err
+	if err := apprelease.CheckHelpers(app.Kind, app.Helpers); err != nil {
+		return fmt.Errorf("%s: %w", FileName, err)
+	}
+	if app.Background() && (app.MaxRequestBytes != 0 || app.RequestTimeout != "") {
+		return fmt.Errorf("%s: only the node's app may set max_request_bytes or request_timeout, as no request reaches a %s", FileName, app.Kind)
+	}
+	if _, err := apprelease.AppLimits(app.Kind, app.MaxRequestBytes, app.RequestTimeout); err != nil {
+		return fmt.Errorf("%s: %w", FileName, err)
+	}
+	if _, err := apprelease.ReleaseLimit(app.MaxReleaseMB); err != nil {
+		return fmt.Errorf("%s: %w", FileName, err)
+	}
+	for name, host := range app.Hosts {
+		if err := apprelease.CheckVolume(app.Kind, host.Volume); err != nil {
+			return fmt.Errorf("%s: host %s: %w", FileName, name, err)
 		}
 	}
 	if !app.Background() {
@@ -248,92 +255,12 @@ func (app App) validate(dir string) error {
 	return nil
 }
 
-// The most an app may ask for in place of the proxy's limits on a request,
-// which a node enforces.
-const (
-	maxRequestBytes   = 8 << 30
-	maxRequestTimeout = 3 * time.Hour
-)
+const MaxReleaseMB = apprelease.MaxReleaseMB
 
-// checkVolume checks the volume each host names in ghost.json, for an app
-// or a background service.
-func checkVolume(app App) error {
-	for name, host := range app.Hosts {
-		if host.Volume == "" {
-			continue
-		}
-		if app.Kind == KindHelper {
-			return fmt.Errorf("%s: host %s: a helper names no volume: it uses the volume of the app that runs it", FileName, name)
-		}
-		if !apprelease.ValidName(host.Volume) {
-			return fmt.Errorf("%s: host %s: volume must be the name of an attached volume, such as \"volume-ghost\"", FileName, name)
-		}
-	}
-	return nil
-}
-
-// The limits on the size of a release's executable: a node's own, in bytes,
-// for an app, a service or a helper, and the most max_release_mb may ask
-// for, in MiB, which a node enforces.
-const (
-	defaultReleaseBytes = 64 << 20
-	MaxReleaseMB        = 500
-)
-
-// checkReleaseLimit checks the limit on the size of its executable that an
-// app, a service or a helper asks for in ghost.json.
-func checkReleaseLimit(app App) error {
-	if app.MaxReleaseMB < 0 || app.MaxReleaseMB > MaxReleaseMB {
-		return fmt.Errorf("%s: max_release_mb must be a number of MiB up to %d", FileName, MaxReleaseMB)
-	}
-	return nil
-}
-
-// ReleaseLimit is the largest executable a node takes from the release of
-// config, in bytes.
+// ReleaseLimit returns the executable limit for a checked app, in bytes.
 func ReleaseLimit(app App) int64 {
-	if app.MaxReleaseMB != 0 {
-		return app.MaxReleaseMB << 20
-	}
-	return defaultReleaseBytes
-}
-
-// checkRequestLimits checks the limits on a request that an app asks for in
-// ghost.json.
-func checkRequestLimits(app App) error {
-	if app.Background() && (app.MaxRequestBytes != 0 || app.RequestTimeout != "") {
-		return fmt.Errorf("%s: only the node's app may set max_request_bytes or request_timeout, as no request reaches a %s", FileName, app.Kind)
-	}
-	if app.MaxRequestBytes < 0 || app.MaxRequestBytes > maxRequestBytes {
-		return fmt.Errorf("%s: max_request_bytes must be at most %d, which is 8 GiB", FileName, int64(maxRequestBytes))
-	}
-	if app.RequestTimeout == "" {
-		return nil
-	}
-	timeout, err := time.ParseDuration(app.RequestTimeout)
-	if err != nil || timeout < time.Second || timeout > maxRequestTimeout {
-		return fmt.Errorf("%s: request_timeout must be a length of time between 1s and %s, such as \"1h\"", FileName, maxRequestTimeout)
-	}
-	return nil
-}
-
-// checkHelpers checks the helpers an app lists in ghost.json.
-func checkHelpers(app App) error {
-	helpers := app.Helpers
-	if app.Background() && len(helpers) != 0 {
-		return fmt.Errorf("%s: only the node's app may list helpers", FileName)
-	}
-	if len(helpers) > maxHelpers {
-		return fmt.Errorf("%s: an app may list at most %d helpers", FileName, maxHelpers)
-	}
-	seen := map[string]bool{}
-	for _, name := range helpers {
-		if !apprelease.ValidName(name) || seen[name] {
-			return fmt.Errorf("%s: helpers must be the names of helpers, each listed once", FileName)
-		}
-		seen[name] = true
-	}
-	return nil
+	limit, _ := apprelease.ReleaseLimit(app.MaxReleaseMB)
+	return limit
 }
 
 // CheckRuntime refuses folders that are part of GoHost itself.

@@ -186,12 +186,12 @@ var digest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // KindService marks a background service: a release with no port and no
 // health path, which runs beside the node's one HTTP app.
-const KindService = "service"
+const KindService = apprelease.KindService
 
 // KindHelper marks a helper: a release that GoHost stores as it stores a
 // service's, among the services, and never starts. An app release that lists it in its manifest
 // finds its executable at /helpers/<name> and may run it, as the app's user.
-const KindHelper = "helper"
+const KindHelper = apprelease.KindHelper
 
 // uploading allows one upload at a time on the node, to the app or to any
 // service. Each is held in memory, so this bounds what uploads can use.

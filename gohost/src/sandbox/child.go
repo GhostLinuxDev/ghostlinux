@@ -17,7 +17,6 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/bootdisk"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/uids"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/deploy"
 )
 
 const (
@@ -95,7 +94,7 @@ func execVolumeApp(id, config, volume string, helpers []string) error {
 	if err != nil {
 		return err
 	}
-	if len(helpers) > deploy.MaxHelpers {
+	if len(helpers) > apprelease.MaxHelpers {
 		return fmt.Errorf("too many helpers")
 	}
 	mounts := map[string]string{}

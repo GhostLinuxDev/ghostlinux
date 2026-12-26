@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/contact"
@@ -82,11 +81,7 @@ func (t Trust) Release(root, id string) (Release, error) {
 	if err != nil || signed.Schema != 1 || signed.App != t.App || signed.Kind != t.Kind || signed.Size <= 0 || !namesRelease(id, signed) {
 		return Release{}, errors.New("manifest does not match the app, its kind or the release ID")
 	}
-	err = checkHelpers(t.Kind, signed.Helpers)
-	if err != nil {
-		return Release{}, err
-	}
-	limits, err := AppLimits(t.Kind, signed.MaxRequestBytes, signed.RequestTimeout)
+	options, err := releaseOptions(signed)
 	if err != nil {
 		return Release{}, err
 	}
@@ -98,7 +93,7 @@ func (t Trust) Release(root, id string) (Release, error) {
 	if err != nil {
 		return Release{}, err
 	}
-	return Release{Helpers: signed.Helpers, Limits: limits}, nil
+	return options, nil
 }
 
 // namesRelease reports whether id names the release of the signed manifest:
@@ -108,96 +103,28 @@ func namesRelease(id string, manifest apprelease.Manifest) bool {
 	return id == apprelease.ID(manifest) || id == manifest.SHA256
 }
 
-// CheckVolume checks the volume a deploy intent names for a store of kind:
-// the name the host's provider gave the volume, which is the serial number
-// of its disk. A helper never runs, and uses the volume of the app that
-// runs it.
-func CheckVolume(kind, volume string) error {
-	if volume == "" {
-		return nil
-	}
-	if kind == KindHelper {
-		return errors.New("a helper names no volume: it uses the volume of the app that runs it")
-	}
-	if !apprelease.ValidName(volume) {
-		return errors.New("volume must be the name of an attached volume: letters, digits, dots, hyphens and underscores")
-	}
-	return nil
-}
-
-// The most an app's release may ask for in place of the proxy's limits on a
-// request. A node gives a release no more than these whatever it signs.
+// Keep the deploy API in sync with the rules ghost applies before upload.
 const (
-	MaxRequestBytes   = 8 << 30
-	MaxRequestTimeout = 3 * time.Hour
+	MaxHelpers        = apprelease.MaxHelpers
+	MaxRequestBytes   = apprelease.MaxRequestBytes
+	MaxRequestTimeout = apprelease.MaxRequestTimeout
+	MaxReleaseMB      = apprelease.MaxReleaseMB
 )
 
-// AppLimits checks the limits on a request that a manifest of kind asks
-// for, as it writes them, and returns them. Only the app's may ask for any:
-// no request reaches a background service or a helper. Zero and "" ask for none.
 func AppLimits(kind string, maxBytes int64, timeout string) (contact.Limits, error) {
-	if maxBytes == 0 && timeout == "" {
-		return contact.Limits{}, nil
-	}
-	if kind != "" {
-		return contact.Limits{}, errors.New("only an app's release may set request limits")
-	}
-	if maxBytes < 0 || maxBytes > MaxRequestBytes {
-		return contact.Limits{}, fmt.Errorf("max_request_bytes must be at most %d", int64(MaxRequestBytes))
-	}
-	limits := contact.Limits{MaxRequestBytes: maxBytes}
-	if timeout != "" {
-		length, err := time.ParseDuration(timeout)
-		if err != nil || length < time.Second || length > MaxRequestTimeout {
-			return contact.Limits{}, fmt.Errorf("request_timeout must be between 1s and %s", MaxRequestTimeout)
-		}
-		limits.RequestTimeout = length
-	}
-	return limits, nil
+	return apprelease.AppLimits(kind, maxBytes, timeout)
 }
 
-// MaxReleaseMB is the most a release may ask for, in MiB, in place of a
-// node's limit on the size of its executable. It is generous, as raising it
-// takes a new GoHost on every node. The node grows its boot disk to fill the
-// disk, which keeps a few releases of each app.
-const MaxReleaseMB = 500
+func ReleaseLimit(mb int64) (int64, error)  { return apprelease.ReleaseLimit(mb) }
+func CheckVolume(kind, volume string) error { return apprelease.CheckVolume(kind, volume) }
 
-// ReleaseLimit checks the limit on its executable's size, in MiB, that a
-// manifest asks for, and returns the limit that applies, in bytes: the one
-// it asks for, or the node's own when it asks for none.
-func ReleaseLimit(mb int64) (int64, error) {
-	if mb < 0 || mb > MaxReleaseMB {
-		return 0, fmt.Errorf("max_release_mb must be a number of MiB up to %d", MaxReleaseMB)
+// releaseOptions checks the same manifest settings on upload and every start.
+func releaseOptions(m apprelease.Manifest) (Release, error) {
+	if err := apprelease.CheckHelpers(m.Kind, m.Helpers); err != nil {
+		return Release{}, err
 	}
-	if mb != 0 {
-		return mb << 20, nil
-	}
-	return maxUpload, nil
-}
-
-// MaxHelpers is how many helpers an app release may list.
-const MaxHelpers = 8
-
-// checkHelpers checks the helpers a manifest of kind lists. Only the app's
-// may list any: a background service or a helper runs none.
-func checkHelpers(kind string, helpers []string) error {
-	if len(helpers) == 0 {
-		return nil
-	}
-	if kind != "" {
-		return errors.New("only an app's release may list helpers")
-	}
-	if len(helpers) > MaxHelpers {
-		return fmt.Errorf("a release may list at most %d helpers", MaxHelpers)
-	}
-	seen := map[string]bool{}
-	for _, name := range helpers {
-		if !apprelease.ValidName(name) || seen[name] {
-			return errors.New("the manifest's helpers must be the names of helpers, each listed once")
-		}
-		seen[name] = true
-	}
-	return nil
+	limits, err := AppLimits(m.Kind, m.MaxRequestBytes, m.RequestTimeout)
+	return Release{Helpers: m.Helpers, Limits: limits}, err
 }
 
 // verifyExecutable checks the size and hash of a release's executable.

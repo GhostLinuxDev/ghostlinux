@@ -23,7 +23,7 @@ import (
 const (
 	// maxUpload bounds the executable of an app, a background service or a
 	// helper, unless its manifest sets max_release_mb. Few need more.
-	maxUpload = 64 << 20
+	maxUpload = apprelease.DefaultReleaseBytes
 	// uploadUnit is the size a client has uploadTimeout to send.
 	uploadUnit = 16 << 20
 	// maxUploadFields is room in a request for the manifest, the signature
@@ -130,12 +130,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		fail(w, 413, "too_large", "release field exceeds the size limit")
 		return
 	}
-	err = checkHelpers(s.Kind, manifest.Helpers)
-	if err != nil {
-		fail(w, 400, "manifest", err.Error())
-		return
-	}
-	_, err = AppLimits(s.Kind, manifest.MaxRequestBytes, manifest.RequestTimeout)
+	_, err = releaseOptions(manifest)
 	if err != nil {
 		fail(w, 400, "manifest", err.Error())
 		return
