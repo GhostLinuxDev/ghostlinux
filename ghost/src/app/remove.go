@@ -1,7 +1,6 @@
 package app
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -54,12 +53,8 @@ func runRemove(app config.App, options hosts.Options) error {
 	if err != nil {
 		return err
 	}
-	body, err := json.Marshal(signed)
-	if err != nil {
-		return err
-	}
 	// The service's routes are /v1/services/{name}, so this is its root.
-	err = client.Request(ctx, http.MethodDelete, "/v1", "application/json", bytes.NewReader(body), nil)
+	err = client.RequestJSON(ctx, http.MethodDelete, "/v1", signed, nil)
 	if err != nil {
 		return err
 	}

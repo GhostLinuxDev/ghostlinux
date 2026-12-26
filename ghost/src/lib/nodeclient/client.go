@@ -5,6 +5,7 @@
 package nodeclient
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -27,13 +28,6 @@ import (
 
 // Dial opens the connection to a host. Tests replace it.
 var Dial = (&net.Dialer{Timeout: 10 * time.Second}).DialContext
-
-// ActivationPoll is how often ghost asks a node whether the release it
-// activated is running. It asks once straight away, for a release that
-// needs no start or fails at once, and then leaves the app twice this long
-// before it asks again, since a start takes two or three seconds. The node
-// limits how often a key may ask.
-var ActivationPoll = time.Second
 
 // Client calls one host's deploy API.
 type Client struct {
@@ -148,6 +142,15 @@ func (client *Client) AppStatus(ctx context.Context, host, app string) (Status, 
 		return status, err
 	}
 	return status, ServesApp(host, status.App, app)
+}
+
+// RequestJSON sends a JSON request and optionally decodes its response.
+func (client *Client) RequestJSON(ctx context.Context, method, path string, value, result any) error {
+	body, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	return client.Request(ctx, method, path, "application/json", bytes.NewReader(body), result)
 }
 
 // Request calls the deploy API, and decodes the JSON reply into result

@@ -1,7 +1,6 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -278,12 +277,8 @@ func claimNode(ctx context.Context, client *nodeclient.Client, secrets, fingerpr
 	if err != nil {
 		return nil, err
 	}
-	body, err := json.Marshal(claim.Request{Payload: payload, MAC: claim.RequestMAC(key, payload)})
-	if err != nil {
-		return nil, err
-	}
 	var result claim.Result
-	err = client.Request(ctx, http.MethodPost, "/v1/claim", "application/json", bytes.NewReader(body), &result)
+	err = client.RequestJSON(ctx, http.MethodPost, "/v1/claim", claim.Request{Payload: payload, MAC: claim.RequestMAC(key, payload)}, &result)
 	if err != nil {
 		return nil, err
 	}

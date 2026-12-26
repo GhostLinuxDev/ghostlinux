@@ -1,9 +1,7 @@
 package nodeclient
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -90,12 +88,8 @@ func (client *Client) UpdateKeyList(ctx context.Context, secrets string, host st
 // PutKeyList gives the node a key list, and the roots and scopes to trust
 // it with if it holds none.
 func (client *Client) PutKeyList(ctx context.Context, request KeyListRequest) (*KeyListResult, error) {
-	body, err := json.Marshal(request)
-	if err != nil {
-		return nil, err
-	}
 	var result KeyListResult
-	err = client.Request(ctx, http.MethodPut, "/v1/keys", "application/json", bytes.NewReader(body), &result)
+	err := client.RequestJSON(ctx, http.MethodPut, "/v1/keys", request, &result)
 	if err != nil {
 		return nil, err
 	}

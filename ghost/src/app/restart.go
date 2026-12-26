@@ -1,8 +1,6 @@
 package app
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"time"
@@ -67,17 +65,13 @@ func restartHost(app config.App, host string, options hosts.Options) (restartRes
 	if err != nil {
 		return result, err
 	}
-	body, err := json.Marshal(statement)
-	if err != nil {
-		return result, err
-	}
 	if !options.JSON {
 		fmt.Printf("%s: restarting.\n", host)
 	}
 	// Any boot after the request was sent is the restart, however soon the
 	// node restarts after it answers.
 	sent := time.Now()
-	err = client.Request(ctx, http.MethodPost, "/v1/system/restart", "application/json", bytes.NewReader(body), nil)
+	err = client.RequestJSON(ctx, http.MethodPost, "/v1/system/restart", statement, nil)
 	if err != nil {
 		return result, err
 	}

@@ -73,17 +73,12 @@ func hostStatusOf(dir string, app config.App, host string, options hosts.Options
 
 // releaseIDs returns the IDs of the releases the host keeps, sorted.
 func releaseIDs(ctx context.Context, client *nodeclient.Client) ([]string, error) {
-	var list struct {
-		Releases []struct {
-			ID string `json:"id"`
-		} `json:"releases"`
-	}
-	err := client.Request(ctx, http.MethodGet, "/v1/releases", "", nil, &list)
+	releases, err := client.Releases(ctx)
 	if err != nil {
 		return nil, err
 	}
-	ids := make([]string, 0, len(list.Releases))
-	for _, release := range list.Releases {
+	ids := make([]string, 0, len(releases))
+	for _, release := range releases {
 		ids = append(ids, release.ID)
 	}
 	sort.Strings(ids)

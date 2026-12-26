@@ -1,14 +1,11 @@
 package app
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/appbuild"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
@@ -87,49 +84,29 @@ func rollbackHost(dir string, app config.App, host string, options hosts.Options
 	if err != nil {
 		return none, err
 	}
-	body, err := json.Marshal(request)
+	err = client.RequestJSON(ctx, http.MethodPost, "/v1/rollback", request, nil)
 	if err != nil {
 		return none, err
 	}
-	err = client.Request(ctx, http.MethodPost, "/v1/rollback", "application/json", bytes.NewReader(body), nil)
+	after, err := client.WaitForActivation(ctx, host, app.Name, target)
 	if err != nil {
+		if err == ctx.Err() {
+			return none, exit.Timeout(fmt.Errorf("waiting for rollback to %s: %w", report.ShortRelease(target), err))
+		}
 		return none, err
 	}
-	wait := time.NewTimer(2 * nodeclient.ActivationPoll)
-	defer wait.Stop()
-	for {
-		after, err := client.Status(ctx)
-		if err != nil {
-			return none, err
+	switch after.Activation.State {
+	case "pending_restart":
+		if !options.JSON {
+			fmt.Printf("Release %s selected on %s. Restart GoHost to activate it.\n", report.ShortRelease(target), host)
 		}
-		err = nodeclient.ServesApp(host, after.App, app.Name)
-		if err != nil {
-			return none, err
+	case "rolled_back":
+		if !options.JSON {
+			report.Logs(os.Stdout, after.Logs, report.LogLines)
 		}
-		after.Nonce = ""
-		if after.Activation.SHA256 == target {
-			switch after.Activation.State {
-			case "active":
-				return after, nil
-			case "pending_restart":
-				if !options.JSON {
-					fmt.Printf("Release %s selected on %s. Restart GoHost to activate it.\n", report.ShortRelease(target), host)
-				}
-				return after, nil
-			case "rolled_back":
-				if !options.JSON {
-					report.Logs(os.Stdout, after.Logs, report.LogLines)
-				}
-				return none, fmt.Errorf("rollback target %s did not activate: %s", report.ShortRelease(target), after.Activation.Error)
-			}
-		}
-		select {
-		case <-ctx.Done():
-			return none, exit.Timeout(fmt.Errorf("waiting for rollback to %s: %w", report.ShortRelease(target), ctx.Err()))
-		case <-wait.C:
-		}
-		wait.Reset(nodeclient.ActivationPoll)
+		return none, fmt.Errorf("rollback target %s did not activate: %s", report.ShortRelease(target), after.Activation.Error)
 	}
+	return after, nil
 }
 
 // minReleasePrefix is the fewest characters of a release ID ghost rollback
@@ -144,17 +121,12 @@ func resolveReleasePrefix(ctx context.Context, client *nodeclient.Client, prefix
 	if err != nil {
 		return "", err
 	}
-	var releases struct {
-		Releases []struct {
-			SHA256 string `json:"sha256"`
-		} `json:"releases"`
-	}
-	err = client.Request(ctx, http.MethodGet, "/v1/releases", "", nil, &releases)
+	releases, err := client.Releases(ctx)
 	if err != nil {
 		return "", err
 	}
-	ids := make([]string, 0, len(releases.Releases))
-	for _, release := range releases.Releases {
+	ids := make([]string, 0, len(releases))
+	for _, release := range releases {
 		ids = append(ids, release.SHA256)
 	}
 	return matchRelease(ids, strings.ToLower(prefix))

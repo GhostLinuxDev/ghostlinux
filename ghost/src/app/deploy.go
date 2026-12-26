@@ -15,7 +15,6 @@ import (
 	"path/filepath"
 	"slices"
 	"syscall"
-	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/appbuild"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
@@ -218,21 +217,11 @@ func deployTo(dir string, app config.App, host string, files releaseFiles, manif
 		}
 	}
 
-	var releases struct {
-		Releases []struct {
-			SHA256 string `json:"sha256"`
-		} `json:"releases"`
-	}
-	if err := client.Request(ctx, http.MethodGet, "/v1/releases", "", nil, &releases); err != nil {
+	releases, err := client.Releases(ctx)
+	if err != nil {
 		return status, err
 	}
-	hasRelease := false
-	for _, kept := range releases.Releases {
-		if kept.SHA256 == release {
-			hasRelease = true
-			break
-		}
-	}
+	hasRelease := slices.ContainsFunc(releases, func(r nodeclient.Release) bool { return r.SHA256 == release })
 	path := "/v1/releases/" + release
 	if !hasRelease {
 		if err := upload(ctx, client, path, files); err != nil {
@@ -246,11 +235,8 @@ func deployTo(dir string, app config.App, host string, files releaseFiles, manif
 	if err != nil {
 		return status, err
 	}
-	payload, err := json.Marshal(request)
+	err = client.RequestJSON(ctx, http.MethodPost, path+"/activate", request, nil)
 	if err != nil {
-		return status, err
-	}
-	if err := client.Request(ctx, http.MethodPost, path+"/activate", "application/json", bytes.NewReader(payload), nil); err != nil {
 		return status, err
 	}
 	if !options.JSON {
@@ -262,35 +248,23 @@ func deployTo(dir string, app config.App, host string, files releaseFiles, manif
 			fmt.Printf("%s: waiting for %s to pass its health check at %s, for up to %s\n", host, app.Name, app.Health.Path, app.Health.Timeout)
 		}
 	}
-	wait := time.NewTimer(2 * nodeclient.ActivationPoll)
-	defer wait.Stop()
-	for {
-		status, err = client.Status(ctx)
-		if err != nil {
-			return status, err
+	status, err = client.WaitForActivation(ctx, host, app.Name, release)
+	if err != nil {
+		if err == ctx.Err() {
+			return status, exit.Timeout(fmt.Errorf("waiting for activation of %s: %w", report.ShortRelease(release), err))
 		}
-		status.Nonce = ""
-		if status.Activation.SHA256 == release {
-			switch status.Activation.State {
-			case "active":
-				// A GoHost from before volumes were per host ignores one.
-				if status.VolumeName() != volume {
-					return status, fmt.Errorf("release %s is running, but not with the volume %s: upgrade the node", report.ShortRelease(release), report.OrNone(volume))
-				}
-				return status, nil
-			case "pending_restart":
-				return status, nil
-			case "rolled_back":
-				return status, fmt.Errorf("release %s rolled back: %s", report.ShortRelease(release), status.Activation.Error)
-			}
-		}
-		select {
-		case <-ctx.Done():
-			return status, exit.Timeout(fmt.Errorf("waiting for activation of %s: %w", report.ShortRelease(release), ctx.Err()))
-		case <-wait.C:
-		}
-		wait.Reset(nodeclient.ActivationPoll)
+		return status, err
 	}
+	switch status.Activation.State {
+	case "active":
+		// A GoHost from before volumes were per host ignores one.
+		if status.VolumeName() != volume {
+			return status, fmt.Errorf("release %s is running, but not with the volume %s: upgrade the node", report.ShortRelease(release), report.OrNone(volume))
+		}
+	case "rolled_back":
+		return status, fmt.Errorf("release %s rolled back: %s", report.ShortRelease(release), status.Activation.Error)
+	}
+	return status, nil
 }
 
 func readRelease(bin string, app config.App) (releaseFiles, appbuild.Manifest, error) {
