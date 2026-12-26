@@ -14,7 +14,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
-// claimNode is a node that holds no roots, with the codes its console showed
+// claimNode is a node that holds no roots, with a simulated console
 // and a clock the test moves.
 type claimNode struct {
 	server    *Server
@@ -91,6 +91,16 @@ func wrongCode(code string) string {
 		return "1" + code[1:]
 	}
 	return "0" + code[1:]
+}
+
+func TestDelegatedClaimRequiresInit(t *testing.T) {
+	var authority claimtest.Init
+	if _, err := DelegatedClaim("node", nil, authority.Take); err == nil {
+		t.Fatal("accepted a claim without an offer callback")
+	}
+	if _, err := DelegatedClaim("node", authority.Offer, nil); err == nil || authority.Offers != 0 {
+		t.Fatal("offered a code without a way to accept it")
+	}
 }
 
 func TestClaim(t *testing.T) {

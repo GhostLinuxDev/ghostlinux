@@ -20,9 +20,27 @@ const maxWrongCodes = 5
 // claimInterval is how often a node takes a claim.
 const claimInterval = time.Second
 
+// A Claim holds a pending first enrolment for a node with no roots.
+type Claim struct {
+	offer func() ([]byte, error)
+	take  func(claim.Request) (string, error)
+	// fingerprint is the node's key, which each code's check is over.
+	fingerprint string
+	// clock is the time guesses are spaced against.
+	clock func() time.Time
+
+	mu    sync.Mutex
+	salt  []byte
+	wrong int
+	last  time.Time
+}
+
 // DelegatedClaim keeps the console secret in init. Manager checks the
 // client against the offered list before init commits it.
 func DelegatedClaim(fingerprint string, offer func() ([]byte, error), take func(claim.Request) (string, error)) (*Claim, error) {
+	if offer == nil || take == nil {
+		return nil, errors.New("claim requires both init callbacks")
+	}
 	c := &Claim{fingerprint: fingerprint, offer: offer, take: take, clock: time.Now}
 	if err := c.renew(); err != nil {
 		return nil, err
@@ -30,60 +48,11 @@ func DelegatedClaim(fingerprint string, offer func() ([]byte, error), take func(
 	return c, nil
 }
 
-// A Claim holds a pending first enrolment for a node with no roots.
-type Claim struct {
-	offer func() ([]byte, error)
-	take  func(claim.Request) (string, error)
-	// fingerprint is the node's key, which each code's check is over.
-	fingerprint string
-	// announce shows a new code on the node's console, and nowhere else.
-	announce func(code string)
-	// clock is the time guesses are spaced against.
-	clock func() time.Time
-
-	mu    sync.Mutex
-	salt  []byte
-	key   []byte
-	wrong int
-	last  time.Time
-}
-
-// NewClaim makes the first code of a node whose key has fingerprint, and
-// shows it with announce, which must write only to the console: the code is
-// all it takes to claim the node.
-func NewClaim(fingerprint string, announce func(code string)) (*Claim, error) {
-	c := &Claim{fingerprint: fingerprint, announce: announce, clock: time.Now}
-	err := c.renew()
-	if err != nil {
-		return nil, err
-	}
-	return c, nil
-}
-
-// renew makes a new code, a secret and the check of the node key under it,
-// and shows it. The caller holds mu, or has the only
-// reference.
+// renew asks init to replace the console code. Only the salt comes back.
 func (c *Claim) renew() error {
-	if c.offer != nil {
-		salt, err := c.offer()
-		c.salt, c.wrong = salt, 0
-		return err
-	}
-	secret, err := claim.NewCode()
-	if err != nil {
-		return err
-	}
-	salt, err := claim.NewSalt()
-	if err != nil {
-		return err
-	}
-	key, err := claim.Key(secret, salt)
-	if err != nil {
-		return err
-	}
-	c.salt, c.key, c.wrong = salt, key, 0
-	c.announce(claim.Console(secret, claim.Check(key, c.fingerprint)))
-	return nil
+	salt, err := c.offer()
+	c.salt, c.wrong = salt, 0
+	return err
 }
 
 // unclaimed reports whether the node holds no roots and waits to be claimed
@@ -157,24 +126,6 @@ func (s *Server) takeClaim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.last = now
-	var reply string
-	bad := func() {
-		c.wrong++
-		message := "the claim code is wrong: read it again from the node's console"
-		if c.wrong >= maxWrongCodes {
-			err = c.renew()
-			if err != nil {
-				log.Printf("GoHost claim: make a new code: %v", err)
-			}
-			log.Printf("GoHost claim: %d wrong codes, so the console shows a new one", maxWrongCodes)
-			message = "the claim code is wrong, and after five wrong codes the node's console shows a new one"
-		}
-		fail(w, 403, "claim", message)
-	}
-	if c.take == nil && !claim.Equal(request.MAC, claim.RequestMAC(c.key, request.Payload)) {
-		bad()
-		return
-	}
 	var payload claim.Payload
 	err = json.Unmarshal(request.Payload, &payload)
 	if err != nil {
@@ -192,14 +143,21 @@ func (s *Server) takeClaim(w http.ResponseWriter, r *http.Request) {
 		fail(w, 403, "key_list", err.Error())
 		return
 	}
-	if c.take != nil {
-		reply, err = c.take(request)
-		if err != nil {
-			bad()
-			return
+	reply, err := c.take(request)
+	if err != nil {
+		c.wrong++
+		message := "the claim code is wrong: read it again from the node's console"
+		if c.wrong >= maxWrongCodes {
+			err = c.renew()
+			if err != nil {
+				log.Printf("GoHost claim: make a new code: %v", err)
+			} else {
+				log.Printf("GoHost claim: %d wrong codes, so the console shows a new one", maxWrongCodes)
+				message = "the claim code is wrong, and after five wrong codes the node's console shows a new one"
+			}
 		}
-	} else {
-		reply = claim.ReplyMAC(c.key, request.Payload)
+		fail(w, 403, "claim", message)
+		return
 	}
 	list, err := s.Keyring.Install(payload.Scopes, payload.Roots, payload.List)
 	if err != nil {
@@ -207,7 +165,7 @@ func (s *Server) takeClaim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	c.salt, c.key = nil, nil
+	c.salt = nil
 	log.Printf("GoHost claim: claimed with the code on the console, and given version %d of the %s key list", list.Version, list.Name)
 	writeJSON(w, 200, claim.Result{Name: list.Name, Version: list.Version, MAC: reply})
 }
