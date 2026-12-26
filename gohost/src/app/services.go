@@ -8,17 +8,15 @@ import (
 	"io"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/agent"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/bootdisk"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/logbuffer"
+	"github.com/ghostlinuxdev/ghostlinux/gohost/src/sandbox"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/uids"
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
@@ -155,10 +153,7 @@ func (s *service) run(id string, candidate bool) {
 			if err != nil {
 				return nil, fmt.Errorf("start %s: %w", s.name, err)
 			}
-			cmd := exec.Command("/init", "--release-service", s.name, id, strconv.Itoa(uid), volume)
-			cmd.Env = []string{}
-			cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWNS}
-			return cmd, nil
+			return sandbox.Service(s.name, id, uid, volume), nil
 		},
 		Exited: func(err error) {
 			s.restarts.Add(1)
@@ -187,22 +182,4 @@ func (s *service) stop() {
 	s.cancel()
 	<-s.done
 	s.id, s.cancel, s.done, s.exited = "", nil, nil, nil
-}
-
-// execServiceRelease runs in the child that a service's supervisor starts,
-// as root in a new mount namespace, and becomes the service as the user its
-// supervisor chose. A user that is not one for a service stops it here.
-func execServiceRelease(name, id, user, volume string) error {
-	if !apprelease.ValidName(name) || !apprelease.ValidName(id) {
-		return fmt.Errorf("invalid service or release ID")
-	}
-	uid, err := uids.Parse(user)
-	if err != nil {
-		return fmt.Errorf("start service %s: %w", name, err)
-	}
-	data, err := bootdisk.VolumePath(volume)
-	if err != nil {
-		return fmt.Errorf("start service %s: %w", name, err)
-	}
-	return execRelease(filepath.Join(bootdisk.Services, name, "releases", id), "", uid, nil, data)
 }

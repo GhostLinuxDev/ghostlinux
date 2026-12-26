@@ -11,23 +11,15 @@ import (
 	"maps"
 	"net"
 	"os"
-	"os/exec"
 	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/proxyhost"
-	"github.com/ghostlinuxdev/ghostlinux/gohost/src/uids"
+	"github.com/ghostlinuxdev/ghostlinux/gohost/src/sandbox"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/contact"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/events"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/handshakes"
-)
-
-// The proxy is the binary at /proxy, which GoHost starts as itself with
-// proxyArg, to confine it first.
-const (
-	proxyArg    = "--release-proxy"
-	proxyBinary = "/proxy"
 )
 
 const (
@@ -137,7 +129,7 @@ func runProxy(ctx context.Context, supervisor *proxyhost.Supervisor, https, plai
 	}
 	defer reportsIn.Close()
 
-	cmd := exec.Command("/init", proxyArg)
+	cmd := sandbox.Proxy()
 	cmd.ExtraFiles = []*os.File{commandsIn, reportsOut, https}
 	if plain != nil {
 		cmd.ExtraFiles = append(cmd.ExtraFiles, plain)
@@ -145,12 +137,12 @@ func runProxy(ctx context.Context, supervisor *proxyhost.Supervisor, https, plai
 	// The file descriptors are in the order package contact names them:
 	// Commands, Reports, HTTPS and PlainHTTP. Nothing of GoHost's
 	// environment goes but whether to log more.
-	cmd.Env = []string{}
+
 	if os.Getenv("GOHOST_APP_DEBUG") == "1" {
 		cmd.Env = append(cmd.Env, "GOHOST_APP_DEBUG=1")
 	}
 	cmd.Stdout, cmd.Stderr = log.Writer(), log.Writer()
-	cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWNS}
+
 	err = cmd.Start()
 	commandsIn.Close()
 	reportsOut.Close()
@@ -180,28 +172,4 @@ func runProxy(ctx context.Context, supervisor *proxyhost.Supervisor, https, plai
 		}
 	}
 	return err
-}
-
-// execProxy runs as GoHost started with proxyArg, in a mount namespace of
-// its own. It builds a root that holds only the proxy, read-only, enters it
-// as the proxy's user and replaces itself with the proxy, which finds its
-// pipes and ports where package contact says.
-func execProxy() error {
-	err := syscall.Mount("", "/", "", syscall.MS_PRIVATE|syscall.MS_REC, "")
-	if err != nil {
-		return fmt.Errorf("make the proxy's mount namespace private: %w", err)
-	}
-	err = enterProxyRoot()
-	if err != nil {
-		return err
-	}
-	err = becomeUser(uids.Proxy)
-	if err != nil {
-		return err
-	}
-	err = checkReleaseRoot(false)
-	if err != nil {
-		return err
-	}
-	return execConfined(proxyBinary)
 }

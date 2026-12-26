@@ -15,7 +15,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -26,8 +25,8 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/certs"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/live"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/logbuffer"
+	"github.com/ghostlinuxdev/ghostlinux/gohost/src/sandbox"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/uids"
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/contact"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/events"
@@ -451,97 +450,6 @@ func bootRelease(apps *live.Apps) error {
 // exits unexpectedly or is rejected.
 const exitOutputLines = 12
 
-// execVolumeApp runs in the child that starts an app's release. volume is
-// the attached volume it names, which GoHost has mounted, or "". helpers are
-// the helper releases its supervisor chose for it, each as name:release.
-func execVolumeApp(id, config, volume string, helpers []string) error {
-	if !apprelease.ValidName(id) {
-		return fmt.Errorf("invalid release ID")
-	}
-	data, err := bootdisk.VolumePath(volume)
-	if err != nil {
-		return err
-	}
-	if len(helpers) > deploy.MaxHelpers {
-		return fmt.Errorf("too many helpers")
-	}
-	mounts := map[string]string{}
-	for _, helper := range helpers {
-		name, release, found := strings.Cut(helper, ":")
-		if !found || !apprelease.ValidName(name) || !apprelease.ValidName(release) || mounts[name] != "" {
-			return fmt.Errorf("invalid helper %q", helper)
-		}
-		mounts[name] = filepath.Join(bootdisk.Services, name, "releases", release, "app")
-	}
-	return execRelease(filepath.Join(bootdisk.Root, "releases", id), config, uids.App, mounts, data)
-}
-
-// execRelease runs as root in a new mount namespace and becomes the release
-// in src, as the user and group uid, in a root of its own with the release
-// read-only at /app and the config folder config, when that is not empty, at
-// /run/config, each of helpers, by name, at /helpers/<name>, and the volume
-// mounted at data, when that is not empty, writable at /data. It returns
-// an error, and the release does not start, unless uid is the app's
-// user or one for a service, and the process has become that user and no
-// other, in a root that holds nothing it should not.
-func execRelease(src, config string, uid int, helpers map[string]string, data string) error {
-	service := uid != uids.App
-	if service {
-		err := uids.CheckService(uid)
-		if err != nil {
-			return err
-		}
-		if len(helpers) != 0 {
-			return errors.New("a service runs no helpers")
-		}
-	}
-	if config != "" {
-		err := checkConfigDir(config)
-		if err != nil {
-			return err
-		}
-	}
-	err := syscall.Mount("", "/", "", syscall.MS_PRIVATE|syscall.MS_REC, "")
-	if err != nil {
-		return fmt.Errorf("make child mount namespace private: %w", err)
-	}
-	err = enterReleaseRoot(src, config, service, helpers, data)
-	if err != nil {
-		return err
-	}
-	err = becomeUser(uid)
-	if err != nil {
-		return err
-	}
-	err = checkReleaseRoot(service)
-	if err != nil {
-		return err
-	}
-	return execApp()
-}
-
-// becomeUser gives up root for the user and group uid, with no other group.
-// It returns an error unless the process is then that user and no other.
-func becomeUser(uid int) error {
-	err := syscall.Setgroups(nil)
-	if err != nil {
-		return err
-	}
-	err = syscall.Setgid(uid)
-	if err != nil {
-		return err
-	}
-	err = syscall.Setuid(uid)
-	if err != nil {
-		return err
-	}
-	// Nothing after this may run as root, or as any user but the one asked for.
-	if syscall.Getuid() != uid || syscall.Geteuid() != uid || syscall.Getgid() != uid || syscall.Getegid() != uid {
-		return fmt.Errorf("could not become user %d: running as user %d, group %d", uid, syscall.Geteuid(), syscall.Getegid())
-	}
-	return nil
-}
-
 // launchApp starts a release, with a copy of the config file at config when
 // that is not empty, which the release may read for configLife after it
 // starts. The app listens on a loopback port of its own, passed in PORT, so it
@@ -552,23 +460,22 @@ func launchApp(id, config, volume string, helpers []string, console io.Writer) (
 	staged := ""
 	if config != "" {
 		var err error
-		staged, err = stageConfig(config, uids.App)
+		staged, err = sandbox.StageConfig(config, uids.App)
 		if err != nil {
 			return nil, fmt.Errorf("provide app config: %w", err)
 		}
 	}
 	// The config folder and the volume are always given, empty for none, so
 	// that the helpers follow them.
-	args := append([]string{"--release-app", id, staged, volume}, helpers...)
 	port, err := freeLoopbackPort()
 	if err != nil {
 		os.RemoveAll(staged)
 		return nil, err
 	}
 	address := loopback(port)
-	cmd := exec.Command("/init", args...)
+	cmd := sandbox.App(id, staged, volume, helpers)
 	cmd.Env = appEnvironment(port)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWNS}
+
 	// Routine app output goes to the console only. The last lines are kept so
 	// that an unexpected exit or a rejected release can report them.
 	// Stdout and Stderr must be the same writer so that one goroutine copies both.
@@ -591,7 +498,7 @@ func launchApp(id, config, volume string, helpers []string, console io.Writer) (
 		close(done)
 	}()
 	if staged != "" {
-		go expireConfig(staged, done)
+		go sandbox.ExpireConfig(staged, done)
 	}
 	stop := func() {
 		_ = cmd.Process.Signal(syscall.SIGTERM)

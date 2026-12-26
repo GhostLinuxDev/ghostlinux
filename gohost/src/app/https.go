@@ -8,7 +8,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"syscall"
 
@@ -106,25 +105,4 @@ func configureDNS() error {
 		return fmt.Errorf("DHCP supplied no DNS resolver")
 	}
 	return os.WriteFile("/etc/resolv.conf", []byte(resolv.String()), 0644)
-}
-
-// execApp replaces this process with the release at /app/app. An app
-// listens on the port GoHost passed it in PORT.
-func execApp() error {
-	return execConfined("/app/app")
-}
-
-// execConfined replaces this process with the binary at path, which can
-// never gain privileges.
-func execConfined(path string) error {
-	// The binary can never gain privileges, for example through a setuid
-	// file. The setting belongs to the thread that asks for it, so this
-	// goroutine stays on one thread until that thread becomes the binary.
-	runtime.LockOSThread()
-	const prSetNoNewPrivs = 38
-	_, _, errno := syscall.Syscall6(syscall.SYS_PRCTL, prSetNoNewPrivs, 1, 0, 0, 0, 0)
-	if errno != 0 {
-		return fmt.Errorf("set no_new_privs: %w", errno)
-	}
-	return syscall.Exec(path, []string{path}, os.Environ())
 }

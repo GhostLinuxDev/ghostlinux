@@ -1,6 +1,6 @@
 //go:build linux
 
-package app
+package sandbox
 
 import (
 	"errors"
@@ -37,10 +37,10 @@ const (
 	releaseRoot = "/run/root"
 )
 
-// stageConfig copies the config file at source into a new folder under
+// StageConfig copies the config file at source into a new folder under
 // configDir, which the user uid owns and may only read, and returns that
 // folder. The release sees the folder at appConfigDir.
-func stageConfig(source string, uid int) (string, error) {
+func StageConfig(source string, uid int) (string, error) {
 	data, err := os.ReadFile(source)
 	if err != nil {
 		return "", err
@@ -71,14 +71,12 @@ func stageConfig(source string, uid int) (string, error) {
 	return dir, nil
 }
 
-// expireConfig removes the config folder dir after configLife, or as soon as
+// ExpireConfig removes the config folder dir after configLife, or as soon as
 // done is closed when the process exits sooner. The release sees the same
 // folder, so the config is gone from its root too.
-func expireConfig(dir string, done <-chan struct{}) {
-	timer := time.NewTimer(configLife)
-	defer timer.Stop()
+func ExpireConfig(dir string, done <-chan struct{}) {
 	select {
-	case <-timer.C:
+	case <-time.After(configLife):
 	case <-done:
 	}
 	err := os.RemoveAll(dir)
@@ -87,7 +85,7 @@ func expireConfig(dir string, done <-chan struct{}) {
 	}
 }
 
-// checkConfigDir reports whether dir is a folder stageConfig could have made.
+// checkConfigDir reports whether dir is a folder StageConfig could have made.
 func checkConfigDir(dir string) error {
 	if filepath.Dir(dir) != configDir || !apprelease.ValidName(filepath.Base(dir)) {
 		return fmt.Errorf("invalid config folder %q", dir)
@@ -105,13 +103,9 @@ func checkConfigDir(dir string) error {
 //
 // The release cannot leave it: it keeps no capabilities.
 func enterReleaseRoot(src, config string, service bool, helpers map[string]string, data string) error {
-	err := os.MkdirAll(releaseRoot, 0700)
+	err := newRoot("0755")
 	if err != nil {
 		return err
-	}
-	err = syscall.Mount("ramfs", releaseRoot, "ramfs", syscall.MS_NOSUID|syscall.MS_NODEV|syscall.MS_NOEXEC, "mode=0755")
-	if err != nil {
-		return fmt.Errorf("mount root: %w", err)
 	}
 	dirs := []string{"app", "dev", "etc/ssl/certs"}
 	if config != "" {
@@ -189,11 +183,6 @@ func enterReleaseRoot(src, config string, service bool, helpers map[string]strin
 		}
 	}
 	// Nothing more is added, so the root itself becomes read-only.
-	err = syscall.Mount("", releaseRoot, "", syscall.MS_REMOUNT|syscall.MS_RDONLY|syscall.MS_NOSUID|syscall.MS_NODEV|syscall.MS_NOEXEC, "")
-	if err != nil {
-		return fmt.Errorf("protect root: %w", err)
-	}
-
 	err = switchRoot()
 	if err != nil {
 		return err
@@ -205,24 +194,13 @@ func enterReleaseRoot(src, config string, service bool, helpers map[string]strin
 // enters it. The caller is root, in a mount namespace of its own whose
 // mounts are private.
 func enterProxyRoot() error {
-	err := os.MkdirAll(releaseRoot, 0700)
+	err := newRoot("0555")
 	if err != nil {
 		return err
 	}
-	const protect = syscall.MS_NOSUID | syscall.MS_NODEV
-	err = syscall.Mount("ramfs", releaseRoot, "ramfs", protect|syscall.MS_NOEXEC, "mode=0555")
-	if err != nil {
-		return fmt.Errorf("mount root: %w", err)
-	}
-	// The root does not let it run, so the binary is mounted without
-	// MS_NOEXEC.
-	err = bindFile(proxyBinary, syscall.MS_RDONLY|protect)
+	err = bindFile(proxyBinary, syscall.MS_RDONLY|syscall.MS_NOSUID|syscall.MS_NODEV)
 	if err != nil {
 		return fmt.Errorf("mount the proxy: %w", err)
-	}
-	err = syscall.Mount("", releaseRoot, "", syscall.MS_REMOUNT|syscall.MS_RDONLY|protect|syscall.MS_NOEXEC, "")
-	if err != nil {
-		return fmt.Errorf("protect root: %w", err)
 	}
 	err = switchRoot()
 	if err != nil {
@@ -231,12 +209,34 @@ func enterProxyRoot() error {
 	return os.Chdir("/")
 }
 
+const rootFlags = syscall.MS_NOSUID | syscall.MS_NODEV | syscall.MS_NOEXEC
+
+func newRoot(mode string) error {
+	err := syscall.Mount("", "/", "", syscall.MS_PRIVATE|syscall.MS_REC, "")
+	if err != nil {
+		return fmt.Errorf("make child mount namespace private: %w", err)
+	}
+	err = os.MkdirAll(releaseRoot, 0700)
+	if err != nil {
+		return err
+	}
+	err = syscall.Mount("ramfs", releaseRoot, "ramfs", rootFlags, "mode="+mode)
+	if err != nil {
+		return fmt.Errorf("mount root: %w", err)
+	}
+	return nil
+}
+
 // switchRoot makes releaseRoot /. GoHost runs from the initramfs, whose root
 // pivot_root cannot replace, so the new root is moved over / and entered
 // with chroot, as switch_root does. A process that then gives up root
 // cannot leave it: it keeps no capabilities.
 func switchRoot() error {
-	err := os.Chdir(releaseRoot)
+	err := syscall.Mount("", releaseRoot, "", syscall.MS_REMOUNT|syscall.MS_RDONLY|rootFlags, "")
+	if err != nil {
+		return fmt.Errorf("protect root: %w", err)
+	}
+	err = os.Chdir(releaseRoot)
 	if err != nil {
 		return err
 	}

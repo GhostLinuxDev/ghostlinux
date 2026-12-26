@@ -20,6 +20,7 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/bootdisk"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/logbuffer"
+	"github.com/ghostlinuxdev/ghostlinux/gohost/src/sandbox"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/events"
 )
 
@@ -35,32 +36,8 @@ var recentLogs = logbuffer.New(200)
 // Run boots the node and runs it until it powers off. GoHost also starts
 // itself with arguments, to confine a release before running it.
 func Run() {
-	if len(os.Args) >= 3 && os.Args[1] == "--release-app" {
-		// The release, its config folder and its volume, each "" for none,
-		// then its helpers.
-		config, volume := "", ""
-		var helpers []string
-		if len(os.Args) >= 5 {
-			config, volume = os.Args[3], os.Args[4]
-			helpers = os.Args[5:]
-		}
-		err := execVolumeApp(os.Args[2], config, volume, helpers)
-		if err != nil {
-			log.Fatal(err)
-		}
-	}
-	if len(os.Args) == 2 && os.Args[1] == proxyArg {
-		err := execProxy()
-		if err != nil {
-			log.Fatalf("GoHost proxy: confine the proxy: %v", err)
-		}
-	}
-	if len(os.Args) == 6 && os.Args[1] == "--release-service" {
-		// The service, its release, its user, and its volume or "" for none.
-		err := execServiceRelease(os.Args[2], os.Args[3], os.Args[4], os.Args[5])
-		if err != nil {
-			log.Fatal(err)
-		}
+	if err := sandbox.ExecChild(os.Args); err != nil {
+		log.Fatal(err)
 	}
 	output := bootConsole()
 	raiseFileLimit()
