@@ -126,3 +126,11 @@ func TestReadPublicKey(t *testing.T) {
 		}
 	}
 }
+
+func TestMissingKeyListNamesLocation(t *testing.T) {
+	dir := t.TempDir()
+	_, _, err := Read(dir)
+	if err == nil || !strings.Contains(err.Error(), Path(dir)) || !strings.Contains(err.Error(), "restore") {
+		t.Fatalf("missing list: %v", err)
+	}
+}

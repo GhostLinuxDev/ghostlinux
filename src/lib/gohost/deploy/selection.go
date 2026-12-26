@@ -1,334 +1,70 @@
 package deploy
 
 import (
-	"crypto/rand"
-	"crypto/subtle"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
+	"io/fs"
 	"log"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/storage"
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
-// A verifiedIntent is a deploy intent that one of the host's keys signed.
-type verifiedIntent struct {
-	intent.Intent
-	signer Signer
-}
+// ErrNoRelease means the store has no selection, as on a new node before its
+// first deploy.
+var ErrNoRelease = errors.New("no release has been deployed")
 
-func (s *Server) activate(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("sha256")
-	// Rollback takes its ID from the signed intent alone.
-	if id != "" && !digest.MatchString(id) {
-		fail(w, 400, "invalid_release", "expected a SHA-256 release ID")
-		return
-	}
-	signed, ok := s.readIntent(w, r)
-	if !ok || !s.checkActivation(w, signed.Intent) {
-		return
-	}
-	if id != "" && signed.Release != id {
-		fail(w, 403, "intent", "deploy intent names another release")
-		return
-	}
-	s.beginActivation(w, signed)
-}
-
-// readIntent returns the signed intent in a request. It checks the signature,
-// the app and its kind, which do not depend on the host's state.
-func (s *Server) readIntent(w http.ResponseWriter, r *http.Request) (verifiedIntent, bool) {
-	var request intent.Signed
-	r.Body = http.MaxBytesReader(w, r.Body, 4096)
-	err := json.NewDecoder(r.Body).Decode(&request)
-	if err != nil && !errors.Is(err, io.EOF) {
-		fail(w, 400, "intent", "expected a signed deploy intent")
-		return verifiedIntent{}, false
-	}
-	signed, err := s.verifyIntent(request)
-	if err != nil {
-		fail(w, 403, "intent", err.Error())
-		return signed, false
-	}
-	app := s.appName()
-	if app == "" {
-		failNotSetUp(w)
-		return signed, false
-	}
-	if signed.App != app {
-		fail(w, 403, "intent", "deploy intent names another app")
-		return signed, false
-	}
-	if signed.Kind != s.Kind {
-		fail(w, 403, "intent", "deploy intent is for another kind of release")
-		return signed, false
-	}
-	return signed, true
-}
-
-// checkActivation checks the parts of an intent that only an activation or a
-// rollback uses: its health check. A background service has no health path,
-// and its timeout is how long it must stay up. A helper never runs, and its
-// intent has the same form as a service's.
-func (s *Server) checkActivation(w http.ResponseWriter, signed intent.Intent) bool {
-	if signed.Remove {
-		fail(w, 403, "intent", "deploy intent asks for a removal")
-		return false
-	}
-	duration, err := time.ParseDuration(signed.HealthTimeout)
-	if s.Kind != "" {
-		if signed.HealthPath != "" || err != nil || duration <= 0 || duration > time.Minute {
-			fail(w, 400, "invalid_health", "a background service or a helper has no health path, and a timeout of at most 60s")
-			return false
-		}
-	} else if err != nil || !validHealth(signed.HealthPath, duration) {
-		fail(w, 400, "invalid_health", "expected a local health path and timeout of at most 60s")
-		return false
-	}
-	err = apprelease.CheckVolume(s.Kind, signed.Volume)
-	if err != nil {
-		fail(w, 400, "volume", err.Error())
-		return false
-	}
-	return true
-}
-
-// verifyIntent returns the intent, and the key that signed it, if that is one
-// of the host's keys.
-func (s *Server) verifyIntent(request intent.Signed) (verifiedIntent, error) {
-	err := errors.New("this host has no deploy public key")
-	for _, key := range s.Keyring.Keys(keys.ScopeDeploy, s.appName()) {
-		var signed intent.Intent
-		signed, err = request.Verify(key)
-		if err == nil {
-			signer := keys.Ed25519Key(key)
-			return verifiedIntent{signed, Signer{Key: signer.Fingerprint(), Label: s.Keyring.Label(signer)}}, nil
-		}
-	}
-	return verifiedIntent{}, err
-}
-
-// newNonce returns a one-time value for the next deploy intent.
-func newNonce() string {
-	var value [16]byte
-	// rand.Read never fails.
-	rand.Read(value[:])
-	return hex.EncodeToString(value[:])
-}
-
-// useNonce reports whether nonce is the value this host last gave out, and
-// retires it. The caller holds mu.
-func (s *Server) useNonce(nonce string) bool {
-	if s.nonce == "" || subtle.ConstantTimeCompare([]byte(nonce), []byte(s.nonce)) != 1 {
-		return false
-	}
-	s.nonce = ""
-	return true
-}
-
-// candidateConfigHash identifies the config a release activated now would
-// start with. The caller holds mu.
-func (s *Server) candidateConfigHash() (string, error) {
-	var data []byte
-	path := ConfigPath(s.Root, true)
-	if path != "" {
-		var err error
-		data, err = os.ReadFile(path)
-		if err != nil {
-			return "", err
-		}
-	}
-	return intent.ConfigHash(data), nil
-}
-
-func validHealth(path string, timeout time.Duration) bool {
-	return timeout > 0 && timeout <= time.Minute && strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "//")
-}
-
-// beginActivation starts the activation a verified intent asks for. An
-// intent is accepted once, and only for the config now waiting on the host.
-func (s *Server) beginActivation(w http.ResponseWriter, signed verifiedIntent) {
-	id, healthPath := signed.Release, signed.HealthPath
-	// checkActivation has checked the timeout.
-	timeout, _ := time.ParseDuration(signed.HealthTimeout)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.result.State == "activating" {
-		if s.result.SHA256 == id {
-			w.WriteHeader(http.StatusAccepted)
-		} else {
-			fail(w, 409, "activation_busy", "another release is being activated")
-		}
-		return
-	}
-	if s.restarting {
-		failRestarting(w)
-		return
-	}
-	if !s.useNonce(signed.Nonce) {
-		fail(w, 403, "intent", "deploy intent was not signed for this host's current one-time value; read the status and sign again")
-		return
-	}
-	config, err := s.candidateConfigHash()
-	if err != nil {
-		fail(w, 500, "storage", "could not read config")
-		return
-	}
-	if signed.Config != config {
-		fail(w, 403, "intent", "deploy intent does not match the config on this host; send the config and sign again")
-		return
-	}
-	// A deploy can replace an unreadable selection when nothing is running.
-	_, previous, err := s.selection()
-	if err != nil && s.running != "" {
-		fail(w, 500, "selection", "could not read release selection")
-		return
-	}
-	if err := s.checkRelease(id); err != nil {
-		fail(w, 404, "release_missing", err.Error())
-		return
-	}
-	volume, err := VolumeName(s.Root, false)
-	if err != nil {
-		fail(w, 500, "storage", "could not read the volume")
-		return
-	}
-	// A staged config, or another volume, restarts the running release to
-	// apply it.
-	if s.running == id && !s.configPending() && signed.Volume == volume {
-		w.WriteHeader(http.StatusAccepted)
-		return
-	}
-	err = s.stageVolume(signed.Volume)
-	if err != nil {
-		fail(w, 500, "storage", "could not store the volume")
-		return
-	}
-	// An unusable release cannot be a rollback target.
-	if s.checkRelease(previous) != nil {
-		previous = ""
-	}
-	keep := retainedReleases(id, s.running, previous)
-	started := time.Now().UTC()
-	result := activation{SHA256: id, State: "activating", HealthPath: healthPath, StartedAt: &started}
-	s.result = result
-	go func() {
-		durable := false
-		err := s.Activate(id, healthPath, timeout, signed.signer, func() error {
-			var saveErr error
-			durable, saveErr = s.saveSelection(keep)
-			if saveErr != nil {
-				return saveErr
-			}
-			if s.configPending() {
-				saveErr = s.keepStaged(stagedConfigFile, configFile)
-				if saveErr != nil {
-					return saveErr
-				}
-			}
-			return s.keepStaged(stagedVolumeFile, volumeFile)
-		})
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		finished := time.Now().UTC()
-		result.FinishedAt = &finished
-		if err != nil {
-			result.State, result.Error = "rolled_back", err.Error()
-			s.result = result
-			dropErr := s.dropStaged(stagedVolumeFile)
-			if dropErr != nil {
-				log.Printf("GoHost deploy: drop the staged volume: %v", dropErr)
-			}
-			return
-		}
-		s.running, s.startupError = id, ""
-		s.health.path, s.health.timeout = healthPath, timeout
-		result.State = "active"
-		if durable {
-			if err := s.pruneReleases(keep); err != nil {
-				log.Printf("GoHost deploy: prune releases: %v", err)
-				result.Error = "activation succeeded, but some old releases could not be removed"
-			}
-		} else {
-			result.Error = "activation succeeded, but releases were kept because the selection could not be synced"
-		}
-		s.result = result
-	}()
-	w.WriteHeader(http.StatusAccepted)
-}
-
-// ErrBusy means another activation is in progress.
-var ErrBusy = errors.New("another release is being activated")
-
-// Revert switches back to the previous release because the running release,
-// failed, keeps crashing. It repeats the health check that release passed
-// and returns once the switch has started. The failed release stays on disk
-// until the next successful activation, but is no longer a rollback target.
-//
-// No intent signs this switch, so it never applies a staged config, which a
-// client may send without one. The previous release starts with the
-// stored config, and a staged one is deleted.
-func (s *Server) Revert(failed, reason string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.result.State == "activating" {
-		return ErrBusy
-	}
-	if s.running != failed {
-		return fmt.Errorf("release %s is no longer running", failed)
-	}
-	_, previous, err := s.selection()
-	if err == nil && (previous == "" || previous == failed) {
-		err = errors.New("there is no previous release")
-	}
-	if err == nil {
-		err = s.checkRelease(previous)
-	}
-	if err == nil {
-		err = s.dropStaged(stagedConfigFile)
-	}
-	if err == nil {
-		err = s.dropStaged(stagedVolumeFile)
+// Selected returns the release to start at boot from the store at root. It
+// returns an error if the selection or that release is unusable, along with
+// the release ID when the selection names one.
+func Selected(root string) (string, error) {
+	store := &Server{Root: root}
+	current, _, err := store.selection()
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", ErrNoRelease
 	}
 	if err != nil {
-		s.result = activation{SHA256: failed, State: "active", HealthPath: s.health.path,
-			Error: fmt.Sprintf("release %s; could not switch back: %v", reason, err)}
-		return err
+		return "", fmt.Errorf("read release selection: %w", err)
 	}
-	healthPath, timeout := s.health.path, s.health.timeout
-	started := time.Now().UTC()
-	result := activation{SHA256: previous, State: "activating", HealthPath: healthPath, StartedAt: &started}
-	s.result = result
-	go func() {
-		err := s.Activate(previous, healthPath, timeout, Signer{}, func() error {
-			_, saveErr := s.saveSelection([2]string{previous})
-			return saveErr
-		})
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		finished := time.Now().UTC()
-		result.SHA256, result.FinishedAt = failed, &finished
-		if err != nil {
-			result.State = "active"
-			result.Error = fmt.Sprintf("release %s; switching back to %s failed: %v", reason, previous, err)
-		} else {
-			s.running = previous
-			result.State = "rolled_back"
-			result.Error = fmt.Sprintf("release %s; switched back to %s", reason, previous)
-		}
-		s.result = result
-		log.Printf("GoHost deploy: %s", result.Error)
-	}()
+	err = store.checkReleaseLayout(current)
+	if err != nil {
+		return current, fmt.Errorf("selected release %s: %w", current, err)
+	}
+	return current, nil
+}
+
+// selection reads the current release and the previous one, which is empty
+// before a second activation.
+func (s *Server) selection() (string, string, error) {
+	data, err := os.ReadFile(filepath.Join(s.Root, "selection"))
+	if err != nil {
+		return "", "", err
+	}
+	lines := strings.Split(string(data), "\n")
+	if len(lines) != 3 || lines[2] != "" || !apprelease.ValidName(lines[0]) || lines[1] != "" && !apprelease.ValidName(lines[1]) {
+		return "", "", fmt.Errorf("invalid release selection in %s. Deploy a release to repair the selection", filepath.Join(s.Root, "selection"))
+	}
+	return lines[0], lines[1], nil
+}
+
+// checkReleaseLayout checks only the directory and executable mode.
+// Trust.Release checks the signed contents before the executable runs.
+func (s *Server) checkReleaseLayout(id string) error {
+	if !apprelease.ValidName(id) {
+		return errors.New("invalid release ID")
+	}
+	dir := filepath.Join(s.Root, "releases", id)
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() {
+		return fmt.Errorf("release directory is unavailable at %s. Upload the release again or roll back", dir)
+	}
+	info, err = os.Lstat(filepath.Join(dir, "app"))
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+		return fmt.Errorf("release executable is unavailable at %s. Upload the release again or roll back", filepath.Join(dir, "app"))
+	}
 	return nil
 }
 

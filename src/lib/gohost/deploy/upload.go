@@ -72,7 +72,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.checkRelease(id) == nil {
+	if s.checkReleaseLayout(id) == nil {
 		w.WriteHeader(http.StatusOK)
 		return
 	}

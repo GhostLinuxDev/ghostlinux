@@ -214,8 +214,17 @@ func TestPublishReplacesDamagedRelease(t *testing.T) {
 	s := &Server{Root: root, App: "demo", Keyring: testKeyring(t, public)}
 	files := map[string][]byte{"app": []byte("app"), "manifest": []byte("{}"), "signature": ed25519.Sign(private, []byte("{}"))}
 	publish(t, s, brokenRelease, files)
-	err = s.checkRelease(brokenRelease)
+	err = s.checkReleaseLayout(brokenRelease)
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSelectedReportsHowToRecover(t *testing.T) {
+	root := brokenStore(t, brokenRelease+"\n\n")
+	_, err := Selected(root)
+	path := filepath.Join(root, "releases", brokenRelease, "app")
+	if err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "roll back") {
+		t.Fatalf("missing executable: %v", err)
 	}
 }

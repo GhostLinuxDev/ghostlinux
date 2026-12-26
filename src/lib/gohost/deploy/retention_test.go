@@ -68,7 +68,7 @@ func TestPruneOnlyAfterVerifiedActivation(t *testing.T) {
 	}
 	activate(bad, "rolled_back")
 	for _, id := range []string{"v3", "v2", "v1", bad, good} {
-		if err := s.checkRelease(id); err != nil {
+		if err := s.checkReleaseLayout(id); err != nil {
 			t.Fatalf("failed activation removed %s", id)
 		}
 	}

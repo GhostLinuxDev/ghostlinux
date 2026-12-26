@@ -83,7 +83,7 @@ func TestRevertSwitchesToPrevious(t *testing.T) {
 	if err != nil || current != "good" || previous != "" {
 		t.Fatalf("selection: %q, %q, %v", current, previous, err)
 	}
-	if err := s.checkRelease("bad"); err != nil {
+	if err := s.checkReleaseLayout("bad"); err != nil {
 		t.Fatal(err)
 	}
 }

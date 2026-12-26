@@ -36,7 +36,7 @@ func TestHandlerRemovesAbandonedUploads(t *testing.T) {
 	if !os.IsNotExist(err) {
 		t.Fatalf("abandoned upload remains: %v", err)
 	}
-	err = s.checkRelease("v1")
+	err = s.checkReleaseLayout("v1")
 	if err != nil {
 		t.Fatalf("cleanup damaged a release: %v", err)
 	}

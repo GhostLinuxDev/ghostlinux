@@ -4,14 +4,12 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io/fs"
 	"log"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
 	"sync"
 	"time"
 
@@ -231,29 +229,6 @@ func (s *Server) prepare(current string, err error) {
 	}
 }
 
-// ErrNoRelease means the store has no selection, as on a new node before its
-// first deploy.
-var ErrNoRelease = errors.New("no release has been deployed")
-
-// Selected returns the release to start at boot from the store at root. It
-// returns an error if the selection or that release is unusable, along with
-// the release ID when the selection names one.
-func Selected(root string) (string, error) {
-	store := &Server{Root: root}
-	current, _, err := store.selection()
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", ErrNoRelease
-	}
-	if err != nil {
-		return "", fmt.Errorf("read release selection: %w", err)
-	}
-	err = store.checkRelease(current)
-	if err != nil {
-		return current, fmt.Errorf("selected release %s: %w", current, err)
-	}
-	return current, nil
-}
-
 // appName returns the app the node runs, or "" before it has settings.
 func (s *Server) appName() string {
 	s.mu.Lock()
@@ -277,36 +252,6 @@ func fail(w http.ResponseWriter, status int, code, message string) {
 	writeJSON(w, status, map[string]string{"code": code, "error": message})
 }
 
-// selection reads the current release and the previous one, which is empty
-// before a second activation.
-func (s *Server) selection() (string, string, error) {
-	data, err := os.ReadFile(filepath.Join(s.Root, "selection"))
-	if err != nil {
-		return "", "", err
-	}
-	lines := strings.Split(string(data), "\n")
-	if len(lines) != 3 || lines[2] != "" || !apprelease.ValidName(lines[0]) || lines[1] != "" && !apprelease.ValidName(lines[1]) {
-		return "", "", errors.New("invalid release selection")
-	}
-	return lines[0], lines[1], nil
-}
-
-func (s *Server) checkRelease(id string) error {
-	if !apprelease.ValidName(id) {
-		return errors.New("invalid release ID")
-	}
-	dir := filepath.Join(s.Root, "releases", id)
-	info, err := os.Lstat(dir)
-	if err != nil || !info.IsDir() {
-		return errors.New("release directory is unavailable")
-	}
-	info, err = os.Lstat(filepath.Join(dir, "app"))
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
-		return errors.New("release executable is unavailable")
-	}
-	return nil
-}
-
 func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	entries, err := os.ReadDir(filepath.Join(s.Root, "releases"))
@@ -322,7 +267,7 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 	}
 	releases := []release{}
 	for _, entry := range entries {
-		if entry.IsDir() && s.checkRelease(entry.Name()) == nil {
+		if entry.IsDir() && s.checkReleaseLayout(entry.Name()) == nil {
 			item := release{ID: entry.Name()}
 			if digest.MatchString(item.ID) {
 				item.SHA256 = item.ID

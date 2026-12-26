@@ -33,7 +33,7 @@ func Path(secrets string) string {
 func Read(secrets string) (keys.Envelope, *keys.List, error) {
 	data, err := os.ReadFile(Path(secrets))
 	if errors.Is(err, os.ErrNotExist) {
-		return keys.Envelope{}, nil, fmt.Errorf("there is no key list: make a root with ghost root new")
+		return keys.Envelope{}, nil, fmt.Errorf("no key list at %s. Check the configured secrets directory or restore the signed list. Use ghost root new only for a new operator", Path(secrets))
 	}
 	if err != nil {
 		return keys.Envelope{}, nil, err
