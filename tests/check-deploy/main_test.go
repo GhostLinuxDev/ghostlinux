@@ -22,10 +22,16 @@ func TestBuildFixtures(t *testing.T) {
 		t.Skip("cross-compiles the deploy fixtures")
 	}
 	t.Chdir("../..")
-	for _, name := range []string{serviceName, helperName} {
+	for name, kind := range map[string]string{serviceName: "service", helperName: "helper"} {
 		t.Run(name, func(t *testing.T) {
-			dir := t.TempDir()
-			err := writeFixtureMakefile(dir, name, "-s -w -X main.build=fixture-test")
+			dir := filepath.Join(t.TempDir(), name)
+			f := deployFixture{dir: dir, kind: kind}
+			c := checker{deployPort: 12345}
+			err := c.prepareFixture(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = f.writeMakefile("-s -w -X main.build=fixture-test")
 			if err != nil {
 				t.Fatal(err)
 			}

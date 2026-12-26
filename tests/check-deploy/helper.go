@@ -1,13 +1,8 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
-	"os"
-	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -18,73 +13,18 @@ const helperName = "echoer"
 // appUID is the user every app runs as, and so the user its helpers run as.
 const appUID = 65534
 
-func (c *checker) prepareHelper() error {
-	err := os.MkdirAll(filepath.Join(c.helperDir, "secrets"), 0700)
-	if err != nil {
-		return err
-	}
-	node := map[string]any{"address": net.JoinHostPort("127.0.0.1", strconv.Itoa(c.deployPort))}
-	data, err := json.MarshalIndent(map[string]any{
-		"schema": 1, "name": helperName, "kind": "helper",
-		"hosts": map[string]any{hostName: node}, "secrets": c.secrets,
-	}, "", "  ")
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(c.helperDir, "secrets", "ghost.json"), data, 0600)
-}
-
-type helperStatus struct {
-	status
-	Kind     string            `json:"kind"`
-	Helpers  map[string]string `json:"helpers"`
-	Services map[string]string `json:"services"`
-}
-
-// runHelper runs ghost in the helper's folder.
-func (c *checker) runHelper(args ...string) ([]byte, error) {
-	return c.ghost.Run(c.ctx, c.log, c.helperDir, args...)
-}
-
 func (c *checker) deployHelper() error {
-	c.build++
-	label := fmt.Sprintf("%s-h%d", c.nonce, c.build)
-	err := writeFixtureMakefile(c.helperDir, helperName, "-s -w -X main.build="+label)
+	id, label, err := c.deployFixture(c.helper, "")
 	if err != nil {
 		return err
 	}
-	output, err := c.runHelper("build", "--json")
-	if err != nil {
-		return err
-	}
-	var manifest struct {
-		// Release is the release's ID, which a node names it by.
-		Release string `json:"release"`
-		Kind    string `json:"kind"`
-	}
-	err = json.Unmarshal(output, &manifest)
-	if err != nil {
-		return fmt.Errorf("read the helper's build output: %w", err)
-	}
-	if manifest.Kind != "helper" {
-		return fmt.Errorf("the helper's manifest has kind %q", manifest.Kind)
-	}
-	_, err = c.runHelper("deploy", "--host", hostName, "--no-build")
-	if err != nil {
-		return err
-	}
-	c.helperRelease, c.helperLabel = manifest.Release, label
+	c.helperRelease, c.helperLabel = id, label
 	return nil
 }
 
 // Helpers must be selected without a running process or service listing.
 func (c *checker) expectHelperStored() error {
-	var state helperStatus
-	output, err := c.runHelper("status", "--host", hostName, "--json")
-	if err != nil {
-		return err
-	}
-	err = json.Unmarshal(output, &state)
+	state, err := c.statusIn(c.helper.dir)
 	if err != nil {
 		return err
 	}
@@ -92,12 +32,7 @@ func (c *checker) expectHelperStored() error {
 		return fmt.Errorf("helper status: kind %q, current %q, state %q, %d lines of output; want a helper with %q active and no output",
 			state.Kind, state.Current, state.Activation.State, len(state.Logs), c.helperRelease)
 	}
-	output, err = c.run("status", "--host", hostName, "--json")
-	if err != nil {
-		return err
-	}
-	var node helperStatus
-	err = json.Unmarshal(output, &node)
+	node, err := c.status()
 	if err != nil {
 		return err
 	}
@@ -184,7 +119,7 @@ func (c *checker) checkHelper() error {
 	}
 	c.step("ok  new helper release restarted the app, which then ran the new helper")
 
-	_, err = c.runHelper("remove", "--host", hostName)
+	_, err = c.ghost.Run(c.ctx, c.log, c.helper.dir, "remove", "--host", hostName)
 	if err == nil {
 		return errors.New("a helper that the running app lists was removed")
 	}

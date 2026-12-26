@@ -1,13 +1,8 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
-	"os"
-	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/ghostlinuxdev/ghostlinux/gohost/init/src/uids"
@@ -22,85 +17,8 @@ const serviceSettle = "1s"
 // Name-derived UIDs must survive restarts.
 var serviceUID = uids.ServiceUser(serviceName)
 
-func (c *checker) prepareService() error {
-	err := os.MkdirAll(filepath.Join(c.serviceDir, "secrets"), 0700)
-	if err != nil {
-		return err
-	}
-	node := map[string]any{"address": net.JoinHostPort("127.0.0.1", strconv.Itoa(c.deployPort))}
-	data, err := json.MarshalIndent(map[string]any{
-		"schema": 1, "name": serviceName, "kind": "service",
-		"hosts": map[string]any{hostName: node}, "secrets": c.secrets,
-		// How long a release must stay up to be kept.
-		"health": map[string]string{"timeout": serviceSettle},
-	}, "", "  ")
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(c.serviceDir, "secrets", "ghost.json"), data, 0600)
-}
-
-type serviceStatus struct {
-	status
-	Services map[string]string `json:"services"`
-}
-
-// runService runs ghost in the service's folder.
-func (c *checker) runService(args ...string) ([]byte, error) {
-	return c.ghost.Run(c.ctx, c.log, c.serviceDir, args...)
-}
-
-func (c *checker) buildService(exitAfter string) (string, string, error) {
-	c.build++
-	label := fmt.Sprintf("%s-s%d", c.nonce, c.build)
-	ldflags := "-s -w -X main.build=" + label
-	if exitAfter != "" {
-		ldflags += " -X main.exitAfter=" + exitAfter
-	}
-	err := writeFixtureMakefile(c.serviceDir, serviceName, ldflags)
-	if err != nil {
-		return "", "", err
-	}
-	output, err := c.runService("build", "--json")
-	if err != nil {
-		return "", "", err
-	}
-	var manifest struct {
-		// Release is the release's ID, which a node names it by.
-		Release string `json:"release"`
-		Kind    string `json:"kind"`
-	}
-	err = json.Unmarshal(output, &manifest)
-	if err != nil {
-		return "", "", fmt.Errorf("read the service's build output: %w", err)
-	}
-	if manifest.Kind != "service" {
-		return "", "", fmt.Errorf("the service's manifest has kind %q", manifest.Kind)
-	}
-	return manifest.Release, label, nil
-}
-
-// Deployment waits for the sleeper to survive serviceSettle.
-func (c *checker) deployService(exitAfter string) (string, string, error) {
-	id, label, err := c.buildService(exitAfter)
-	if err != nil {
-		return "", "", err
-	}
-	_, err = c.runService("deploy", "--host", hostName, "--no-build")
-	return id, label, err
-}
-
-func (c *checker) serviceStatus() (serviceStatus, error) {
-	var state serviceStatus
-	output, err := c.runService("status", "--host", hostName, "--json")
-	if err != nil {
-		return state, err
-	}
-	return state, json.Unmarshal(output, &state)
-}
-
 func (c *checker) expectService(current, previous, activation, label string) error {
-	state, err := c.serviceStatus()
+	state, err := c.statusIn(c.service.dir)
 	if err != nil {
 		return err
 	}
@@ -112,12 +30,7 @@ func (c *checker) expectService(current, previous, activation, label string) err
 	if !slicesContain(state.Logs, want) {
 		return fmt.Errorf("the service's lines do not include %q: %q", want, state.Logs)
 	}
-	output, err := c.run("status", "--host", hostName, "--json")
-	if err != nil {
-		return err
-	}
-	var node serviceStatus
-	err = json.Unmarshal(output, &node)
+	node, err := c.status()
 	if err != nil {
 		return err
 	}
@@ -139,7 +52,7 @@ func slicesContain(lines []string, want string) bool {
 
 // checkService deploys a background service and leaves it running.
 func (c *checker) checkService() error {
-	first, firstLabel, err := c.deployService("")
+	first, firstLabel, err := c.deployFixture(c.service, "")
 	if err != nil {
 		return err
 	}
@@ -156,11 +69,11 @@ func (c *checker) checkService() error {
 // service running.
 func (c *checker) checkServiceRollback() error {
 	first, firstLabel := c.serviceRelease, c.serviceLabel
-	exiting, _, err := c.deployService("0s")
+	exiting, _, err := c.deployFixture(c.service, "-X main.exitAfter=0s")
 	if err == nil {
 		return errors.New("a service release that exits at once was accepted")
 	}
-	state, err := c.serviceStatus()
+	state, err := c.statusIn(c.service.dir)
 	if err != nil {
 		return err
 	}
@@ -173,7 +86,7 @@ func (c *checker) checkServiceRollback() error {
 	}
 	c.step("ok  service release that exited early was rejected and the running one restarted")
 
-	second, secondLabel, err := c.deployService("")
+	second, secondLabel, err := c.deployFixture(c.service, "")
 	if err != nil {
 		return err
 	}
@@ -181,7 +94,7 @@ func (c *checker) checkServiceRollback() error {
 	if err != nil {
 		return fmt.Errorf("second service deploy: %w", err)
 	}
-	_, err = c.runService("rollback", "--host", hostName)
+	_, err = c.ghost.Run(c.ctx, c.log, c.service.dir, "rollback", "--host", hostName)
 	if err != nil {
 		return err
 	}
@@ -200,20 +113,15 @@ func (c *checker) checkServiceAfterRestart() error {
 		return fmt.Errorf("service after restart: %w", err)
 	}
 	c.step("ok  service started again after a restart")
-	_, err = c.runService("remove", "--host", hostName)
+	_, err = c.ghost.Run(c.ctx, c.log, c.service.dir, "remove", "--host", hostName)
 	if err != nil {
 		return err
 	}
-	state, err := c.serviceStatus()
+	state, err := c.statusIn(c.service.dir)
 	if err != nil {
 		return err
 	}
-	output, err := c.run("status", "--host", hostName, "--json")
-	if err != nil {
-		return err
-	}
-	var node serviceStatus
-	err = json.Unmarshal(output, &node)
+	node, err := c.status()
 	if err != nil {
 		return err
 	}

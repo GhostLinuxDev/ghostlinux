@@ -130,10 +130,14 @@ func main() {
 }
 
 type status struct {
-	Current      string `json:"current"`
-	Previous     string `json:"previous"`
-	StartupError string `json:"startup_error"`
-	Restarts     uint64 `json:"restarts"`
+	Kind         string            `json:"kind"`
+	Services     map[string]string `json:"services"`
+	Helpers      map[string]string `json:"helpers"`
+	Releases     []string          `json:"releases"`
+	Current      string            `json:"current"`
+	Previous     string            `json:"previous"`
+	StartupError string            `json:"startup_error"`
+	Restarts     uint64            `json:"restarts"`
 	Activation   struct {
 		SHA256 string `json:"sha256"`
 		State  string `json:"state"`
@@ -192,11 +196,10 @@ type checker struct {
 	feedCA   string
 	updates  bool
 
-	serviceDir string
+	service, helper deployFixture
 	// Keep the previous service release for rollback.
 	serviceRelease, serviceLabel, servicePrevious string
 
-	helperDir string
 	// Track dependencies separately from the selected helper and its label.
 	helpers                    []string
 	helperRelease, helperLabel string
@@ -234,8 +237,8 @@ func run(ctx context.Context, image, keyList, unclaimed, volume string, groups m
 		keyList:      keyList,
 		ghost:        fixture.Ghost{Path: filepath.Join(temp, "ghost")},
 		image:        filepath.Join(temp, "disk.img"),
-		serviceDir:   filepath.Join(temp, serviceName),
-		helperDir:    filepath.Join(temp, helperName),
+		service:      deployFixture{dir: filepath.Join(temp, serviceName), kind: "service"},
+		helper:       deployFixture{dir: filepath.Join(temp, helperName), kind: "helper"},
 		volumeSource: volume,
 		volumeImage:  filepath.Join(temp, "volume.img"),
 		nonce:        strconv.FormatInt(time.Now().UnixNano(), 36),
@@ -300,13 +303,11 @@ func (c *checker) prepare(image string) error {
 		return err
 	}
 	c.httpsPort, c.deployPort, c.privatePort = ports[0], ports[1], ports[2]
-	err = c.prepareService()
-	if err != nil {
-		return err
-	}
-	err = c.prepareHelper()
-	if err != nil {
-		return err
+	for _, f := range []deployFixture{c.service, c.helper} {
+		err = c.prepareFixture(f)
+		if err != nil {
+			return err
+		}
 	}
 	if c.groups[groupUpgrade] {
 		err = c.startFeed()
@@ -592,14 +593,6 @@ func (c *checker) configure(ldflags, health string) error {
 	return writeMakefile(c.appDir, ".", fmt.Sprintf("-s -w -X main.build=%s-%d %s", c.nonce, c.build, ldflags))
 }
 
-func writeFixtureMakefile(dir, name, ldflags string) error {
-	source, err := filepath.Abs(filepath.Join("tests", "check-deploy", "testdata", name))
-	if err != nil {
-		return err
-	}
-	return writeMakefile(dir, source, ldflags)
-}
-
 func writeMakefile(dir, source, ldflags string) error {
 	makefile := fmt.Sprintf("ghost-build:\n\tmkdir -p bin\n\tcd '%s' && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags='%s' -o '$(CURDIR)/bin/app' .\n", source, ldflags)
 	return os.WriteFile(filepath.Join(dir, "Makefile"), []byte(makefile), 0644)
@@ -626,20 +619,31 @@ func (c *checker) buildRelease(ldflags, health string) (string, error) {
 		return "", err
 	}
 	// Build separately so a build failure cannot pass for a rejected release.
-	output, err := c.run("build", "--json")
+	manifest, err := c.buildIn(c.appDir)
 	if err != nil {
 		return "", err
 	}
-	var manifest struct {
-		// Distinguish the release ID from the executable hash.
-		Release string `json:"release"`
-		SHA256  string `json:"sha256"`
-	}
-	if err := json.Unmarshal(output, &manifest); err != nil {
-		return "", fmt.Errorf("read build output: %w", err)
-	}
 	c.releases[manifest.SHA256] = manifest.Release
 	return manifest.Release, nil
+}
+
+type buildManifest struct {
+	Release string `json:"release"`
+	SHA256  string `json:"sha256"`
+	Kind    string `json:"kind"`
+}
+
+func (c *checker) buildIn(dir string) (buildManifest, error) {
+	var manifest buildManifest
+	output, err := c.ghost.Run(c.ctx, c.log, dir, "build", "--json")
+	if err != nil {
+		return manifest, err
+	}
+	err = json.Unmarshal(output, &manifest)
+	if err != nil {
+		return manifest, fmt.Errorf("read build output for %s: %w", filepath.Base(dir), err)
+	}
+	return manifest, nil
 }
 
 // deployBuilt deploys the release that was built last.
@@ -649,12 +653,17 @@ func (c *checker) deployBuilt() error {
 }
 
 func (c *checker) status() (status, error) {
+	return c.statusIn(c.appDir)
+}
+
+func (c *checker) statusIn(dir string) (status, error) {
 	var state status
-	output, err := c.run("status", "--host", hostName, "--json")
+	output, err := c.ghost.Run(c.ctx, c.log, dir, "status", "--host", hostName, "--json")
 	if err != nil {
 		return state, err
 	}
-	return state, json.Unmarshal(output, &state)
+	err = json.Unmarshal(output, &state)
+	return state, err
 }
 
 // Growth beyond the image's 31 MiB partition confirms first-boot resizing.
@@ -693,18 +702,11 @@ func (c *checker) expect(current, previous, activation string) error {
 }
 
 func (c *checker) expectReleases(want ...string) error {
-	output, err := c.run("status", "--host", hostName, "--json")
+	state, err := c.status()
 	if err != nil {
 		return err
 	}
-	var list struct {
-		Releases []string `json:"releases"`
-	}
-	err = json.Unmarshal(output, &list)
-	if err != nil {
-		return err
-	}
-	got := list.Releases
+	got := state.Releases
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
 		return fmt.Errorf("host keeps releases %q, want %q", got, want)
