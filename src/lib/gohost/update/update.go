@@ -1,5 +1,5 @@
-// Package update is GoHost's update client. Once a day it fetches the signed
-// file of the channel the node follows, and when that names a newer release
+// Package update is GoHost's update client. At boot and shortly before each
+// window it fetches the signed channel file. When that names a newer release
 // than the node runs, it downloads the release's kernel and initramfs, checks
 // them against the release's signed manifest, and keeps them until the
 // node's window, weekly or daily. In the window it restarts the node to boot
@@ -9,13 +9,12 @@
 // It takes only what it can check: a channel file signed by a key the node's
 // key lists let sign releases, with a higher revision than the last it took,
 // a manifest whose hash the channel file gives, and files the manifest
-// gives. Anything missing or wrong means trying again the next day.
+// gives. Failed checks are retried during the window.
 package update
 
 import (
 	"context"
 	"log"
-	"math/rand/v2"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -47,9 +46,9 @@ const (
 	// FirstCheck is how long after boot the client first checks, once the
 	// node's network and app are up.
 	FirstCheck = 10 * time.Second
-	// CheckEvery is how often the client checks its channel.
-	CheckEvery = 24 * time.Hour
-	// tick is how often the client looks at the clock.
+	// checkAhead gives the node time to download before the window opens.
+	checkAhead = 10 * time.Minute
+	// tick divides both checkAhead and the half-hour window settings.
 	tick = 5 * time.Minute
 	// failuresToReport is how many checks in a row must fail before each
 	// further failure is sent as a warning.
@@ -90,9 +89,13 @@ type Client struct {
 	// Now is the clock, time.Now unless a test sets it.
 	Now func() time.Time
 
-	mu        sync.Mutex
-	state     State
-	nextCheck time.Time
+	mu    sync.Mutex
+	state State
+
+	// Run calls Tick serially. A new boot always gets a fresh check.
+	lastAttempt time.Time
+	lastChannel string
+	retry       bool
 }
 
 // Open reads the client's state, making its folder if need be, and settles
@@ -177,51 +180,51 @@ func (c *Client) newer(version release.Version) bool {
 	return !ok || version.Compare(running) > 0
 }
 
-// Run checks the channel FirstCheck after boot and then once a day, and
-// installs a staged release in the window, until ctx ends. A restart is
-// how to make a node check now.
+// Run checks the channel FirstCheck after boot, then follows the node's
+// window. Align ticks to the clock so boot time and downloads don't shift
+// the next check or restart.
 func (c *Client) Run(ctx context.Context) {
-	first := time.NewTimer(FirstCheck)
-	defer first.Stop()
-	select {
-	case <-ctx.Done():
-		return
-	case <-first.C:
-		c.Tick(ctx)
-	}
-	ticker := time.NewTicker(tick)
-	defer ticker.Stop()
+	timer := time.NewTimer(FirstCheck)
+	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-timer.C:
 			c.Tick(ctx)
+			now := c.Now()
+			timer.Reset(now.Truncate(tick).Add(tick).Sub(now))
 		}
 	}
 }
 
-// Tick checks the channel if a check is due, and installs a staged release
-// if the node is in its window.
+// Tick checks once before each window, catching up if the window is already
+// open. A failed check can retry on each tick while the window is open.
 func (c *Client) Tick(ctx context.Context) {
 	node := c.Settings()
-	if node.Channel() == settings.ChannelNone {
+	channel := node.Channel()
+	if channel == settings.ChannelNone {
 		return
 	}
 	now := c.Now()
-	c.mu.Lock()
-	due := !now.Before(c.nextCheck)
-	if due {
-		c.nextCheck = now.Add(CheckEvery + rand.N(time.Hour))
-	}
-	c.mu.Unlock()
-	if due {
+	window := node.Window()
+	checkAt := window.Next(now).Add(-checkAhead)
+	due := !now.Before(checkAt) && (c.lastAttempt.Before(checkAt) || c.lastChannel != channel)
+	if c.lastAttempt.IsZero() || due || (c.retry && window.Contains(now)) {
+		c.lastAttempt, c.lastChannel = now, channel
 		err := c.Check(ctx, node)
+		c.retry = err != nil
 		if err != nil {
 			log.Printf("GoHost update: %v", err)
+			return
 		}
 	}
-	if node.Window().Contains(now) {
+	// A download can outlast the window or a change of settings.
+	if window.Contains(c.Now()) {
+		current := c.Settings()
+		if current.Channel() != channel || current.Window() != window {
+			return
+		}
 		err := c.install()
 		if err != nil {
 			log.Printf("GoHost update: %v", err)

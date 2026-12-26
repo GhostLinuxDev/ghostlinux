@@ -104,11 +104,13 @@ func (c *Client) follow(ctx context.Context, base string, named *release.Channel
 	version := named.Version
 	c.state.Newest = &version
 	staged := c.state.Staged
-	if staged != nil && (staged.Version.Compare(version) > 0 || staged.Version == version && staged.Manifest != named.Manifest) {
+	if staged != nil && (staged.Version != version || staged.Manifest != named.Manifest) {
 		log.Printf("GoHost update: the %s channel names release %s, so the staged release %s is discarded", named.Channel, version, staged.Version)
-		events.Send(events.Event{Level: events.LevelWarn, Event: "gohost.update_withdrawn",
-			Message:    fmt.Sprintf("Release %s was withdrawn from the %s channel before it was installed", staged.Version, named.Channel),
-			Attributes: events.Attributes(map[string]any{"version": staged.Version.String(), "channel_version": version.String()})})
+		if staged.Version.Compare(version) >= 0 {
+			events.Send(events.Event{Level: events.LevelWarn, Event: "gohost.update_withdrawn",
+				Message:    fmt.Sprintf("Release %s was withdrawn from the %s channel before it was installed", staged.Version, named.Channel),
+				Attributes: events.Attributes(map[string]any{"version": staged.Version.String(), "channel_version": version.String()})})
+		}
 		c.discardStaged()
 		staged = nil
 	}

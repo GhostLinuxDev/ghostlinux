@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
@@ -230,6 +231,134 @@ func TestUpgrade(t *testing.T) {
 	}
 }
 
+// TestWindowChecks runs the timer across two windows. Only boot and the
+// ten minutes before each opening should cause a channel request.
+func TestWindowChecks(t *testing.T) {
+	for _, window := range []string{"daily 07:00", "wed 03:00", "daily 00:00"} {
+		t.Run(window, func(t *testing.T) {
+			p := newProject(t)
+			p.publish("2026.12.2", p.signer)
+			p.point("stable", 1, "2026.12.2", p.signer)
+			booted := imageBoot
+			booted.Release = version(t, "2026.12.2")
+			n := newNode(t, p, t.TempDir(), booted)
+			config := n.Settings()
+			config.UpdateWindow = window
+			n.Settings = func() settings.Node { return config }
+			synctest.Test(t, func(t *testing.T) {
+				// Start outside the window, off the five-minute clock.
+				time.Sleep(12*time.Hour + 37*time.Second)
+				n.Now = time.Now
+				boot := time.Now()
+				first := config.Window().Next(boot)
+				second := config.Window().Next(first.Add(3 * time.Hour))
+				var checks []time.Time
+				n.HTTP.Transport = during{p.feed, func(*http.Request) {
+					checks = append(checks, time.Now())
+				}}
+				ctx, cancel := context.WithDeadline(t.Context(), second.Add(3*time.Hour))
+				defer cancel()
+				n.Run(ctx)
+				want := []time.Time{boot.Add(FirstCheck), first.Add(-10 * time.Minute), second.Add(-10 * time.Minute)}
+				if len(checks) != len(want) {
+					t.Fatalf("checks %v, want %v", checks, want)
+				}
+				for i := range want {
+					if !checks[i].Equal(want[i]) {
+						t.Errorf("check %d at %s, want %s", i, checks[i], want[i])
+					}
+				}
+			})
+		})
+	}
+}
+
+func TestNewerReleaseBeforeWindow(t *testing.T) {
+	p := newProject(t)
+	p.publish("2026.12.2", p.signer)
+	p.point("stable", 1, "2026.12.2", p.signer)
+	n := newNode(t, p, t.TempDir(), imageBoot)
+	n.Tick(t.Context())
+	if n.staged() != "2026.12.2" {
+		t.Fatal("did not stage the release at boot")
+	}
+	p.publish("2026.12.3", p.signer)
+	p.point("stable", 2, "2026.12.3", p.signer)
+	opens := n.Settings().Window().Next(n.now)
+	n.now = opens.Add(-10 * time.Minute)
+	n.Tick(t.Context())
+	if n.staged() != "2026.12.3" || len(n.tried) != 0 {
+		t.Fatalf("before opening: staged %q, tried %q", n.staged(), n.tried)
+	}
+	n.now = opens
+	n.Tick(t.Context())
+	kernel, _ := files("2026.12.3")
+	if len(n.tried) != 2 || !bytes.Equal(n.tried[0], kernel) {
+		t.Fatalf("at opening: tried %q", n.tried)
+	}
+}
+
+func TestRetryInWindow(t *testing.T) {
+	p := newProject(t)
+	p.publish("2026.12.2", p.signer)
+	p.point("stable", 1, "2026.12.2", p.signer)
+	n := newNode(t, p, t.TempDir(), imageBoot)
+	opens := n.Settings().Window().Next(n.now)
+	url := base + "/r2026.12.2/" + KernelFile
+	kernel := p.feed[url]
+	delete(p.feed, url)
+	n.now = opens.Add(-10 * time.Minute)
+	n.Tick(t.Context())
+	n.now = opens
+	n.Tick(t.Context())
+	if !n.Status().LastCheck.Equal(opens) || len(n.tried) != 0 {
+		t.Fatalf("did not retry the missing kernel at opening: %+v", n.Status())
+	}
+	p.feed[url] = kernel
+	n.now = opens.Add(5 * time.Minute)
+	n.Tick(t.Context())
+	if len(n.tried) != 2 || !bytes.Equal(n.tried[0], kernel) {
+		t.Fatalf("after retry: tried %q", n.tried)
+	}
+}
+
+func TestRetriesStopAtClosing(t *testing.T) {
+	p := newProject(t) // No channel file.
+	n := newNode(t, p, t.TempDir(), imageBoot)
+	opens := n.Settings().Window().Next(n.now)
+	last := opens.Add(115 * time.Minute)
+	n.now = last
+	n.Tick(t.Context())
+	for _, offset := range []time.Duration{2 * time.Hour, 24 * time.Hour, 48 * time.Hour} {
+		n.now = opens.Add(offset)
+		n.Tick(t.Context())
+		if !n.Status().LastCheck.Equal(last) {
+			t.Fatalf("retried after closing at %s", n.now)
+		}
+	}
+	n.now = opens.AddDate(0, 0, 7).Add(-10 * time.Minute)
+	n.Tick(t.Context())
+	if !n.Status().LastCheck.Equal(n.now) {
+		t.Fatal("missed the next weekly check")
+	}
+}
+
+func TestDownloadPastWindow(t *testing.T) {
+	p := newProject(t)
+	p.publish("2026.12.2", p.signer)
+	p.point("stable", 1, "2026.12.2", p.signer)
+	n := newNode(t, p, t.TempDir(), imageBoot)
+	opens := n.Settings().Window().Next(n.now)
+	n.now = opens.Add(119 * time.Minute)
+	n.HTTP.Transport = during{p.feed, func(*http.Request) {
+		n.now = opens.Add(2 * time.Hour)
+	}}
+	n.Tick(t.Context())
+	if len(n.tried) != 0 || n.staged() != "2026.12.2" {
+		t.Fatalf("after closing: staged %q, tried %q", n.staged(), n.tried)
+	}
+}
+
 // TestRefusals takes nothing it cannot check.
 func TestRefusals(t *testing.T) {
 	p := newProject(t)
@@ -256,7 +385,7 @@ func TestRefusals(t *testing.T) {
 	}
 
 	// A file that does not match the manifest, and then a missing one: the
-	// node tries again the next day, and stages the release once it is whole.
+	// node tries again and stages the release once it is whole.
 	p.publish("2026.12.2", p.signer)
 	p.point("stable", 2, "2026.12.2", p.signer)
 	tag := base + "/r2026.12.2/"
@@ -281,9 +410,17 @@ func TestRefusals(t *testing.T) {
 		t.Fatal("took a replayed channel file")
 	}
 
-	// A staged file changed on the disk is not booted.
-	write(t, filepath.Join(n.Dir, stagedDir, InitramfsFile), "something else")
+	// The replay also prevents installing the staged release in the window.
 	n.now = time.Date(2026, 12, 2, 3, 30, 0, 0, time.UTC)
+	n.Tick(ctx)
+	if len(n.tried) != 0 || n.staged() != "2026.12.2" {
+		t.Fatal("installed or discarded a staged release on a replay")
+	}
+
+	// Even after the channel recovers, a file changed on disk is not booted.
+	p.point("stable", 2, "2026.12.2", p.signer)
+	write(t, filepath.Join(n.Dir, stagedDir, InitramfsFile), "something else")
+	n.now = n.now.Add(5 * time.Minute)
 	n.Tick(ctx)
 	if len(n.tried) != 0 || n.staged() != "" {
 		t.Fatalf("booted a staged file that changed: tried %d", len(n.tried))

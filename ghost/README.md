@@ -68,4 +68,6 @@ Apps have a read-only filesystem. For persistent writes, attach an ext4 volume a
 
 ## Linux upgrades
 
-The manager checks daily for signed system releases and installs them in the node's update window. If the app fails to start after an upgrade, the node falls back to the previous kernel and GoHost. Run `ghost upgrade --host production` to start an upgrade yourself.
+The manager checks for signed system releases at boot and ten minutes before each daily or weekly update window. For example, with `"update_window": "daily 07:00"` it checks at 06:50 UTC and can restart from 07:00 until 09:00 UTC. If the check or download fails, it retries every five minutes while the window is open. `ghost status` reports the result of the last check.
+
+The manager installs releases only during the window. If the app fails to start after an upgrade, the node falls back to the previous kernel and GoHost. Run `ghost upgrade --host production` to start an upgrade yourself.
