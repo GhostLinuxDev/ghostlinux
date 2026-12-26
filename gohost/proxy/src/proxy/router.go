@@ -20,35 +20,24 @@ type router struct {
 
 	mu       sync.Mutex
 	current  string
-	inFlight map[string]int
-	proxies  map[string]*httputil.ReverseProxy
+	backends map[string]*backend
+}
+
+type backend struct {
+	proxy    *httputil.ReverseProxy
+	inFlight int
 }
 
 func newRouter(drained func(string)) *router {
-	return &router{
-		proxy: func(address string) *httputil.ReverseProxy {
-			return server.Proxy(address)
-		},
-		drained:  drained,
-		inFlight: map[string]int{},
-		proxies:  map[string]*httputil.ReverseProxy{},
-	}
+	return &router{proxy: server.Proxy, drained: drained, backends: make(map[string]*backend)}
 }
 
-// route sends new requests to address, or answers them with 503 when it is
-// "".
+// route sends new requests to address, or answers them with 503 when it is empty.
 func (r *router) route(address string) {
 	r.mu.Lock()
 	previous := r.current
 	r.current = address
-	finished := previous != "" && previous != address && r.inFlight[previous] == 0
-	if finished {
-		r.forget(previous)
-	}
-	r.mu.Unlock()
-	if finished {
-		r.drained(previous)
-	}
+	r.finish(previous, r.backends[previous])
 }
 
 func (r *router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
@@ -59,45 +48,34 @@ func (r *router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "app unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	r.inFlight[address]++
-	proxy := r.proxies[address]
-	if proxy == nil {
-		proxy = r.proxy(address)
-		r.proxies[address] = proxy
+	b := r.backends[address]
+	if b == nil {
+		b = &backend{proxy: r.proxy(address)}
+		r.backends[address] = b
 	}
+	b.inFlight++
 	r.mu.Unlock()
-	defer r.done(address)
-	proxy.ServeHTTP(w, req)
+	defer func() {
+		r.mu.Lock()
+		b.inFlight--
+		r.finish(address, b)
+	}()
+	b.proxy.ServeHTTP(w, req)
 }
 
-// done counts a finished request to address.
-func (r *router) done(address string) {
-	r.mu.Lock()
-	r.inFlight[address]--
-	finished := false
-	if r.inFlight[address] <= 0 {
-		delete(r.inFlight, address)
-		finished = address != r.current
-		if finished {
-			r.forget(address)
-		}
-	}
-	r.mu.Unlock()
-	if finished {
-		r.drained(address)
-	}
-}
-
-// forget closes the idle connections to a release that is no longer
-// current. The caller holds mu.
-func (r *router) forget(address string) {
-	proxy := r.proxies[address]
-	if proxy == nil {
+// finish releases mu and retires an old address after its last request.
+// An address may be replaced before it receives its first request.
+func (r *router) finish(address string, b *backend) {
+	if address == "" || address == r.current || b != nil && b.inFlight > 0 {
+		r.mu.Unlock()
 		return
 	}
-	transport, ok := proxy.Transport.(*http.Transport)
-	if ok {
-		transport.CloseIdleConnections()
+	delete(r.backends, address)
+	r.mu.Unlock()
+	if b != nil {
+		if transport, ok := b.proxy.Transport.(*http.Transport); ok {
+			transport.CloseIdleConnections()
+		}
 	}
-	delete(r.proxies, address)
+	r.drained(address)
 }
