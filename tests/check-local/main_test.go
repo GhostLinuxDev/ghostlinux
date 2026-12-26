@@ -29,15 +29,16 @@ func TestLocalEnv(t *testing.T) {
 	}
 }
 
-func TestCopyInputs(t *testing.T) {
+func initRepo(t *testing.T) (git func(...string), write func(string, string)) {
+	t.Helper()
 	t.Chdir(t.TempDir())
-	git := func(args ...string) {
+	git = func(args ...string) {
 		t.Helper()
 		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v: %s", args, err, out)
 		}
 	}
-	write := func(path, data string) {
+	write = func(path, data string) {
 		t.Helper()
 		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 			t.Fatal(err)
@@ -47,6 +48,11 @@ func TestCopyInputs(t *testing.T) {
 		}
 	}
 	git("init", "-q")
+	return git, write
+}
+
+func TestCopyInputs(t *testing.T) {
+	git, write := initRepo(t)
 	write(".gitignore", "ignored.go\n")
 	write("gohost/init/main.go", "index")
 	write("ghost/deleted.go", "old")
@@ -55,8 +61,11 @@ func TestCopyInputs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	inputs := []string{"Makefile", "src/build/Dockerfile", "gohost/init/main.go", "src/lib/new.go", "apps/canary/Makefile"}
-	excluded := []string{"src/lib/ignored.go", "apps/canary/ghost.json", "output/node.img", "images/test.img"}
+	inputs := []string{
+		"Makefile", "src/build/Dockerfile", "gohost/init/main.go", "src/lib/new.go", "apps/canary/Makefile",
+		"tests/check-deploy/main.go", "tests/internal/fixture/files.go", "tests/qemu/images.sh",
+	}
+	excluded := []string{"src/lib/ignored.go", "tests/README.md", "apps/canary/ghost.json", "output/node.img", "images/test.img"}
 	for _, path := range append(inputs, excluded...) {
 		write(path, "working copy")
 	}

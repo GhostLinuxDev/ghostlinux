@@ -13,8 +13,8 @@ import (
 	"strings"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
-	"github.com/ghostlinuxdev/ghostlinux/src/tests/internal/fixture"
-	"github.com/ghostlinuxdev/ghostlinux/src/tests/qemu"
+	"github.com/ghostlinuxdev/ghostlinux/tests/internal/fixture"
+	"github.com/ghostlinuxdev/ghostlinux/tests/qemu"
 )
 
 // Pick by release number, not by tag date or lexicographic order.
@@ -48,6 +48,21 @@ func previousTag(ctx context.Context) (string, error) {
 	return chooseRelease(string(tags), os.Getenv("PREVIOUS_RELEASE"))
 }
 
+// Older releases keep the QEMU scripts under src. Git archive rejects
+// a path that does not exist in the tag, so select inputs from that tree.
+func previousInputs(ctx context.Context, ref string) ([]string, error) {
+	inputs := []string{"Makefile", "go.mod", "go.sum", "apps/canary", "src", "ghost", "gohost"}
+	cmd := exec.CommandContext(ctx, "git", "ls-tree", "--name-only", ref, "--", "tests")
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("list build inputs for %s: %w", ref, err)
+	}
+	if len(out) != 0 {
+		inputs = append(inputs, "tests")
+	}
+	return inputs, nil
+}
+
 func checkPrevious(ctx context.Context, work *fixture.Workspace, env []string, list, tag string) error {
 	fmt.Fprintf(io.MultiWriter(os.Stdout, work.Log), "Checking the upgrade from %s to the working tree.\n", tag)
 	run := func(dir, tool string, args ...string) error {
@@ -64,7 +79,13 @@ func checkPrevious(ctx context.Context, work *fixture.Workspace, env []string, l
 		return err
 	}
 	archive := filepath.Join(work.Dir, "previous.tar")
-	if err := run(".", "git", "archive", "--output="+archive, "refs/tags/"+tag, "--", "Makefile", "go.mod", "go.sum", "apps/canary", "src", "ghost", "gohost"); err != nil {
+	ref := "refs/tags/" + tag
+	inputs, err := previousInputs(ctx, ref)
+	if err != nil {
+		return err
+	}
+	args := []string{"archive", "--output=" + archive, ref, "--"}
+	if err := run(".", "git", append(args, inputs...)...); err != nil {
 		return err
 	}
 	if err := run(old, "tar", "-xf", archive); err != nil {
@@ -91,5 +112,5 @@ func checkPrevious(ctx context.Context, work *fixture.Workspace, env []string, l
 	if err := fixture.CopyFile(cert, filepath.Join(old, qemu.Certificate)); err != nil {
 		return err
 	}
-	return run(work.Dir, "go", "run", "./src/tests/check-deploy", "-keys", list, "-check", "previous", "previous/output/qemu/node-keys.img")
+	return run(work.Dir, "go", "run", "./tests/check-deploy", "-keys", list, "-check", "previous", "previous/output/qemu/node-keys.img")
 }

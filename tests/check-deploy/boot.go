@@ -6,7 +6,7 @@ import (
 	"io"
 	"time"
 
-	"github.com/ghostlinuxdev/ghostlinux/src/tests/qemu"
+	"github.com/ghostlinuxdev/ghostlinux/tests/qemu"
 )
 
 // boot waits for the deploy API and, when serving is true, the app.

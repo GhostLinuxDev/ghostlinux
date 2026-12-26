@@ -68,7 +68,7 @@ func newProject(t *testing.T) *project {
 // feed returns a feed of the project's upstream that trusts its root.
 func (p *project) feed() *Feed {
 	p.t.Helper()
-	keyring, err := releaseKeyring(p.list, p.root.Public().Fingerprint())
+	keyring, err := LoadKeyring(p.list, p.root.Public().Fingerprint())
 	if err != nil {
 		p.t.Fatal(err)
 	}
@@ -245,13 +245,8 @@ func TestKeyring(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = releaseKeyring(p.list, other.Public().Fingerprint())
+	_, err = LoadKeyring(p.list, other.Public().Fingerprint())
 	if err == nil {
 		t.Fatal("took a list the pinned root did not sign")
-	}
-	// The list built into the app is signed by the root pinned beside it.
-	_, err = LoadKeyring()
-	if err != nil {
-		t.Fatal(err)
 	}
 }

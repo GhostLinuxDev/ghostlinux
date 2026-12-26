@@ -26,7 +26,7 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 
-	"github.com/ghostlinuxdev/ghostlinux/src/tests/internal/fixture"
+	"github.com/ghostlinuxdev/ghostlinux/tests/internal/fixture"
 )
 
 const (

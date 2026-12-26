@@ -16,8 +16,8 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/ghostlinuxdev/ghostlinux/src/tests/internal/fixture"
-	"github.com/ghostlinuxdev/ghostlinux/src/tests/qemu"
+	"github.com/ghostlinuxdev/ghostlinux/tests/internal/fixture"
+	"github.com/ghostlinuxdev/ghostlinux/tests/qemu"
 )
 
 func main() {
@@ -133,8 +133,8 @@ func localEnv(parent []string, config string) []string {
 // Only the build inputs are needed. No operator lists, app config or binaries.
 func copyInputs(ctx context.Context, dir string) error {
 	cmd := exec.CommandContext(ctx, "git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--",
-		"Makefile", "go.mod", "go.sum", "apps/canary/Makefile", "src/tests/qemu/images.sh",
-		"src/build", "src/*.go", "ghost/*.go", "gohost/*.go", "apps/canary/*.go", "apps/ghostgit/*.go")
+		"Makefile", "go.mod", "go.sum", "apps/canary/Makefile", "tests/qemu/images.sh",
+		"src/build", "src/*.go", "tests/*.go", "ghost/*.go", "gohost/*.go", "apps/canary/*.go", "apps/ghostgit/*.go")
 	cmd.Stderr = os.Stderr
 	paths, err := cmd.Output()
 	if err != nil {

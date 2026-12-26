@@ -53,8 +53,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ghostlinuxdev/ghostlinux/src/tests/internal/fixture"
-	"github.com/ghostlinuxdev/ghostlinux/src/tests/qemu"
+	"github.com/ghostlinuxdev/ghostlinux/tests/internal/fixture"
+	"github.com/ghostlinuxdev/ghostlinux/tests/qemu"
 )
 
 const (

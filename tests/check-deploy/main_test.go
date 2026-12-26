@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
-	"github.com/ghostlinuxdev/ghostlinux/src/tests/qemu"
+	"github.com/ghostlinuxdev/ghostlinux/tests/qemu"
 )
 
 func TestConfigureUsesOnlyLocalDeployHost(t *testing.T) {

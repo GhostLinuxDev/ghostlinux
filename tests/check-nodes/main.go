@@ -16,7 +16,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/ghostlinuxdev/ghostlinux/src/tests/internal/fixture"
+	"github.com/ghostlinuxdev/ghostlinux/tests/internal/fixture"
 )
 
 const (

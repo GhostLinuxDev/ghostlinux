@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ghostlinuxdev/ghostlinux/src/tests/qemu"
+	"github.com/ghostlinuxdev/ghostlinux/tests/qemu"
 )
 
 // Ghost is built from the checkout into the check's temporary directory.

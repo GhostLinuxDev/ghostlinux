@@ -40,6 +40,6 @@ The processes share the host network and loopback. The manager and proxy share n
 
 The [Makefile](../Makefile) builds the three executables and [packages them](../src/build) in the initramfs. Unit tests live beside the code. Start with [`TestFailedActivationKeepsActiveApp`](manager/src/live/apps_test.go) to see what happens when a deploy fails. [`TestBoundary`](../src/lib/route/boundary_test.go) checks which packages each executable can import.
 
-The [QEMU checks](../src/tests) exercise a whole node. Diskless boot checks use the built-in [canary app](../apps/canary).
+The [QEMU checks](../tests) exercise a whole node. Diskless boot checks use the built-in [canary app](../apps/canary).
 
 For offline checks, `make qemu-images` seeds the normal certificate cache in disposable copies of the boot disks with a certificate for `app.localhost`. Only the QEMU clients trust that certificate. The build never adds the test identity to the release images or initramfs.

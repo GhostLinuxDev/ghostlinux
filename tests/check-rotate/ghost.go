@@ -14,8 +14,8 @@ import (
 	"strings"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
-	"github.com/ghostlinuxdev/ghostlinux/src/tests/internal/fixture"
-	"github.com/ghostlinuxdev/ghostlinux/src/tests/qemu"
+	"github.com/ghostlinuxdev/ghostlinux/tests/internal/fixture"
+	"github.com/ghostlinuxdev/ghostlinux/tests/qemu"
 )
 
 // passphrase seals the check's roots. They are thrown away with the check.

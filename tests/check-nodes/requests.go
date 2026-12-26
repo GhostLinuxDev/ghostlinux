@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/ghostlinuxdev/ghostlinux/src/tests/qemu"
+	"github.com/ghostlinuxdev/ghostlinux/tests/qemu"
 )
 
 // reply is a node's answer to a request for the app's /info.

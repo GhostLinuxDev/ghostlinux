@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/apps/ghostgit/src/tokens"
-	"github.com/ghostlinuxdev/ghostlinux/src/tests/qemu"
+	"github.com/ghostlinuxdev/ghostlinux/tests/qemu"
 )
 
 // The git group deploys the git helper and ghostgit, from apps/ghostgit, to

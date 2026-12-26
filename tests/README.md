@@ -1,0 +1,39 @@
+# Ghost Linux tests
+
+Run these commands from the repository root. Start with `make test` for Go tests. For the integration checks, install the [build tools](../CONTRIBUTING.md#requirements) and start Docker. These checks boot Ghost Linux in QEMU and exercise it through HTTP and the `ghost` CLI.
+
+## Start here
+
+| Command | What it checks |
+| --- | --- |
+| `make test` | Runs Go tests without Docker, QEMU or access to the top-level `keys/` directory. This includes the web packages and `src/lib/keys`. |
+| `go test ./...` | Runs the full suite used by CI, including the web command's check of the signed key list embedded from `keys/`. |
+| `make check-local` | Builds disposable images with temporary keys and runs `check` and `check-deploy`. No existing image or operator setup is needed. |
+| `make check-previous` | Boots the newest reachable release tag, deploys twice, then upgrades to the working tree and checks the app, rollback release and node identity. Set `PREVIOUS_RELEASE` to test a specific tag. |
+
+## Check an image
+
+Run `make image` first. The deploy and multi-node checks need a private image built with a signed key list that includes your deploy key. If you use your own list, pass the same `NODE_LIST=/path/to/operator.json` to both commands. The checks run on copies of the disks.
+
+| Command | What it checks |
+| --- | --- |
+| `make check` | Boots without a disk using a static IP, checks PID 1 and the canary's user, then requests `/info`. |
+| `make check-dhcp` | Runs the same boot check and requires a DHCP lease. |
+| `make check-deploy` | Enrols a node, deploys and replaces an app, and checks HTTPS, isolation, private networking, services, helpers, volumes and settings across a restart. |
+| `make check-upgrade` | Runs the deploy checks plus kernel and GoHost upgrades, the update feed and fallback from a failed boot. |
+| `make check-recovery` | Runs the deploy checks plus rejected releases, rollback, crash recovery, interrupted uploads and power loss. |
+| `make check-claim` | Claims a fresh node with its console code and checks that missing and incorrect codes fail. |
+| `make check-nodes` | Deploys one app to two nodes and checks that one keeps serving while the other restarts. |
+| `make check-rotate` | Rotates root, deploy and node keys on two nodes. Checks that retired keys and old lists are rejected, including after rollback and restart. |
+| `make check-git` | Deploys GhostGit and its Git helper with a volume, then checks pushes, clones and access permissions over HTTPS. |
+
+## Run a group
+
+- `make check-deploy-extended` runs the deploy, upgrade, recovery and claim checks together, then `check-nodes` and `check-rotate`.
+- `make check-all` runs `check`, `check-dhcp`, `check-deploy-extended` and `check-git` in order. It stops at the first failure.
+
+Run `check-local`, `check-previous`, Go tests and `make check-reproducible` separately. The reproducibility check rebuilds the release twice and compares file hashes. It clears cached builds and staged release files, so save any release work first.
+
+## Find a failure
+
+The diskless [boot checks](check-boot) print the console on failure. Other checks write logs under `output/log/`. Start with the log named for the failing command. The [deploy checks](check-deploy) share `check-deploy.log` and `check-deploy-boot*.log`.

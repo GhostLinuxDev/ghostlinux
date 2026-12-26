@@ -10,7 +10,7 @@ The build and test tools are written in Go, apart from the kernel and image buil
 - git, make, nc and shasum.
 - Rust is used for the small demo rust app but not required for anything else.
 
-Start Docker and run `make check-local` from the repository root. It builds disposable images with temporary keys and runs the boot and deploy checks in QEMU. See `output/log/check-local.log` for the results.
+Start Docker and run `make check-local` from the repository root. It builds disposable images with temporary keys and runs the boot and deploy checks in QEMU. See `output/log/check-local.log` for the results and the [test guide](tests/README.md) for the other checks.
 
 For a kernel and initramfs only, run `make build`. To build a private disk image for interactive use, run `make image NODE_LIST=/path/to/operator.json` with [your signed key list](ghost/README.md#first-deploy). The default list belongs to the project.
 

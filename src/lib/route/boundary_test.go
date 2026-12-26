@@ -44,7 +44,7 @@ func TestBoundary(t *testing.T) {
 			if name != "gohost/init" && p == "os/exec" {
 				t.Errorf("%s can launch processes", name)
 			}
-			if strings.HasPrefix(p, "src/tests/") {
+			if strings.HasPrefix(p, "tests/") {
 				t.Errorf("%s imports test code %s", name, p)
 			}
 			if name == "gohost/proxy" && (p == "src/lib/initcontact" || p == "src/lib/identity") {

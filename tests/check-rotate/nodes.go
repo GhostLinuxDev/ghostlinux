@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 
-	"github.com/ghostlinuxdev/ghostlinux/src/tests/qemu"
+	"github.com/ghostlinuxdev/ghostlinux/tests/qemu"
 )
 
 // node is one copy of the claimable image and the QEMU that runs it.

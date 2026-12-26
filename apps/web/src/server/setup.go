@@ -26,9 +26,9 @@ type Server struct {
 	feed     *updates.Feed
 }
 
-// Setup reads the config, and prepares the pages in files, the feed and the
-// server.
-func Setup(files fs.FS) (*Server, error) {
+// Setup prepares the pages and server and verifies the feed's key list
+// against the pinned root fingerprint.
+func Setup(files fs.FS, keyList []byte, root string) (*Server, error) {
 	// Log lines go to stdout as JSON.
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 	if os.Geteuid() == 0 || os.Getegid() == 0 {
@@ -44,7 +44,7 @@ func Setup(files fs.FS) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	keyring, err := updates.LoadKeyring()
+	keyring, err := updates.LoadKeyring(keyList, root)
 	if err != nil {
 		return nil, err
 	}

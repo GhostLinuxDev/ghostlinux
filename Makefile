@@ -7,10 +7,8 @@ GOHOST_TOP := $(firstword $(MAKEFILE_LIST))
 
 # Local overrides, such as LINUX_VERSION, as plain NAME=value lines. An image
 # takes no settings: ghost enrol gives each node its own. Git ignores .env.
-ifneq ($(MAKECMDGOALS),check-local)
-ifneq ($(MAKECMDGOALS),check-previous)
+ifeq ($(filter test check-local check-previous,$(MAKECMDGOALS)),)
 -include $(GOHOST)/.env
-endif
 endif
 
 # GHOST_PASSPHRASE in .env is the deploy key's passphrase, if it has one, passed to
@@ -59,6 +57,17 @@ export UPGRADE_MAKE = $(MAKE)
 build-app:
 	mkdir -p "$(GOHOST)/output/tmp"
 	GOTMPDIR="$(GOHOST)/output/tmp" $(MAKE) -C "$(GOHOST)/apps/canary" ghost-build
+
+# The web command embeds the project's key list. Test its packages with
+# their own fixtures here. CI also tests the embedded list with go test ./...
+# In a sandbox the normal Go cache may be read-only.
+.PHONY: test
+test:
+	@set -e; cd "$(GOHOST)"; \
+	cache="$$(go env GOCACHE)"; \
+	if [ -d "$$cache" ] && [ ! -w "$$cache" ]; then export GOCACHE="$(GOHOST)/output/tmp/go-cache"; fi; \
+	go test ./ghost/... ./gohost/... ./src/... ./tests/... \
+		./apps/canary/... ./apps/ghostgit/... ./apps/web/src/...
 
 # Build ghost for this machine and install it where the shell finds it. The
 # Go output goes to its log, and only the result or the error is printed.
@@ -225,7 +234,7 @@ QEMU_BOOT = qemu-system-x86_64 -accel tcg -m 256M -nographic -no-reboot \
 QEMU_STATIC_ARGS = console=ttyS0 panic=1 ip=10.0.2.15:::255.255.255.0::eth0:off
 QEMU_STATIC = -append "$(QEMU_STATIC_ARGS)" -nic $(QEMU_NETWORK),model=virtio-net-pci
 QEMU_DHCP = -append "console=ttyS0 panic=1 ip=dhcp" -nic $(QEMU_NETWORK),model=virtio-net-pci
-CHECK_BOOT = cd "$(GOHOST)" && go run ./src/tests/check-boot/main.go
+CHECK_BOOT = cd "$(GOHOST)" && go run ./tests/check-boot/main.go
 
 # Boot the disk image from make image with HTTPS and the deploy listener
 # forwarded to the Mac. The serial console goes to output/log/qemu-image.log.
@@ -257,7 +266,7 @@ qemu-images:
 	@mkdir -p "$(QEMU_DIR)"
 	@docker run --rm --network none --platform linux/amd64 --user "$$(id -u):$$(id -g)" \
 		-v "$(GOHOST)/images:/images:ro" -v "$(QEMU_DIR):/out" \
-		-v "$(GOHOST)/src/tests/qemu/images.sh:/images.sh:ro" gohost-builder sh /images.sh "$(LINUX_VERSION)"
+		-v "$(GOHOST)/tests/qemu/images.sh:/images.sh:ro" gohost-builder sh /images.sh "$(LINUX_VERSION)"
 
 # A new node's disk is the image extended to a sparse 128 MiB, which GoHost
 # grows into at its first boot, as on a droplet.
@@ -321,7 +330,7 @@ stop-image:
 # interrupted uploads and races, and check-claim claiming an unclaimed image.
 # check-deploy-extended runs every group, and then check-nodes and
 # check-rotate, one after another.
-CHECK_DEPLOY = cd "$(GOHOST)" && go run ./src/tests/check-deploy -keys "$(abspath $(NODE_LIST))" -unclaimed "output/qemu/node.img" -volume "$(CHECK_VOLUME)"
+CHECK_DEPLOY = cd "$(GOHOST)" && go run ./tests/check-deploy -keys "$(abspath $(NODE_LIST))" -unclaimed "output/qemu/node.img" -volume "$(CHECK_VOLUME)"
 CHECK_IMAGE = "output/qemu/node-keys.img"
 # CHECK_VOLUME is the empty ext4 disk make image writes for the volume checks.
 CHECK_VOLUME = output/check-volume.img
@@ -330,13 +339,13 @@ CHECK_VOLUME = output/check-volume.img
 # configuration. No installed ghost or prior image build is required.
 .PHONY: check-local
 check-local:
-	cd "$(GOHOST)" && go run ./src/tests/check-local
+	cd "$(GOHOST)" && go run ./tests/check-local
 
 # Boot the newest reachable GoHost release or the tag in PREVIOUS_RELEASE,
 # then upgrade the running app to the working tree's kernel and initramfs.
 .PHONY: check-previous
 check-previous:
-	cd "$(GOHOST)" && go run ./src/tests/check-local -previous
+	cd "$(GOHOST)" && go run ./tests/check-local -previous
 
 check-deploy: qemu-images
 	$(CHECK_DEPLOY) $(CHECK_IMAGE)
@@ -362,13 +371,13 @@ check-deploy-extended: qemu-images
 
 # check-nodes boots two copies of the private image as nodes of one app.
 check-nodes: qemu-images
-	cd "$(GOHOST)" && go run ./src/tests/check-nodes -keys "$(abspath $(NODE_LIST))" $(CHECK_IMAGE)
+	cd "$(GOHOST)" && go run ./tests/check-nodes -keys "$(abspath $(NODE_LIST))" $(CHECK_IMAGE)
 
 # check-rotate boots two copies of the release image, with no key list, claims them with
 # roots and deploy keys of its own, and rotates every one of them. It reads
 # none of the operator's credentials.
 check-rotate: qemu-images
-	cd "$(GOHOST)" && go run ./src/tests/check-rotate "output/qemu/node.img"
+	cd "$(GOHOST)" && go run ./tests/check-rotate "output/qemu/node.img"
 
 check:
 	$(CHECK_BOOT) $(CHECK_HTTP_PORT) $(QEMU_BOOT) $(QEMU_STATIC),hostfwd=tcp:127.0.0.1:$(CHECK_HTTP_PORT)-10.0.2.15:8080
