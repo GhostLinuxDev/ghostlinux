@@ -108,9 +108,6 @@ type Server struct {
 	// of the node's ports since boot, which are not logged. Status reports
 	// them.
 	Handshakes func() any
-	// Connections reports what the deploy API's port has refused and holds,
-	// for status.
-	Connections func() any
 	// Relaxed reports whether the node's settings lift the limits on how
 	// many requests a key may send, as the checks' do. Only the node's own
 	// store has it.

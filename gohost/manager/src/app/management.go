@@ -130,7 +130,6 @@ func startDeployAPI(ctx context.Context, store *deploy.Server, apps *live.Apps, 
 	listener.Allowed = deployAllowed(unlocks)
 	go unlocks.Serve(knocks)
 	listener.Banned = reportDeployBan
-	store.Connections = func() any { return listener.Counts() }
 	log.Print("GoHost deploy: serving mTLS on port 44678")
 	// Set before serving: only releases activated through this API revert.
 	apps.Revert = store.Revert

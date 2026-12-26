@@ -93,30 +93,10 @@ type Connections struct {
 	perMinute, perHour   *ratelimit.Limiter
 	failures             *ratelimit.Limiter
 	bans                 map[string]time.Time
-	counts               ConnectionCounts
 	// unlogged counts refusals since the last log line, and unreported bans
 	// since Banned was last told.
 	unlogged, unreported uint64
 	logged, reported     time.Time
-}
-
-// ConnectionCounts says what the deploy API's port has refused since boot,
-// and what it holds now, for the node's status.
-type ConnectionCounts struct {
-	// Refused counts connections closed before TLS: from an address not in
-	// deploy_from, from a banned one, or from one that opened or held too
-	// many.
-	Refused uint64 `json:"refused"`
-	// Dropped counts handshakes cut short to make room for a newer one, and
-	// connections closed because too many were open.
-	Dropped uint64 `json:"dropped"`
-	// Bans counts the bans since boot, and Banned the addresses banned now.
-	Bans        uint64 `json:"bans"`
-	Banned      int    `json:"banned"`
-	Handshaking int    `json:"handshaking"`
-	Open        int    `json:"open"`
-	// Relaxed is set when the node's settings lift the limits on each address.
-	Relaxed bool `json:"relaxed,omitempty"`
 }
 
 // LimitConnections returns a listener that gives out the connections of
@@ -238,18 +218,6 @@ func (l *Connections) handshake(conn *limitedConn) {
 	}
 }
 
-// Counts returns what the port has refused and what it holds.
-func (l *Connections) Counts() ConnectionCounts {
-	now := l.clock()
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.forgetEndedBans(now)
-	counts := l.counts
-	counts.Banned, counts.Handshaking, counts.Open = len(l.bans), len(l.handshaking), l.established
-	counts.Relaxed = l.relaxed()
-	return counts
-}
-
 func (l *Connections) relaxed() bool {
 	return l.Relaxed != nil && l.Relaxed()
 }
@@ -280,7 +248,6 @@ func (l *Connections) admit(conn net.Conn, address string) (admitted, dropped *l
 		// operator's among a flood.
 		dropped = l.handshaking[0]
 		l.forget(dropped)
-		l.counts.Dropped++
 	}
 	admitted = &limitedConn{Conn: conn, listener: l, address: address, state: stateHandshaking}
 	l.handshaking = append(l.handshaking, admitted)
@@ -314,7 +281,6 @@ func (l *Connections) establish(conn *limitedConn) bool {
 	}
 	l.forget(conn)
 	if l.established >= maxEstablished {
-		l.counts.Dropped++
 		return false
 	}
 	conn.state = stateEstablished
@@ -356,7 +322,6 @@ func (l *Connections) release(conn *limitedConn) {
 // refuse notes a refused connection, and logs at most once in each
 // connectionLogInterval. The caller holds mu.
 func (l *Connections) refuse(address, reason string, now time.Time) {
-	l.counts.Refused++
 	l.unlogged++
 	if now.Sub(l.logged) < connectionLogInterval {
 		return
@@ -396,7 +361,6 @@ func (l *Connections) ban(address string, now time.Time) bool {
 		}
 	}
 	l.bans[address] = now.Add(connectionBan)
-	l.counts.Bans++
 	l.unreported++
 	return true
 }

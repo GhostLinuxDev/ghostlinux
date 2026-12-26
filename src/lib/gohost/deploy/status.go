@@ -30,7 +30,6 @@ type statusResponse struct {
 	UptimeMS      *int64             `json:"uptime_ms,omitempty"`
 	Updates       any                `json:"updates,omitempty"`
 	Handshakes    any                `json:"failed_handshakes,omitempty"`
-	Connections   any                `json:"connections,omitempty"`
 	Services      *map[string]string `json:"services,omitempty"`
 	Helpers       map[string]string  `json:"helpers,omitempty"`
 	Disk          *disk              `json:"disk,omitempty"`
@@ -80,9 +79,6 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.Handshakes != nil {
 		result.Handshakes = s.Handshakes()
-	}
-	if s.Connections != nil {
-		result.Connections = s.Connections()
 	}
 	if s.Services != nil {
 		services, helpers := s.Services.current()
