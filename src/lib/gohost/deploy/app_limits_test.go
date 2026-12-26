@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -163,5 +164,28 @@ func TestUploadWaitFor(t *testing.T) {
 		if got := uploadWaitFor(test.size); got != test.want {
 			t.Errorf("%d bytes: %s, want %s", test.size, got, test.want)
 		}
+	}
+}
+
+// An executable exactly one byte above the limit used to fit the bounded
+// hash reader at startup. Check both paths with the same signed manifest.
+func TestReleaseOneByteOverLimit(t *testing.T) {
+	node, handler, _ := helperNode(t)
+	binary := bytes.Repeat([]byte("x"), (1<<20)+1)
+	sum := sha256.Sum256(binary)
+	id := hex.EncodeToString(sum[:])
+	data, err := json.Marshal(apprelease.Manifest{Schema: 1, App: "demo", Size: int64(len(binary)), SHA256: id, MaxReleaseMB: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, uploadRequest(t, "/v1/releases/"+id, binary, data))
+	if w.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("upload: %d %s", w.Code, w.Body)
+	}
+	publish(t, node, id, map[string][]byte{"app": binary, "manifest": data, "signature": ed25519.Sign(testKey, data)})
+	trust := Trust{App: "demo", Keyring: node.Keyring}
+	if err := trust.Verify(node.Root, id); !errors.Is(err, errReleaseTooLarge) {
+		t.Fatalf("startup: %v", err)
 	}
 }

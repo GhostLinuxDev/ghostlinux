@@ -3,6 +3,7 @@ package deploy
 import (
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -22,7 +23,6 @@ const (
 	// maxUploadFields is room in a request for the manifest, the signature
 	// and the multipart framing.
 	maxUploadFields = 128 << 10
-	stagingPrefix   = ".upload-"
 )
 
 // uploadTimeout is how long a client has to send each uploadUnit of a
@@ -66,72 +66,8 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer os.RemoveAll(dir)
-	executable := &diskField{path: filepath.Join(dir, "app"), mode: 0755}
-	sizes := map[string]int64{"app": maxUpload, "manifest": 64 << 10, "signature": ed25519.SignatureSize}
-	limits := &fieldLimits{sizes: sizes, timeout: uploadWaitFor(maxUpload), disk: map[string]*diskField{"app": executable}}
-	// A signed manifest sent before the executable may set its limit, and
-	// the time to send it. One sent after it, as an older ghost sends it,
-	// leaves the executable to the store's own limit.
-	limits.before = func(name string, files map[string][]byte) error {
-		if name != "app" || files["manifest"] == nil || files["signature"] == nil {
-			return nil
-		}
-		// A manifest that cannot be read or verified is refused once every
-		// field has arrived.
-		if !s.signedBy(files["manifest"], files["signature"]) {
-			return nil
-		}
-		var signed apprelease.Manifest
-		err := json.Unmarshal(files["manifest"], &signed)
-		if err != nil {
-			return nil
-		}
-		size, err := apprelease.ReleaseLimit(signed.MaxReleaseMB)
-		if err != nil {
-			return err
-		}
-		sizes["app"] = size
-		limits.timeout = uploadWaitFor(size)
-		extendUploadDeadlines(w, limits.timeout)
-		return nil
-	}
-	extendUploadDeadlines(w, limits.timeout)
-	r.Body = http.MaxBytesReader(w, r.Body, apprelease.MaxReleaseMB<<20+maxUploadFields)
-	files, ok := readFields(w, r, limits)
+	files, ok := s.readRelease(w, r, dir, app, id)
 	if !ok {
-		return
-	}
-	if len(files) != len(sizes) || !s.signedBy(files["manifest"], files["signature"]) {
-		fail(w, 400, "signature", "release signature could not be verified")
-		return
-	}
-	var manifest apprelease.Manifest
-	err = json.Unmarshal(files["manifest"], &manifest)
-	if err != nil ||
-		manifest.Schema != 1 || manifest.App != app || manifest.Kind != s.Kind ||
-		manifest.Size <= 0 || manifest.Size != executable.size || executable.sha256 != manifest.SHA256 ||
-		!namesRelease(id, manifest) {
-		fail(w, 400, "manifest", "manifest does not match the binary, app, kind, or release ID")
-		return
-	}
-	limit, err := apprelease.ReleaseLimit(manifest.MaxReleaseMB)
-	if err != nil {
-		fail(w, 400, "manifest", err.Error())
-		return
-	}
-	if manifest.Size > limit {
-		fail(w, 413, "too_large", "release field exceeds the size limit")
-		return
-	}
-	_, err = releaseOptions(manifest)
-	if err != nil {
-		fail(w, 400, "manifest", err.Error())
-		return
-	}
-	// Refused here, with the helper's name, and not when the release starts.
-	missing := s.missingHelper(manifest.Helpers)
-	if missing != "" {
-		fail(w, 409, "helper_missing", fmt.Sprintf("the release lists the helper %s, which this node does not have: deploy the helper first", missing))
 		return
 	}
 	s.mu.Lock()
@@ -159,4 +95,70 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusCreated)
+}
+
+// readRelease streams the binary into dir and checks the signed metadata
+// against the bytes received. It writes the HTTP error on failure.
+func (s *Server) readRelease(w http.ResponseWriter, r *http.Request, dir, app, id string) (map[string][]byte, bool) {
+	executable := &diskField{path: filepath.Join(dir, "app"), mode: 0755}
+	sizes := map[string]int64{"app": maxUpload, "manifest": 64 << 10, "signature": ed25519.SignatureSize}
+	limits := &fieldLimits{sizes: sizes, timeout: uploadWaitFor(maxUpload), disk: map[string]*diskField{"app": executable}}
+	limits.before = func(name string, files map[string][]byte) error {
+		if name != "app" || files["manifest"] == nil || files["signature"] == nil {
+			return nil
+		}
+		return s.applyUploadLimit(w, limits, files)
+	}
+	extendUploadDeadlines(w, limits.timeout)
+	r.Body = http.MaxBytesReader(w, r.Body, apprelease.MaxReleaseMB<<20+maxUploadFields)
+	files, ok := readFields(w, r, limits)
+	if !ok {
+		return nil, false
+	}
+	if len(files) != len(sizes) || !s.signedBy(files["manifest"], files["signature"]) {
+		fail(w, 400, "signature", "release signature could not be verified")
+		return nil, false
+	}
+	manifest, _, err := checkManifest(files["manifest"], app, s.Kind, id)
+	if errors.Is(err, errReleaseTooLarge) {
+		fail(w, 413, "too_large", err.Error())
+		return nil, false
+	}
+	if err != nil {
+		fail(w, 400, "manifest", err.Error())
+		return nil, false
+	}
+	if executable.size != manifest.Size || executable.sha256 != manifest.SHA256 {
+		fail(w, 400, "manifest", "uploaded executable does not match its signed size or SHA-256")
+		return nil, false
+	}
+	// Refused here, with the helper's name, and not when the release starts.
+	missing := s.missingHelper(manifest.Helpers)
+	if missing != "" {
+		fail(w, 409, "helper_missing", fmt.Sprintf("the release lists the helper %s, which this node does not have: deploy the helper first", missing))
+		return nil, false
+	}
+	return files, true
+}
+
+// Only an authenticated manifest that arrived before the executable can
+// raise its transfer limit. Older clients send the executable first.
+// Always verify the complete release again after reading the last part.
+func (s *Server) applyUploadLimit(w http.ResponseWriter, limits *fieldLimits, files map[string][]byte) error {
+	if !s.signedBy(files["manifest"], files["signature"]) {
+		return nil
+	}
+	var signed apprelease.Manifest
+	err := json.Unmarshal(files["manifest"], &signed)
+	if err != nil {
+		return nil
+	}
+	size, err := apprelease.ReleaseLimit(signed.MaxReleaseMB)
+	if err != nil {
+		return err
+	}
+	limits.sizes["app"] = size
+	limits.timeout = uploadWaitFor(size)
+	extendUploadDeadlines(w, limits.timeout)
+	return nil
 }

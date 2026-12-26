@@ -11,6 +11,8 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/storage"
 )
 
+const stagingPrefix = ".upload-"
+
 // makeRoom deletes every release of a background service or a helper but
 // its live one, before another is uploaded. Each keeps at most two releases on
 // the disk, its live one and one other, which is the new upload until it is

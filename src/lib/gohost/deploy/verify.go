@@ -63,24 +63,37 @@ func (t Trust) Release(root, id string) (Release, error) {
 	if t.Keyring == nil || !signedBy(t.Keyring.StartKeys(t.App), manifest, signature) {
 		return Release{}, errors.New("release signature could not be verified")
 	}
-	var signed apprelease.Manifest
-	err = json.Unmarshal(manifest, &signed)
-	if err != nil || signed.Schema != 1 || signed.App != t.App || signed.Kind != t.Kind || signed.Size <= 0 || !namesRelease(id, signed) {
-		return Release{}, errors.New("manifest does not match the app, its kind or the release ID")
-	}
-	options, err := releaseOptions(signed)
+	signed, options, err := checkManifest(manifest, t.App, t.Kind, id)
 	if err != nil {
 		return Release{}, err
 	}
-	limit, err := apprelease.ReleaseLimit(signed.MaxReleaseMB)
-	if err != nil {
-		return Release{}, err
-	}
-	err = verifyExecutable(dir, signed.SHA256, signed.Size, limit)
-	if err != nil {
+	if err := verifyExecutable(dir, signed.SHA256, signed.Size); err != nil {
 		return Release{}, err
 	}
 	return options, nil
+}
+
+var errReleaseTooLarge = errors.New("release field exceeds the size limit")
+
+// checkManifest applies the same policy at upload and startup. Each caller
+// first verifies the signature with the keys allowed for that operation.
+func checkManifest(data []byte, app, kind, id string) (apprelease.Manifest, Release, error) {
+	var m apprelease.Manifest
+	if err := json.Unmarshal(data, &m); err != nil {
+		return m, Release{}, fmt.Errorf("invalid release manifest: %w", err)
+	}
+	if m.Schema != 1 || m.App != app || m.Kind != kind || m.Size <= 0 || !namesRelease(id, m) {
+		return m, Release{}, errors.New("manifest does not match the app, its kind or the release ID")
+	}
+	limit, err := apprelease.ReleaseLimit(m.MaxReleaseMB)
+	if err != nil {
+		return m, Release{}, err
+	}
+	if m.Size > limit {
+		return m, Release{}, errReleaseTooLarge
+	}
+	options, err := releaseOptions(m)
+	return m, options, err
 }
 
 // namesRelease reports whether id names the release of the signed manifest:
@@ -100,7 +113,7 @@ func releaseOptions(m apprelease.Manifest) (Release, error) {
 }
 
 // verifyExecutable checks the size and hash of a release's executable.
-func verifyExecutable(dir, want string, size, limit int64) error {
+func verifyExecutable(dir, want string, size int64) error {
 	f, err := os.Open(filepath.Join(dir, "app"))
 	if err != nil {
 		return fmt.Errorf("release executable: %w", err)
@@ -109,7 +122,7 @@ func verifyExecutable(dir, want string, size, limit int64) error {
 	hash := sha256.New()
 	// One byte over the limit shows a file that is too large without reading
 	// all of it.
-	read, err := io.Copy(hash, io.LimitReader(f, limit+1))
+	read, err := io.Copy(hash, io.LimitReader(f, size+1))
 	if err != nil {
 		return fmt.Errorf("release executable: %w", err)
 	}
