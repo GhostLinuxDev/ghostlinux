@@ -21,6 +21,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/storage"
 )
 
 const (
@@ -116,7 +118,7 @@ func finishSwitch(dir string) error {
 	if err != nil {
 		return err
 	}
-	return syncDir(dir)
+	return storage.SyncDir(dir)
 }
 
 // readKey reads a PEM EC private key.
@@ -269,7 +271,7 @@ func (n *Node) Install(chain []byte) error {
 	if err != nil {
 		return err
 	}
-	err = syncDir(n.dir)
+	err = storage.SyncDir(n.dir)
 	if err != nil {
 		return err
 	}
@@ -333,36 +335,6 @@ func (n *Node) selfSigned() (*tls.Certificate, error) {
 	return &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: n.key, Leaf: leaf}, nil
 }
 
-// writeSynced replaces path with data, readable by root only.
 func writeSynced(path string, data []byte) error {
-	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	_, err = f.Write(data)
-	if err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err == nil {
-		err = closeErr
-	}
-	if err == nil {
-		err = os.Rename(f.Name(), path)
-	}
-	if err != nil {
-		return err
-	}
-	return syncDir(filepath.Dir(path))
-}
-
-// syncDir makes the renames in dir durable.
-func syncDir(path string) error {
-	dir, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	return dir.Sync()
+	return storage.WriteFile(path, "."+filepath.Base(path)+"-*", data)
 }
