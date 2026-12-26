@@ -16,6 +16,14 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
+// NoError fails at the calling test line if a setup step failed.
+func NoError(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Executable returns the header of an x86-64 Linux executable, with a
 // loader when dynamic is true, followed by tag so that each differs.
 func Executable(t *testing.T, dynamic bool, tag string) []byte {
@@ -35,14 +43,10 @@ func Executable(t *testing.T, dynamic bool, tag string) []byte {
 	}
 	var out bytes.Buffer
 	err := binary.Write(&out, binary.LittleEndian, header)
-	if err != nil {
-		t.Fatal(err)
-	}
+	NoError(t, err)
 	for _, prog := range progs {
 		err = binary.Write(&out, binary.LittleEndian, prog)
-		if err != nil {
-			t.Fatal(err)
-		}
+		NoError(t, err)
 	}
 	out.WriteString(tag)
 	return out.Bytes()
@@ -52,18 +56,12 @@ func Executable(t *testing.T, dynamic bool, tag string) []byte {
 func DeployKey(t *testing.T, secrets string) (ed25519.PublicKey, ed25519.PrivateKey) {
 	t.Helper()
 	public, private, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	NoError(t, err)
 	path := signing.Path(secrets)
 	err = os.MkdirAll(filepath.Dir(path), 0700)
-	if err != nil {
-		t.Fatal(err)
-	}
+	NoError(t, err)
 	err = os.WriteFile(path, private.Seed(), 0600)
-	if err != nil {
-		t.Fatal(err)
-	}
+	NoError(t, err)
 	return public, private
 }
 
@@ -73,24 +71,16 @@ func DeployKey(t *testing.T, secrets string) (ed25519.PublicKey, ed25519.Private
 func GiveKeyList(t *testing.T, secrets string) keys.Envelope {
 	t.Helper()
 	root, err := keys.GenerateHybridKey()
-	if err != nil {
-		t.Fatal(err)
-	}
+	NoError(t, err)
 	deploy, err := signing.Load(secrets)
-	if err != nil {
-		t.Fatal(err)
-	}
+	NoError(t, err)
 	list := keys.List{Name: keylist.Name, Version: 1, Keys: []keys.Entry{
 		{Key: root.Public(), Label: "root", Scopes: []string{keys.ScopeRoot}},
 		{Key: keys.Ed25519Signer(deploy).Public(), Label: "deploy", Scopes: keys.DeployScopes},
 	}}
 	envelope, err := keys.SignList(list, root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	NoError(t, err)
 	err = keylist.Write(secrets, envelope, false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	NoError(t, err)
 	return envelope
 }

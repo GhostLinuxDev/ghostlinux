@@ -29,9 +29,7 @@ func TestCheckExecutable(t *testing.T) {
 	} {
 		path := filepath.Join(dir, name)
 		err := os.WriteFile(path, test.data, 0755)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, err)
 		err = checkExecutable(path)
 		if test.want == "" && err != nil || test.want != "" && (err == nil || !strings.Contains(err.Error(), test.want)) {
 			t.Errorf("%s: %v; want %q", name, err, test.want)
@@ -44,9 +42,7 @@ func TestBuildRunsMake(t *testing.T) {
 	write := func(name string, data []byte) {
 		t.Helper()
 		err := os.WriteFile(filepath.Join(app, name), data, 0644)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, err)
 	}
 	appConfig := config.App{Name: "demo"}
 	// Outside Git, a build has no revision and is never counted as changed.

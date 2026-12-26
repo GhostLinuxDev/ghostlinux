@@ -44,9 +44,7 @@ func releaseCheckout(t *testing.T) (root, secrets string) {
 	testutil.DeployKey(t, secrets)
 	testutil.GiveKeyList(t, secrets)
 	err := os.MkdirAll(root, 0755)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	for _, name := range []string{"GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"} {
 		t.Setenv(name, "Test")
 	}
@@ -71,9 +69,7 @@ func releaseCheckout(t *testing.T) (root, secrets string) {
 		t.Fatalf("ssh-keygen: %v: %s", err, output)
 	}
 	public, err := os.ReadFile(signingKey + ".pub")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	allowed := filepath.Join(dir, "allowed_signers")
 	writeText(t, allowed, "test@example.com "+string(public))
 	originalAskLine := passphrase.AskLine
@@ -99,9 +95,7 @@ func releaseCheckout(t *testing.T) (root, secrets string) {
 func writeText(t *testing.T, path, text string) {
 	t.Helper()
 	err := os.WriteFile(path, []byte(text), 0644)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 }
 
 var builtFiles = map[string][]byte{
@@ -118,9 +112,7 @@ func channelAt(t *testing.T, hub *githubtest.GitHub, keyring *keys.Keyring, chan
 		t.Fatalf("no %s.json was published", channel)
 	}
 	opened, err := release.OpenChannel(data, keyring)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	return opened
 }
 
@@ -130,16 +122,12 @@ func TestRelease(t *testing.T) {
 	t.Run("publish and promote", func(t *testing.T) {
 		root, secrets := releaseCheckout(t)
 		version, err := release.ParseVersion("2026.12.2")
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, err)
 		builds := 0
 		built := buildRelease(root, &builds)
 		hub := githubtest.New()
 		keyring, err := keylist.Keyring(secrets)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, err)
 		var out strings.Builder
 		manifestPath := filepath.Join(root, releaseOutput, ManifestFile)
 
@@ -185,13 +173,9 @@ func TestRelease(t *testing.T) {
 			t.Fatalf("verify did not end by saying the release was verified:\n%s", out.String())
 		}
 		data, err := os.ReadFile(manifestPath)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, err)
 		manifest, err := release.OpenManifest(data, keyring)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, err)
 		if manifest.Version != version || manifest.Ghost != "v0.1.0" || len(manifest.Files) != 3 {
 			t.Fatalf("manifest: %+v", manifest)
 		}
@@ -201,9 +185,7 @@ func TestRelease(t *testing.T) {
 
 		// Publishing attaches the files and the manifest, then moves testing.
 		err = Publish(root, secrets, version, release.Testing, hub, &out)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, err)
 		published := hub.Releases["r2026.12.2"]
 		if len(published) != 4 || published[ManifestFile] == nil || published["bzImage"] == nil {
 			t.Fatalf("published %v", slices.Sorted(maps.Keys(published)))
@@ -219,17 +201,13 @@ func TestRelease(t *testing.T) {
 		// Promoting names the published release in stable, and again in
 		// testing with the next revision.
 		err = Promote(secrets, release.Stable, version, hub, &out)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, err)
 		stable := channelAt(t, hub, keyring, release.Stable)
 		if stable.Revision != 1 || stable.Version != version {
 			t.Fatalf("stable channel: %+v", stable)
 		}
 		err = Promote(secrets, release.Testing, version, hub, &out)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, err)
 		if channelAt(t, hub, keyring, release.Testing).Revision != 2 {
 			t.Fatal("testing did not move to revision 2")
 		}
@@ -243,13 +221,9 @@ func TestRelease(t *testing.T) {
 		// A channel file signed by a key the list does not hold is not taken
 		// as the last revision.
 		_, stranger, err := ed25519.GenerateKey(rand.Reader)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, err)
 		forged, err := release.SignChannel(release.Channel{Channel: release.Stable, Revision: 99, Version: version, Manifest: release.HashFile(data)}, keys.Ed25519Signer(stranger))
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, err)
 		hub.Releases[github.ChannelsRelease]["stable.json"] = forged
 		err = Promote(secrets, release.Stable, version, hub, &out)
 		if err == nil {
@@ -273,9 +247,7 @@ func TestRelease(t *testing.T) {
 		git := func(args ...string) string {
 			t.Helper()
 			output, err := repo.Git(root, args...)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.NoError(t, err)
 			return strings.TrimSpace(output)
 		}
 		tagged := git("rev-parse", "r2026.12.2^{commit}")
@@ -338,13 +310,9 @@ func TestRelease(t *testing.T) {
 		if err == nil {
 			err = Publish(root, secrets, version, release.Testing, hub, &out)
 		}
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, err)
 		pair, err := Fetch(secrets, version, hub, t.TempDir())
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, err)
 		if pair.Name != "release 2026.12.2" || string(pair.Kernel.Data) != "kernel" || string(pair.Initramfs.Data) != "initramfs" ||
 			pair.Kernel.Hash != release.HashFile([]byte("kernel")) {
 			t.Fatalf("fetched %+v", pair)
@@ -362,15 +330,11 @@ func TestRelease(t *testing.T) {
 		}
 		// So is a manifest a key outside the list signed.
 		_, stranger, err := ed25519.GenerateKey(rand.Reader)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, err)
 		forged, err := release.SignManifest(release.Manifest{Version: version, Ghost: "v0.1.0", Files: []release.File{
 			{Name: "bzImage", SHA256: release.HashFile([]byte("another kernel")), Size: 14},
 		}}, keys.Ed25519Signer(stranger))
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, err)
 		hub.Releases["r2026.12.2"][ManifestFile] = forged
 		_, err = Fetch(secrets, version, hub, t.TempDir())
 		if err == nil {

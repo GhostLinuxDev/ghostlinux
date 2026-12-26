@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/internal/testutil"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github/githubtest"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/passphrase"
@@ -22,9 +23,7 @@ func TestReleaseReview(t *testing.T) {
 	git := func(args ...string) string {
 		t.Helper()
 		output, err := repo.Git(root, args...)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, err)
 		return strings.TrimSpace(output)
 	}
 	commit := func(text, message string) {
@@ -83,9 +82,7 @@ func TestReleaseReview(t *testing.T) {
 		t.Fatalf("signed commits: %v, %d builds:\n%s", err, builds, out.String())
 	}
 	err = os.Remove(filepath.Join(root, releaseOutput, ManifestFile))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 
 	// One that is not signed is listed alone, with no control codes.
 	commit("fifth\n", "fifth")

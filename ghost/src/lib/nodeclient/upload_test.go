@@ -8,15 +8,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/internal/testutil"
 )
 
 // readUpload reads a multipart upload and returns its fields, appending their names to order if given.
 func readUpload(t *testing.T, contentType string, body io.Reader, order *[]string) map[string]string {
 	t.Helper()
 	_, params, err := mime.ParseMediaType(contentType)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	fields := map[string]string{}
 	parts := multipart.NewReader(body, params["boundary"])
 	for {
@@ -24,13 +24,9 @@ func readUpload(t *testing.T, contentType string, body io.Reader, order *[]strin
 		if err == io.EOF {
 			return fields
 		}
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, err)
 		data, err := io.ReadAll(part)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, err)
 		fields[part.FormName()] = string(data)
 		if order != nil {
 			*order = append(*order, part.FormName())
@@ -43,14 +39,10 @@ func readUpload(t *testing.T, contentType string, body io.Reader, order *[]strin
 func TestReleaseBody(t *testing.T) {
 	binary := filepath.Join(t.TempDir(), "app")
 	err := os.WriteFile(binary, []byte("the app"), 0755)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	files := ReleaseFiles{Binary: binary, Manifest: []byte("{}"), Signature: []byte("sig")}
 	body, contentType, err := releaseBody(files)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	defer body.Close()
 	var fields []string
 	sent := readUpload(t, contentType, body, &fields)
