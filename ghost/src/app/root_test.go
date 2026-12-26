@@ -32,18 +32,18 @@ func TestRoot(t *testing.T) {
 			{"new", []string{"main", "extra"}},
 			{"rotate", nil},
 		} {
-			err := runRoot(test.subcommand, test.args, rootOptions{})
+			err := runKeys("root", test.subcommand, test.args, keysOptions{})
 			if exit.Code(err) != exit.CodeUsage {
 				t.Errorf("ghost root %s %q: %v", test.subcommand, test.args, err)
 			}
 		}
 		rootAnswers(t, "", "main passphrase")
-		err := runRoot("new", []string{"main"}, rootOptions{})
+		err := runKeys("root", "new", []string{"main"}, keysOptions{})
 		if err != nil {
 			t.Fatalf("new: %v", err)
 		}
 		rootAnswers(t, "main passphrase", "spare passphrase")
-		err = runRoot("add", []string{"spare"}, rootOptions{})
+		err = runKeys("root", "add", []string{"spare"}, keysOptions{})
 		if err != nil {
 			t.Fatalf("add: %v", err)
 		}
@@ -52,7 +52,7 @@ func TestRoot(t *testing.T) {
 			t.Fatalf("after add: version %d with %d keys", list.Version, len(list.Keys))
 		}
 		rootAnswers(t, "main passphrase", "")
-		err = runRoot("remove", []string{"spare"}, rootOptions{root: "main"})
+		err = runKeys("root", "remove", []string{"spare"}, keysOptions{rootOptions: rootOptions{root: "main"}})
 		if err != nil {
 			t.Fatalf("remove: %v", err)
 		}

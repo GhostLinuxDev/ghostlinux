@@ -17,54 +17,54 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
-// keyArgument resolves the credentials and optional argument shared by root and keys.
-func keyArgument(args []string) (string, string, error) {
+// runKeys handles ghost keys and ghost root. Both edit the same list,
+// using the app's credentials or the operator's when outside an app.
+func runKeys(command, subcommand string, args []string, options keysOptions) error {
 	dir, err := os.Getwd()
 	if err != nil {
-		return "", "", exit.Failed(err)
+		return exit.Failed(err)
 	}
 	secrets, err := config.SecretsFor(dir)
 	if err != nil {
-		return "", "", exit.Failed(err)
+		return exit.Failed(err)
 	}
 	if len(args) > 1 {
-		return "", "", exit.Usage(fmt.Errorf("unexpected argument %q", args[1]))
+		return exit.Usage(fmt.Errorf("unexpected argument %q", args[1]))
 	}
 	argument := ""
 	if len(args) == 1 {
 		argument = args[0]
 	}
-	return secrets, argument, nil
-}
 
-// ghost keys
-// With no subcommand it prints the key list, add signs a new version with a
-// key added and remove one with a key taken out. They work in an app folder,
-// with its secrets, or anywhere else with the operator's.
-func runKeys(subcommand string, args []string, options keysOptions) error {
-	secrets, argument, err := keyArgument(args)
-	if err != nil {
-		return err
-	}
-	out := os.Stdout
-	switch subcommand {
-	case "":
+	root := command == "root"
+	switch {
+	case !root && subcommand == "":
 		if argument != "" {
 			return exit.Usage(fmt.Errorf("unexpected argument %q", argument))
 		}
-		err = showKeys(secrets, options.asJSON, out)
-	case "add":
+		err = showKeys(secrets, options.asJSON, os.Stdout)
+	case root && subcommand == "new":
+		err = makeRoot(secrets, cmp.Or(argument, "root"), os.Stdout)
+	case root && subcommand == "add":
+		if argument == "" {
+			return exit.Usage(errors.New("ghost root add needs a label for the new root"))
+		}
+		err = addRoot(secrets, argument, options.rootOptions, os.Stdout)
+	case !root && subcommand == "add":
 		if argument == "" {
 			return exit.Usage(errors.New("ghost keys add needs a key, or a file holding one"))
 		}
-		err = addKey(secrets, argument, options, out)
-	case "remove":
+		err = addKey(secrets, argument, options, os.Stdout)
+	case subcommand == "remove":
 		if argument == "" {
+			if root {
+				return exit.Usage(errors.New("ghost root remove needs the root's label or fingerprint"))
+			}
 			return exit.Usage(errors.New("ghost keys remove needs a key's label or fingerprint"))
 		}
-		err = removeKey(secrets, argument, options.rootOptions, false, out)
+		err = removeKey(secrets, argument, options.rootOptions, root, os.Stdout)
 	default:
-		return exit.Usage(fmt.Errorf("unknown command ghost keys %s", subcommand))
+		return exit.Usage(fmt.Errorf("unknown command ghost %s %s", command, subcommand))
 	}
 	return exit.Failed(err)
 }

@@ -45,10 +45,8 @@ func run(args []string, log *outputlog.Log) error {
 		return runVersion(line.asJSON)
 	case "release":
 		return runRelease(log, args, line.subcommand, line.arguments, line.release)
-	case "root":
-		return runRoot(line.subcommand, line.arguments, line.keyList.rootOptions)
-	case "keys":
-		return runKeys(line.subcommand, line.arguments, line.keyList)
+	case "root", "keys":
+		return runKeys(command, line.subcommand, line.arguments, line.keyList)
 	}
 	dir, err := os.Getwd()
 	if err != nil {

@@ -16,7 +16,7 @@ import (
 func TestKeys(t *testing.T) {
 	secrets := operatorSecrets(t)
 	rootAnswers(t, "", "root passphrase")
-	testutil.NoError(t, runRoot("new", nil, rootOptions{}))
+	testutil.NoError(t, runKeys("root", "new", nil, keysOptions{}))
 	rootAnswers(t, "root passphrase", "")
 	ci := "ed25519:" + strings.Repeat("ab", 32)
 	for _, test := range []struct {
@@ -29,12 +29,12 @@ func TestKeys(t *testing.T) {
 		{"add", []string{ci, "extra"}},
 		{"rotate", nil},
 	} {
-		err := runKeys(test.subcommand, test.args, keysOptions{})
+		err := runKeys("keys", test.subcommand, test.args, keysOptions{})
 		if exit.Code(err) != exit.CodeUsage {
 			t.Errorf("ghost keys %s %q: %v", test.subcommand, test.args, err)
 		}
 	}
-	err := runKeys("add", []string{ci}, keysOptions{label: "ci", scopes: "deploy", apps: "demo"})
+	err := runKeys("keys", "add", []string{ci}, keysOptions{label: "ci", scopes: "deploy", apps: "demo"})
 	if err != nil {
 		t.Fatalf("add: %v", err)
 	}
@@ -42,15 +42,15 @@ func TestKeys(t *testing.T) {
 	if list.Version != 2 || len(list.Keys) != 3 {
 		t.Fatalf("after add: version %d with %d keys", list.Version, len(list.Keys))
 	}
-	err = runKeys("", nil, keysOptions{asJSON: true})
+	err = runKeys("keys", "", nil, keysOptions{asJSON: true})
 	if err != nil {
 		t.Fatalf("show: %v", err)
 	}
-	err = runKeys("remove", []string{"root"}, keysOptions{})
+	err = runKeys("keys", "remove", []string{"root"}, keysOptions{})
 	if err == nil {
 		t.Fatal("ghost keys removed a root")
 	}
-	err = runKeys("remove", []string{"ci"}, keysOptions{})
+	err = runKeys("keys", "remove", []string{"ci"}, keysOptions{})
 	if err != nil {
 		t.Fatalf("remove: %v", err)
 	}

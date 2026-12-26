@@ -1,7 +1,6 @@
 package app
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -10,41 +9,11 @@ import (
 	"slices"
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
-	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/rootkey"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
-
-// ghost root
-// new makes the operator's first root and the first key list, add makes
-// another root and remove takes one out of the key list. They work in an app
-// folder, with its secrets, or anywhere else with the operator's.
-func runRoot(subcommand string, args []string, options rootOptions) error {
-	secrets, argument, err := keyArgument(args)
-	if err != nil {
-		return err
-	}
-	out := os.Stdout
-	switch subcommand {
-	case "new":
-		err = makeRoot(secrets, cmp.Or(argument, "root"), out)
-	case "add":
-		if argument == "" {
-			return exit.Usage(errors.New("ghost root add needs a label for the new root"))
-		}
-		err = addRoot(secrets, argument, options, out)
-	case "remove":
-		if argument == "" {
-			return exit.Usage(errors.New("ghost root remove needs the root's label or fingerprint"))
-		}
-		err = removeKey(secrets, argument, options, true, out)
-	default:
-		return exit.Usage(fmt.Errorf("unknown command ghost root %s", subcommand))
-	}
-	return exit.Failed(err)
-}
 
 // rootOptions are the options of ghost root.
 type rootOptions struct {
