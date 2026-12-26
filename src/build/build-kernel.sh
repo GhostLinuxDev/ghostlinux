@@ -216,7 +216,12 @@ else
 	else
 		echo "Could not work out the source lines for each option." >&2
 	fi
-	cc -O2 -o /gohost/output/gen_init_cpio.tmp usr/gen_init_cpio.c
+	# Use the host tool built with bzImage. Linux 7.4 moved it from usr/ to scripts/.
+	cpio_tool=scripts/gen_init_cpio
+	if [ ! -x "$cpio_tool" ]; then
+		cpio_tool=usr/gen_init_cpio
+	fi
+	cp "$cpio_tool" /gohost/output/gen_init_cpio.tmp
 	mv /gohost/output/gen_init_cpio.tmp /gohost/output/gen_init_cpio
 	printf '%s\n' "$kernel_hash" > /gohost/output/kernel.hash
 fi

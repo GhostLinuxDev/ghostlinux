@@ -47,8 +47,8 @@ NODE_RELEASE := $(filter-out %-dirty,$(shell git -C "$(GOHOST)" describe --exact
 endif
 GOHOST_LDFLAGS = -s -w -X github.com/ghostlinuxdev/ghostlinux/gohost/$(1)/src/app.builtTag=$(NODE_RELEASE)
 
-LINUX_VERSION ?= 7.3.9
-LINUX_SHA256 ?= 0b4e36affa68dcfe85fee4575e1760060fbf5d47b1794d63f9509c1a5dcc34ae
+LINUX_VERSION ?= 7.4
+LINUX_SHA256 ?= 59e4a4492710120c2bbbb4308a230137d40e5c3addfda656ef443153f02c5db6
 export LINUX_VERSION LINUX_SHA256
 export UPGRADE_MAKE = $(MAKE)
 
