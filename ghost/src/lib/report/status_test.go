@@ -83,7 +83,7 @@ func TestUpdatesLine(t *testing.T) {
 		{nodeclient.Updates{Channel: "testing", Window: "wed 03:00", Running: "2026.12.2", Failed: "2026.12.3", LastCheck: &checked, LastSuccess: &earlier},
 			"release 2026.12.2; follows testing, window wed 03:00 UTC; the last check, 9 Dec 02:10, failed; fell back from 2026.12.3"},
 	} {
-		got := updatesLine(test.updates)
+		got := updatesLine(test.updates, true)
 		if got != test.want {
 			t.Errorf("got  %s\nwant %s", got, test.want)
 		}
@@ -108,7 +108,7 @@ func TestUpdatesShort(t *testing.T) {
 		{nodeclient.Updates{Channel: "testing", Window: "wed 03:00", Running: "2026.12.2", Failed: "2026.12.3", LastCheck: &checked, LastSuccess: &earlier},
 			"follows testing, window wed 03:00 UTC; the last check, 9 Dec 02:10, failed; fell back from 2026.12.3"},
 	} {
-		got := updatesShort(test.updates)
+		got := updatesLine(test.updates, false)
 		if got != test.want {
 			t.Errorf("got  %s\nwant %s", got, test.want)
 		}

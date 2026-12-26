@@ -4,7 +4,8 @@ import (
 	"crypto/x509"
 	"fmt"
 	"io"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -53,43 +54,19 @@ func PrintStatus(w io.Writer, v View) {
 	if status.Activation.Error != "" {
 		fmt.Fprintf(w, "  Detail:    %s\n", status.Activation.Error)
 	}
-	running := ShortRelease(status.Current)
-	if v.Local != "" && v.Local == status.Current {
-		running += " (local build)"
-	}
-	if status.Kind == config.KindHelper {
-		// A helper never runs: this is the release an app that lists it gets.
-		fmt.Fprintf(w, "  Selected:  %s\n", running)
-	} else {
-		fmt.Fprintf(w, "  Running:   %s\n", running)
-	}
-	if status.Selected != "" && status.Selected != status.Current {
-		if status.Activation.State == "pending_restart" {
-			fmt.Fprintf(w, "  Pending reboot: %s\n", ShortRelease(status.Selected))
-		} else {
-			fmt.Fprintf(w, "  Selected:  %s\n", ShortRelease(status.Selected))
-		}
-	}
-	fmt.Fprintf(w, "  Previous:  %s\n", ShortRelease(status.Previous))
+	printReleases(w, v, false)
 	if v.Local != "" && v.Local != status.Current {
 		fmt.Fprintf(w, "  Local:     %s (%s)\n", ShortRelease(v.Local), localPlace(v.Local, status))
 	}
-	if v.Peer != nil && nodeclient.RenewalDue(v.Peer, v.Now) {
-		fmt.Fprintf(w, "  Cert:      expires %s, in %d days; the next ghost deploy renews it\n", v.Peer.NotAfter.Format("2 January 2006"), nodeclient.DaysLeft(v.Peer, v.Now))
-	}
+	printCertificate(w, v, false)
 	system := systemLine(status)
 	if system != "" {
 		fmt.Fprintf(w, "  System:    %s\n", system)
 	}
 	if status.Updates != nil {
-		fmt.Fprintf(w, "  Updates:   %s\n", updatesShort(*status.Updates))
+		fmt.Fprintf(w, "  Updates:   %s\n", updatesLine(*status.Updates, false))
 	}
-	if status.Disk != nil {
-		fmt.Fprintf(w, "  Disk:      %s free of %s\n", mebibytes(status.Disk.Free), mebibytes(status.Disk.Size))
-		if len(status.Disk.Used) != 0 {
-			fmt.Fprintf(w, "  Used:      %s\n", diskUsed(*status.Disk))
-		}
-	}
+	printDisk(w, status.Disk)
 	if status.Volume != nil {
 		fmt.Fprintf(w, "  Volume:    %s\n", volumeLine(*status.Volume))
 	}
@@ -111,23 +88,7 @@ func volumeLine(volume nodeclient.Volume) string {
 func PrintFullStatus(w io.Writer, v View) {
 	status := v.Status
 	fmt.Fprintln(w, title(v))
-	if status.Kind == config.KindHelper {
-		// A helper never runs: this is the release an app that lists it gets.
-		fmt.Fprintf(w, "  Selected:  %s\n", OrNone(status.Current))
-	} else {
-		fmt.Fprintf(w, "  Running:   %s\n", OrNone(status.Current))
-	}
-	if status.StartupError != "" {
-		fmt.Fprintf(w, "  Startup:   %s\n", terminal.Clean(status.StartupError))
-	}
-	if status.Selected != "" && status.Selected != status.Current {
-		if status.Activation.State == "pending_restart" {
-			fmt.Fprintf(w, "  Pending reboot: %s\n", status.Selected)
-		} else {
-			fmt.Fprintf(w, "  Selected:  %s\n", status.Selected)
-		}
-	}
-	fmt.Fprintf(w, "  Previous:  %s\n", OrNone(status.Previous))
+	printReleases(w, v, true)
 	others := otherReleases(status)
 	if len(others) != 0 {
 		fmt.Fprintf(w, "  Kept:      %s\n", strings.Join(others, ", "))
@@ -151,13 +112,7 @@ func PrintFullStatus(w io.Writer, v View) {
 	if v.Local != "" {
 		fmt.Fprintf(w, "  Local:     %s (%s)\n", v.Local, localPlace(v.Local, status))
 	}
-	if v.Peer != nil {
-		renewal := ""
-		if nodeclient.RenewalDue(v.Peer, v.Now) {
-			renewal = "; the next ghost deploy renews it"
-		}
-		fmt.Fprintf(w, "  Cert:      expires %s, in %d days%s\n", v.Peer.NotAfter.Format("2 January 2006"), nodeclient.DaysLeft(v.Peer, v.Now), renewal)
-	}
+	printCertificate(w, v, true)
 	if status.Trust != nil {
 		for _, line := range trustLines(*status.Trust) {
 			fmt.Fprintf(w, "  %s\n", line)
@@ -170,37 +125,74 @@ func PrintFullStatus(w io.Writer, v View) {
 		fmt.Fprintf(w, "  Kernel:    %s\n", KernelName(status.KernelRelease, status.Kernel))
 	}
 	if status.Updates != nil {
-		fmt.Fprintf(w, "  Updates:   %s\n", updatesLine(*status.Updates))
+		fmt.Fprintf(w, "  Updates:   %s\n", updatesLine(*status.Updates, true))
 	}
-	if status.Disk != nil {
-		fmt.Fprintf(w, "  Disk:      %s free of %s\n", mebibytes(status.Disk.Free), mebibytes(status.Disk.Size))
-		if len(status.Disk.Used) != 0 {
-			fmt.Fprintf(w, "  Used:      %s\n", diskUsed(*status.Disk))
-		}
-	}
+	printDisk(w, status.Disk)
 	for _, port := range []string{"https", "deploy"} {
 		failed, ok := status.FailedHandshakes[port]
 		if ok {
 			fmt.Fprintf(w, "  TLS:       %s\n", handshakeLine(port, failed))
 		}
 	}
-	names := make([]string, 0, len(status.Services))
-	for name := range status.Services {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
+	for _, name := range slices.Sorted(maps.Keys(status.Services)) {
 		fmt.Fprintf(w, "  Service:   %s %s\n", name, status.Services[name])
 	}
-	names = names[:0]
-	for name := range status.Helpers {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
+	for _, name := range slices.Sorted(maps.Keys(status.Helpers)) {
 		fmt.Fprintf(w, "  Helper:    %s %s\n", name, status.Helpers[name])
 	}
 	Logs(w, status.Logs, LogLines)
+}
+
+// printReleases keeps full IDs in verbose output and marks a local build
+// inline in the summary. Helpers are selected for use by an app, never run.
+func printReleases(w io.Writer, v View, full bool) {
+	status := v.Status
+	format := ShortRelease
+	if full {
+		format = OrNone
+	}
+	running := format(status.Current)
+	if !full && v.Local != "" && v.Local == status.Current {
+		running += " (local build)"
+	}
+	if status.Kind == config.KindHelper {
+		fmt.Fprintf(w, "  Selected:  %s\n", running)
+	} else {
+		fmt.Fprintf(w, "  Running:   %s\n", running)
+	}
+	if full && status.StartupError != "" {
+		fmt.Fprintf(w, "  Startup:   %s\n", terminal.Clean(status.StartupError))
+	}
+	if status.Selected != "" && status.Selected != status.Current {
+		if status.Activation.State == "pending_restart" {
+			fmt.Fprintf(w, "  Pending reboot: %s\n", format(status.Selected))
+		} else {
+			fmt.Fprintf(w, "  Selected:  %s\n", format(status.Selected))
+		}
+	}
+	fmt.Fprintf(w, "  Previous:  %s\n", format(status.Previous))
+}
+
+func printCertificate(w io.Writer, v View, full bool) {
+	if v.Peer == nil {
+		return
+	}
+	renewal := ""
+	if nodeclient.RenewalDue(v.Peer, v.Now) {
+		renewal = "; the next ghost deploy renews it"
+	} else if !full {
+		return
+	}
+	fmt.Fprintf(w, "  Cert:      expires %s, in %d days%s\n", v.Peer.NotAfter.Format("2 January 2006"), nodeclient.DaysLeft(v.Peer, v.Now), renewal)
+}
+
+func printDisk(w io.Writer, disk *nodeclient.DiskSpace) {
+	if disk != nil {
+		fmt.Fprintf(w, "  Disk:      %s free of %s\n", mebibytes(disk.Free), mebibytes(disk.Size))
+		if len(disk.Used) != 0 {
+			fmt.Fprintf(w, "  Used:      %s\n", diskUsed(*disk))
+		}
+	}
 }
 
 // systemLine names the Ghost Linux release and the kernel a node runs, such
@@ -221,24 +213,38 @@ func systemLine(status nodeclient.Status) string {
 	return strings.Join(parts, ", ")
 }
 
-// updatesShort says how a node updates itself and what it will do next,
-// leaving out the release it runs, which systemLine gives.
-func updatesShort(u nodeclient.Updates) string {
-	if u.Channel == settings.ChannelNone {
-		return "automatic upgrades are off"
+// updatesLine includes the running release and check details in verbose
+// output. In the summary systemLine already names the running release.
+func updatesLine(u nodeclient.Updates, full bool) string {
+	line := ""
+	if full {
+		switch {
+		case u.Running != "":
+			line = "release " + u.Running + "; "
+		case u.Build != "":
+			line = "build " + u.Build + "; "
+		default:
+			line = "files from no release; "
+		}
 	}
-	line := fmt.Sprintf("follows %s, window %s UTC", u.Channel, u.Window)
+	if u.Channel == settings.ChannelNone {
+		return line + "automatic upgrades are off"
+	}
+	line += fmt.Sprintf("follows %s, window %s UTC", u.Channel, u.Window)
 	switch {
 	case u.LastCheck == nil:
 		line += "; not checked yet"
 	case u.LastSuccess == nil || u.LastSuccess.Before(*u.LastCheck):
 		line += fmt.Sprintf("; the last check, %s, failed", u.LastCheck.UTC().Format("2 Jan 15:04"))
-	case u.Staged != "":
+	case !full && u.Staged != "":
 		line += "; " + u.Staged + " is staged for the window"
-	case u.Newest != "" && u.Newest != u.Running:
+	case u.Newest != "" && (full || u.Newest != u.Running):
 		line += fmt.Sprintf("; %s names %s, checked %s", u.Channel, u.Newest, u.LastCheck.UTC().Format("2 Jan 15:04"))
-	default:
+	case !full:
 		line += fmt.Sprintf("; up to date, checked %s", u.LastCheck.UTC().Format("2 Jan 15:04"))
+	}
+	if full && u.Staged != "" {
+		line += "; " + u.Staged + " is staged for the window"
 	}
 	if u.Failed != "" {
 		line += "; fell back from " + u.Failed
@@ -309,35 +315,4 @@ func diskUsed(disk nodeclient.DiskSpace) string {
 		parts = append(parts, part.Name+" "+mebibytes(part.Bytes))
 	}
 	return strings.Join(parts, ", ")
-}
-
-// updatesLine says what a node's update client knows: the release it runs,
-// its channel and window, and what it last saw.
-func updatesLine(u nodeclient.Updates) string {
-	running := "files from no release"
-	switch {
-	case u.Running != "":
-		running = "release " + u.Running
-	case u.Build != "":
-		running = "build " + u.Build
-	}
-	if u.Channel == settings.ChannelNone {
-		return running + "; automatic upgrades are off"
-	}
-	line := fmt.Sprintf("%s; follows %s, window %s UTC", running, u.Channel, u.Window)
-	switch {
-	case u.LastCheck == nil:
-		line += "; not checked yet"
-	case u.LastSuccess == nil || u.LastSuccess.Before(*u.LastCheck):
-		line += fmt.Sprintf("; the last check, %s, failed", u.LastCheck.UTC().Format("2 Jan 15:04"))
-	case u.Newest != "":
-		line += fmt.Sprintf("; %s names %s, checked %s", u.Channel, u.Newest, u.LastCheck.UTC().Format("2 Jan 15:04"))
-	}
-	if u.Staged != "" {
-		line += "; " + u.Staged + " is staged for the window"
-	}
-	if u.Failed != "" {
-		line += "; fell back from " + u.Failed
-	}
-	return line
 }
