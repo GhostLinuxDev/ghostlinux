@@ -172,6 +172,7 @@ func TestParseGroups(t *testing.T) {
 		{"upgrade", []string{groupUpgrade}},
 		{"upgrade, claim", []string{groupUpgrade, groupClaim}},
 		{"all", allGroups},
+		{"previous", []string{groupPrevious}},
 	}
 	for _, test := range tests {
 		groups, err := parseGroups(test.text)
@@ -186,6 +187,9 @@ func TestParseGroups(t *testing.T) {
 				t.Errorf("parseGroups(%q) = %v, want %v", test.text, groups, test.want)
 			}
 		}
+	}
+	if _, err := parseGroups("previous,all"); err == nil {
+		t.Fatal("previous must run alone")
 	}
 	_, err := parseGroups("upgrade,extended")
 	if err == nil {

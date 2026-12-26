@@ -28,7 +28,10 @@
 //     machine's git, one push past the proxy's default request limit. It runs
 //     alone, without the essential checks, and -check all leaves it out.
 //
-// -check all runs every group but git.
+//   - previous: boot a tagged image without modifying its boot loader, deploy
+//     an app and upgrade to the current build. Run with make check-previous.
+//
+// -check all skips git and previous, which each require their own inputs.
 package main
 
 import (
@@ -96,6 +99,7 @@ const (
 	groupRecovery = "recovery"
 	groupClaim    = "claim"
 	groupGit      = "git"
+	groupPrevious = "previous"
 )
 
 var allGroups = []string{groupUpgrade, groupRecovery, groupClaim}
@@ -114,17 +118,20 @@ func parseGroups(text string) (map[string]bool, error) {
 			for _, group := range allGroups {
 				groups[group] = true
 			}
-		case slices.Contains(allGroups, name) || name == groupGit:
+		case slices.Contains(allGroups, name) || name == groupGit || name == groupPrevious:
 			groups[name] = true
 		default:
-			return nil, fmt.Errorf("no group of checks %q: choose from %s, %s, or all", name, strings.Join(allGroups, ", "), groupGit)
+			return nil, fmt.Errorf("no group of checks %q: choose from %s, %s, previous, or all", name, strings.Join(allGroups, ", "), groupGit)
 		}
+	}
+	if groups[groupPrevious] && len(groups) != 1 {
+		return nil, errors.New("the previous group runs alone")
 	}
 	return groups, nil
 }
 
 func main() {
-	check := flag.String("check", "", "groups of checks to run beside the essential ones, separated by commas: "+strings.Join(allGroups, ", ")+", or all")
+	check := flag.String("check", "", "groups of checks to run beside the essential ones, separated by commas: "+strings.Join(allGroups, ", ")+", git, previous, or all")
 	keyList := flag.String("keys", defaultKeyList, "the signed key list the image was built with")
 	unclaimed := flag.String("unclaimed", "", "an image that carries no key list, which the claim group claims with the code on its console")
 	volume := flag.String("volume", "", "an empty ext4 disk image, which the node gets a copy of as an attached volume; without it the volume checks are skipped")
@@ -177,6 +184,11 @@ type status struct {
 	Disk          *struct {
 		Size int64 `json:"size"`
 	} `json:"disk"`
+	KeyLists map[string]uint64 `json:"key_lists"`
+	Trust    struct {
+		NodeKey           string `json:"node_key"`
+		CertificateSigner string `json:"certificate_signer"`
+	} `json:"trust"`
 	Updates *nodeUpdates `json:"updates"`
 }
 
@@ -306,9 +318,11 @@ func (c *checker) prepare(image string) error {
 			return fmt.Errorf("grow the volume's disk: %w", err)
 		}
 	}
-	// The node starts as one made before GoHost carried GRUB's files.
-	if err := useOldBootLoader(c.image); err != nil {
-		return err
+	// The previous-release check must boot the actual tagged disk.
+	if !c.groups[groupPrevious] {
+		if err := useOldBootLoader(c.image); err != nil {
+			return err
+		}
 	}
 	// The node's disk is larger than the image, as a droplet's is, so that
 	// GoHost grows its partition at the first boot.
@@ -357,6 +371,9 @@ func (c *checker) prepare(image string) error {
 // scenario runs the essential checks and the groups chosen. The claim group
 // alone needs nothing from the essential checks, so it runs without them.
 func (c *checker) scenario() (err error) {
+	if c.groups[groupPrevious] {
+		return c.checkPrevious()
+	}
 	if c.groups[groupGit] {
 		if len(c.groups) != 1 {
 			return errors.New("the git group runs alone")

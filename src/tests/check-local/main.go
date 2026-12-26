@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -19,18 +20,31 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/tests/qemu"
 )
 
-const logPath = "output/log/check-local.log"
-
 func main() {
+	previous := flag.Bool("previous", false, "upgrade from a previous release in QEMU")
+	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx); err != nil {
-		fmt.Fprintln(os.Stderr, "check-local:", err)
+	if err := run(ctx, *previous); err != nil {
+		name := "check-local"
+		if *previous {
+			name = "check-previous"
+		}
+		fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context) (err error) {
+func run(ctx context.Context, previous bool) (err error) {
+	logPath := "output/log/check-local.log"
+	var tag string
+	if previous {
+		logPath = "output/log/check-previous.log"
+		tag, err = previousTag(ctx)
+		if err != nil {
+			return err
+		}
+	}
 	for _, tool := range []string{"git", "docker", "qemu-system-x86_64"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			return err
@@ -64,21 +78,16 @@ func run(ctx context.Context) (err error) {
 		return err
 	}
 
-	ports, err := qemu.FreePorts(1)
-	if err != nil {
-		return err
-	}
 	list := filepath.Join(config, "ghost", "keys", "operator.json")
-	fmt.Println("Building disposable images and running boot and deploy checks.")
-	cmd := exec.CommandContext(ctx, "make", "--no-print-directory", "-j1",
-		"NODE_RELEASE=", "NODE_LIST="+list, fmt.Sprintf("CHECK_HTTP_PORT=%d", ports[0]),
-		"image", "check", "check-deploy")
-	cmd.Dir, cmd.Env = work.Dir, env
-	cmd.Stdout, cmd.Stderr = io.MultiWriter(os.Stdout, work.Log), io.MultiWriter(os.Stderr, work.Log)
-	if err := cmd.Run(); err != nil {
+	if previous {
+		err = checkPrevious(ctx, work, env, list, tag)
+	} else {
+		err = checkLocal(ctx, work, env, list)
+	}
+	if err != nil {
 		// Make's diagnostic paths are inside the disposable build.
-		for _, name := range []string{"gohost-image.log", "check-deploy.log", "check-deploy-boot1.log"} {
-			data, readErr := os.ReadFile(filepath.Join(work.Dir, "output", "log", name))
+		for _, name := range []string{"output/log/gohost-image.log", "previous/output/log/gohost-image.log", "output/log/check-deploy.log", "output/log/check-deploy-boot1.log"} {
+			data, readErr := os.ReadFile(filepath.Join(work.Dir, name))
 			if readErr == nil {
 				fmt.Fprintf(work.Log, "\n== %s\n%s", name, data)
 			}
@@ -86,6 +95,20 @@ func run(ctx context.Context) (err error) {
 		return fmt.Errorf("%w (see %s)", err, logPath)
 	}
 	return nil
+}
+
+func checkLocal(ctx context.Context, work *fixture.Workspace, env []string, list string) error {
+	ports, err := qemu.FreePorts(1)
+	if err != nil {
+		return err
+	}
+	fmt.Println("Building disposable images and running boot and deploy checks.")
+	cmd := exec.CommandContext(ctx, "make", "--no-print-directory", "-j1",
+		"NODE_RELEASE=", "NODE_LIST="+list, fmt.Sprintf("CHECK_HTTP_PORT=%d", ports[0]),
+		"image", "check", "check-deploy")
+	cmd.Dir, cmd.Env = work.Dir, env
+	cmd.Stdout, cmd.Stderr = io.MultiWriter(os.Stdout, work.Log), io.MultiWriter(os.Stderr, work.Log)
+	return cmd.Run()
 }
 
 // localEnv applies only to the child processes. In particular, recursive make
@@ -141,13 +164,17 @@ func copyInputs(ctx context.Context, dir string) error {
 		}
 	}
 
+	return copyKernel(".", dir)
+}
+
+func copyKernel(from, dir string) error {
 	// The existing kernel build verifies the cache key before reusing these.
 	output := filepath.Join(dir, "output")
 	if err := os.Mkdir(output, 0755); err != nil {
 		return err
 	}
 	for _, name := range []string{"bzImage", "kernel.hash", "gen_init_cpio"} {
-		err := fixture.CopyFile(filepath.Join(output, name), filepath.Join("output", name))
+		err := fixture.CopyFile(filepath.Join(output, name), filepath.Join(from, "output", name))
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}

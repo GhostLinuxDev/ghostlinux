@@ -93,6 +93,11 @@ func (c *checker) upgradeSystem(current, previous string) error {
 		return errors.New("the node does not report its kernel's release")
 	}
 
+	return c.upgradePair(current, previous, kernelFile, bootFile, wantGoHost, wantKernel, before)
+}
+
+// upgradePair checks the transition and verifies that a retry is a no-op.
+func (c *checker) upgradePair(current, previous, kernelFile, bootFile string, wantGoHost, wantKernel [32]byte, before status) error {
 	type result struct {
 		GoHost         string `json:"gohost"`
 		Previous       string `json:"previous"`
@@ -185,7 +190,11 @@ func (c *checker) expectAfterRestart(current, previous string) error {
 			return err
 		}
 	}
-	err := errors.Join(c.expect(current, previous, "active"), c.expectReleases(current, previous))
+	want := []string{current}
+	if previous != "" {
+		want = append(want, previous)
+	}
+	err := errors.Join(c.expect(current, previous, "active"), c.expectReleases(want...))
 	if err != nil {
 		return fmt.Errorf("after the restart: %w", err)
 	}

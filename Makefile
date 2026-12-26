@@ -8,7 +8,9 @@ GOHOST_TOP := $(firstword $(MAKEFILE_LIST))
 # Local overrides, such as LINUX_VERSION, as plain NAME=value lines. An image
 # takes no settings: ghost enrol gives each node its own. Git ignores .env.
 ifneq ($(MAKECMDGOALS),check-local)
+ifneq ($(MAKECMDGOALS),check-previous)
 -include $(GOHOST)/.env
+endif
 endif
 
 # GHOST_PASSPHRASE in .env is the deploy key's passphrase, if it has one, passed to
@@ -329,6 +331,12 @@ CHECK_VOLUME = output/check-volume.img
 .PHONY: check-local
 check-local:
 	cd "$(GOHOST)" && go run ./src/tests/check-local
+
+# Boot the newest reachable GoHost release or the tag in PREVIOUS_RELEASE,
+# then upgrade the running app to the working tree's kernel and initramfs.
+.PHONY: check-previous
+check-previous:
+	cd "$(GOHOST)" && go run ./src/tests/check-local -previous
 
 check-deploy: qemu-images
 	$(CHECK_DEPLOY) $(CHECK_IMAGE)
