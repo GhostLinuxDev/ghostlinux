@@ -48,10 +48,12 @@ func brokenStore(t *testing.T, selection string) string {
 }
 
 type reply struct {
-	Current      string     `json:"current"`
-	Previous     string     `json:"previous"`
-	StartupError string     `json:"startup_error"`
-	Activation   activation `json:"activation"`
+	KeyLists     map[string]uint64 `json:"key_lists"`
+	Trust        nodeTrust         `json:"trust"`
+	Current      string            `json:"current"`
+	Previous     string            `json:"previous"`
+	StartupError string            `json:"startup_error"`
+	Activation   activation        `json:"activation"`
 }
 
 func call(t *testing.T, handler http.Handler, method, path, body string) *httptest.ResponseRecorder {

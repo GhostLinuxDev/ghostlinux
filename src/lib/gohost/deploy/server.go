@@ -193,7 +193,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/releases/{sha256}/activate", s.limited(limitDeploy, s.activate))
 	mux.HandleFunc("POST /v1/rollback", s.limited(limitDeploy, s.activate))
 	mux.HandleFunc("PUT /v1/config", s.limited(limitDeploy, s.putConfig))
-	mux.HandleFunc("GET /v1/keys", s.limited(limitRead, s.keyLists))
 	mux.HandleFunc("PUT /v1/keys", s.limited(limitTrust, s.putKeyList))
 	mux.HandleFunc("GET /v1/claim", s.limited(limitClaim, s.claimOffer))
 	mux.HandleFunc("POST /v1/claim", s.limited(limitClaim, s.takeClaim))

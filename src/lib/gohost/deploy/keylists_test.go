@@ -71,10 +71,12 @@ func TestKeyLists(t *testing.T) {
 	if w.Code != 200 || !keyring.HasRoots() {
 		t.Fatalf("giving roots: %d %s", w.Code, w.Body)
 	}
-	status := httptest.NewRecorder()
-	handler.ServeHTTP(status, httptest.NewRequest(http.MethodGet, "/v1/status", nil))
-	if !strings.Contains(status.Body.String(), `"key_lists":{"operator":1}`) {
-		t.Fatalf("status does not report the key list: %s", status.Body)
+	if got := readStatus(t, handler).KeyLists["operator"]; got != 1 {
+		t.Fatalf("operator list version in status: %d, want 1", got)
+	}
+	w = call(t, handler, http.MethodGet, "/v1/keys", "")
+	if w.Code != http.StatusMethodNotAllowed || w.Header().Get("Allow") != http.MethodPut {
+		t.Fatalf("GET /v1/keys: %d, Allow %q", w.Code, w.Header().Get("Allow"))
 	}
 	// Once given, roots cannot be given again.
 	w = putKeys(t, handler, image, keyListRequest{List: signList(t, first, root), Roots: []keys.PublicKey{root.Public()}, Scopes: keys.OperatorScopes})
@@ -114,7 +116,7 @@ func TestKeyLists(t *testing.T) {
 	second.Version = 2
 	second.Keys = []keys.Entry{rootEntry, ciEntry}
 	w = putKeys(t, handler, ci, keyListRequest{List: signList(t, second, root)})
-	if w.Code != 200 || keyring.Versions()["operator"] != 2 {
+	if w.Code != 200 || readStatus(t, handler).KeyLists["operator"] != 2 {
 		t.Fatalf("version 2: %d %s", w.Code, w.Body)
 	}
 	w = putKeys(t, handler, ci, keyListRequest{List: signList(t, first, root)})

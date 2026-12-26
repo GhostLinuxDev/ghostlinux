@@ -25,11 +25,6 @@ type keyListRequest struct {
 	Scopes []string         `json:"scopes,omitempty"`
 }
 
-// keyLists reports the version of each key list the node holds.
-func (s *Server) keyLists(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, map[string]any{"roots": s.Keyring.HasRoots(), "lists": s.Keyring.Versions()})
-}
-
 // putKeyList takes a key list. Giving the node roots needs a client that may
 // enrol, and the list must name that client as one that may still enrol, so
 // that the operator is not shut out. A later version needs only a root's

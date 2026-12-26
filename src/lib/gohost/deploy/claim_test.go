@@ -132,14 +132,18 @@ func TestClaim(t *testing.T) {
 	if node.server.AllowClient(stranger.Public().(ed25519.PublicKey)) != nil {
 		t.Fatal("an unclaimed node refused a client")
 	}
-	for _, path := range []string{"/v1/status", "/v1/releases", "/v1/identity", "/v1/keys"} {
+	for _, path := range []string{"/v1/status", "/v1/releases", "/v1/identity"} {
 		w := call(t, node.handler, http.MethodGet, path, "")
 		if w.Code != 403 || !strings.Contains(w.Body.String(), "not_claimed") {
 			t.Fatalf("%s on an unclaimed node: %d %s", path, w.Code, w.Body)
 		}
 	}
 
-	w, _, _ := node.claim(t, testKey, wrongCode(node.authority.Code), payload)
+	w := call(t, node.handler, http.MethodPut, "/v1/keys", "{}")
+	if w.Code != 403 || !strings.Contains(w.Body.String(), "not_claimed") {
+		t.Fatalf("updating keys before claiming: %d %s", w.Code, w.Body)
+	}
+	w, _, _ = node.claim(t, testKey, wrongCode(node.authority.Code), payload)
 	var data []byte
 	if w.Code != 403 || node.server.Keyring.HasRoots() {
 		t.Fatalf("a wrong code: %d %s", w.Code, w.Body)
@@ -202,9 +206,9 @@ func TestClaim(t *testing.T) {
 	if node.server.AllowClient(testPublic) != nil {
 		t.Fatal("a claimed node refused its operator")
 	}
-	w = call(t, node.handler, http.MethodGet, "/v1/keys", "")
-	if w.Code != 200 {
-		t.Fatalf("key lists once claimed: %d %s", w.Code, w.Body)
+	status := readStatus(t, node.handler)
+	if status.KeyLists[result.Name] != result.Version || len(status.Trust.Lists) != 1 {
+		t.Fatalf("status after claim: key lists %v, trust %+v", status.KeyLists, status.Trust)
 	}
 	if !node.offer(t).Claimed {
 		t.Fatal("a claimed node offers to be claimed")
