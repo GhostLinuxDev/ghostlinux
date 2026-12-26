@@ -20,7 +20,6 @@ type statusResponse struct {
 	KeyLists      map[string]uint64  `json:"key_lists,omitempty"`
 	Trust         nodeTrust          `json:"trust"`
 	StartupError  string             `json:"startup_error,omitempty"`
-	ConfigPending bool               `json:"config_pending,omitempty"`
 	Restarts      *uint64            `json:"restarts,omitempty"`
 	Logs          *[]string          `json:"logs,omitempty"`
 	GoHost        string             `json:"gohost,omitempty"`
@@ -56,7 +55,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	}
 	result := statusResponse{
 		App: s.App, Kind: s.Kind, Current: s.running, Previous: previous, Selected: current,
-		Activation: s.result, Nonce: s.nonce, StartupError: s.startupError, ConfigPending: s.configPending(),
+		Activation: s.result, Nonce: s.nonce, StartupError: s.startupError,
 		ReleaseIDs: apprelease.IDs, MaxReleaseMB: MaxReleaseMB, Volume: s.volume(),
 		GoHost: s.GoHost, Initramfs: s.Initramfs, Kernel: s.Kernel, KernelRelease: s.KernelRelease, Boot: s.Boot,
 	}
