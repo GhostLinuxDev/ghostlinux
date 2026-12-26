@@ -87,3 +87,13 @@ func TestConcurrentUse(t *testing.T) {
 		t.Fatalf("kept %d lines", len(b.Lines()))
 	}
 }
+
+func BenchmarkFullLog(b *testing.B) {
+	log := New(200)
+	for range 200 {
+		log.add("full")
+	}
+	for b.Loop() {
+		log.add("next line")
+	}
+}

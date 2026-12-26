@@ -315,3 +315,9 @@ func TestGuardUsesTheLimitsOfTheRelease(t *testing.T) {
 		t.Fatalf("a body past the proxy's limit: got %d", code)
 	}
 }
+
+func BenchmarkProxyPath(b *testing.B) {
+	for b.Loop() {
+		probe("/articles/2026/12/a-new-release")
+	}
+}

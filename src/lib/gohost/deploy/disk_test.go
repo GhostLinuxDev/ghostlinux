@@ -1,6 +1,8 @@
 package deploy
 
 import (
+	"fmt"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -63,5 +65,25 @@ func TestDiskUsage(t *testing.T) {
 	}
 	if used[0].Bytes < 1200<<10 || used[1].Bytes < 400<<10 || used[2].Bytes < 200<<10 {
 		t.Fatalf("usage %+v is less than the files written", used)
+	}
+}
+
+// Include enough release files to measure the cost of repeated status polls.
+func BenchmarkNodeStatus(b *testing.B) {
+	root := b.TempDir()
+	for i := range 100 {
+		err := os.WriteFile(filepath.Join(root, fmt.Sprint(i)), nil, 0600)
+		if err != nil {
+			b.Fatal(err)
+		}
+	}
+	s := &Server{Root: root, App: "demo"}
+	r := httptest.NewRequest("GET", "/v1/status", nil)
+	for b.Loop() {
+		w := httptest.NewRecorder()
+		s.status(w, r)
+		if w.Code != 200 {
+			b.Fatal(w.Code)
+		}
 	}
 }
