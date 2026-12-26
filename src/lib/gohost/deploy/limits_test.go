@@ -153,16 +153,15 @@ func TestConnectionLimits(t *testing.T) {
 	for i := range maxHandshakes + 1 {
 		flood = append(flood, open(fmt.Sprintf("198.51.100.%d", i+1)))
 	}
-	counts := l.Counts()
-	if counts.Handshaking != maxHandshakes || counts.Open != 1 || counts.Dropped != 1 {
-		t.Fatalf("after a flood: %+v, want %d handshakes, 1 open and 1 dropped", counts, maxHandshakes)
+	if len(l.handshaking) != maxHandshakes || l.established != 1 {
+		t.Fatalf("after a flood: %d handshakes, %d open", len(l.handshaking), l.established)
 	}
 	if flood[0].state != stateGone || flood[1].state != stateHandshaking || operator.state != stateEstablished {
 		t.Fatal("the flood did not drop the oldest handshake alone")
 	}
 	// The dropped handshake is not a failure of its address.
 	_ = flood[0].Close()
-	if l.Counts().Banned != 0 {
+	if l.banned(flood[0].address, now) {
 		t.Fatal("a dropped handshake banned its address")
 	}
 
@@ -178,7 +177,7 @@ func TestConnectionLimits(t *testing.T) {
 }
 
 // The deploy API's port closes a connection from an address it does not
-// allow before its handshake, and counts it as refused.
+// allow before its handshake.
 func TestConnectionsAllowed(t *testing.T) {
 	conns := make(chan net.Conn)
 	l := LimitConnections(pipeListener{conns})
@@ -199,16 +198,12 @@ func TestConnectionsAllowed(t *testing.T) {
 	if !errors.Is(err, io.EOF) {
 		t.Fatalf("a connection from an address not allowed: read %v, want it closed", err)
 	}
-	if counts := l.Counts(); counts.Refused != 1 || counts.Handshaking != 0 {
-		t.Fatalf("after one from an address not allowed: %+v, want 1 refused", counts)
-	}
 
-	connect("192.0.2.1")
-	deadline := time.Now().Add(5 * time.Second)
-	for l.Counts().Handshaking != 1 {
-		if time.Now().After(deadline) {
-			t.Fatalf("a connection from an allowed address did not start its handshake: %+v", l.Counts())
-		}
-		time.Sleep(time.Millisecond)
+	// A net.Pipe write completes only when the TLS server starts reading.
+	allowed := connect("192.0.2.1")
+	_ = allowed.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	_, err = allowed.Write([]byte{0x16}) // TLS handshake record
+	if err != nil {
+		t.Fatalf("an allowed connection did not start its handshake: %v", err)
 	}
 }
