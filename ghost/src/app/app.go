@@ -38,54 +38,30 @@ func run(args []string, log *outputlog.Log) error {
 	if err != nil {
 		return err
 	}
-	return runCommand(log, args, command, line)
-}
-
-// runCommand runs command with what its command line says. Every command
-// but help, version, init, release, root and keys runs in an app folder, and
-// keeps its log there.
-func runCommand(log *outputlog.Log, args []string, command string, line commandLine) error {
 	switch command {
 	case "help", "-h", "--help":
 		return runHelp()
 	case "version":
-		err := noArguments(line)
-		if err != nil {
-			return err
-		}
 		return runVersion(line.asJSON)
-	case "init":
-		err := noArguments(line)
-		if err != nil {
-			return err
-		}
-		dir, err := os.Getwd()
-		if err != nil {
-			return err
-		}
-		return runInit(log, args, dir, line.keys, line.asJSON)
 	case "release":
-		subcommand, rest := subcommandOf(line)
-		return runRelease(log, args, subcommand, rest, line.release)
+		return runRelease(log, args, line.subcommand, line.arguments, line.release)
 	case "root":
-		subcommand, rest := subcommandOf(line)
-		return runRoot(subcommand, rest, line.keyList.rootOptions)
+		return runRoot(line.subcommand, line.arguments, line.keyList.rootOptions)
 	case "keys":
-		subcommand, rest := subcommandOf(line)
-		return runKeys(subcommand, rest, line.keyList)
+		return runKeys(line.subcommand, line.arguments, line.keyList)
 	}
-	// Only deploy accepts a positional host instead of --host.
-	if command == "deploy" {
-		options, err := hostArgument(line)
-		if err != nil {
-			return err
-		}
-		line.hosts, line.arguments = options, nil
-	}
-	dir, app, err := appFolder(log, args, line)
+	dir, err := os.Getwd()
 	if err != nil {
 		return err
 	}
+	if command == "init" {
+		return runInit(log, args, dir, line.keys, line.asJSON)
+	}
+	dir, app, err := config.Find(dir)
+	if err != nil {
+		return exit.Usage(err)
+	}
+	log.Start(outputlog.AppFolder(dir), args)
 	switch command {
 	case "passphrase":
 		return runPassphrase(app.Secrets, line.removePassphrase)
@@ -109,23 +85,4 @@ func runCommand(log *outputlog.Log, args []string, command string, line commandL
 		return runUnlock(app, line.hosts, line.unlockFor)
 	}
 	return exit.Usage(fmt.Errorf("unknown command %q", command))
-}
-
-// appFolder finds the app folder ghost runs in, after checking the command
-// was given no arguments, and keeps the command's log there.
-func appFolder(log *outputlog.Log, args []string, line commandLine) (string, config.App, error) {
-	err := noArguments(line)
-	if err != nil {
-		return "", config.App{}, err
-	}
-	dir, err := os.Getwd()
-	if err != nil {
-		return "", config.App{}, err
-	}
-	dir, app, err := config.Find(dir)
-	if err != nil {
-		return "", app, exit.Usage(err)
-	}
-	log.Start(outputlog.AppFolder(dir), args)
-	return dir, app, nil
 }

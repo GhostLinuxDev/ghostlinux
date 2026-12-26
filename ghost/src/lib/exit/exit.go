@@ -37,8 +37,13 @@ func (e marked) Unwrap() error { return e.err }
 // Usage marks err as a mistake in how ghost was run or in the app's config.
 func Usage(err error) error { return marked{CodeUsage, err} }
 
-// Failed marks err as a failure on this machine.
-func Failed(err error) error { return marked{CodeFailed, err} }
+// Failed marks a local failure, returning nil on success.
+func Failed(err error) error {
+	if err == nil {
+		return nil
+	}
+	return marked{CodeFailed, err}
+}
 
 // Unreachable marks err as a node that could not be connected to.
 func Unreachable(err error) error { return marked{codeUnreachable, err} }

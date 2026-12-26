@@ -17,6 +17,7 @@ import (
 // and the arguments that are not options.
 type commandLine struct {
 	asJSON, verbose bool
+	subcommand      string
 	arguments       []string
 
 	keys             bool
@@ -107,7 +108,28 @@ func readOptions(command string, args []string) (commandLine, error) {
 	if err != nil {
 		return line, exit.Usage(err)
 	}
-	line.arguments = slices.Concat(first, flags.Args())
+	arguments := slices.Concat(first, flags.Args())
+	switch command {
+	case "release", "root", "keys":
+		if len(arguments) > 0 {
+			line.subcommand, line.arguments = arguments[0], arguments[1:]
+		}
+	case "help", "-h", "--help":
+	case "deploy":
+		if len(arguments) > 1 {
+			return line, exit.Usage(fmt.Errorf("unexpected argument %q", arguments[1]))
+		}
+		if len(arguments) == 1 {
+			if host := line.hosts.Host; host != "" && host != arguments[0] {
+				return line, exit.Usage(fmt.Errorf("host named twice: %q and --host %q", arguments[0], host))
+			}
+			line.hosts.Host = arguments[0]
+		}
+	default:
+		if len(arguments) != 0 {
+			return line, exit.Usage(fmt.Errorf("unexpected argument %q", arguments[0]))
+		}
+	}
 	line.hosts.JSON, line.hosts.Verbose = line.asJSON, line.verbose
 	line.keyList.asJSON = line.asJSON
 	return line, nil
@@ -118,39 +140,4 @@ func readOptions(command string, args []string) (commandLine, error) {
 func hostFlags(flags *flag.FlagSet, options *hosts.Options, timeout time.Duration) {
 	flags.StringVar(&options.Host, "host", "", "the one host in ghost.json to act on, in place of every host not marked manual")
 	flags.DurationVar(&options.Timeout, "timeout", timeout, "timeout for remote operations")
-}
-
-// noArguments refuses arguments to a command that takes none.
-func noArguments(line commandLine) error {
-	if len(line.arguments) != 0 {
-		return exit.Usage(fmt.Errorf("unexpected argument %q", line.arguments[0]))
-	}
-	return nil
-}
-
-// subcommandOf returns the first argument, which says what a command such as
-// ghost keys is to do, and the arguments after it.
-func subcommandOf(line commandLine) (string, []string) {
-	if len(line.arguments) == 0 {
-		return "", nil
-	}
-	return line.arguments[0], line.arguments[1:]
-}
-
-// hostArgument returns the host options with the host an argument names in
-// place of --host.
-func hostArgument(line commandLine) (hosts.Options, error) {
-	options := line.hosts
-	if len(line.arguments) > 1 {
-		return options, exit.Usage(fmt.Errorf("unexpected argument %q", line.arguments[1]))
-	}
-	if len(line.arguments) == 0 {
-		return options, nil
-	}
-	host := line.arguments[0]
-	if options.Host != "" && options.Host != host {
-		return options, exit.Usage(fmt.Errorf("host named twice: %q and --host %q", host, options.Host))
-	}
-	options.Host = host
-	return options, nil
 }

@@ -70,10 +70,7 @@ func runRelease(log *outputlog.Log, command []string, subcommand string, args []
 	default:
 		return usage
 	}
-	if err != nil {
-		return exit.Failed(err)
-	}
-	return nil
+	return exit.Failed(err)
 }
 
 // releaseOptions are ghost release's options.

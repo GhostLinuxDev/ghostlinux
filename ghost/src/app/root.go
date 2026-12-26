@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -25,13 +26,10 @@ func runRoot(subcommand string, args []string, options rootOptions) error {
 	if err != nil {
 		return err
 	}
-	out := io.Writer(os.Stdout)
+	out := os.Stdout
 	switch subcommand {
 	case "new":
-		if argument == "" {
-			argument = "root"
-		}
-		err = makeRoot(secrets, argument, out)
+		err = makeRoot(secrets, cmp.Or(argument, "root"), out)
 	case "add":
 		if argument == "" {
 			return exit.Usage(errors.New("ghost root add needs a label for the new root"))
@@ -45,10 +43,7 @@ func runRoot(subcommand string, args []string, options rootOptions) error {
 	default:
 		return exit.Usage(fmt.Errorf("unknown command ghost root %s", subcommand))
 	}
-	if err != nil {
-		return exit.Failed(err)
-	}
-	return nil
+	return exit.Failed(err)
 }
 
 // rootOptions are the options of ghost root.

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -46,7 +47,7 @@ func runKeys(subcommand string, args []string, options keysOptions) error {
 	if err != nil {
 		return err
 	}
-	out := io.Writer(os.Stdout)
+	out := os.Stdout
 	switch subcommand {
 	case "":
 		if argument != "" {
@@ -66,10 +67,7 @@ func runKeys(subcommand string, args []string, options keysOptions) error {
 	default:
 		return exit.Usage(fmt.Errorf("unknown command ghost keys %s", subcommand))
 	}
-	if err != nil {
-		return exit.Failed(err)
-	}
-	return nil
+	return exit.Failed(err)
 }
 
 // keysOptions are the options of ghost keys.
@@ -93,10 +91,7 @@ func showKeys(secrets string, asJSON bool, out io.Writer) error {
 	}
 	fmt.Fprintf(out, "Version %d of the %s key list\n", list.Version, list.Name)
 	for _, entry := range list.Keys {
-		label := entry.Label
-		if label == "" {
-			label = "-"
-		}
+		label := cmp.Or(entry.Label, "-")
 		line := fmt.Sprintf("  %-12s %s  %s", label, entry.Key.Fingerprint(), strings.Join(entry.Scopes, ","))
 		if len(entry.Apps) != 0 {
 			line += " apps " + strings.Join(entry.Apps, ",")
