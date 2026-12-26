@@ -11,6 +11,18 @@ import (
 	"testing"
 )
 
+func TestServerErrorLog(t *testing.T) {
+	var logged bytes.Buffer
+	defer log.SetOutput(log.Writer())
+	log.SetOutput(&logged)
+	server := limit(&http.Server{})
+	server.ErrorLog.Print("http: TLS handshake error from 192.0.2.1:1000: EOF")
+	server.ErrorLog.Print("http: panic serving 192.0.2.2:2000: boom")
+	if strings.Contains(logged.String(), "EOF") || !strings.Contains(logged.String(), "panic serving") {
+		t.Fatalf("unexpected server log: %q", logged.String())
+	}
+}
+
 func TestProxyForwardsToTheAppPort(t *testing.T) {
 	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, r.Host+" "+r.URL.Path+" "+r.Header.Get("X-Forwarded-Proto"))

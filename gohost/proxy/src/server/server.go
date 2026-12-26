@@ -3,6 +3,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -14,7 +15,6 @@ import (
 	"os"
 	"time"
 
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/handshakes"
 	"golang.org/x/crypto/acme"
 )
 
@@ -47,8 +47,18 @@ func limit(server *http.Server) *http.Server {
 	server.WriteTimeout = WriteTimeout
 	server.IdleTimeout = idleTimeout
 	server.MaxHeaderBytes = maxHeaderBytes
-	server.ErrorLog = handshakes.ErrorLog("https")
+	server.ErrorLog = log.New(serverErrorLog{}, "", 0)
 	return server
+}
+
+// Keep routine TLS failures on the public port out of the console.
+type serverErrorLog struct{}
+
+func (serverErrorLog) Write(p []byte) (int, error) {
+	if !bytes.HasPrefix(p, []byte("http: TLS handshake error from ")) {
+		log.Print(string(p))
+	}
+	return len(p), nil
 }
 
 // Setup serves the public hostname and redirects its alternate names.

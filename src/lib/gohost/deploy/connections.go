@@ -60,10 +60,7 @@ const (
 // connections that finished theirs.
 type Connections struct {
 	net.Listener
-	// TLS is the config of the handshakes, and ErrorLog takes a line for each
-	// that fails, as Go's server writes them.
-	TLS      *tls.Config
-	ErrorLog *log.Logger
+	TLS *tls.Config
 	// Relaxed reports whether the node's settings lift the limits on each
 	// address, as the checks' do. The limits on the whole port stay.
 	Relaxed func() bool
@@ -200,9 +197,6 @@ func (l *Connections) handshake(conn *limitedConn) {
 	_ = secured.SetDeadline(l.clock().Add(handshakeTimeout))
 	err := secured.Handshake()
 	if err != nil {
-		if l.ErrorLog != nil {
-			l.ErrorLog.Printf("http: TLS handshake error from %s: %v", conn.RemoteAddr(), err)
-		}
 		_ = secured.Close()
 		return
 	}

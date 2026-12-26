@@ -39,7 +39,7 @@ func runNode(ctx context.Context, stop context.CancelFunc) {
 	defer apps.Shutdown()
 	store := &deploy.Server{
 		Root: releaseMount, Keyring: keyring, Activate: apps.Activate,
-		Restarts: apps.Restarts, Logs: recentLogs.Lines, Handshakes: failedHandshakes,
+		Restarts: apps.Restarts, Logs: recentLogs.Lines,
 		Relaxed: relaxedLimits, VolumeSpace: volumeSpace, Boot: &clock.times, Uptime: ipc.Uptime,
 	}
 	store.Services = &deploy.Services{Root: releaseMount + "/services", Keyring: keyring, New: func(name, kind string) deploy.Service {

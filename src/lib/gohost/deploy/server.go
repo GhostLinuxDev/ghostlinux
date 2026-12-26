@@ -104,10 +104,6 @@ type Server struct {
 	// long the node was away.
 	Boot   *BootTimes
 	Uptime func() time.Duration
-	// Handshakes counts the TLS handshakes from clients that failed on each
-	// of the node's ports since boot, which are not logged. Status reports
-	// them.
-	Handshakes func() any
 	// Relaxed reports whether the node's settings lift the limits on how
 	// many requests a key may send, as the checks' do. Only the node's own
 	// store has it.

@@ -83,7 +83,7 @@ func (c addressedConn) RemoteAddr() net.Addr { return c.remote }
 // bans one whose handshakes fail, and drops the oldest handshake to make room
 // for a new one without touching the connections that finished theirs.
 func TestConnectionLimits(t *testing.T) {
-	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	now := time.Now()
 	l := LimitConnections(nil)
 	l.clock = func() time.Time { return now }
 	var reported []string
@@ -123,13 +123,21 @@ func TestConnectionLimits(t *testing.T) {
 		_ = conn.Close()
 	}
 
-	// A scanner: its handshakes fail, and the one past the limit bans it.
+	// A client offering only TLS 1.2 fails each handshake. The first
+	// failure beyond the limit bans its address.
+	l.TLS = &tls.Config{MinVersion: tls.VersionTLS13}
 	for range allowedFailures + 1 {
-		conn := open("192.0.2.2")
+		server, client := net.Pipe()
+		conn, _ := l.admit(server, "192.0.2.2")
 		if conn == nil {
 			t.Fatal("a connection was refused before the ban")
 		}
-		_ = conn.Close()
+		go func() {
+			defer client.Close()
+			_ = client.SetDeadline(time.Now().Add(handshakeTimeout))
+			_ = tls.Client(client, &tls.Config{ServerName: "test.localhost", MaxVersion: tls.VersionTLS12}).Handshake()
+		}()
+		l.handshake(conn)
 	}
 	if open("192.0.2.2") != nil {
 		t.Fatal("a banned address was admitted")

@@ -17,7 +17,6 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/events"
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/handshakes"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/identity"
 )
 
@@ -105,7 +104,6 @@ func startDeployAPI(ctx context.Context, store *deploy.Server, apps *live.Apps, 
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       45 * time.Second, WriteTimeout: 55 * time.Second,
 		IdleTimeout: 30 * time.Second,
-		ErrorLog:    handshakes.ErrorLog("deploy"),
 		// ghost speaks HTTP/1.1, so the port offers nothing else.
 		TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){},
 	}
@@ -117,7 +115,7 @@ func startDeployAPI(ctx context.Context, store *deploy.Server, apps *live.Apps, 
 	// The listener makes the TLS handshakes, to know which clients hold a
 	// key, and the server gets the connections that finished theirs.
 	listener := deploy.LimitConnections(port)
-	listener.TLS, listener.ErrorLog = api.TLSConfig, api.ErrorLog
+	listener.TLS = api.TLSConfig
 	listener.Relaxed = relaxedLimits
 	// ghost unlock knocks on the same port number over UDP.
 	knocks, err := net.ListenPacket("udp4", ":44678")
@@ -146,5 +144,3 @@ func startDeployAPI(ctx context.Context, store *deploy.Server, apps *live.Apps, 
 	}()
 	return nil
 }
-
-func failedHandshakes() any { return handshakes.Failed() }

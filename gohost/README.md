@@ -32,4 +32,4 @@ The proxy obtains and renews certificates for public hostnames through Let's Enc
 
 For offline checks, `make qemu-images` seeds the normal certificate cache in disposable copies of the boot disks with a certificate for `app.localhost`. Only the QEMU clients trust that certificate. The build never adds the test identity to the release images or initramfs.
 
-The processes share the host network and loopback. The manager and proxy share no routing files or direct control channel. Web events and TLS errors go to the console. Only the manager has the credentials to forward management events off the node.
+The processes share the host network and loopback. The manager and proxy share no routing files or direct control channel. The proxy logs web events and server errors to the console. It suppresses individual TLS handshake failures. Only the manager has the credentials to forward management events off the node.
