@@ -1,7 +1,4 @@
-// Package agent keeps a helper process running beside the app, such as a
-// background service like DigitalOcean's metrics agent. The helper is no part of serving requests, so
-// nothing waits for it: it is restarted when it exits, less and less often
-// while it keeps failing.
+// Package agent supervises GoHost child processes and their shutdown.
 package agent
 
 import (
@@ -14,6 +11,11 @@ import (
 	"sync"
 	"syscall"
 	"time"
+)
+
+const (
+	RestartDelay = 2 * time.Second
+	ShutdownWait = 5 * time.Second
 )
 
 // Supervisor runs one helper process.
@@ -30,35 +32,42 @@ type Supervisor struct {
 	// Console receives the helper's output. It stays out of the lines GoHost
 	// keeps for ghost status.
 	Console io.Writer
-	// The first restart comes after FirstDelay. Each one after waits twice as
-	// long, up to MaxDelay, until the helper has run for Settled.
-	FirstDelay, MaxDelay, Settled time.Duration
+	Retry   Retry
 	// StopWait is how long the helper has to exit after SIGTERM.
 	StopWait time.Duration
 }
 
 // Run starts the helper and restarts it until ctx ends, then stops it.
 func (s Supervisor) Run(ctx context.Context) {
-	delay := s.FirstDelay
-	for ctx.Err() == nil {
-		started := time.Now()
-		err := s.runOnce(ctx)
-		if ctx.Err() != nil {
-			return
-		}
+	s.Retry.Run(ctx, s.runOnce, func(err error, delay time.Duration) {
 		if s.Exited != nil {
 			s.Exited(err)
 		}
-		if time.Since(started) >= s.Settled {
-			delay = s.FirstDelay
-		}
 		log.Printf("GoHost %s: exited (%v). Restarting in %s.", s.Name, err, delay)
+	})
+}
+
+// Retry doubles the delay after short runs, up to MaxDelay.
+type Retry struct{ FirstDelay, MaxDelay, Settled time.Duration }
+
+func (r Retry) Run(ctx context.Context, run func(context.Context) error, exited func(error, time.Duration)) {
+	delay := r.FirstDelay
+	for ctx.Err() == nil {
+		started := time.Now()
+		err := run(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		if time.Since(started) >= r.Settled {
+			delay = r.FirstDelay
+		}
+		exited(err, delay)
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(delay):
 		}
-		delay = min(delay*2, s.MaxDelay)
+		delay = min(delay*2, r.MaxDelay)
 	}
 }
 
@@ -87,17 +96,23 @@ func (s Supervisor) runOnce(ctx context.Context) error {
 		return err
 	case <-ctx.Done():
 	}
-	err = cmd.Process.Signal(syscall.SIGTERM)
-	if err != nil && err != os.ErrProcessDone {
-		log.Printf("GoHost %s: signal: %v", s.Name, err)
+	return Stop(s.Name, cmd, done, s.StopWait)
+}
+
+// Stop requests a graceful exit, then kills and reaps an unresponsive
+// child. The caller owns the wait channel or listens for its closure.
+func Stop[T any](name string, cmd *exec.Cmd, done <-chan T, wait time.Duration) T {
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil && err != os.ErrProcessDone {
+		log.Printf("GoHost %s: signal: %v", name, err)
 	}
 	select {
-	case err = <-done:
-	case <-time.After(s.StopWait):
+	case result := <-done:
+		return result
+	case <-time.After(wait):
+		log.Printf("GoHost %s: did not stop in time, sending SIGKILL", name)
 		_ = cmd.Process.Kill()
-		err = <-done
+		return <-done
 	}
-	return err
 }
 
 // maxLine bounds a line with no end, so a helper cannot fill memory.

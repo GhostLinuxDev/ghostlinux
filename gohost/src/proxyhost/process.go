@@ -1,6 +1,6 @@
 //go:build linux
 
-package app
+package proxyhost
 
 import (
 	"context"
@@ -8,18 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"maps"
 	"net"
 	"os"
-	"sync/atomic"
-	"syscall"
 	"time"
 
-	"github.com/ghostlinuxdev/ghostlinux/gohost/src/proxyhost"
+	"github.com/ghostlinuxdev/ghostlinux/gohost/src/agent"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/sandbox"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/contact"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/events"
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/handshakes"
 )
 
 const (
@@ -34,25 +30,10 @@ const (
 	proxySettled = time.Minute
 )
 
-// runningProxy is the node's proxy, once it has settings.
-var runningProxy atomic.Pointer[proxyhost.Supervisor]
-
-// failedHandshakes returns the handshakes that failed on each of the node's
-// ports, for its status: the deploy API's, which GoHost serves, and the
-// proxy's.
-func failedHandshakes() any {
-	failed := handshakes.Failed()
-	running := runningProxy.Load()
-	if running != nil {
-		maps.Copy(failed, running.Handshakes())
-	}
-	return failed
-}
-
-// startProxy opens port 443, and port 80 at plain unless it is empty, and
+// Start opens port 443, and port 80 at plain unless it is empty, and
 // runs the proxy that serves them until ctx is done. The proxy gets
 // certificates from certificate, whose keys stay here.
-func startProxy(ctx context.Context, config contact.Config, plain string, certificate func(*tls.ClientHelloInfo) (*tls.Certificate, error)) (*proxyhost.Supervisor, error) {
+func Start(ctx context.Context, config contact.Config, plain string, certificate func(*tls.ClientHelloInfo) (*tls.Certificate, error)) (*Supervisor, error) {
 	if certificate == nil {
 		return nil, errors.New("the node has no certificate to serve")
 	}
@@ -69,8 +50,8 @@ func startProxy(ctx context.Context, config contact.Config, plain string, certif
 			config.Plain = true
 		}
 	}
-	supervisor := proxyhost.NewSupervisor(config, certificate)
-	runningProxy.Store(supervisor)
+	supervisor := NewSupervisor(config, certificate)
+
 	go superviseProxy(ctx, supervisor, https, plainFile)
 	return supervisor, nil
 }
@@ -87,36 +68,24 @@ func listenFile(address string) (*os.File, error) {
 
 // superviseProxy runs the proxy, and starts it again whenever it
 // exits, until ctx is done.
-func superviseProxy(ctx context.Context, supervisor *proxyhost.Supervisor, https, plain *os.File) {
+func superviseProxy(ctx context.Context, supervisor *Supervisor, https, plain *os.File) {
 	defer https.Close()
 	if plain != nil {
 		defer plain.Close()
 	}
-	delay := proxyRestartDelay
-	for ctx.Err() == nil {
-		started := time.Now()
-		err := runProxy(ctx, supervisor, https, plain)
-		if ctx.Err() != nil {
-			return
-		}
-		if time.Since(started) > proxySettled {
-			delay = proxyRestartDelay
-		}
+	retry := agent.Retry{FirstDelay: proxyRestartDelay, MaxDelay: proxyMaxDelay, Settled: proxySettled}
+	retry.Run(ctx, func(ctx context.Context) error {
+		return runProxy(ctx, supervisor, https, plain)
+	}, func(err error, delay time.Duration) {
 		log.Printf("GoHost proxy: the proxy exited: %v. Restarting in %s.", err, delay)
 		events.Send(events.Event{Level: events.LevelWarn, Event: "gohost.proxy_exited",
 			Message: "The proxy exited", Attributes: events.ErrorAttributes(err)})
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(delay):
-		}
-		delay = min(delay*2, proxyMaxDelay)
-	}
+	})
 }
 
 // runProxy starts one proxy process and talks to it until it exits,
 // ctx is done or it breaks the protocol, and returns why it ended.
-func runProxy(ctx context.Context, supervisor *proxyhost.Supervisor, https, plain *os.File) error {
+func runProxy(ctx context.Context, supervisor *Supervisor, https, plain *os.File) error {
 	commandsIn, commandsOut, err := os.Pipe()
 	if err != nil {
 		return err
@@ -163,13 +132,7 @@ func runProxy(ctx context.Context, supervisor *proxyhost.Supervisor, https, plai
 			err = fmt.Errorf("%w (%v)", exit, err)
 		}
 	case <-ctx.Done():
-		_ = cmd.Process.Signal(syscall.SIGTERM)
-		select {
-		case err = <-exited:
-		case <-time.After(shutdownWait):
-			_ = cmd.Process.Kill()
-			err = <-exited
-		}
+		return agent.Stop("proxy", cmd, exited, agent.ShutdownWait)
 	}
 	return err
 }

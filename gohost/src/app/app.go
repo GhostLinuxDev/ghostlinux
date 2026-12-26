@@ -18,15 +18,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/gohost/src/agent"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/bootdisk"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/logbuffer"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/sandbox"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/events"
-)
-
-const (
-	restartDelay = 2 * time.Second
-	shutdownWait = 5 * time.Second
 )
 
 // recentLogs holds GoHost's own lines for the deploy API. They include an
@@ -157,37 +153,22 @@ func supervise(ctx context.Context, output io.Writer) {
 			select {
 			case err = <-done:
 			case <-ctx.Done():
-				stopApp(app, done)
+				agent.Stop("app", app, done, agent.ShutdownWait)
 				return
 			}
 		}
 		exited := events.Event{Level: events.LevelWarn, Event: "supervisor.app_exited", Message: "App exited"}
 		if err != nil {
-			log.Printf("GoHost app failed: %v. Restarting in %s.", err, restartDelay)
+			log.Printf("GoHost app failed: %v. Restarting in %s.", err, agent.RestartDelay)
 			exited.Attributes = events.ErrorAttributes(err)
 		} else {
-			log.Printf("GoHost app exited. Restarting in %s.", restartDelay)
+			log.Printf("GoHost app exited. Restarting in %s.", agent.RestartDelay)
 		}
 		events.Send(exited)
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(restartDelay):
+		case <-time.After(agent.RestartDelay):
 		}
-	}
-}
-
-func stopApp(app *exec.Cmd, done <-chan error) {
-	log.Print("GoHost init: stopping app with SIGTERM")
-	if err := app.Process.Signal(syscall.SIGTERM); err != nil && err != os.ErrProcessDone {
-		log.Printf("GoHost init: signal app: %v", err)
-	}
-	select {
-	case <-done:
-		log.Print("GoHost init: app stopped")
-	case <-time.After(shutdownWait):
-		log.Print("GoHost init: app did not stop in time, sending SIGKILL")
-		_ = app.Process.Kill()
-		<-done
 	}
 }

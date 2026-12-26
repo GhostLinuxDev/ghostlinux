@@ -1,6 +1,6 @@
 //go:build linux
 
-package app
+package agent
 
 import (
 	"context"
@@ -12,7 +12,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/ghostlinuxdev/ghostlinux/gohost/src/agent"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/bootdisk"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/logbuffer"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/sandbox"
@@ -27,7 +26,7 @@ var serviceUsers uids.Services
 
 const (
 	// serviceSettled is how long a service must run before its restart delay
-	// starts again from restartDelay. An activation waits as long as its
+	// starts again from RestartDelay. An activation waits as long as its
 	// signed intent says, up to a minute.
 	serviceSettled = time.Minute
 	// serviceMaxDelay is the longest wait between restarts.
@@ -59,7 +58,7 @@ type service struct {
 	started time.Time
 }
 
-func newService(ctx context.Context, name string, keyring *keys.Keyring, console io.Writer) *service {
+func NewService(ctx context.Context, name string, keyring *keys.Keyring, console io.Writer) *service {
 	return &service{
 		name: name, ctx: ctx, console: console, tail: logbuffer.New(serviceLogLines),
 		trust: deploy.Trust{App: name, Kind: deploy.KindService, Keyring: keyring},
@@ -134,7 +133,7 @@ func (s *service) run(id string, candidate bool) {
 	exited := make(chan error, 1)
 	s.id, s.cancel, s.done, s.exited, s.started = id, cancel, done, exited, time.Now()
 	s.restarts.Store(0)
-	supervisor := agent.Supervisor{
+	supervisor := Supervisor{
 		Name:    s.name,
 		Console: io.MultiWriter(s.tail.Writer(""), s.console),
 		Command: func() (*exec.Cmd, error) {
@@ -162,10 +161,8 @@ func (s *service) run(id string, candidate bool) {
 			default:
 			}
 		},
-		FirstDelay: restartDelay,
-		MaxDelay:   serviceMaxDelay,
-		Settled:    serviceSettled,
-		StopWait:   shutdownWait,
+		Retry:    Retry{FirstDelay: RestartDelay, MaxDelay: serviceMaxDelay, Settled: serviceSettled},
+		StopWait: ShutdownWait,
 	}
 	go func() {
 		supervisor.Run(ctx)

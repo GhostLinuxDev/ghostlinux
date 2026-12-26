@@ -58,9 +58,10 @@ func ExecChild(args []string) error {
 		return execServiceRelease(args[2], args[3], args[4], args[5])
 	case len(args) == 2 && args[1] == proxyArg:
 		if err := enterProxyRoot(); err != nil {
-			return fmt.Errorf("confine the proxy: %w", err)
+			return fmt.Errorf("GoHost proxy: confine the proxy: %w", err)
 		}
-		return execConfined(proxyBinary, uids.Proxy, false)
+		err := execConfined(proxyBinary, uids.Proxy, false)
+		return fmt.Errorf("GoHost proxy: confine the proxy: %w", err)
 	}
 	return nil
 }

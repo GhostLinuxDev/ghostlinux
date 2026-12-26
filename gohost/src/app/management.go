@@ -10,15 +10,18 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/bootdisk"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/live"
+	"github.com/ghostlinuxdev/ghostlinux/gohost/src/proxyhost"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/events"
@@ -274,4 +277,19 @@ func startDeployAPI(ctx context.Context, store *deploy.Server, apps *live.Apps, 
 		knocks.Close()
 	}()
 	return nil
+}
+
+// runningProxy is the node's proxy, once it has settings.
+var runningProxy atomic.Pointer[proxyhost.Supervisor]
+
+// failedHandshakes returns the handshakes that failed on each of the node's
+// ports, for its status: the deploy API's, which GoHost serves, and the
+// proxy's.
+func failedHandshakes() any {
+	failed := handshakes.Failed()
+	running := runningProxy.Load()
+	if running != nil {
+		maps.Copy(failed, running.Handshakes())
+	}
+	return failed
 }

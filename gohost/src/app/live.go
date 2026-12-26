@@ -21,10 +21,12 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/gohost/src/agent"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/bootdisk"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/certs"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/live"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/logbuffer"
+	"github.com/ghostlinuxdev/ghostlinux/gohost/src/proxyhost"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/sandbox"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/uids"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/contact"
@@ -108,7 +110,7 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 				restartForHelper(store, apps, name)
 			})
 		}
-		return newService(ctx, name, keyring, output)
+		return agent.NewService(ctx, name, keyring, output)
 	}, VolumeSpace: bootdisk.VolumeSpace}
 	defer services.Shutdown()
 	configure := func(node settings.Node) error {
@@ -373,10 +375,11 @@ func applySettings(ctx context.Context, stop context.CancelFunc, output io.Write
 		go certs.Watch(ctx, certificate, append([]string{node.HTTPS}, node.RedirectFrom...))
 	}
 	config := contact.Config{Host: node.HTTPS, Redirects: node.RedirectFrom, Local: events.Local(node.LogURL)}
-	routes, err := startProxy(ctx, config, plainAddress(node.RedirectPort80, config.Local), certificate)
+	routes, err := proxyhost.Start(ctx, config, plainAddress(node.RedirectPort80, config.Local), certificate)
 	if err != nil {
 		return fmt.Errorf("start the proxy: %w", err)
 	}
+	runningProxy.Store(routes)
 	apps.SetRouter(routes)
 	return nil
 }
@@ -500,15 +503,7 @@ func launchApp(id, config, volume string, helpers []string, console io.Writer) (
 	if staged != "" {
 		go sandbox.ExpireConfig(staged, done)
 	}
-	stop := func() {
-		_ = cmd.Process.Signal(syscall.SIGTERM)
-		select {
-		case <-done:
-		case <-time.After(shutdownWait):
-			_ = cmd.Process.Kill()
-			<-done
-		}
-	}
+	stop := func() { agent.Stop("app", cmd, done, agent.ShutdownWait) }
 	return &live.Process{Address: address, Transport: healthTransport(address), Done: done, Stop: stop, Output: tail.Lines}, nil
 }
 

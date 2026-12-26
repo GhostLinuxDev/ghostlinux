@@ -50,8 +50,8 @@ func TestRunRestartsAndStops(t *testing.T) {
 			defer lock.Unlock()
 			exits++
 		},
-		FirstDelay: time.Millisecond, MaxDelay: 4 * time.Millisecond,
-		Settled: time.Hour, StopWait: 5 * time.Second,
+		Retry: Retry{FirstDelay: time.Millisecond, MaxDelay: 4 * time.Millisecond,
+			Settled: time.Hour}, StopWait: 5 * time.Second,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -84,11 +84,11 @@ func TestRunRestartsAndStops(t *testing.T) {
 
 func TestRunWithNoBinary(t *testing.T) {
 	supervisor := Supervisor{
-		Name:       "helper",
-		Console:    &console{},
-		Command:    func() (*exec.Cmd, error) { return exec.Command("/no/such/helper"), nil },
-		FirstDelay: time.Millisecond, MaxDelay: time.Millisecond,
-		Settled: time.Hour, StopWait: time.Second,
+		Name:    "helper",
+		Console: &console{},
+		Command: func() (*exec.Cmd, error) { return exec.Command("/no/such/helper"), nil },
+		Retry: Retry{FirstDelay: time.Millisecond, MaxDelay: time.Millisecond,
+			Settled: time.Hour}, StopWait: time.Second,
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
