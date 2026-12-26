@@ -1,0 +1,116 @@
+package app
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os/exec"
+	"testing"
+	"time"
+
+	ipc "github.com/ghostlinuxdev/ghostlinux/src/lib/initcontact"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/route"
+)
+
+func TestActivateAndRecover(t *testing.T) {
+	first := &workload{Process: ipc.Process{ID: 1, Port: 32001}, done: make(chan struct{})}
+	next := &workload{Process: ipc.Process{ID: 2, Port: 32002}, done: make(chan struct{})}
+	service := &workload{Process: ipc.Process{ID: 3, Service: "db"}}
+	h := supervisor{children: map[uint64]*workload{1: first, 2: next, 3: service}}
+	var sent []route.Target
+	h.sendRoute = func(target route.Target) { sent = append(sent, target) }
+	if err := h.activate(1, route.Limits{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []uint64{3, 4} {
+		if h.activate(id, route.Limits{}) == nil {
+			t.Fatalf("accepted non-app handle %d", id)
+		}
+	}
+	if h.activate(2, route.Limits{MaxRequestBytes: -1}) == nil || len(sent) != 1 || first.retiring {
+		t.Fatal("invalid activation disturbed the current app")
+	}
+	limits := route.Limits{MaxRequestBytes: 1234, RequestTimeout: time.Minute}
+	if err := h.activate(2, limits); err != nil {
+		t.Fatal(err)
+	}
+	if !first.retiring || retirement != 30*time.Second || len(sent) != 2 || sent[1] != (route.Target{Port: next.Port, Limits: limits}) {
+		t.Fatalf("bad switch: %+v", sent)
+	}
+	if h.activate(1, limits) == nil {
+		t.Fatal("reactivated a retiring app")
+	}
+
+	// A replacement manager sees the active handle, never the retiring one.
+	var request, response bytes.Buffer
+	if err := (&ipc.Writer{Out: &request}).Send(ipc.Request{Op: "boot", ID: ipc.Version}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.session(bufio.NewReader(&request), &ipc.Writer{Out: &response}); !errors.Is(err, io.EOF) {
+		t.Fatal(err)
+	}
+	var reply ipc.Message
+	if err := ipc.Read(bufio.NewReader(&response), &reply); err != nil || reply.Boot == nil || reply.Boot.Active != 2 || len(reply.Boot.Processes) != 2 {
+		t.Fatalf("boot: %+v, %v", reply.Boot, err)
+	}
+	for _, p := range reply.Boot.Processes {
+		if p.ID == first.ID {
+			t.Fatal("retiring app offered for adoption")
+		}
+	}
+	if err := h.activate(2, limits); err != nil || next.retiring {
+		t.Fatal("adopting the active app retired it")
+	}
+	h.exited(first)
+	if h.active != 2 || h.target.Port != next.Port {
+		t.Fatal("old exit changed active route")
+	}
+	h.exited(next)
+	if h.active != 0 || sent[len(sent)-1] != (route.Target{}) {
+		t.Fatal("active app exit did not clear the route")
+	}
+}
+
+func TestProxySnapshotAndBackpressure(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	h := supervisor{ctx: ctx, target: route.Target{Port: 31000}}
+	// The child holds fd 3 open without reading. Even a full pipe cannot
+	// block the supervisor. Init must kill the stalled proxy and retain state.
+	done := make(chan error, 1)
+	go func() { done <- h.runProxy(exec.Command("sleep", "30")) }()
+	for {
+		h.mu.Lock()
+		ready := h.sendRoute != nil
+		if ready {
+			for i := 0; i < 100000 && h.sendRoute != nil; i++ {
+				h.setRoute(1, route.Target{Port: 32000 + i%1000})
+			}
+		}
+		h.mu.Unlock()
+		if ready {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("proxy exited before receiving a route: %v", err)
+		case <-time.After(time.Millisecond):
+		}
+	}
+	if err := <-done; err == nil || ctx.Err() != nil {
+		t.Fatalf("stalled proxy was not restarted promptly: %v", err)
+	}
+	var out bytes.Buffer
+	cmd := exec.Command("sh", "-c", "read -r line <&3 && echo \"$line\"")
+	cmd.Stdout = &out
+	if err := h.runProxy(cmd); err != nil {
+		t.Fatal(err)
+	}
+	var target route.Target
+	if err := json.Unmarshal(out.Bytes(), &target); err != nil || target != h.target || target.Port == 31000 {
+		t.Fatalf("new proxy got %v, want %v: %v", target, h.target, err)
+	}
+}

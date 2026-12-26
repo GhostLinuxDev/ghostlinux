@@ -16,8 +16,7 @@ import (
 )
 
 const (
-	Version    = 1
-	Retirement = 30 * time.Second
+	Version    = 2
 	MaxMessage = 2 << 20
 	MaxImage   = 32 << 20
 )
@@ -30,7 +29,7 @@ type Request struct {
 	Config                    []byte
 	Name, Private, Version    string
 	Debug, Candidate          bool
-	Grace                     time.Duration
+	Limits                    route.Limits
 	Web                       route.Config
 	Data, Manifest            []byte
 	Signed                    intent.Signed
@@ -59,6 +58,7 @@ type Boot struct {
 	Protocol                        int
 	Tried                           bool
 	GoHost, Kernel, Initramfs, IPv4 string
+	Active                          uint64 // Supervisor ID, zero when unavailable.
 	Processes                       []Process
 }
 

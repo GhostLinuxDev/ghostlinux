@@ -29,18 +29,21 @@ import (
 var started = ipc.Uptime()
 
 type supervisor struct {
-	ctx      context.Context
-	stop     context.CancelFunc
-	console  io.Writer
-	boot     ipc.Boot
-	security authority
-	web      bool
-	proxy    sync.WaitGroup
-	users    uids.Services
-	next     uint64
-	mu       sync.Mutex
-	reports  *ipc.Writer
-	children map[uint64]*workload
+	ctx       context.Context
+	stop      context.CancelFunc
+	console   io.Writer
+	boot      ipc.Boot
+	security  authority
+	web       bool
+	proxy     sync.WaitGroup
+	users     uids.Services
+	next      uint64
+	mu        sync.Mutex
+	reports   *ipc.Writer
+	children  map[uint64]*workload
+	active    uint64
+	target    route.Target
+	sendRoute func(route.Target)
 }
 
 func runNode(ctx context.Context, stop context.CancelFunc, console io.Writer, disk string) {
@@ -77,12 +80,6 @@ func (h *supervisor) prepare(disk string) error {
 	if err := bootdisk.Prepare(); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(route.Directory, 0755); err != nil {
-		return err
-	}
-	if err := os.Chown(route.Directory, uids.Manager, uids.Manager); err != nil {
-		return err
-	}
 	network.SetAppIPv4()
 	b := &h.boot
 	b.Protocol, b.Tried, b.IPv4 = ipc.Version, triedRelease(), os.Getenv("GOHOST_APP_IPV4")
@@ -105,17 +102,51 @@ func (h *supervisor) prepare(disk string) error {
 	return h.security.open(*b)
 }
 
-func runChild(ctx context.Context, cmd *exec.Cmd) error {
-	cmd.WaitDelay = time.Second
-	if err := startChild(cmd); err != nil {
+// Each proxy inherits a fresh read end at fd 3, followed by the listeners.
+// Writes below PIPE_BUF are atomic. A stalled reader cannot block PID 1.
+func (h *supervisor) runProxy(cmd *exec.Cmd) error {
+	reader, writer, err := os.Pipe()
+	if err != nil {
 		return err
 	}
+	defer writer.Close()
+	fd := int(writer.Fd())
+	if err := syscall.SetNonblock(fd, true); err != nil {
+		reader.Close()
+		return err
+	}
+	cmd.ExtraFiles = append([]*os.File{reader}, cmd.ExtraFiles...)
+	cmd.WaitDelay = time.Second
+	err = startChild(cmd)
+	reader.Close()
+	if err != nil {
+		return err
+	}
+	h.mu.Lock()
+	h.sendRoute = func(target route.Target) {
+		data, err := json.Marshal(target)
+		if err == nil {
+			_, err = syscall.Write(fd, append(data, '\n'))
+		}
+		if err != nil {
+			// Restart with the latest snapshot instead of dropping an update.
+			h.sendRoute = nil
+			_ = cmd.Process.Kill()
+		}
+	}
+	h.sendRoute(h.target)
+	h.mu.Unlock()
+	defer func() {
+		h.mu.Lock()
+		h.sendRoute = nil
+		h.mu.Unlock()
+	}()
 	done := make(chan error, 1)
 	go func() { done <- waitChild(cmd) }()
 	select {
 	case err := <-done:
 		return err
-	case <-ctx.Done():
+	case <-h.ctx.Done():
 		return stopChild(cmd.Path, cmd, done, shutdownWait)
 	}
 }
@@ -188,6 +219,7 @@ func (h *supervisor) session(in *bufio.Reader, out *ipc.Writer) error {
 	h.mu.Lock()
 	h.reports = out
 	boot := h.boot
+	boot.Active = h.active
 	for _, c := range h.children {
 		if !c.retiring {
 			boot.Processes = append(boot.Processes, c.Process)
@@ -246,8 +278,10 @@ func (h *supervisor) handle(q ipc.Request, in io.Reader, m *ipc.Message) error {
 			os.Setenv("GOHOST_RELEASE", q.Version)
 		}
 		return h.startProxy(q.Web)
-	case "stop", "retire":
-		return h.retire(q)
+	case "activate":
+		return h.activate(q.ID, q.Limits)
+	case "stop":
+		h.stopWorkload(q.ID)
 	case "space":
 		var ok bool
 		m.Size, m.Free, ok = bootdisk.VolumeSpace(q.Volume)
@@ -323,7 +357,7 @@ func (h *supervisor) startProxy(config route.Config) error {
 			if os.Getenv("GOHOST_APP_DEBUG") == "1" {
 				cmd.Env = append(cmd.Env, "GOHOST_APP_DEBUG=1")
 			}
-			err := runChild(h.ctx, cmd)
+			err := h.runProxy(cmd)
 			if h.ctx.Err() != nil {
 				return
 			}

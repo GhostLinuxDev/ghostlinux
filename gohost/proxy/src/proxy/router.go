@@ -1,11 +1,10 @@
 package proxy
 
 import (
-	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httputil"
 	"sync/atomic"
-	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/gohost/proxy/src/server"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/route"
@@ -16,23 +15,21 @@ type router struct {
 	target  route.Target
 }
 
-func (r *router) watch(ctx context.Context) {
-	ticker := time.NewTicker(100 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			r.refresh(route.Directory)
-		}
+// Only init can write this pipe. Lose the route immediately if it breaks.
+func (r *router) read(input *json.Decoder) error {
+	var t route.Target
+	err := input.Decode(&t)
+	if err == nil {
+		err = t.Validate()
 	}
+	if err != nil {
+		t = route.Target{}
+	}
+	r.replace(t)
+	return err
 }
 
-// A missing or malformed file closes the route. Existing requests keep
-// their handler until they return or the old process exits.
-func (r *router) refresh(dir string) {
-	t, _ := route.Read(dir)
+func (r *router) replace(t route.Target) {
 	if t == r.target {
 		return
 	}

@@ -17,7 +17,10 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/gohost/init/src/uids"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 	ipc "github.com/ghostlinuxdev/ghostlinux/src/lib/initcontact"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/route"
 )
+
+const retirement = 30 * time.Second
 
 type workload struct {
 	ipc.Process
@@ -44,31 +47,66 @@ func (h *supervisor) shutdown() {
 	}
 }
 
-func (h *supervisor) retire(q ipc.Request) error {
+// activate resolves a supervisor handle, never a manager-supplied address.
+// Publishing and marking the old app for retirement are one operation even
+// if the manager exits before reading its reply.
+func (h *supervisor) activate(id uint64, limits route.Limits) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	c := h.children[q.ID]
-	if c == nil {
-		return nil
+	var target route.Target
+	if id != 0 {
+		c := h.children[id]
+		if c == nil || c.Service != "" || c.retiring || c.Port == 0 {
+			return errors.New("not a live app")
+		}
+		target = route.Target{Port: c.Port, Limits: limits}
+		if err := target.Validate(); err != nil {
+			return err
+		}
 	}
-	if q.Op == "stop" {
-		go c.stop()
-		return nil
-	}
-	if q.Grace != ipc.Retirement || c.Service != "" {
-		return errors.New("invalid retirement")
-	}
-	if !c.retiring {
-		c.retiring = true
+	old := h.children[h.active]
+	h.setRoute(id, target)
+	if old != nil && old.ID != id {
+		old.retiring = true
 		go func() {
 			select {
-			case <-c.done:
-			case <-time.After(q.Grace):
-				c.stop()
+			case <-old.done:
+			case <-time.After(retirement):
+				old.stop()
 			}
 		}()
 	}
 	return nil
+}
+
+// Caller holds h.mu. The snapshot also seeds each new proxy.
+func (h *supervisor) setRoute(id uint64, target route.Target) {
+	h.active, h.target = id, target
+	if h.sendRoute != nil {
+		h.sendRoute(target)
+	}
+}
+
+// The caller holds h.mu. Withdraw the port before notifying the manager,
+// even when the manager is down. An older app's exit cannot undo a switch.
+func (h *supervisor) exited(c *workload) {
+	delete(h.children, c.ID)
+	if h.active == c.ID {
+		h.setRoute(0, route.Target{})
+	}
+	close(c.done)
+}
+
+func (h *supervisor) stopWorkload(id uint64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if c := h.children[id]; c != nil && !c.retiring {
+		c.retiring = true
+		if h.active == id {
+			h.setRoute(0, route.Target{})
+		}
+		go c.stop()
+	}
 }
 
 type reportOutput struct {
@@ -129,6 +167,10 @@ func (h *supervisor) start(q ipc.Request, out *ipc.Writer) error {
 		}
 		c.Port = l.Addr().(*net.TCPAddr).Port
 		l.Close()
+		// At boot the deploy API may not have bound its reserved port yet.
+		if err := (route.Target{Port: c.Port}).Validate(); err != nil {
+			return err
+		}
 		config, err = sandbox.StageConfig(q.Config, uid)
 		if err != nil {
 			return err
@@ -156,8 +198,7 @@ func (h *supervisor) start(q ipc.Request, out *ipc.Writer) error {
 			m.Error = err.Error()
 		}
 		h.mu.Lock()
-		delete(h.children, c.ID)
-		close(c.done)
+		h.exited(c)
 		p := h.reports
 		h.mu.Unlock()
 		if p != nil {

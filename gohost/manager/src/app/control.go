@@ -6,7 +6,6 @@ import (
 	"bufio"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"log"
 	"os"
@@ -61,9 +60,8 @@ func Run() {
 	}
 	host.boot = *r.Boot
 	host.inherited = r.Boot.Processes
-	target, _ := route.Read(route.Directory)
 	for j, p := range host.inherited {
-		if p.Port != 0 && p.Port == target.Port {
+		if p.ID == host.boot.Active {
 			host.inherited[0], host.inherited[j] = host.inherited[j], host.inherited[0]
 		}
 	}
@@ -197,30 +195,23 @@ func (c *child) stop() {
 	<-c.done
 }
 
-func (c *child) retire(grace time.Duration) {
-	_, err := host.call(ipc.Request{Op: "retire", ID: c.ID, Grace: grace})
-	if err != nil {
-		log.Print(err)
-	}
-}
-
 func volumeSpace(name string) (int64, int64, bool) {
 	m, err := host.call(ipc.Request{Op: "space", Volume: name})
 	return m.Size, m.Free, err == nil
 }
 
-type publisher struct{}
-
-func (publisher) Route(address string, limits route.Limits) {
-	var port int
-	if address != "" {
-		if _, err := fmt.Sscanf(address, "127.0.0.1:%d", &port); err != nil {
-			log.Fatal(err)
+func activate(id uint64, limits route.Limits) {
+	if _, err := host.call(ipc.Request{Op: "activate", ID: id, Limits: limits}); err != nil {
+		// An app can exit while we persist its selection. Its watcher
+		// handles the restart and keeps the crash-loop history intact.
+		host.mu.Lock()
+		child := host.children[id]
+		host.mu.Unlock()
+		if id != 0 && child == nil {
+			return
 		}
-	}
-	if err := (route.Target{Port: port, Limits: limits}).Publish(route.Directory); err != nil {
-		// Never retire the previous app after a failed publication. The next
-		// manager reconciles the durable selection with live process handles.
-		log.Fatalf("publish route: %v", err)
+		// The selection is already durable. Reconcile it with init's live
+		// processes on restart rather than claiming the switch succeeded.
+		log.Fatalf("activate app %d: %v", id, err)
 	}
 }

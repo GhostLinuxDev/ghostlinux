@@ -1,7 +1,5 @@
 // Package live keeps one app release serving requests. It restarts the release
-// when it exits and switches to another once that passes a health check. A
-// Router, the proxy, carries the requests: Apps tells it which release's
-// address to send them to.
+// when it exits and switches to another once it passes a health check.
 package live
 
 import (
@@ -19,17 +17,13 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/gohost/manager/src/crashloop"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/events"
-	ipc "github.com/ghostlinuxdev/ghostlinux/src/lib/initcontact"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/route"
 )
 
-// drainWait is how long a replaced app has to finish its requests.
-const drainWait = ipc.Retirement
-
 // Process is a started release. The caller of New fills in every field.
 type Process struct {
-	// Address is the loopback address the process listens on.
-	Address string
+	// ID is the supervisor handle assigned to this process by init.
+	ID uint64
 	// Limits are the limits on a request that the release asked for.
 	Limits route.Limits
 	// Transport reaches the process for health checks.
@@ -41,18 +35,9 @@ type Process struct {
 	// Stop ends the process, releases its resources and returns once it has
 	// exited.
 	Stop func()
-	// Retire delegates the grace period to PID 1, which survives manager restarts.
-	Retire func(time.Duration)
 }
 
-// Router sends requests to the active release.
-type Router interface {
-	// Route sends new requests to address, under limits where that sets
-	// any, or answers them with 503 when address is "".
-	Route(address string, limits route.Limits)
-}
-
-// Apps keeps the active release, and tells its Router where it is.
+// Apps checks releases and asks init to activate the selected process.
 type Apps struct {
 	// Revert replaces a release that keeps crashing. Set it before the first
 	// call to Activate.
@@ -65,12 +50,9 @@ type Apps struct {
 	// mu serialises changes of the active app. Never hold it while waiting for
 	// a health check, or a crashed app could not restart.
 	mu       sync.Mutex
-	route    sync.RWMutex
 	active   *app
 	restarts atomic.Uint64
-	// routerMu guards router, which SetRouter sets once.
-	routerMu sync.Mutex
-	router   Router
+	serve    func(uint64, route.Limits)
 }
 
 type app struct {
@@ -107,35 +89,17 @@ func (m *Apps) Restarts() uint64 {
 	return m.restarts.Load()
 }
 
-// SetRouter makes router carry the requests from now on, and sends it to the
-// active release, if there is one. Until it is called, no request reaches a
-// release.
-func (m *Apps) SetRouter(router Router) {
+// Serve reconciles the route after boot or manager restart. A zero
+// handle withdraws the previous route when no selected app could start.
+func (m *Apps) Serve(activate func(uint64, route.Limits)) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.routerMu.Lock()
-	m.router = router
-	m.routerMu.Unlock()
-	address, limits := m.activeAddress()
-	router.Route(address, limits)
-}
-
-// currentRouter returns the router, or nil before SetRouter.
-func (m *Apps) currentRouter() Router {
-	m.routerMu.Lock()
-	defer m.routerMu.Unlock()
-	return m.router
-}
-
-// activeAddress is the active release's address and the limits it asked
-// for, or "" when none is active. The caller holds mu.
-func (m *Apps) activeAddress() (string, route.Limits) {
-	m.route.RLock()
-	defer m.route.RUnlock()
+	m.serve = activate
 	if m.active == nil || m.active.exited() {
-		return "", route.Limits{}
+		activate(0, route.Limits{})
+		return
 	}
-	return m.active.Address, m.active.Limits
+	activate(m.active.ID, m.active.Limits)
 }
 
 // Activate starts a release and switches requests to it once it passes the
@@ -165,15 +129,12 @@ func (m *Apps) Activate(id, healthPath string, timeout time.Duration, signer dep
 		reportFailedActivation(id, signer, events.StatusCandidateHealthFailed, err, output)
 		return err
 	}
-	old, err := m.promote(candidate, persist)
+	err = m.promote(candidate, persist)
 	if err != nil {
 		output := candidate.reportOutput()
 		go candidate.Stop()
 		reportFailedActivation(id, signer, 0, err, output)
 		return err
-	}
-	if old != nil {
-		m.drain(old)
 	}
 	log.Printf("GoHost deploy: activated release %s", id)
 	events.Send(events.Event{Level: events.LevelInfo, Event: "deploy.activated", Message: "Release activated",
@@ -181,25 +142,25 @@ func (m *Apps) Activate(id, healthPath string, timeout time.Duration, signer dep
 	return nil
 }
 
-// promote saves the selection and moves requests to a checked candidate. It
-// returns the app it replaced.
-func (m *Apps) promote(candidate *app, persist func() error) (*app, error) {
+// promote saves the selection before asking init to switch traffic.
+func (m *Apps) promote(candidate *app, persist func() error) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	err := m.ctx.Err()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if candidate.exited() {
-		return nil, errors.New("candidate exited after its health check")
+		return errors.New("candidate exited after its health check")
 	}
 	err = persist()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	m.restarts.Store(0)
 	candidate.crashes = crashloop.Activated(time.Now())
-	return m.swap(candidate), nil
+	m.swap(candidate)
+	return nil
 }
 
 // Shutdown stops routing requests and stops the active app. It waits for any
@@ -209,14 +170,8 @@ func (m *Apps) Shutdown() {
 	defer m.activation.Unlock()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.route.Lock()
 	active := m.active
 	m.active = nil
-	m.route.Unlock()
-	router := m.currentRouter()
-	if router != nil {
-		router.Route("", route.Limits{})
-	}
 	if active != nil {
 		active.Stop()
 	}
@@ -265,19 +220,14 @@ func (m *Apps) launch(id string, candidate bool) (*app, error) {
 	return &app{Process: process, id: id, started: time.Now()}, nil
 }
 
-// swap makes next the active app and returns the one it replaced. The caller
-// holds mu.
-func (m *Apps) swap(next *app) *app {
-	m.route.Lock()
-	old := m.active
-	m.active = next
-	m.route.Unlock()
-	router := m.currentRouter()
-	if router != nil {
-		router.Route(next.Address, next.Limits)
+// swap asks init to switch traffic and retire the previous process.
+// The caller holds mu.
+func (m *Apps) swap(next *app) {
+	if m.serve != nil {
+		m.serve(next.ID, next.Limits)
 	}
+	m.active = next
 	go m.watch(next)
-	return old
 }
 
 // watch restarts the active app when it exits, waiting longer each time it
@@ -290,14 +240,8 @@ func (m *Apps) watch(watched *app) {
 	case <-watched.Done:
 	}
 	uptime := time.Since(watched.started)
-	// Withdraw a dead port before it can be reused during the restart delay.
-	m.mu.Lock()
-	active := m.isActive(watched)
-	if router := m.currentRouter(); active && router != nil {
-		router.Route("", route.Limits{})
-	}
-	m.mu.Unlock()
-	if active {
+	// Init already withdrew the route if this was the active app.
+	if m.isActive(watched) {
 		events.Send(events.Event{Level: events.LevelWarn, Event: "supervisor.app_exited",
 			Message: "App exited", Release: watched.id, Attributes: withOutput(nil, watched.reportOutput())})
 	}
@@ -355,7 +299,7 @@ func (m *Apps) revert(crashing *app) {
 func (m *Apps) restart(exited *app) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if !m.isActive(exited) || m.ctx.Err() != nil {
+	if m.active != exited || m.ctx.Err() != nil {
 		return false, nil
 	}
 	next, err := m.launch(exited.id, false)
@@ -365,7 +309,6 @@ func (m *Apps) restart(exited *app) (bool, error) {
 	next.crashes = exited.crashes
 	m.restarts.Add(1)
 	m.swap(next)
-	go exited.Stop()
 	return true, nil
 }
 
@@ -380,7 +323,6 @@ func (m *Apps) Restart() error {
 	m.restarts.Add(1)
 	events.Send(events.Event{Level: events.LevelInfo, Event: "supervisor.app_restarted",
 		Message: "App restarted", Release: old.id})
-	m.drain(old)
 	return nil
 }
 
@@ -389,9 +331,7 @@ func (m *Apps) Restart() error {
 func (m *Apps) replaceActive() (*app, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.route.RLock()
 	current := m.active
-	m.route.RUnlock()
 	if current == nil || m.ctx.Err() != nil {
 		return nil, nil
 	}
@@ -400,12 +340,13 @@ func (m *Apps) replaceActive() (*app, error) {
 		return nil, err
 	}
 	next.crashes = current.crashes
-	return m.swap(next), nil
+	m.swap(next)
+	return current, nil
 }
 
 func (m *Apps) isActive(candidate *app) bool {
-	m.route.RLock()
-	defer m.route.RUnlock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	return m.active == candidate
 }
 
@@ -416,15 +357,6 @@ func (a *app) exited() bool {
 	default:
 		return false
 	}
-}
-
-// drain begins retirement without delaying the deployment response.
-func (m *Apps) drain(a *app) {
-	if a.Retire != nil {
-		a.Retire(drainWait)
-		return
-	}
-	a.Stop()
 }
 
 func (a *app) checkHealth(ctx context.Context, path string) error {

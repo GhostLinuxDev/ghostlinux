@@ -34,16 +34,18 @@ func run() error {
 	if err := json.Unmarshal([]byte(os.Getenv("GOHOST_PROXY_CONFIG")), &config); err != nil {
 		return fmt.Errorf("read proxy settings: %w", err)
 	}
-	https, err := fileListener(3, "https")
+	https, err := fileListener(4, "https")
 	if err != nil {
 		return fmt.Errorf("port 443: %w", err)
 	}
 	plain := func() (net.Listener, error) {
-		return fileListener(4, "http")
+		return fileListener(5, "http")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
-	return proxy.Run(ctx, config, https, plain)
+	routes := os.NewFile(3, "routes")
+	defer routes.Close()
+	return proxy.Run(ctx, config, https, plain, routes)
 }
 
 // fileListener returns the listener GoHost passed at file descriptor fd.

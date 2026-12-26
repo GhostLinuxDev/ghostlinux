@@ -17,7 +17,6 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/gohost/init/src/bootdisk"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/init/src/uids"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/route"
 )
 
 // A release runs in a root of its own, which holds only what it needs: its
@@ -231,23 +230,16 @@ func bindRelease(src, target string, dir bool, flags uintptr) error {
 	return bindReadOnly("/proc/self/fd/"+strconv.Itoa(fd), target, flags)
 }
 
-// enterWorkerRoot exposes only public config and routes to the proxy.
-// The manager's store keeps its old disk layout, with privileged trees
-// covered by empty read-only mounts.
+// enterWorkerRoot gives the proxy only its TLS cache and the manager
+// its store with privileged trees covered by empty read-only mounts.
 func enterWorkerRoot(proxy bool) error {
 	if err := newRoot("0755"); err != nil {
 		return err
 	}
 	const ro = rootFlags | syscall.MS_RDONLY
-	binary := "/manager"
-	type mount struct {
-		source, target string
-		flags          uintptr
-	}
-	mounts := []mount{{route.Directory, route.Directory, rootFlags}, {bootdisk.Root, "/store", rootFlags}}
+	binary, source, target := "/manager", bootdisk.Root, "/store"
 	if proxy {
-		binary = proxyBinary
-		mounts = []mount{{route.Directory, route.Directory, ro}, {bootdisk.Root + "/gohost/tls", "/tls", rootFlags}}
+		binary, source, target = proxyBinary, bootdisk.Root+"/gohost/tls", "/tls"
 	}
 	if err := bindFile(binary, syscall.MS_RDONLY|syscall.MS_NOSUID|syscall.MS_NODEV); err != nil {
 		return err
@@ -260,13 +252,11 @@ func enterWorkerRoot(proxy bool) error {
 			return err
 		}
 	}
-	for _, m := range mounts {
-		if err := os.MkdirAll(filepath.Join(releaseRoot, m.target), 0755); err != nil {
-			return err
-		}
-		if err := bindReadOnly(m.source, m.target, m.flags); err != nil {
-			return fmt.Errorf("mount %s: %w", m.target, err)
-		}
+	if err := os.MkdirAll(filepath.Join(releaseRoot, target), 0755); err != nil {
+		return err
+	}
+	if err := bindReadOnly(source, target, rootFlags); err != nil {
+		return fmt.Errorf("mount %s: %w", target, err)
 	}
 	if !proxy {
 		for _, name := range []string{"boot", "gohost", "lost+found"} {

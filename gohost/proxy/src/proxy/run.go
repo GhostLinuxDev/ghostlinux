@@ -3,7 +3,9 @@ package proxy
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -17,14 +19,17 @@ import (
 
 const shutdownWait = 4 * time.Second
 
-func Run(ctx context.Context, config route.Config, https net.Listener, plain func() (net.Listener, error)) error {
+func Run(ctx context.Context, config route.Config, https net.Listener, plain func() (net.Listener, error), updates io.Reader) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	certificate := certs.Certificates(config.Host, config.Redirects)
 	go certs.Watch(ctx, certificate, append([]string{config.Host}, config.Redirects...))
 	routes := new(router)
-	routes.refresh(route.Directory)
-	go routes.watch(ctx)
+	input := json.NewDecoder(updates)
+	// Receive init's snapshot before accepting requests on a restarted proxy.
+	if err := routes.read(input); err != nil {
+		return err
+	}
 	public, err := server.Setup(config.Host, config.Redirects, certificate, routes)
 	if err != nil {
 		return err
@@ -36,7 +41,15 @@ func Run(ctx context.Context, config route.Config, https net.Listener, plain fun
 	}
 
 	servers := []*http.Server{public}
-	failed := make(chan error, 2)
+	failed := make(chan error, 3)
+	go func() {
+		for {
+			if err := routes.read(input); err != nil {
+				failed <- err
+				return
+			}
+		}
+	}()
 	if config.Plain {
 		listener, err := plain()
 		if err != nil {

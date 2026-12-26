@@ -63,7 +63,7 @@ func runNode(ctx context.Context, stop context.CancelFunc) {
 	store.BootError = bootReleases(store, apps, tried)
 	clock.times.App = clock.stage()
 
-	apps.SetRouter(publisher{})
+	apps.Serve(activate)
 	host.mu.Lock()
 	var orphaned []*child
 	for _, p := range host.inherited {
@@ -80,10 +80,10 @@ func runNode(ctx context.Context, stop context.CancelFunc) {
 	}
 	host.mu.Unlock()
 	for _, c := range orphaned {
-		if c.Service != "" {
+		// Init already scheduled the previous active app for retirement.
+		// Other unclaimed apps were never serving traffic.
+		if c.ID != host.boot.Active {
 			c.stop()
-		} else {
-			c.retire(ipc.Retirement)
 		}
 	}
 	store.GoHost, store.Initramfs, store.Kernel = host.boot.GoHost, host.boot.Initramfs, host.boot.Kernel

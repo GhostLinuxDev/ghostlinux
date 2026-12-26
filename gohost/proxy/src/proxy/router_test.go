@@ -1,12 +1,13 @@
 package proxy
 
 import (
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -15,7 +16,13 @@ import (
 )
 
 func TestSwitchWhileServing(t *testing.T) {
-	dir := t.TempDir()
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	defer writer.Close()
+	input, output := json.NewDecoder(reader), json.NewEncoder(writer)
 	var r router
 	serve := func() *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
@@ -26,10 +33,12 @@ func TestSwitchWhileServing(t *testing.T) {
 		s := httptest.NewServer(fn)
 		t.Cleanup(s.Close)
 		port := s.Listener.Addr().(*net.TCPAddr).Port
-		if err := (route.Target{Port: port}).Publish(dir); err != nil {
+		if err := output.Encode(route.Target{Port: port}); err != nil {
 			t.Fatal(err)
 		}
-		r.refresh(dir)
+		if err := r.read(input); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if got := serve().Code; got != 503 {
 		t.Fatal(got)
@@ -53,10 +62,12 @@ func TestSwitchWhileServing(t *testing.T) {
 	if got := serve().Body.String(); got != "new" {
 		t.Fatal(got)
 	}
-	if err := os.WriteFile(filepath.Join(dir, route.File), []byte("{"), 0644); err != nil {
+	if err := output.Encode(route.Target{}); err != nil {
 		t.Fatal(err)
 	}
-	r.refresh(dir)
+	if err := r.read(input); err != nil {
+		t.Fatal(err)
+	}
 	if got := serve().Code; got != 503 {
 		t.Fatal(got)
 	}
@@ -68,5 +79,15 @@ func TestSwitchWhileServing(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("request never returned")
+	}
+}
+
+func TestLostOrInvalidRouteFailsClosed(t *testing.T) {
+	for _, msg := range []string{"", "{", `{"port":44678}`, `{"port":3000,"request_timeout":1}`} {
+		var r router
+		r.replace(route.Target{Port: 39000})
+		if err := r.read(json.NewDecoder(strings.NewReader(msg))); err == nil || r.current.Load() != nil {
+			t.Errorf("kept serving after %q", msg)
+		}
 	}
 }

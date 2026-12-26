@@ -20,6 +20,7 @@ import (
 // fakeApp stands in for a release process. It fails health checks until it is
 // marked healthy.
 type fakeApp struct {
+	handle  uint64
 	id      string
 	done    chan struct{}
 	stopped chan struct{}
@@ -40,17 +41,19 @@ func (f *fakeApp) RoundTrip(*http.Request) (*http.Response, error) {
 // launcher records the processes that Apps starts.
 type launcher struct {
 	started chan *fakeApp
+	nextID  atomic.Uint64
+	active  atomic.Uint64
 }
 
 func (l *launcher) start(id string, _ bool) (*Process, error) {
-	f := &fakeApp{id: id, done: make(chan struct{}), stopped: make(chan struct{})}
-	f.exit = sync.OnceFunc(func() { close(f.done) })
+	f := &fakeApp{handle: l.nextID.Add(1), id: id, done: make(chan struct{}), stopped: make(chan struct{})}
+	f.exit = sync.OnceFunc(func() { l.active.CompareAndSwap(f.handle, 0); close(f.done) })
 	stop := sync.OnceFunc(func() {
 		f.exit()
 		close(f.stopped)
 	})
 	l.started <- f
-	return &Process{Address: f.id, Transport: f, Done: f.done, Stop: stop}, nil
+	return &Process{ID: f.handle, Transport: f, Done: f.done, Stop: stop}, nil
 }
 
 func (l *launcher) next(t *testing.T) *fakeApp {
@@ -70,7 +73,6 @@ func booted(t *testing.T) (*Apps, *launcher, *fakeApp, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(context.Background())
 	l := &launcher{started: make(chan *fakeApp, 10)}
 	apps := New(ctx, l.start)
-	apps.SetRouter(&fakeRouter{})
 	t.Cleanup(func() {
 		cancel()
 		apps.Shutdown()
@@ -79,6 +81,7 @@ func booted(t *testing.T) (*Apps, *launcher, *fakeApp, context.CancelFunc) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	apps.Serve(func(id uint64, _ route.Limits) { l.active.Store(id) })
 	return apps, l, l.next(t), cancel
 }
 
@@ -110,32 +113,6 @@ func closed(channel <-chan struct{}) bool {
 	}
 }
 
-// fakeRouter stands in for the frontend. Each release's address is its ID,
-// so that tests can see which release is being advertised.
-type fakeRouter struct {
-	mu      sync.Mutex
-	address string
-	limits  route.Limits
-}
-
-func (r *fakeRouter) Route(address string, limits route.Limits) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.address, r.limits = address, limits
-}
-
-// serving returns the release that requests are sent to, or "app
-// unavailable" when there is none.
-func serving(apps *Apps) string {
-	router := apps.currentRouter().(*fakeRouter)
-	router.mu.Lock()
-	defer router.mu.Unlock()
-	if router.address == "" {
-		return "app unavailable"
-	}
-	return router.address
-}
-
 func TestActiveAppRestartsDuringHealthCheck(t *testing.T) {
 	apps, l, first, _ := booted(t)
 	var saved atomic.Int32
@@ -151,9 +128,12 @@ func TestActiveAppRestartsDuringHealthCheck(t *testing.T) {
 	if restarted.id != "v1" {
 		t.Fatalf("started %s in place of the crashed app", restarted.id)
 	}
-	wait(t, first.stopped, "the crashed process to be cleaned up")
-	if serving(apps) != "v1" || saved.Load() != 0 || len(result) != 0 || apps.Restarts() != 1 {
-		t.Fatalf("serving %q, saved %d, restarts %d", serving(apps), saved.Load(), apps.Restarts())
+	// l.next observes launch. Check the switch after swap releases the lock.
+	apps.mu.Lock()
+	active := l.active.Load()
+	apps.mu.Unlock()
+	if active != restarted.handle || saved.Load() != 0 || len(result) != 0 || apps.Restarts() != 1 {
+		t.Fatalf("serving %d, saved %d, restarts %d", l.active.Load(), saved.Load(), apps.Restarts())
 	}
 
 	candidate.healthy.Store(true)
@@ -161,10 +141,13 @@ func TestActiveAppRestartsDuringHealthCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if serving(apps) != "v2" || saved.Load() != 1 || apps.Restarts() != 0 {
-		t.Fatalf("serving %q, saved %d, restarts %d", serving(apps), saved.Load(), apps.Restarts())
+	if l.active.Load() != candidate.handle || saved.Load() != 1 || apps.Restarts() != 0 {
+		t.Fatalf("serving %d, saved %d, restarts %d", l.active.Load(), saved.Load(), apps.Restarts())
 	}
-	wait(t, restarted.stopped, "the replaced app to stop")
+	if closed(restarted.stopped) {
+		t.Fatal("manager stopped the app instead of leaving retirement to init")
+	}
+	restarted.exit()
 }
 
 // A candidate that passes while the active app is waiting to restart takes
@@ -179,14 +162,13 @@ func TestSwitchWhileRestartIsPending(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wait(t, first.stopped, "the crashed app to be cleaned up")
 	select {
 	case f := <-l.started:
 		t.Fatalf("restarted %s after it was replaced", f.id)
 	case <-time.After(2500 * time.Millisecond):
 	}
-	if serving(apps) != "v2" {
-		t.Fatalf("serving %q", serving(apps))
+	if l.active.Load() != candidate.handle {
+		t.Fatalf("serving %d", l.active.Load())
 	}
 }
 
@@ -242,8 +224,8 @@ func TestFailedActivationKeepsActiveApp(t *testing.T) {
 			if test.persist == nil && saved.Load() != 0 {
 				t.Fatal("saved a failed candidate")
 			}
-			if serving(apps) != "v1" || closed(first.stopped) {
-				t.Fatalf("active app changed: serving %q", serving(apps))
+			if l.active.Load() != first.handle || closed(first.stopped) {
+				t.Fatalf("active app changed: serving %d", l.active.Load())
 			}
 		})
 	}
@@ -264,8 +246,8 @@ func TestShutdownDuringHealthCheck(t *testing.T) {
 	}
 	wait(t, first.stopped, "the active app to stop")
 	wait(t, candidate.stopped, "the candidate to stop")
-	if serving(apps) != "app unavailable" {
-		t.Fatalf("still serving %q", serving(apps))
+	if l.active.Load() != 0 {
+		t.Fatalf("still serving %d", l.active.Load())
 	}
 }
 
@@ -281,9 +263,12 @@ func TestRestartReplacesTheActiveApp(t *testing.T) {
 	if second.id != "v1" || second == first {
 		t.Fatalf("restart started %q", second.id)
 	}
-	wait(t, first.stopped, "the old process to stop")
-	if apps.Restarts() != 1 || serving(apps) != "v1" {
-		t.Fatalf("after restart: %d restarts, serving %s", apps.Restarts(), serving(apps))
+	if closed(first.stopped) {
+		t.Fatal("manager stopped the old process")
+	}
+	first.exit()
+	if apps.Restarts() != 1 || l.active.Load() != second.handle {
+		t.Fatalf("after restart: %d restarts, serving %d", apps.Restarts(), l.active.Load())
 	}
 	select {
 	case extra := <-l.started:
@@ -339,25 +324,15 @@ func TestDeployEventsNameTheSigner(t *testing.T) {
 	}
 }
 
-func TestRetireAfterPublishing(t *testing.T) {
+func TestReconcileAfterManagerRestart(t *testing.T) {
 	apps, l, first, _ := booted(t)
-	retired := make(chan time.Duration, 1)
-	apps.active.Retire = func(delay time.Duration) {
-		if got := serving(apps); got != "v2" {
-			t.Errorf("route %s before retirement", got)
-		}
-		retired <- delay
-	}
-	result := activate(apps, "v2", func() error { return nil })
-	l.next(t).healthy.Store(true)
-	if err := wait(t, result, "switch"); err != nil {
-		t.Fatal(err)
-	}
-	if got := wait(t, retired, "retirement"); got != 30*time.Second {
-		t.Fatal(got)
-	}
-	if closed(first.stopped) {
-		t.Fatal("old app stopped before grace period")
+	if l.active.Load() != first.handle {
+		t.Fatal("did not restore the active app")
 	}
 	first.exit()
+	var got uint64 = first.handle
+	apps.Serve(func(id uint64, _ route.Limits) { got = id })
+	if got != 0 {
+		t.Errorf("advertised exited app %d", got)
+	}
 }

@@ -60,7 +60,7 @@ func startRelease(trust deploy.Trust, id string, candidate bool) (*live.Process,
 	address := fmt.Sprintf("127.0.0.1:%d", c.Port)
 	done := make(chan struct{})
 	go func() { <-c.done; logs.Flush(); close(done) }()
-	return &live.Process{Limits: release.Limits, Address: address, Transport: healthTransport(address), Done: done, Stop: c.stop, Retire: c.retire, Output: tail.Lines}, nil
+	return &live.Process{ID: c.ID, Limits: release.Limits, Transport: healthTransport(address), Done: done, Stop: c.stop, Output: tail.Lines}, nil
 }
 
 // healthTransport reaches the release at address for GoHost's health checks,
