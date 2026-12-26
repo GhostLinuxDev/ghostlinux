@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -80,36 +81,28 @@ func initialize(dir string, keys bool) (publicKey string, makefile bool, err err
 	}
 	encoder := json.NewEncoder(f)
 	encoder.SetIndent("", "  ")
-	writeErr := encoder.Encode(app)
-	closeErr := f.Close()
-	if writeErr != nil || closeErr != nil {
+	err = cmp.Or(encoder.Encode(app), f.Close())
+	if err != nil {
 		os.Remove(name)
-		if writeErr != nil {
-			return "", false, writeErr
-		}
-		return "", false, closeErr
+		return "", false, err
 	}
 	if keys {
 		// A new ghost.json names no secrets folder, so the key goes in the
 		// operator's.
 		secrets, err := operator.Dir()
-		if err != nil {
-			os.Remove(name)
-			return "", false, exit.Failed(err)
+		if err == nil {
+			publicKey, err = signing.Generate(secrets)
 		}
-		publicKey, err = signing.Generate(secrets)
 		if err != nil {
 			os.Remove(name)
 			return "", false, exit.Failed(err)
 		}
 	}
 	// A Makefile already there is the app's own, and is left as it is.
-	if config.Exists(filepath.Join(dir, makefileName)) {
+	path := filepath.Join(dir, makefileName)
+	if config.Exists(path) {
 		return publicKey, false, nil
 	}
-	err = os.WriteFile(filepath.Join(dir, makefileName), []byte(goMakefile), 0644)
-	if err != nil {
-		return publicKey, false, err
-	}
-	return publicKey, true, nil
+	err = os.WriteFile(path, []byte(goMakefile), 0644)
+	return publicKey, err == nil, err
 }

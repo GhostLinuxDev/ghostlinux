@@ -14,7 +14,6 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
-	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/rootkey"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
@@ -144,11 +143,7 @@ func addKey(secrets, text string, options keysOptions, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	signer, err := rootkey.OpenSigning(secrets, current, options.root, options.rootFile)
-	if err != nil {
-		return err
-	}
-	err = keylist.SignNext(secrets, current, next, signer.Key)
+	err = options.signNext(secrets, current, next)
 	if err != nil {
 		return err
 	}
@@ -169,11 +164,7 @@ func removeKey(secrets, match string, options rootOptions, root bool, out io.Wri
 	if err != nil {
 		return err
 	}
-	signer, err := rootkey.OpenSigning(secrets, current, options.root, options.rootFile)
-	if err != nil {
-		return err
-	}
-	err = keylist.SignNext(secrets, current, next, signer.Key)
+	err = options.signNext(secrets, current, next)
 	if err != nil {
 		return err
 	}

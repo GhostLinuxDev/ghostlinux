@@ -55,6 +55,15 @@ type rootOptions struct {
 	rootFile string
 }
 
+// signNext signs an edit with the root selected on the command line.
+func (options rootOptions) signNext(secrets string, current *keys.List, next keys.List) error {
+	signer, err := rootkey.OpenSigning(secrets, current, options.root, options.rootFile)
+	if err != nil {
+		return err
+	}
+	return keylist.SignNext(secrets, current, next, signer.Key)
+}
+
 // makeRoot makes the operator's first root and signs the first version of
 // the key list with it, naming the deploy key, if there is one, with the
 // scopes of a deploy key.
