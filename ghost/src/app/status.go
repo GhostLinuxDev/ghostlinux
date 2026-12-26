@@ -2,11 +2,8 @@ package app
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 	"net/http"
 	"os"
-	"path/filepath"
 	"sort"
 	"time"
 
@@ -58,7 +55,7 @@ func hostStatusOf(dir string, app config.App, host string, options hosts.Options
 	if options.JSON {
 		return status, nil
 	}
-	local, err := localBuild(dir, status)
+	local, err := appbuild.LocalBuild(dir, status)
 	if err != nil {
 		return status, err
 	}
@@ -83,22 +80,4 @@ func releaseIDs(ctx context.Context, client *nodeclient.Client) ([]string, error
 	}
 	sort.Strings(ids)
 	return ids, nil
-}
-
-// localBuild returns the ID on the node whose status is given of the
-// release in the app's bin folder, or "" when there is none.
-func localBuild(dir string, status nodeclient.Status) (string, error) {
-	data, err := os.ReadFile(filepath.Join(dir, "bin", "manifest.json"))
-	if os.IsNotExist(err) {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	var manifest appbuild.Manifest
-	err = json.Unmarshal(data, &manifest)
-	if err != nil {
-		return "", fmt.Errorf("read local release manifest: %w", err)
-	}
-	return manifest.IDOn(status), nil
 }

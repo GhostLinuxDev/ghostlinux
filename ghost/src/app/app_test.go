@@ -13,9 +13,6 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
-	"io"
-	"mime"
-	"mime/multipart"
 	"net"
 	"net/http"
 	"os"
@@ -200,34 +197,6 @@ func mustEnvelope(t *testing.T, secrets string) keys.Envelope {
 		t.Fatal(err)
 	}
 	return envelope
-}
-
-// readUpload reads a multipart upload and returns its fields, appending their names to order if given.
-func readUpload(t *testing.T, contentType string, body io.Reader, order *[]string) map[string]string {
-	t.Helper()
-	_, params, err := mime.ParseMediaType(contentType)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fields := map[string]string{}
-	parts := multipart.NewReader(body, params["boundary"])
-	for {
-		part, err := parts.NextPart()
-		if err == io.EOF {
-			return fields
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		data, err := io.ReadAll(part)
-		if err != nil {
-			t.Fatal(err)
-		}
-		fields[part.FormName()] = string(data)
-		if order != nil {
-			*order = append(*order, part.FormName())
-		}
-	}
 }
 
 // bzImage returns a file that passes for a kernel, with content.

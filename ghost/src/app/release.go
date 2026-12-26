@@ -3,8 +3,6 @@ package app
 import (
 	"bufio"
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/artifact"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
@@ -430,17 +429,11 @@ func readReleaseHashes(log, dir string) ([]release.File, error) {
 			return nil, fmt.Errorf("%s names %q", log, name)
 		}
 		path := filepath.Join(dir, name)
-		f, err := os.Open(path)
+		size, sum, err := artifact.HashFile(path)
 		if err != nil {
 			return nil, err
 		}
-		sum := sha256.New()
-		size, err := io.Copy(sum, f)
-		f.Close()
-		if err != nil {
-			return nil, err
-		}
-		if hex.EncodeToString(sum.Sum(nil)) != hash {
+		if sum != hash {
 			return nil, fmt.Errorf("%s is not the file %s names; it changed since that build", path, log)
 		}
 		files = append(files, release.File{Name: name, SHA256: hash, Size: size})

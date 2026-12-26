@@ -796,29 +796,7 @@ func TestDeploy(t *testing.T) {
 			}
 		}
 	})
-	// The signed manifest goes before the executable, so that a node can take
-	// the executable's limit from it, and the executable is read from its file.
-	t.Run("upload body", func(t *testing.T) {
-		binary := filepath.Join(t.TempDir(), "app")
-		err := os.WriteFile(binary, []byte("the app"), 0755)
-		if err != nil {
-			t.Fatal(err)
-		}
-		files := releaseFiles{binary: binary, manifest: []byte("{}"), signature: []byte("sig")}
-		body, contentType, err := releaseBody(files)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer body.Close()
-		var fields []string
-		sent := readUpload(t, contentType, body, &fields)
-		if strings.Join(fields, " ") != "manifest signature app" {
-			t.Fatalf("fields sent in the order %v", fields)
-		}
-		if sent["manifest"] != "{}" || sent["signature"] != "sig" || sent["app"] != "the app" {
-			t.Fatalf("sent %q", sent)
-		}
-	})
+
 }
 
 func TestRollback(t *testing.T) {
@@ -925,7 +903,7 @@ func TestStatus(t *testing.T) {
 	})
 	t.Run("local build", func(t *testing.T) {
 		dir := t.TempDir()
-		local, err := localBuild(dir, nodeclient.Status{})
+		local, err := appbuild.LocalBuild(dir, nodeclient.Status{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -940,7 +918,7 @@ func TestStatus(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		local, err = localBuild(dir, nodeclient.Status{})
+		local, err = appbuild.LocalBuild(dir, nodeclient.Status{})
 		if err != nil {
 			t.Fatal(err)
 		}

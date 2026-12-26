@@ -1,15 +1,7 @@
 package app
 
 import (
-	"bytes"
-	"context"
-	"crypto/ed25519"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"fmt"
-	"io"
-	"mime/multipart"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -17,6 +9,7 @@ import (
 	"syscall"
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/appbuild"
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/artifact"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/hosts"
@@ -39,23 +32,17 @@ func runDeploy(dir string, app config.App, options hosts.Options, choice deployO
 		return err
 	}
 	bin := filepath.Join(dir, "bin")
-	if err := os.MkdirAll(bin, 0755); err != nil {
-		return err
-	}
-	lock, err := os.OpenFile(filepath.Join(bin, ".deploy.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	lock, err := artifact.Lock(bin, ".deploy.lock", syscall.LOCK_EX|syscall.LOCK_NB)
 	if err != nil {
-		return err
-	}
-	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		return fmt.Errorf("lock deploy: %w", err)
 	}
+	defer lock.Close()
 	if !choice.noBuild {
 		if _, err := appbuild.Build(dir, app, false, options.Verbose); err != nil {
 			return err
 		}
 	}
-	files, manifest, err := readRelease(bin, app)
+	files, manifest, err := appbuild.ReadRelease(bin, app)
 	if err != nil {
 		return err
 	}
@@ -119,14 +106,6 @@ func runDeploy(dir string, app config.App, options hosts.Options, choice deployO
 	return deployErr
 }
 
-// releaseFiles are a signed release: the path of its executable, which is
-// read as it is uploaded and never held in memory, and its manifest and
-// signature.
-type releaseFiles struct {
-	binary              string
-	manifest, signature []byte
-}
-
 // deployOptions are ghost deploy's own options.
 type deployOptions struct {
 	// noBuild deploys the signed release already built, in place of building
@@ -138,7 +117,7 @@ type deployOptions struct {
 	dryRun bool
 }
 
-func deployTo(dir string, app config.App, host string, files releaseFiles, manifest appbuild.Manifest, options hosts.Options, choice deployOptions) (nodeclient.Status, error) {
+func deployTo(dir string, app config.App, host string, files nodeclient.ReleaseFiles, manifest appbuild.Manifest, options hosts.Options, choice deployOptions) (nodeclient.Status, error) {
 	var status nodeclient.Status
 	client, ctx, cleanup, err := options.Open(app, host)
 	if err != nil {
@@ -224,7 +203,7 @@ func deployTo(dir string, app config.App, host string, files releaseFiles, manif
 	hasRelease := slices.ContainsFunc(releases, func(r nodeclient.Release) bool { return r.SHA256 == release })
 	path := "/v1/releases/" + release
 	if !hasRelease {
-		if err := upload(ctx, client, path, files); err != nil {
+		if err := client.Upload(ctx, path, files); err != nil {
 			return status, err
 		}
 		if !options.JSON {
@@ -267,35 +246,6 @@ func deployTo(dir string, app config.App, host string, files releaseFiles, manif
 	return status, nil
 }
 
-func readRelease(bin string, app config.App) (releaseFiles, appbuild.Manifest, error) {
-	files := releaseFiles{binary: filepath.Join(bin, "app")}
-	var manifest appbuild.Manifest
-	for _, file := range []struct {
-		name string
-		data *[]byte
-	}{{"manifest.json", &files.manifest}, {"manifest.sig", &files.signature}} {
-		data, err := os.ReadFile(filepath.Join(bin, file.name))
-		if err != nil {
-			return files, manifest, fmt.Errorf("read signed artifact %s: %w", file.name, err)
-		}
-		*file.data = data
-	}
-	if err := json.Unmarshal(files.manifest, &manifest); err != nil {
-		return files, manifest, fmt.Errorf("decode release manifest: %w", err)
-	}
-	size, sum, err := hashFile(files.binary)
-	if err != nil {
-		return files, manifest, fmt.Errorf("read signed artifact app: %w", err)
-	}
-	if manifest.Schema != 1 || manifest.App != app.Name || manifest.Kind != app.Kind || !slices.Equal(manifest.Helpers, app.Helpers) ||
-		manifest.MaxRequestBytes != app.MaxRequestBytes || manifest.RequestTimeout != app.RequestTimeout ||
-		manifest.MaxReleaseMB != app.MaxReleaseMB || manifest.Size != size ||
-		manifest.SHA256 != sum || len(files.signature) != ed25519.SignatureSize {
-		return files, manifest, fmt.Errorf("signed artifacts do not match the app and manifest; run ghost build")
-	}
-	return files, manifest, nil
-}
-
 // checkReleaseLimitOn refuses a release whose max_release_mb the host
 // would not take: one larger than the host allows, or any to a GoHost from
 // before releases could set it, which would take the release for another.
@@ -307,69 +257,4 @@ func checkReleaseLimitOn(host string, manifest appbuild.Manifest, status nodecli
 		return fmt.Errorf("%s runs a GoHost that does not take max_release_mb from %s; upgrade it first", host, config.FileName)
 	}
 	return fmt.Errorf("%s takes max_release_mb up to %d, less than %s asks for", host, status.MaxReleaseMB, config.FileName)
-}
-
-// hashFile returns the size of the file at path and its SHA-256, as hex.
-func hashFile(path string) (int64, string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return 0, "", err
-	}
-	defer f.Close()
-	hash := sha256.New()
-	size, err := io.Copy(hash, f)
-	if err != nil {
-		return 0, "", err
-	}
-	return size, hex.EncodeToString(hash.Sum(nil)), nil
-}
-
-// upload sends a release to path, reading its executable from disk as it
-// goes. The node checks the executable against the signed manifest, so one
-// changed since readRelease is refused there.
-func upload(ctx context.Context, client *nodeclient.Client, path string, files releaseFiles) error {
-	body, contentType, err := releaseBody(files)
-	if err != nil {
-		return fmt.Errorf("read signed artifact app: %w", err)
-	}
-	defer body.Close()
-	return client.Request(ctx, http.MethodPut, path, contentType, body, nil)
-}
-
-// releaseBody returns the multipart body of a release upload and its
-// content type. The signed manifest goes first, so a node can take the
-// executable's limit from its max_release_mb before the executable arrives,
-// and the executable is read from its file as the body is read.
-func releaseBody(files releaseFiles) (*nodeclient.FileBody, string, error) {
-	var framing bytes.Buffer
-	writer := multipart.NewWriter(&framing)
-	for _, file := range []struct {
-		field, name string
-		data        []byte
-	}{{"manifest", "manifest.json", files.manifest}, {"signature", "manifest.sig", files.signature}} {
-		part, err := writer.CreateFormFile(file.field, file.name)
-		if err != nil {
-			return nil, "", err
-		}
-		_, err = part.Write(file.data)
-		if err != nil {
-			return nil, "", err
-		}
-	}
-	_, err := writer.CreateFormFile("app", "app")
-	if err != nil {
-		return nil, "", err
-	}
-	head := bytes.Clone(framing.Bytes())
-	framing.Reset()
-	err = writer.Close()
-	if err != nil {
-		return nil, "", err
-	}
-	tail := bytes.Clone(framing.Bytes())
-	body, err := nodeclient.NewFileBody(files.binary, head, tail)
-	if err != nil {
-		return nil, "", err
-	}
-	return body, writer.FormDataContentType(), nil
 }

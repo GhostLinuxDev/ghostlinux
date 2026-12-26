@@ -2,14 +2,11 @@ package appbuild
 
 import (
 	"crypto/ed25519"
-	"crypto/sha256"
 	"debug/buildinfo"
 	"debug/elf"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/artifact"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
@@ -44,17 +42,11 @@ func Build(dir string, app config.App, noSign, verbose bool) (Manifest, error) {
 	}
 
 	bin := filepath.Join(dir, "bin")
-	if err := os.MkdirAll(bin, 0755); err != nil {
-		return manifest, err
-	}
-	lock, err := os.OpenFile(filepath.Join(bin, ".build.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	lock, err := artifact.Lock(bin, ".build.lock", syscall.LOCK_EX)
 	if err != nil {
 		return manifest, err
 	}
 	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
-		return manifest, err
-	}
 	work, err := os.MkdirTemp(bin, ".build-")
 	if err != nil {
 		return manifest, err
@@ -214,17 +206,11 @@ func appChanged(dir string) (bool, error) {
 // that built it when it is a Go program.
 func describeRelease(path, name string) (Manifest, error) {
 	manifest := Manifest{Schema: 1, App: name, BuiltAt: time.Now().UTC()}
-	file, err := os.Open(path)
+	var err error
+	manifest.Size, manifest.SHA256, err = artifact.HashFile(path)
 	if err != nil {
 		return manifest, err
 	}
-	defer file.Close()
-	hash := sha256.New()
-	manifest.Size, err = io.Copy(hash, file)
-	if err != nil {
-		return manifest, err
-	}
-	manifest.SHA256 = hex.EncodeToString(hash.Sum(nil))
 	// An app in another language has no Go build information.
 	info, err := buildinfo.ReadFile(path)
 	if err == nil {
