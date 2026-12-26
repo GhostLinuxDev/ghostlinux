@@ -41,6 +41,9 @@ const (
 // configDir, which the user uid owns and may only read, and returns that
 // folder. The release sees the folder at appConfigDir.
 func StageConfig(source string, uid int) (string, error) {
+	if source == "" {
+		return "", nil
+	}
 	data, err := os.ReadFile(source)
 	if err != nil {
 		return "", err

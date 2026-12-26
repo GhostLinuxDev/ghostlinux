@@ -1,6 +1,6 @@
 //go:build linux
 
-package app
+package network
 
 import (
 	"fmt"
@@ -10,10 +10,10 @@ import (
 	"unsafe"
 )
 
-// bringUpLoopback makes 127.0.0.1 usable. GoHost reaches an app on a loopback
+// BringUpLoopback makes 127.0.0.1 usable. GoHost reaches an app on a loopback
 // port, and nothing else on the node configures the interface. The kernel
 // usually brings it up while configuring eth0, so this is mostly a safeguard.
-func bringUpLoopback() error {
+func BringUpLoopback() error {
 	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_DGRAM, 0)
 	if err != nil {
 		return err

@@ -25,22 +25,15 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/bootdisk"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/certs"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/live"
-	"github.com/ghostlinuxdev/ghostlinux/gohost/src/logbuffer"
+	"github.com/ghostlinuxdev/ghostlinux/gohost/src/network"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/proxyhost"
-	"github.com/ghostlinuxdev/ghostlinux/gohost/src/sandbox"
-	"github.com/ghostlinuxdev/ghostlinux/gohost/src/uids"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/contact"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/events"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/update"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
 )
-
-// appName is the app this node runs, from its settings. It is empty until
-// the node has them.
-var appName atomic.Pointer[string]
 
 // nodeSettings are the node's settings, once it has them.
 var nodeSettings atomic.Pointer[settings.Node]
@@ -70,34 +63,7 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 	loadNodeIdentity()
 	keyring := loadKeyring()
 	apps := live.New(ctx, func(id string, candidate bool) (*live.Process, error) {
-		// Checked at every start, not only on upload, so a release whose
-		// files changed on the disk does not run.
-		trust := deploy.Trust{Keyring: keyring}
-		if name := appName.Load(); name != nil {
-			trust.App = *name
-		}
-		release, err := trust.Release(bootdisk.Root, id)
-		if err != nil {
-			return nil, fmt.Errorf("verify release %s: %w", id, err)
-		}
-		helpers, err := selectHelpers(release.Helpers, keyring)
-		if err != nil {
-			return nil, fmt.Errorf("start release %s: %w", id, err)
-		}
-		// The volume is the host's, named in the deploy, not the release's.
-		// Mounted here, by GoHost, so that a release does not start without
-		// it: starting with no data would be worse.
-		volume, err := bootdisk.MountVolume(bootdisk.Root, candidate, uids.App)
-		if err != nil {
-			return nil, fmt.Errorf("start release %s: %w", id, err)
-		}
-		process, err := launchApp(id, deploy.ConfigPath(bootdisk.Root, candidate), volume, helpers, output)
-		if err != nil {
-			return nil, err
-		}
-		// The proxy applies these to requests once it routes to the release.
-		process.Limits = release.Limits
-		return process, nil
+		return live.Start(deploy.Trust{App: settingsApp(), Keyring: keyring}, id, candidate, output)
 	})
 	defer apps.Shutdown()
 	// store is the app's release store, made below.
@@ -310,7 +276,7 @@ func kernelRelease() string {
 // logs go, and the proxy on port 443, which answers 503 until an app runs.
 // It runs once, at boot, or when ghost enrol sends a new node its settings.
 func applySettings(ctx context.Context, stop context.CancelFunc, output io.Writer, apps *live.Apps, node settings.Node) error {
-	appName.Store(&node.App)
+
 	if node.Debug {
 		// GoHost's request logging and the app both read this.
 		os.Setenv("GOHOST_APP_DEBUG", "1")
@@ -323,20 +289,7 @@ func applySettings(ctx context.Context, stop context.CancelFunc, output io.Write
 			log.Printf("GoHost init: set hostname: %v", err)
 		}
 	}
-	if node.Private != "" {
-		// Before the events below, since the log URL may be on the private network.
-		prefix, err := settings.ParsePrivate(node.Private)
-		if err == nil {
-			err = configurePrivate(prefix)
-		}
-		if err != nil {
-			log.Printf("GoHost network: no private address: %v", err)
-		} else {
-			log.Printf("GoHost network: private IPv4 %s %s", privateCard, prefix)
-		}
-	}
-	// GoHost's events are printed, and also sent to the log URL if there is
-	// one, under a source and with a key of GoHost's own for each app.
+	network.ConfigurePrivate(node.Private)
 	options := events.Options{
 		URL:    node.LogURL,
 		Key:    node.LogKey,
@@ -358,9 +311,7 @@ func applySettings(ctx context.Context, stop context.CancelFunc, output io.Write
 		log.Printf("GoHost events: sending to %s", node.LogURL)
 	}
 	events.Send(events.Event{Level: events.LevelInfo, Event: "gohost.started", Message: "GoHost started"})
-	if ip := guestIPv4(); ip != "" {
-		os.Setenv("GOHOST_APP_IPV4", ip)
-	}
+	network.SetAppIPv4()
 	// A node reached by IP address serves the certificate its deploy API
 	// serves. Every other gets Let's Encrypt's.
 	var certificate func(*tls.ClientHelloInfo) (*tls.Certificate, error)
@@ -382,31 +333,6 @@ func applySettings(ctx context.Context, stop context.CancelFunc, output io.Write
 	runningProxy.Store(routes)
 	apps.SetRouter(routes)
 	return nil
-}
-
-// selectHelpers returns the release to mount for each helper an app's
-// release lists, as name:release, after checking it as a service's release
-// is checked at every start. An app does not start without a helper it lists.
-func selectHelpers(listed []string, keyring *keys.Keyring) ([]string, error) {
-	var helpers []string
-	for _, name := range listed {
-		// A helper's store is among the services', and its signed manifest
-		// says that it is a helper: a service is never mounted as one.
-		root := filepath.Join(bootdisk.Services, name)
-		id, err := deploy.Selected(root)
-		if errors.Is(err, deploy.ErrNoRelease) {
-			return nil, fmt.Errorf("the release lists the helper %s, which this node does not have", name)
-		}
-		if err == nil {
-			trust := deploy.Trust{App: name, Kind: deploy.KindHelper, Keyring: keyring}
-			err = trust.Verify(root, id)
-		}
-		if err != nil {
-			return nil, fmt.Errorf("helper %s: %w", name, err)
-		}
-		helpers = append(helpers, name+":"+id)
-	}
-	return helpers, nil
 }
 
 // restartForHelper starts the app again when its running release lists the
@@ -447,77 +373,6 @@ func bootRelease(apps *live.Apps) error {
 	}
 	events.Send(events.Event{Level: events.LevelInfo, Event: "supervisor.app_started", Message: "App started", Release: id})
 	return nil
-}
-
-// exitOutputLines is how many of an app's last lines are reported when it
-// exits unexpectedly or is rejected.
-const exitOutputLines = 12
-
-// launchApp starts a release, with a copy of the config file at config when
-// that is not empty, which the release may read for configLife after it
-// starts. The app listens on a loopback port of its own, passed in PORT, so it
-// needs no code for GoHost and a candidate can start beside the running
-// release. volume is the attached volume it names, or "". helpers are the
-// helper releases it may run, each as name:release.
-func launchApp(id, config, volume string, helpers []string, console io.Writer) (*live.Process, error) {
-	staged := ""
-	if config != "" {
-		var err error
-		staged, err = sandbox.StageConfig(config, uids.App)
-		if err != nil {
-			return nil, fmt.Errorf("provide app config: %w", err)
-		}
-	}
-	// The config folder and the volume are always given, empty for none, so
-	// that the helpers follow them.
-	port, err := freeLoopbackPort()
-	if err != nil {
-		os.RemoveAll(staged)
-		return nil, err
-	}
-	address := loopback(port)
-	cmd := sandbox.App(id, staged, volume, helpers)
-	cmd.Env = appEnvironment(port)
-
-	// Routine app output goes to the console only. The last lines are kept so
-	// that an unexpected exit or a rejected release can report them.
-	// Stdout and Stderr must be the same writer so that one goroutine copies both.
-	tail := logbuffer.New(exitOutputLines)
-	logs := tail.Writer("")
-	output := io.MultiWriter(logs, console)
-	cmd.Stdout, cmd.Stderr = output, output
-	err = cmd.Start()
-	if err != nil {
-		os.RemoveAll(staged)
-		return nil, err
-	}
-	done := make(chan struct{})
-	go func() {
-		err := cmd.Wait()
-		logs.Flush()
-		if err != nil {
-			log.Printf("GoHost app %s: %v", id, err)
-		}
-		close(done)
-	}()
-	if staged != "" {
-		go sandbox.ExpireConfig(staged, done)
-	}
-	stop := func() { agent.Stop("app", cmd, done, agent.ShutdownWait) }
-	return &live.Process{Address: address, Transport: healthTransport(address), Done: done, Stop: stop, Output: tail.Lines}, nil
-}
-
-// healthTransport reaches the release at address for GoHost's health checks,
-// whatever host a check names. The proxy has its own transport for requests.
-func healthTransport(address string) *http.Transport {
-	dialer := &net.Dialer{Timeout: 5 * time.Second}
-	return &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return dialer.DialContext(ctx, "tcp", address)
-		},
-		ResponseHeaderTimeout: 10 * time.Second,
-		IdleConnTimeout:       90 * time.Second,
-	}
 }
 
 // updateClient returns the HTTP client the update client fetches with: the

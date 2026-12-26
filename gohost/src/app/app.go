@@ -9,18 +9,18 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"net"
 	"os"
 	"os/exec"
 	"os/signal"
-	"strconv"
 	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/agent"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/bootdisk"
+	"github.com/ghostlinuxdev/ghostlinux/gohost/src/live"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/logbuffer"
+	"github.com/ghostlinuxdev/ghostlinux/gohost/src/network"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/sandbox"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/events"
 )
@@ -70,7 +70,7 @@ func bootConsole() io.Writer {
 // runApp runs a node from its boot disk. An image booted with no disk, as
 // make check and make check-dhcp boot one, runs the app built into it instead.
 func runApp(ctx context.Context, stop context.CancelFunc, output io.Writer) {
-	err := bringUpLoopback()
+	err := network.BringUpLoopback()
 	if err != nil {
 		log.Printf("GoHost network: %v", err)
 	}
@@ -88,9 +88,7 @@ func runApp(ctx context.Context, stop context.CancelFunc, output io.Writer) {
 	if err != nil {
 		log.Printf("GoHost init: events: %v", err)
 	}
-	if ip := guestIPv4(); ip != "" {
-		os.Setenv("GOHOST_APP_IPV4", ip)
-	}
+	network.SetAppIPv4()
 	supervise(ctx, output)
 }
 
@@ -112,27 +110,12 @@ func halt(what string, command int) {
 	}
 }
 
-// freeLoopbackPort picks a port for an app process to listen on. Each process
-// gets its own, so a candidate can start beside the running release.
-func freeLoopbackPort() (string, error) {
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		return "", err
-	}
-	defer listener.Close()
-	return strconv.Itoa(listener.Addr().(*net.TCPAddr).Port), nil
-}
-
-func loopback(port string) string {
-	return net.JoinHostPort("127.0.0.1", port)
-}
-
 // supervise runs the app built into the image.
 func supervise(ctx context.Context, output io.Writer) {
 	for ctx.Err() == nil {
 		app := exec.Command("/app/app")
 		app.Dir = "/app"
-		app.Env = appEnvironment("")
+		app.Env = live.Environment("")
 		app.Stdout = os.Stdout
 		app.Stderr = os.Stderr
 		if os.Getenv("GOHOST_APP_DEBUG") == "1" {

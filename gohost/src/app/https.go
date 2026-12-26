@@ -5,13 +5,12 @@ package app
 import (
 	"fmt"
 	"log"
-	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"syscall"
 
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/bootdisk"
+	"github.com/ghostlinuxdev/ghostlinux/gohost/src/network"
 )
 
 // prepareSystem mounts /proc and writes the resolvers DHCP supplied to
@@ -21,7 +20,7 @@ func prepareSystem() error {
 	if err != nil {
 		return fmt.Errorf("mount proc: %w", err)
 	}
-	err = configureDNS()
+	err = network.ConfigureDNS()
 	if err != nil {
 		log.Printf("GoHost init: %v", err)
 	}
@@ -52,57 +51,4 @@ func useTLSCache() error {
 		return fmt.Errorf("mount TLS cache: %w", err)
 	}
 	return nil
-}
-
-func guestIPv4() string {
-	debug := os.Getenv("GOHOST_APP_DEBUG") == "1"
-	interfaces, err := net.Interfaces()
-	if err != nil {
-		log.Printf("GoHost network: list interfaces: %v", err)
-		return ""
-	}
-	var addresses []string
-	var selected string
-	for _, iface := range interfaces {
-		if iface.Flags&net.FlagLoopback != 0 {
-			continue
-		}
-		assigned, err := iface.Addrs()
-		if err != nil {
-			log.Printf("GoHost network: read %s addresses: %v", iface.Name, err)
-			continue
-		}
-		for _, addr := range assigned {
-			if ip, _, err := net.ParseCIDR(addr.String()); err == nil && ip.To4() != nil {
-				addresses = append(addresses, iface.Name+" "+addr.String())
-				if selected == "" || iface.Name == "eth0" {
-					selected = ip.String()
-				}
-			}
-		}
-	}
-	if debug && len(addresses) == 0 {
-		log.Print("GoHost network: no non-loopback IPv4 address")
-	} else if debug {
-		log.Printf("GoHost network: IPv4 %s", strings.Join(addresses, ", "))
-	}
-	return selected
-}
-
-func configureDNS() error {
-	config, err := os.ReadFile("/proc/net/pnp")
-	if err != nil {
-		return fmt.Errorf("read DHCP DNS settings: %w", err)
-	}
-	var resolv strings.Builder
-	for _, line := range strings.Split(string(config), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) == 2 && fields[0] == "nameserver" && net.ParseIP(fields[1]) != nil {
-			fmt.Fprintf(&resolv, "nameserver %s\n", fields[1])
-		}
-	}
-	if resolv.Len() == 0 {
-		return fmt.Errorf("DHCP supplied no DNS resolver")
-	}
-	return os.WriteFile("/etc/resolv.conf", []byte(resolv.String()), 0644)
 }
