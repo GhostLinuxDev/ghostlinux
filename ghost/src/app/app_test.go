@@ -31,7 +31,7 @@ func TestMain(m *testing.M) {
 	nodeclient.Dial = func(_ context.Context, network, address string) (net.Conn, error) {
 		return nil, fmt.Errorf("unexpected test connection to %s %s", network, address)
 	}
-	restartPoll, upgradePoll = time.Millisecond, time.Millisecond
+	nodeclient.RestartPoll = time.Millisecond
 	projectReleases = githubtest.New()
 	testenv.Main(m)
 }

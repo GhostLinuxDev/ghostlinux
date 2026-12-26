@@ -1,10 +1,7 @@
 package app
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
-	"mime/multipart"
 	"net/http"
 	"os"
 	"strings"
@@ -17,9 +14,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/keylist"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/report"
-	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/systemrelease"
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
 )
@@ -50,7 +45,7 @@ func runUpgrade(dir string, app config.App, options hosts.Options, choice upgrad
 	if app.Background() {
 		return exit.Usage(fmt.Errorf("run ghost upgrade from the folder of the node's app, not of a %s", app.What()))
 	}
-	hosts, err := options.Targets(app)
+	names, err := options.Targets(app)
 	if err != nil {
 		return err
 	}
@@ -75,7 +70,7 @@ func runUpgrade(dir string, app config.App, options hosts.Options, choice upgrad
 		defer os.RemoveAll(fetched)
 		manifest := ""
 		if version.IsZero() {
-			version, manifest, err = channelRelease(app, hosts, options, fetched)
+			version, manifest, err = channelRelease(app, names, options, fetched)
 			if err != nil {
 				return err
 			}
@@ -94,21 +89,14 @@ func runUpgrade(dir string, app config.App, options hosts.Options, choice upgrad
 			pair.Initramfs.Path, report.Short(pair.Initramfs.Hash), len(pair.Initramfs.Data))
 	}
 
-	return runHosts(hosts, options.JSON, func(host string) (upgradeResult, error) {
-		result, err := upgradeHost(app, host, pair, options)
-		if err == nil && !options.JSON {
-			printUpgrade(host, result)
-		}
-		return result, err
+	return hosts.Run(names, options.JSON, func(host string) (report.Upgrade, error) {
+		return upgradeHost(app, host, pair, options)
 	})
 }
 
 // projectReleases is where ghost upgrade fetches releases and channel files.
 // A test replaces it.
 var projectReleases systemrelease.Host = github.Releases{Repo: github.Project}
-
-// upgradePoll is how often ghost asks a restarting node for its status.
-var upgradePoll = time.Second
 
 // upgradeOptions are ghost upgrade's own options. With none, it sends the
 // release the hosts' channel names.
@@ -119,33 +107,6 @@ type upgradeOptions struct {
 	// initramfs name other files to send in place of either.
 	local             bool
 	kernel, initramfs string
-}
-
-// upgradeResult is what ghost upgrade reports for one host.
-type upgradeResult struct {
-	Host string `json:"host"`
-	// Release names what was sent: release 2026.12.4, or build
-	// local-3f2a9c81d0e4.
-	Release string `json:"release"`
-	// GoHost is the SHA-256 of the GoHost executable the node runs, and
-	// Previous the one it ran before. They are equal when the initramfs
-	// changed something else, such as the CA bundle.
-	GoHost   string `json:"gohost"`
-	Previous string `json:"previous,omitempty"`
-	// Initramfs is the SHA-256 of the boot file the node started from.
-	Initramfs string `json:"initramfs"`
-	// Kernel is the SHA-256 of the kernel the node started from, and
-	// PreviousKernel the one it ran before.
-	Kernel         string `json:"kernel,omitempty"`
-	PreviousKernel string `json:"previous_kernel,omitempty"`
-	// KernelRelease is the release the running kernel gives, such as 7.3.7,
-	// and PreviousKernelRelease the one before.
-	KernelRelease         string `json:"kernel_release,omitempty"`
-	PreviousKernelRelease string `json:"previous_kernel_release,omitempty"`
-	// Restarted is false when the node already ran these files.
-	Restarted bool `json:"restarted"`
-	// Times says how long the restart took.
-	Times *nodeclient.RestartTimes `json:"times,omitempty"`
 }
 
 // channelRelease returns the release the channel of every host names, and
@@ -194,31 +155,10 @@ func readHostStatus(app config.App, host string, options hosts.Options) (nodecli
 	return client.Status(ctx)
 }
 
-// printUpgrade says what ghost upgrade did to one host.
-func printUpgrade(host string, result upgradeResult) {
-	if !result.Restarted {
-		fmt.Printf("%s: already runs %s. Nothing to upgrade.\n", host, result.Release)
-		return
-	}
-	gohost := fmt.Sprintf("GoHost %s, which was %s", report.Short(result.GoHost), report.Short(result.Previous))
-	if result.GoHost == result.Previous {
-		gohost = fmt.Sprintf("GoHost unchanged at %s", report.Short(result.GoHost))
-	}
-	kernel := fmt.Sprintf("kernel %s, which was %s", report.KernelName(result.KernelRelease, report.Short(result.Kernel)),
-		report.KernelName(result.PreviousKernelRelease, report.Short(result.PreviousKernel)))
-	if result.Kernel == result.PreviousKernel {
-		kernel = fmt.Sprintf("kernel unchanged at %s", report.KernelName(result.KernelRelease, report.Short(result.Kernel)))
-	}
-	fmt.Printf("%s: restarted with %s: %s, and %s.\n", host, result.Release, gohost, kernel)
-	if result.Times != nil {
-		fmt.Printf("%s: %s.\n", host, result.Times)
-	}
-}
-
 // upgradeHost sends pair's manifest, kernel and initramfs to one host, which
 // boots them once together, and waits for it to come back running both.
-func upgradeHost(app config.App, host string, pair systemrelease.Pair, options hosts.Options) (upgradeResult, error) {
-	result := upgradeResult{Host: host, Release: pair.Name}
+func upgradeHost(app config.App, host string, pair systemrelease.Pair, options hosts.Options) (report.Upgrade, error) {
+	result := report.Upgrade{Host: host, Release: pair.Name}
 	client, ctx, cleanup, err := options.Open(app, host)
 	if err != nil {
 		return result, err
@@ -232,35 +172,7 @@ func upgradeHost(app config.App, host string, pair systemrelease.Pair, options h
 	if before.Kernel == pair.Kernel.Hash && before.Initramfs == pair.Initramfs.Hash {
 		return result, nil
 	}
-	key, err := signing.Load(app.Secrets)
-	if err != nil {
-		return result, exit.Failed(err)
-	}
-	statement, err := intent.SignSystem(key, intent.System{Component: intent.ComponentRelease, SHA256: release.HashFile(pair.Manifest),
-		Size: int64(len(pair.Manifest)), Nonce: before.Nonce})
-	if err != nil {
-		return result, err
-	}
-	signed, err := json.Marshal(statement)
-	if err != nil {
-		return result, err
-	}
-	var body bytes.Buffer
-	writer := multipart.NewWriter(&body)
-	for _, field := range []struct {
-		name string
-		data []byte
-	}{{"manifest", pair.Manifest}, {"kernel", pair.Kernel.Data}, {"initramfs", pair.Initramfs.Data}, {"statement", signed}} {
-		part, err := writer.CreateFormFile(field.name, field.name)
-		if err != nil {
-			return result, err
-		}
-		_, err = part.Write(field.data)
-		if err != nil {
-			return result, err
-		}
-	}
-	err = writer.Close()
+	body, contentType, err := pair.UploadBody(app.Secrets, before.Nonce)
 	if err != nil {
 		return result, err
 	}
@@ -270,7 +182,7 @@ func upgradeHost(app config.App, host string, pair systemrelease.Pair, options h
 	// Any boot after the request was sent is the restart, however soon the
 	// node restarts after it answers.
 	sent := time.Now()
-	err = client.Request(ctx, http.MethodPut, "/v1/system/release", writer.FormDataContentType(), &body, nil)
+	err = client.Request(ctx, http.MethodPut, "/v1/system/release", contentType, body, nil)
 	if err != nil && strings.Contains(err.Error(), "has no version") {
 		return result, fmt.Errorf("the node's GoHost is too old to take a local build: upgrade it to a release first, with ghost upgrade or ghost upgrade --release: %w", err)
 	}
@@ -282,7 +194,7 @@ func upgradeHost(app config.App, host string, pair systemrelease.Pair, options h
 
 	// The node runs the pair only once it reports both files. One that
 	// answers from a new boot and reports either old file fell back.
-	after, err := client.WaitForRestart(ctx, sent, upgradePoll)
+	after, err := client.WaitForRestart(ctx, sent, nodeclient.RestartPoll)
 	if err != nil {
 		return result, exit.Timeout(fmt.Errorf("the node took %s, but did not come back running it within %s: %w", pair.Name, options.Timeout, err))
 	}

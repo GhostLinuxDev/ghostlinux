@@ -25,29 +25,14 @@ func runRestart(app config.App, options hosts.Options) error {
 	if err != nil {
 		return err
 	}
-	return runHosts(names, options.JSON, func(host string) (restartResult, error) {
-		result, err := restartHost(app, host, options)
-		if err == nil && !options.JSON {
-			fmt.Printf("%s: %s.\n", host, result.Times)
-		}
-		return result, err
+	return hosts.Run(names, options.JSON, func(host string) (report.Restart, error) {
+		return restartHost(app, host, options)
 	})
 }
 
-// restartResult is what ghost restart reports for one host.
-type restartResult struct {
-	Host  string                  `json:"host"`
-	Times nodeclient.RestartTimes `json:"times"`
-}
-
-// restartPoll is how often ghost asks a restarting node for its status,
-// each time on a new connection, of which the node allows one address a few
-// in a minute. The first question waits twice as long.
-var restartPoll = time.Second
-
 // restartHost restarts one host and waits for it to come back.
-func restartHost(app config.App, host string, options hosts.Options) (restartResult, error) {
-	result := restartResult{Host: host}
+func restartHost(app config.App, host string, options hosts.Options) (report.Restart, error) {
+	result := report.Restart{Host: host}
 	client, ctx, cleanup, err := options.Open(app, host)
 	if err != nil {
 		return result, err
@@ -76,7 +61,7 @@ func restartHost(app config.App, host string, options hosts.Options) (restartRes
 		return result, err
 	}
 	agreed := time.Now()
-	after, err := client.WaitForRestart(ctx, sent, restartPoll)
+	after, err := client.WaitForRestart(ctx, sent, nodeclient.RestartPoll)
 	if err != nil {
 		return result, exit.Timeout(fmt.Errorf("the node agreed to restart, but did not come back within %s: %w", options.Timeout, err))
 	}

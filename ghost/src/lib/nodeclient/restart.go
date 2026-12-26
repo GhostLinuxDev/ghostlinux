@@ -61,6 +61,9 @@ func seconds(milliseconds int64) float64 {
 	return float64(milliseconds) / 1000
 }
 
+// RestartPoll is shared by restart and upgrade. The first check waits twice as long.
+var RestartPoll = time.Second
+
 // WaitForRestart asks the node for its status until it answers from a boot
 // that started after since, and returns it.
 func (client *Client) WaitForRestart(ctx context.Context, since time.Time, poll time.Duration) (Status, error) {

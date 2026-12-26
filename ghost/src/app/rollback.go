@@ -19,7 +19,7 @@ import (
 // Selects the previous release, or the one target names, on each host in
 // turn, and stops at the first host to fail.
 func runRollback(dir string, app config.App, options hosts.Options, target string) error {
-	return runForStatus(app, options, func(name string, multiple bool) (nodeclient.Status, error) {
+	return options.RunForStatus(app, func(name string, multiple bool) (nodeclient.Status, error) {
 		if !options.JSON && multiple {
 			fmt.Printf("%s:\n", name)
 		}

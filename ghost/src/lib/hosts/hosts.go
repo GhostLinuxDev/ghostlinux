@@ -1,6 +1,4 @@
-// Package hosts holds the options every ghost command that acts on hosts
-// takes, so that app.go can read them from the command line once and give
-// them to each command.
+// Package hosts selects and connects to the nodes a command acts on.
 package hosts
 
 import (
