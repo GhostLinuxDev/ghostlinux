@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"debug/elf"
 	"encoding/binary"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/internal/testutil"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 )
 
 func TestCheckExecutable(t *testing.T) {
@@ -133,4 +135,18 @@ func TestOnlyAppFolderMakesBuildDirty(t *testing.T) {
 	check("modified file in the app", true)
 	git("add", "app/app.elf")
 	check("staged file in the app", true)
+}
+
+// A signed manifest has a flat JSON format shared with existing nodes.
+func TestManifestWireFormat(t *testing.T) {
+	const wire = `{"schema":1,"app":"demo","helpers":["tool"],"max_request_bytes":42,"request_timeout":"2m","max_release_mb":80,"sha256":"abc","size":12,"go_version":"go1.27","vcs_revision":"def","vcs_dirty":true,"built_at":"2026-01-01T00:00:00Z"}`
+	var built Manifest
+	var node apprelease.Manifest
+	testutil.NoError(t, json.Unmarshal([]byte(wire), &built))
+	testutil.NoError(t, json.Unmarshal([]byte(wire), &node))
+	got, err := json.Marshal(built)
+	testutil.NoError(t, err)
+	if string(got) != wire || built.ID() != apprelease.ID(node) {
+		t.Fatalf("unexpected manifest %s or release ID %s", got, built.ID())
+	}
 }
