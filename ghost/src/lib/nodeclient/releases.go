@@ -2,8 +2,10 @@ package nodeclient
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -20,6 +22,56 @@ func (client *Client) Releases(ctx context.Context) ([]Release, error) {
 	}
 	err := client.Request(ctx, http.MethodGet, "/v1/releases", "", nil, &list)
 	return list.Releases, err
+}
+
+// minReleasePrefix is the fewest characters of a release ID ghost rollback
+// -to accepts: as many as ghost status shows. A shorter prefix could match a
+// release by a typo, or the start of an ID pasted by half.
+const minReleasePrefix = 12
+
+// ResolveReleasePrefix returns the ID of the one release on the host that
+// begins with prefix.
+func (client *Client) ResolveReleasePrefix(ctx context.Context, prefix string) (string, error) {
+	err := checkReleasePrefix(prefix)
+	if err != nil {
+		return "", err
+	}
+	releases, err := client.Releases(ctx)
+	if err != nil {
+		return "", err
+	}
+	return matchRelease(releases, strings.ToLower(prefix))
+}
+
+// checkReleasePrefix refuses a release prefix that is not hex or is shorter
+// than minReleasePrefix.
+func checkReleasePrefix(prefix string) error {
+	notHex := strings.TrimLeft(prefix, "0123456789abcdefABCDEF") != ""
+	if notHex || len(prefix) > 64 {
+		return fmt.Errorf("the release %q is not a release ID: give its ID, or at least its first %d characters, as ghost status shows them", prefix, minReleasePrefix)
+	}
+	if len(prefix) < minReleasePrefix {
+		return fmt.Errorf("the release prefix %q is too short: give at least the first %d characters of the release ID, as ghost status shows them", prefix, minReleasePrefix)
+	}
+	return nil
+}
+
+// matchRelease returns the one digest in releases that begins with prefix.
+func matchRelease(releases []Release, prefix string) (string, error) {
+	var match string
+	for _, release := range releases {
+		id := release.SHA256
+		if strings.HasPrefix(id, prefix) {
+			if match != "" {
+				return "", fmt.Errorf("release prefix %q is ambiguous", prefix)
+			}
+			match = id
+		}
+	}
+	if match == "" {
+		return "", fmt.Errorf("no release matches %q", prefix)
+	}
+	return match, nil
 }
 
 // Inspect includes stored release IDs and certificate expiry for ghost status.

@@ -1,11 +1,9 @@
 package app
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 	"os"
-	"strings"
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/appbuild"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
@@ -52,7 +50,7 @@ func rollbackHost(dir string, app config.App, host string, options hosts.Options
 	case target == before.Previous || target == before.Current || target == before.Selected:
 		// A release reported by status can also be a named bootstrap release.
 	default:
-		target, err = resolveReleasePrefix(ctx, client, target)
+		target, err = client.ResolveReleasePrefix(ctx, target)
 		if err != nil {
 			return none, err
 		}
@@ -103,57 +101,4 @@ func rollbackHost(dir string, app config.App, host string, options hosts.Options
 		return none, fmt.Errorf("rollback target %s did not activate: %s", report.ShortRelease(target), after.Activation.Error)
 	}
 	return after, nil
-}
-
-// minReleasePrefix is the fewest characters of a release ID ghost rollback
-// -to accepts: as many as ghost status shows. A shorter prefix could match a
-// release by a typo, or the start of an ID pasted by half.
-const minReleasePrefix = 12
-
-// resolveReleasePrefix returns the ID of the one release on the host that
-// begins with prefix.
-func resolveReleasePrefix(ctx context.Context, client *nodeclient.Client, prefix string) (string, error) {
-	err := checkReleasePrefix(prefix)
-	if err != nil {
-		return "", err
-	}
-	releases, err := client.Releases(ctx)
-	if err != nil {
-		return "", err
-	}
-	ids := make([]string, 0, len(releases))
-	for _, release := range releases {
-		ids = append(ids, release.SHA256)
-	}
-	return matchRelease(ids, strings.ToLower(prefix))
-}
-
-// checkReleasePrefix refuses a release prefix that is not hex or is shorter
-// than minReleasePrefix.
-func checkReleasePrefix(prefix string) error {
-	notHex := strings.TrimLeft(prefix, "0123456789abcdefABCDEF") != ""
-	if notHex || len(prefix) > 64 {
-		return fmt.Errorf("the release %q is not a release ID: give its ID, or at least its first %d characters, as ghost status shows them", prefix, minReleasePrefix)
-	}
-	if len(prefix) < minReleasePrefix {
-		return fmt.Errorf("the release prefix %q is too short: give at least the first %d characters of the release ID, as ghost status shows them", prefix, minReleasePrefix)
-	}
-	return nil
-}
-
-// matchRelease returns the one ID in ids that begins with prefix.
-func matchRelease(ids []string, prefix string) (string, error) {
-	var match string
-	for _, id := range ids {
-		if strings.HasPrefix(id, prefix) {
-			if match != "" {
-				return "", fmt.Errorf("release prefix %q is ambiguous", prefix)
-			}
-			match = id
-		}
-	}
-	if match == "" {
-		return "", fmt.Errorf("no release matches %q", prefix)
-	}
-	return match, nil
 }
