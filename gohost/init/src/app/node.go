@@ -124,9 +124,13 @@ func (h *supervisor) runProxy(cmd *exec.Cmd) error {
 	}
 	h.mu.Lock()
 	h.sendRoute = func(target route.Target) {
-		data, err := json.Marshal(target)
+		data, err := target.Frame()
 		if err == nil {
-			_, err = syscall.Write(fd, append(data, '\n'))
+			var n int
+			n, err = syscall.Write(fd, data)
+			if err == nil && n != len(data) {
+				err = io.ErrShortWrite
+			}
 		}
 		if err != nil {
 			// Restart with the latest snapshot instead of dropping an update.
@@ -213,7 +217,7 @@ func (h *supervisor) session(in *bufio.Reader, out *ipc.Writer) error {
 	if err := ipc.Read(in, &hello); err != nil {
 		return err
 	}
-	if hello.Op != "boot" || hello.ID != ipc.Version {
+	if hello.Op != ipc.OpBoot || hello.ID != ipc.Version {
 		return errors.New("invalid manager hello")
 	}
 	h.mu.Lock()
@@ -236,18 +240,22 @@ func (h *supervisor) session(in *bufio.Reader, out *ipc.Writer) error {
 			return err
 		}
 		var m ipc.Message
-		if q.Op == "start" {
+		if q.Op == ipc.OpStart {
 			if err := h.start(q, out); err != nil {
 				m.Error = err.Error()
 			} else {
 				continue
 			}
 		} else {
-			if q.Op == "install" && h.boot.Tried {
+			if q.Op == ipc.OpInstall && h.boot.Tried {
 				// Close this session, including any unconsumed image bytes.
 				return errors.New("cannot replace an unconfirmed boot")
 			}
 			if err := h.handle(q, in, &m); err != nil {
+				// A malformed binary tail has no safe next frame.
+				if errors.Is(err, ipc.ErrImageFrame) {
+					return err
+				}
 				m.Error = err.Error()
 			}
 		}
@@ -259,7 +267,7 @@ func (h *supervisor) session(in *bufio.Reader, out *ipc.Writer) error {
 
 func (h *supervisor) handle(q ipc.Request, in io.Reader, m *ipc.Message) error {
 	switch q.Op {
-	case "configure":
+	case ipc.OpConfigure:
 		if h.web {
 			return nil
 		}
@@ -278,20 +286,20 @@ func (h *supervisor) handle(q ipc.Request, in io.Reader, m *ipc.Message) error {
 			os.Setenv("GOHOST_RELEASE", q.Version)
 		}
 		return h.startProxy(q.Web)
-	case "activate":
+	case ipc.OpActivate:
 		return h.activate(q.ID, q.Limits)
-	case "stop":
+	case ipc.OpStop:
 		h.stopWorkload(q.ID)
-	case "space":
+	case ipc.OpSpace:
 		var ok bool
 		m.Size, m.Free, ok = bootdisk.VolumeSpace(q.Volume)
 		if !ok {
 			return errors.New("volume not mounted")
 		}
-	case "restart":
+	case ipc.OpRestart:
 		restarting.Store(true)
 		h.stop()
-	case "confirm":
+	case ipc.OpConfirm:
 		if !h.boot.Tried {
 			return errors.New("no trial boot")
 		}

@@ -13,7 +13,7 @@ import (
 )
 
 func loadKeyring() *keys.Keyring {
-	m, err := host.call(ipc.Request{Op: "keys"})
+	m, err := host.call(ipc.Request{Op: ipc.OpKeys})
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -26,7 +26,7 @@ func loadKeyring() *keys.Keyring {
 
 func configureTrust(s *deploy.Server) {
 	s.Challenge = func() string {
-		m, err := host.call(ipc.Request{Op: "nonce"})
+		m, err := host.call(ipc.Request{Op: ipc.OpNonce})
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -37,11 +37,11 @@ func configureTrust(s *deploy.Server) {
 		if err != nil {
 			return err
 		}
-		_, err = host.call(ipc.Request{Op: "rotate", Data: data})
+		_, err = host.call(ipc.Request{Op: ipc.OpRotate, Data: data})
 		return err
 	}
 	s.AddRoots = func(data, sig []byte) error {
-		q := ipc.Request{Op: "roots", Data: data}
+		q := ipc.Request{Op: ipc.OpRoots, Data: data}
 		q.Signed.Signature = sig
 		_, err := host.call(q)
 		return err
@@ -51,7 +51,7 @@ func configureTrust(s *deploy.Server) {
 	}
 	log.Print("GoHost manager: no key list, so the node waits to be claimed with the code on its console")
 	offer := func() ([]byte, error) {
-		m, err := host.call(ipc.Request{Op: "offer", Name: node.Fingerprint()})
+		m, err := host.call(ipc.Request{Op: ipc.OpOffer, Name: node.Fingerprint()})
 		return m.Data, err
 	}
 	take := func(req claim.Request) (string, error) {
@@ -59,7 +59,7 @@ func configureTrust(s *deploy.Server) {
 		if err != nil {
 			return "", err
 		}
-		m, err := host.call(ipc.Request{Op: "claim", Data: data})
+		m, err := host.call(ipc.Request{Op: ipc.OpClaim, Data: data})
 		return string(m.Data), err
 	}
 	var err error

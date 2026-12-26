@@ -129,7 +129,7 @@ func (s *service) run(id string, candidate bool) {
 			if err != nil {
 				return err
 			}
-			c, err := host.start(ipc.Request{Op: "start", Service: s.name, Release: id, Volume: volume, Candidate: candidate}, output)
+			c, err := host.start(ipc.Request{Op: ipc.OpStart, Service: s.name, Release: id, Volume: volume, Candidate: candidate}, output)
 			if err != nil {
 				return err
 			}

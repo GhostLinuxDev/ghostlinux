@@ -48,7 +48,7 @@ func TestInstallAuthority(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := authority{ring: ring, nonce: "challenge"}
-	q := ipc.Request{Op: "install", Manifest: manifest}
+	q := ipc.Request{Op: ipc.OpInstall, Manifest: manifest}
 	if _, err := a.checkPair(q, k, i); err == nil {
 		t.Fatal("took a manifest without authorization")
 	}

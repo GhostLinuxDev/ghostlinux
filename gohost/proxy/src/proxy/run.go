@@ -3,7 +3,6 @@ package proxy
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"log"
@@ -25,7 +24,7 @@ func Run(ctx context.Context, config route.Config, https net.Listener, plain fun
 	certificate := certs.Certificates(config.Host, config.Redirects)
 	go certs.Watch(ctx, certificate, append([]string{config.Host}, config.Redirects...))
 	routes := new(router)
-	input := json.NewDecoder(updates)
+	input := route.NewReader(updates)
 	// Receive init's snapshot before accepting requests on a restarted proxy.
 	if err := routes.read(input); err != nil {
 		return err

@@ -1,6 +1,9 @@
 package route
 
 import (
+	"bytes"
+	"errors"
+	"io"
 	"testing"
 	"time"
 )
@@ -26,5 +29,30 @@ func TestTargets(t *testing.T) {
 		if target.Validate() == nil {
 			t.Errorf("accepted %+v", target)
 		}
+	}
+}
+
+func TestUpdateFrames(t *testing.T) {
+	var pipe bytes.Buffer
+	targets := []Target{{Port: 12345, Limits: Limits{MaxRequestBytes: MaxRequestBytes, RequestTimeout: MaxRequestTimeout}}, {}}
+	for _, want := range targets {
+		frame, err := want.Frame()
+		if err != nil {
+			t.Fatal(err)
+		}
+		pipe.Write(frame)
+	}
+	reader := NewReader(&pipe)
+	for _, want := range targets {
+		got, err := reader.Read()
+		if err != nil || got != want {
+			t.Fatalf("got %+v, %v, want %+v", got, err, want)
+		}
+	}
+	if _, err := reader.Read(); !errors.Is(err, io.EOF) {
+		t.Fatal(err)
+	}
+	if _, err := (Target{Port: 44678}).Frame(); err == nil {
+		t.Fatal("encoded a reserved port")
 	}
 }

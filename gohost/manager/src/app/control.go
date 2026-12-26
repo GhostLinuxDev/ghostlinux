@@ -51,7 +51,7 @@ func Run() {
 	log.SetOutput(io.MultiWriter(recentLogs.Writer(""), os.Stdout))
 	host.Out = os.NewFile(3, "requests")
 	go host.read(os.NewFile(4, "reports"))
-	r, err := host.call(ipc.Request{Op: "boot", ID: ipc.Version})
+	r, err := host.call(ipc.Request{Op: ipc.OpBoot, ID: ipc.Version})
 	if err != nil || r.Boot == nil || r.Boot.Protocol != ipc.Version {
 		log.Fatalf("manager: boot: %v", err)
 	}
@@ -68,7 +68,7 @@ func Run() {
 	events.Flush(2 * time.Second)
 	if restartRequested.Load() != 0 {
 		recordStopping()
-		if _, err := host.call(ipc.Request{Op: "restart"}); err != nil {
+		if _, err := host.call(ipc.Request{Op: ipc.OpRestart}); err != nil {
 			log.Print(err)
 		}
 	}
@@ -120,7 +120,7 @@ func (h *control) call(q ipc.Request, tail ...[]byte) (ipc.Message, error) {
 func (h *control) request(q ipc.Request, output io.Writer, tail ...[]byte) (ipc.Message, error) {
 	h.calls.Lock()
 	defer h.calls.Unlock()
-	if q.Op == "start" {
+	if q.Op == ipc.OpStart {
 		h.mu.Lock()
 		h.launchOutput = output
 		h.mu.Unlock()
@@ -134,7 +134,7 @@ func (h *control) request(q ipc.Request, output io.Writer, tail ...[]byte) (ipc.
 			return r, errors.New(r.Error)
 		}
 		return r, nil
-	case <-time.After(45 * time.Second):
+	case <-time.After(ipc.ReplyTimeout):
 		log.Fatalf("manager: init timed out on %s", q.Op)
 	}
 	panic("unreachable")
@@ -181,7 +181,7 @@ func (h *control) start(q ipc.Request, out io.Writer) (*child, error) {
 }
 
 func (c *child) stop() {
-	_, err := host.call(ipc.Request{Op: "stop", ID: c.ID})
+	_, err := host.call(ipc.Request{Op: ipc.OpStop, ID: c.ID})
 	if err != nil {
 		log.Print(err)
 		return
@@ -190,12 +190,12 @@ func (c *child) stop() {
 }
 
 func volumeSpace(name string) (int64, int64, bool) {
-	m, err := host.call(ipc.Request{Op: "space", Volume: name})
+	m, err := host.call(ipc.Request{Op: ipc.OpSpace, Volume: name})
 	return m.Size, m.Free, err == nil
 }
 
 func activate(id uint64, limits route.Limits) {
-	if _, err := host.call(ipc.Request{Op: "activate", ID: id, Limits: limits}); err != nil {
+	if _, err := host.call(ipc.Request{Op: ipc.OpActivate, ID: id, Limits: limits}); err != nil {
 		// An app can exit while we persist its selection. Its watcher
 		// handles the restart and keeps the crash-loop history intact.
 		host.mu.Lock()

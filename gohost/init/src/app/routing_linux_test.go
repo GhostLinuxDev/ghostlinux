@@ -46,7 +46,7 @@ func TestActivateAndRecover(t *testing.T) {
 
 	// A replacement manager sees the active handle, never the retiring one.
 	var request, response bytes.Buffer
-	if err := (&ipc.Writer{Out: &request}).Send(ipc.Request{Op: "boot", ID: ipc.Version}); err != nil {
+	if err := (&ipc.Writer{Out: &request}).Send(ipc.Request{Op: ipc.OpBoot, ID: ipc.Version}); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.session(bufio.NewReader(&request), &ipc.Writer{Out: &response}); !errors.Is(err, io.EOF) {

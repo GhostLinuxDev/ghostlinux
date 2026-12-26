@@ -162,7 +162,7 @@ func applySettings(node settings.Node) error {
 		log.Printf("GoHost events: sending to %s", node.LogURL)
 	}
 	events.Send(events.Event{Level: events.LevelInfo, Event: "gohost.started", Message: "GoHost started"})
-	_, err = host.call(ipc.Request{Op: "configure", Name: node.Name, Private: node.Private, Version: os.Getenv("GOHOST_RELEASE"), Debug: node.Debug,
+	_, err = host.call(ipc.Request{Op: ipc.OpConfigure, Name: node.Name, Private: node.Private, Version: os.Getenv("GOHOST_RELEASE"), Debug: node.Debug,
 		Web: route.Config{Host: node.HTTPS, Redirects: node.RedirectFrom, Local: events.Local(node.LogURL), Plain: node.RedirectPort80}})
 	return err
 }

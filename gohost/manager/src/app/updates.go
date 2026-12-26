@@ -61,10 +61,10 @@ func setupUpdates(ctx context.Context, store *deploy.Server, tried bool) func() 
 		},
 		Booted:        update.Booted{Kernel: store.Kernel, Initramfs: store.Initramfs, Release: built},
 		Try:           store.TryRelease,
-		AcceptChannel: func(data []byte) error { _, err := host.call(ipc.Request{Op: "channel", Data: data}); return err },
+		AcceptChannel: func(data []byte) error { _, err := host.call(ipc.Request{Op: ipc.OpChannel, Data: data}); return err },
 	}
 	store.Install = func(kernel, initramfs, manifest []byte, proof intent.Signed) error {
-		q := ipc.Request{Op: "install", Manifest: manifest, Signed: proof, KernelSize: len(kernel), InitramfsSize: len(initramfs)}
+		q := ipc.Request{Op: ipc.OpInstall, Manifest: manifest, Signed: proof, KernelSize: len(kernel), InitramfsSize: len(initramfs)}
 		if manifest == nil {
 			q.Name = updates.Settings().Channel()
 			var err error
@@ -97,7 +97,7 @@ func setupUpdates(ctx context.Context, store *deploy.Server, tried bool) func() 
 			}()
 			return
 		case tried:
-			_, err := host.call(ipc.Request{Op: "confirm"})
+			_, err := host.call(ipc.Request{Op: ipc.OpConfirm})
 			if err != nil {
 				log.Printf("GoHost init: keep the new kernel and initramfs: %v", err)
 			} else {

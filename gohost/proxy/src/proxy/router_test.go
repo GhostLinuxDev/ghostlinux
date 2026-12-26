@@ -22,7 +22,7 @@ func TestSwitchWhileServing(t *testing.T) {
 	}
 	defer reader.Close()
 	defer writer.Close()
-	input, output := json.NewDecoder(reader), json.NewEncoder(writer)
+	input, output := route.NewReader(reader), json.NewEncoder(writer)
 	var r router
 	serve := func() *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
@@ -83,10 +83,10 @@ func TestSwitchWhileServing(t *testing.T) {
 }
 
 func TestLostOrInvalidRouteFailsClosed(t *testing.T) {
-	for _, msg := range []string{"", "{", `{"port":44678}`, `{"port":3000,"request_timeout":1}`} {
+	for _, msg := range []string{"", "{", strings.Repeat(" ", 513) + "{}\n", `{"port":44678}`, `{"port":3000,"request_timeout":1}`} {
 		var r router
 		r.replace(route.Target{Port: 39000})
-		if err := r.read(json.NewDecoder(strings.NewReader(msg))); err == nil || r.current.Load() != nil {
+		if err := r.read(route.NewReader(strings.NewReader(msg + "\n"))); err == nil || r.current.Load() != nil {
 			t.Errorf("kept serving after %q", msg)
 		}
 	}

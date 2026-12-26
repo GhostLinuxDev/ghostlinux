@@ -156,18 +156,18 @@ func (a *authority) confirm() error {
 
 func (a *authority) handle(q ipc.Request, in io.Reader, m *ipc.Message) error {
 	switch q.Op {
-	case "keys":
+	case ipc.OpKeys:
 		data, err := os.ReadFile(ringFile)
 		m.Data = data
 		return err
-	case "rotate":
+	case ipc.OpRotate:
 		var env keys.Envelope
 		if err := json.Unmarshal(q.Data, &env); err != nil {
 			return err
 		}
 		_, _, err := a.ring.Update(env)
 		return err
-	case "offer":
+	case ipc.OpOffer:
 		if a.ring.HasRoots() || len(q.Name) > 128 {
 			return errors.New("invalid claim offer")
 		}
@@ -188,7 +188,7 @@ func (a *authority) handle(q ipc.Request, in io.Reader, m *ipc.Message) error {
 		fmt.Fprintf(log.Writer(), "GoHost claim: claim code %s. Claim this node with:\n  ghost enrol --host <host> --code %s\n", text, text)
 		m.Data = salt
 		return nil
-	case "claim":
+	case ipc.OpClaim:
 		if a.ring.HasRoots() || a.key == nil || a.attempts >= 5 {
 			return errors.New("no claim available")
 		}
@@ -210,13 +210,13 @@ func (a *authority) handle(q ipc.Request, in io.Reader, m *ipc.Message) error {
 		m.Data = []byte(claim.ReplyMAC(a.key, req.Payload))
 		a.key = nil
 		return nil
-	case "nonce":
+	case ipc.OpNonce:
 		var n [16]byte
 		rand.Read(n[:])
 		a.nonce = hex.EncodeToString(n[:])
 		m.Data = []byte(a.nonce)
 		return nil
-	case "roots":
+	case ipc.OpRoots:
 		if a.nonce == "" {
 			return errors.New("missing enrolment challenge")
 		}
@@ -231,7 +231,7 @@ func (a *authority) handle(q ipc.Request, in io.Reader, m *ipc.Message) error {
 			}
 		}
 		return errors.New("additional roots need a signed grant from ghost enrol")
-	case "channel":
+	case ipc.OpChannel:
 		named, err := release.OpenChannel(q.Data, a.ring)
 		if err != nil {
 			return err
@@ -248,15 +248,9 @@ func (a *authority) handle(q ipc.Request, in io.Reader, m *ipc.Message) error {
 		}
 		a.Channels[named.Channel] = *named
 		return a.save()
-	case "install":
-		if q.KernelSize < 1 || q.KernelSize > ipc.MaxImage || q.InitramfsSize < 1 || q.InitramfsSize > ipc.MaxImage {
-			return errors.New("invalid image sizes")
-		}
-		k, i := make([]byte, q.KernelSize), make([]byte, q.InitramfsSize)
-		if _, err := io.ReadFull(in, k); err != nil {
-			return err
-		}
-		if _, err := io.ReadFull(in, i); err != nil {
+	case ipc.OpInstall:
+		k, i, err := q.ReadImages(in)
+		if err != nil {
 			return err
 		}
 		return a.install(q, k, i)

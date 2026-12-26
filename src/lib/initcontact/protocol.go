@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"sync"
 	"time"
@@ -19,6 +20,31 @@ const (
 	Version    = 2
 	MaxMessage = 2 << 20
 	MaxImage   = 32 << 20
+	// The manager waits for one reply at a time. Allow enough time for
+	// init to sync the two boot files after receiving an install.
+	ReplyTimeout = 45 * time.Second
+	writeTimeout = 15 * time.Second
+)
+
+// Operation names are shared by the manager and init. The wire format is
+// newline-delimited JSON followed, for install only, by kernel and initramfs.
+const (
+	OpBoot      = "boot"
+	OpStart     = "start"
+	OpConfigure = "configure"
+	OpActivate  = "activate"
+	OpStop      = "stop"
+	OpSpace     = "space"
+	OpRestart   = "restart"
+	OpConfirm   = "confirm"
+	OpKeys      = "keys"
+	OpRotate    = "rotate"
+	OpOffer     = "offer"
+	OpClaim     = "claim"
+	OpNonce     = "nonce"
+	OpRoots     = "roots"
+	OpChannel   = "channel"
+	OpInstall   = "install"
 )
 
 type Request struct {
@@ -78,7 +104,16 @@ type Writer struct {
 	Out io.Writer
 }
 
+// Send holds the lock across both the header and any binary payload.
 func (w *Writer) Send(v any, tail ...[]byte) error {
+	q, request := v.(Request)
+	if request && q.Op == OpInstall {
+		if !q.validSizes() || len(tail) != 2 || len(tail[0]) != q.KernelSize || len(tail[1]) != q.InitramfsSize {
+			return ErrImageFrame
+		}
+	} else if len(tail) != 0 {
+		return ErrImageFrame
+	}
 	data, err := json.Marshal(v)
 	if err != nil {
 		return err
@@ -89,13 +124,13 @@ func (w *Writer) Send(v any, tail ...[]byte) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if d, ok := w.Out.(interface{ SetWriteDeadline(time.Time) error }); ok {
-		_ = d.SetWriteDeadline(time.Now().Add(15 * time.Second))
+		_ = d.SetWriteDeadline(time.Now().Add(writeTimeout))
 	}
-	if _, err = w.Out.Write(append(data, '\n')); err != nil {
+	if err = writeFull(w.Out, append(data, '\n')); err != nil {
 		return err
 	}
 	for _, part := range tail {
-		if _, err = w.Out.Write(part); err != nil {
+		if err = writeFull(w.Out, part); err != nil {
 			return err
 		}
 	}
@@ -118,4 +153,37 @@ func Read(r *bufio.Reader, v any) error {
 		}
 		return json.Unmarshal(line, v)
 	}
+}
+
+func writeFull(out io.Writer, data []byte) error {
+	n, err := out.Write(data)
+	if err == nil && n != len(data) {
+		return io.ErrShortWrite
+	}
+	return err
+}
+
+// ErrImageFrame requires closing the session. The binary tail may still
+// contain bytes that would be mistaken for a new request.
+var ErrImageFrame = errors.New("invalid install payload")
+
+func (q Request) validSizes() bool {
+	return q.KernelSize > 0 && q.KernelSize <= MaxImage && q.InitramfsSize > 0 && q.InitramfsSize <= MaxImage
+}
+
+// ReadImages consumes exactly the binary tail from the same buffered
+// reader as the request. The caller still authorizes the pair before use.
+func (q Request) ReadImages(in io.Reader) (kernel, initramfs []byte, err error) {
+	if q.Op != OpInstall || !q.validSizes() {
+		return nil, nil, ErrImageFrame
+	}
+	kernel = make([]byte, q.KernelSize)
+	if _, err = io.ReadFull(in, kernel); err != nil {
+		return nil, nil, fmt.Errorf("%w: kernel: %w", ErrImageFrame, err)
+	}
+	initramfs = make([]byte, q.InitramfsSize)
+	if _, err = io.ReadFull(in, initramfs); err != nil {
+		return nil, nil, fmt.Errorf("%w: initramfs: %w", ErrImageFrame, err)
+	}
+	return kernel, initramfs, nil
 }

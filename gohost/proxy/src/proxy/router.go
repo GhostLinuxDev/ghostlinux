@@ -1,7 +1,6 @@
 package proxy
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/http/httputil"
 	"sync/atomic"
@@ -16,15 +15,8 @@ type router struct {
 }
 
 // Only init can write this pipe. Lose the route immediately if it breaks.
-func (r *router) read(input *json.Decoder) error {
-	var t route.Target
-	err := input.Decode(&t)
-	if err == nil {
-		err = t.Validate()
-	}
-	if err != nil {
-		t = route.Target{}
-	}
+func (r *router) read(input *route.Reader) error {
+	t, err := input.Read()
 	r.replace(t)
 	return err
 }

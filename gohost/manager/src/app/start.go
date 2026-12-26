@@ -53,7 +53,7 @@ func startRelease(trust deploy.Trust, id string, candidate bool) (*live.Process,
 	}
 	tail := logbuffer.New(exitOutputLines)
 	logs := tail.Writer("")
-	c, err := host.start(ipc.Request{Op: "start", Release: id, Config: data, Volume: volume, Helpers: helpers, Candidate: candidate}, logs)
+	c, err := host.start(ipc.Request{Op: ipc.OpStart, Release: id, Config: data, Volume: volume, Helpers: helpers, Candidate: candidate}, logs)
 	if err != nil {
 		return nil, err
 	}
