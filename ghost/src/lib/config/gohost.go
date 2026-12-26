@@ -25,12 +25,9 @@ var gohostConfigNames = []string{"LOGD_URL", "LOGD_KEY"}
 // it has no such file. A name it does not know is refused, so that a setting
 // spelt wrongly is not left out without a word.
 func ReadGohost(dir string) (map[string]string, error) {
-	data, found, err := readPrivateFile(dir, gohostFileName)
+	data, _, err := readPrivateFile(dir, gohostFileName)
 	if err != nil {
 		return nil, err
-	}
-	if !found {
-		return map[string]string{}, nil
 	}
 	values := serviceconfig.Parse(string(data))
 	for name := range values {

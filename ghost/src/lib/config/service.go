@@ -26,21 +26,11 @@ const maxServiceConfig = 64 << 10
 // The file holds secrets, so it and its folder must be private, and Git must
 // ignore it.
 func ReadService(dir string) ([]byte, bool, error) {
-	err := refuseOldService(dir)
-	if err != nil {
-		return nil, false, err
+	old := filepath.Join(dir, oldServiceFileName)
+	if Exists(old) {
+		return nil, false, exit.Failed(fmt.Errorf("%s is now %s; run: mv %s %s", oldServiceFileName, serviceFileName, old, filepath.Join(dir, serviceFileName)))
 	}
 	return readPrivateFile(dir, serviceFileName)
-}
-
-// refuseOldService refuses a folder that still has a config under its
-// old name.
-func refuseOldService(dir string) error {
-	old := filepath.Join(dir, oldServiceFileName)
-	if !Exists(old) {
-		return nil
-	}
-	return exit.Failed(fmt.Errorf("%s is now %s; run: mv %s %s", oldServiceFileName, serviceFileName, old, filepath.Join(dir, serviceFileName)))
 }
 
 // readPrivateFile returns a file of secrets in the app's folder, or false when

@@ -146,19 +146,6 @@ func decode(data []byte, app *App) error {
 // ghost.json, and its checked config, whose Secrets is then the folder of
 // ghost's credentials. It stops at the root of the Git repository.
 func Find(dir string) (string, App, error) {
-	dir, app, err := find(dir)
-	if err != nil {
-		return "", app, err
-	}
-	app.Secrets, err = secretsDir(dir, app)
-	if err != nil {
-		return "", app, exit.Failed(err)
-	}
-	return dir, app, nil
-}
-
-// find returns the app folder holding dir and its checked config.
-func find(dir string) (string, App, error) {
 	var app App
 	for {
 		data, err := os.ReadFile(filepath.Join(dir, FileName))
@@ -167,32 +154,13 @@ func find(dir string) (string, App, error) {
 			if err != nil {
 				return "", app, fmt.Errorf("read %s: %w", FileName, err)
 			}
-			if app.Schema != 1 || strings.TrimSpace(app.Name) == "" {
-				return "", app, fmt.Errorf("%s requires schema 1 and a nonempty app name", FileName)
-			}
-			if app.Kind != "" {
-				err := checkService(dir, app)
-				return dir, app, err
-			}
-			err := CheckRuntime(dir)
+			err = app.validate(dir)
 			if err != nil {
 				return "", app, err
 			}
-			err = checkHelpers(app.Helpers)
+			app.Secrets, err = secretsDir(dir, app)
 			if err != nil {
-				return "", app, err
-			}
-			err = checkRequestLimits(app)
-			if err != nil {
-				return "", app, err
-			}
-			err = checkReleaseLimit(app)
-			if err != nil {
-				return "", app, err
-			}
-			err = checkVolume(app)
-			if err != nil {
-				return "", app, err
+				return "", app, exit.Failed(err)
 			}
 			return dir, app, nil
 		}
@@ -250,32 +218,28 @@ func (app App) What() string {
 	return "app"
 }
 
-// checkService checks the folder of a background service, which runs beside
-// the node's app, or of a helper, which the app runs. Neither has a health
-// path or a config: a service gets an empty environment, and a helper the
-// one the app gives it.
-func checkService(dir string, app App) error {
-	if app.Kind != KindService && app.Kind != KindHelper {
+// validate checks the app, service or helper before resolving its credentials.
+func (app App) validate(dir string) error {
+	if app.Schema != 1 || strings.TrimSpace(app.Name) == "" {
+		return fmt.Errorf("%s requires schema 1 and a nonempty app name", FileName)
+	}
+	if app.Background() && app.Kind != KindService && app.Kind != KindHelper {
 		return fmt.Errorf("%s: kind must be %q, %q or left out", FileName, KindService, KindHelper)
 	}
 	err := CheckRuntime(dir)
 	if err != nil {
 		return err
 	}
-	if len(app.Helpers) != 0 {
-		return fmt.Errorf("%s: only the node's app may list helpers", FileName)
+	for _, check := range []func(App) error{checkHelpers, checkRequestLimits, checkReleaseLimit, checkVolume} {
+		err = check(app)
+		if err != nil {
+			return err
+		}
 	}
-	if app.MaxRequestBytes != 0 || app.RequestTimeout != "" {
-		return fmt.Errorf("%s: only the node's app may set max_request_bytes or request_timeout, as no request reaches a %s", FileName, app.Kind)
+	if !app.Background() {
+		return nil
 	}
-	err = checkReleaseLimit(app)
-	if err != nil {
-		return err
-	}
-	err = checkVolume(app)
-	if err != nil {
-		return err
-	}
+	// Services and helpers have neither a health path nor a config.
 	if app.Health.Path != "" {
 		return fmt.Errorf("%s: a %s has no health path", FileName, app.Kind)
 	}
@@ -340,6 +304,9 @@ func ReleaseLimit(app App) int64 {
 // checkRequestLimits checks the limits on a request that an app asks for in
 // ghost.json.
 func checkRequestLimits(app App) error {
+	if app.Background() && (app.MaxRequestBytes != 0 || app.RequestTimeout != "") {
+		return fmt.Errorf("%s: only the node's app may set max_request_bytes or request_timeout, as no request reaches a %s", FileName, app.Kind)
+	}
 	if app.MaxRequestBytes < 0 || app.MaxRequestBytes > maxRequestBytes {
 		return fmt.Errorf("%s: max_request_bytes must be at most %d, which is 8 GiB", FileName, int64(maxRequestBytes))
 	}
@@ -354,7 +321,11 @@ func checkRequestLimits(app App) error {
 }
 
 // checkHelpers checks the helpers an app lists in ghost.json.
-func checkHelpers(helpers []string) error {
+func checkHelpers(app App) error {
+	helpers := app.Helpers
+	if app.Background() && len(helpers) != 0 {
+		return fmt.Errorf("%s: only the node's app may list helpers", FileName)
+	}
 	if len(helpers) > maxHelpers {
 		return fmt.Errorf("%s: an app may list at most %d helpers", FileName, maxHelpers)
 	}
