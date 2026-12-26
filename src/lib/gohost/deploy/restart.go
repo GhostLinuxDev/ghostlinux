@@ -89,16 +89,9 @@ func WriteStopping(root string, stopping time.Duration) error {
 	if err != nil {
 		return err
 	}
-	_, err = f.WriteString(strconv.FormatInt(stopping.Milliseconds(), 10) + "\n")
-	if err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err != nil {
+	data := strconv.FormatInt(stopping.Milliseconds(), 10) + "\n"
+	if err := storage.WriteAndClose(f, []byte(data)); err != nil {
 		return err
-	}
-	if closeErr != nil {
-		return closeErr
 	}
 	return storage.SyncDir(filepath.Dir(path))
 }

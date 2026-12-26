@@ -80,18 +80,13 @@ func (s *Server) putConfig(w http.ResponseWriter, r *http.Request) {
 // stageConfig stores data as the staged config, or clears the staged config
 // when data is what the service already runs with.
 func (s *Server) stageConfig(data []byte) error {
-	staged := filepath.Join(s.Root, stagedConfigFile)
 	current, err := os.ReadFile(filepath.Join(s.Root, configFile))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	// A service started without a config file has an empty config.
 	if bytes.Equal(current, data) {
-		err = os.Remove(staged)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-		return storage.SyncDir(s.Root)
+		return s.dropStaged(stagedConfigFile)
 	}
 	return WriteFileSynced(s.Root, stagedConfigFile, data)
 }

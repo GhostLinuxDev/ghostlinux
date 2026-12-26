@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"cmp"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
@@ -211,17 +212,13 @@ func readToDisk(part io.Reader, field *diskField, limit int64) (int64, error) {
 	if err != nil {
 		return 0, writeFailure{err}
 	}
-	defer f.Close()
 	hash := sha256.New()
 	read, err := io.Copy(io.MultiWriter(failingWriter{f}, hash), io.LimitReader(part, limit+1))
 	if err != nil {
+		f.Close()
 		return read, err
 	}
-	err = f.Sync()
-	if err == nil {
-		err = f.Close()
-	}
-	if err != nil {
+	if err := cmp.Or(f.Sync(), f.Close()); err != nil {
 		return read, writeFailure{err}
 	}
 	field.size, field.sha256 = read, hex.EncodeToString(hash.Sum(nil))
@@ -407,16 +404,8 @@ func (s *Server) publishRelease(id, dir string, files map[string][]byte) error {
 		if err != nil {
 			return err
 		}
-		_, err = f.Write(files[field])
-		if err == nil {
-			err = f.Sync()
-		}
-		closeErr := f.Close()
-		if err != nil {
+		if err := storage.WriteAndClose(f, files[field]); err != nil {
 			return err
-		}
-		if closeErr != nil {
-			return closeErr
 		}
 	}
 	err := storage.SyncDir(dir)

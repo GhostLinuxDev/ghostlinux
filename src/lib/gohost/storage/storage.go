@@ -15,11 +15,7 @@ func Replace(path, pattern string, data []byte) error {
 		return err
 	}
 	defer os.Remove(f.Name())
-	_, err = f.Write(data)
-	if err == nil {
-		err = f.Sync()
-	}
-	err = cmp.Or(err, f.Close())
+	err = WriteAndClose(f, data)
 	if err != nil {
 		return err
 	}
@@ -43,4 +39,14 @@ func SyncDir(path string) error {
 	}
 	defer dir.Close()
 	return dir.Sync()
+}
+
+// WriteAndClose syncs data to an open file, then closes it even on failure.
+// Callers choose creation flags and when to sync the containing directory.
+func WriteAndClose(f *os.File, data []byte) error {
+	_, err := f.Write(data)
+	if err == nil {
+		err = f.Sync()
+	}
+	return cmp.Or(err, f.Close())
 }
