@@ -241,7 +241,6 @@ QEMU_IMAGE_MONITOR = $(GOHOST)/output/qemu-$(IMAGE_NAME).sock
 # The restricted guest can reach host services through comma-separated
 # QEMU_FORWARDS rules, e.g. guestfwd=tcp:10.0.2.100:8081-cmd:nc 127.0.0.1 8081.
 QEMU_FORWARDS ?=
-comma := ,
 # start-image boots two CPUs, so a node is tried with more than one.
 QEMU_CPUS ?= 2
 # No -no-reboot here: ghost upgrade restarts the node, which must boot again.
