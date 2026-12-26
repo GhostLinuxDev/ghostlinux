@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"os"
@@ -64,11 +63,11 @@ func Booted(root string, tried bool) (kernel, initramfs string, err error) {
 	if tried {
 		kernelPath, bootPath = kernelTry, bootTry
 	}
-	kernel, err = fileHash(filepath.Join(root, kernelPath))
+	kernel, err = storage.HashFile(filepath.Join(root, kernelPath))
 	if err != nil {
 		return "", "", fmt.Errorf("the kernel: %w", err)
 	}
-	initramfs, err = fileHash(filepath.Join(root, bootPath))
+	initramfs, err = storage.HashFile(filepath.Join(root, bootPath))
 	if err != nil {
 		return "", "", fmt.Errorf("the boot file: %w", err)
 	}
@@ -148,20 +147,6 @@ func (s *Server) InstallBootLoader(source string) error {
 		log.Printf("GoHost deploy: installed %s", disk)
 	}
 	return nil
-}
-
-func fileHash(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	hash := sha256.New()
-	_, err = io.Copy(hash, f)
-	if err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
 var (

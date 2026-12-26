@@ -4,22 +4,16 @@ package app
 
 import (
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
-	"crypto/x509"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net"
-	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"syscall"
-	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/agent"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/bootdisk"
@@ -31,7 +25,6 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/events"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/update"
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
 )
 
@@ -66,9 +59,12 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 		return live.Start(deploy.Trust{App: settingsApp(), Keyring: keyring}, id, candidate, output)
 	})
 	defer apps.Shutdown()
-	// store is the app's release store, made below.
-	var store *deploy.Server
-	services := &deploy.Services{Root: bootdisk.Services, Keyring: keyring, New: func(name, kind string) deploy.Service {
+	store := &deploy.Server{
+		Root: bootdisk.Root, Keyring: keyring, Activate: apps.Activate,
+		Restarts: apps.Restarts, Logs: recentLogs.Lines, Handshakes: failedHandshakes,
+		Relaxed: relaxedLimits, VolumeSpace: bootdisk.VolumeSpace, Boot: &clock.times, Uptime: uptime,
+	}
+	store.Services = &deploy.Services{Root: bootdisk.Services, Keyring: keyring, New: func(name, kind string) deploy.Service {
 		// A helper is kept among the services and never run.
 		if kind == deploy.KindHelper {
 			trust := deploy.Trust{App: name, Kind: deploy.KindHelper, Keyring: keyring}
@@ -78,22 +74,40 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 		}
 		return agent.NewService(ctx, name, keyring, output)
 	}, VolumeSpace: bootdisk.VolumeSpace}
-	defer services.Shutdown()
-	configure := func(node settings.Node) error {
+	defer store.Services.Shutdown()
+	store.Configure = func(node settings.Node) error {
 		nodeSettings.Store(&node)
-		return applySettings(ctx, stop, output, apps, node)
+		return applySettings(ctx, apps, node)
 	}
 
 	// Hashing the system takes a moment, so it runs beside the app's start
 	// and delays neither it nor the deploy API, which services expect to find.
 	tried := triedRelease()
-	type system struct{ gohost, initramfs, kernel string }
 	booted := make(chan system, 1)
-	go func() {
-		gohost, initramfs, kernel := bootedSystem(tried)
-		booted <- system{gohost, initramfs, kernel}
-	}()
+	go func() { booted <- bootedSystem(tried) }()
+	store.BootError = bootReleases(store, apps, tried)
+	clock.times.App = clock.stage()
+	store.Claim = newClaim(keyring, output)
+	running := <-booted
+	store.GoHost, store.Initramfs, store.Kernel = running.gohost, running.initramfs, running.kernel
+	store.KernelRelease = running.release
+	store.Restart = func() {
+		restartRequested.Store(int64(uptime()))
+		restarting.Store(true)
+		stop()
+	}
+	clock.times.API = clock.stage()
+	clock.log()
+	listening := setupUpdates(ctx, store, tried)
+	err = startDeployAPI(ctx, store, apps, listening)
+	if err != nil {
+		log.Printf("GoHost deploy: setup failed: %v", err)
+	}
+	<-ctx.Done()
+}
 
+// bootReleases leaves the API available even if enrolment or boot failed.
+func bootReleases(store *deploy.Server, apps *live.Apps, tried bool) error {
 	// Apps are told the release the node booted, which a release changes
 	// only by restarting the node.
 	if name := update.BootedRelease(filepath.Join(bootdisk.Root, updatesDir), tried); name != "" {
@@ -101,7 +115,6 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 		log.Printf("GoHost init: running Ghost Linux %s", name)
 	}
 
-	app := ""
 	node, bootErr := settings.Load(filepath.Join(bootdisk.Root, deploy.SettingsFile))
 	switch {
 	case errors.Is(bootErr, settings.ErrNone):
@@ -110,9 +123,9 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 		// The node takes new settings as if it had none.
 		log.Printf("GoHost init: the stored settings cannot be used, so run ghost enrol: %v", bootErr)
 	default:
-		app = node.App
+		store.App = node.App
 		// Without a proxy the deploy API still runs.
-		err = configure(node)
+		err := store.Configure(node)
 		if err != nil {
 			log.Printf("GoHost init: %v", err)
 		}
@@ -122,161 +135,15 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 		} else if bootErr != nil {
 			log.Printf("GoHost init: no app is running: %v", bootErr)
 		}
-		services.Boot()
+		store.Services.Boot()
 	}
-	clock.times.App = clock.stage()
-	store = &deploy.Server{Root: bootdisk.Root, App: app, Configure: configure, Keyring: keyring, Activate: apps.Activate,
-		Restarts: apps.Restarts, Logs: recentLogs.Lines, BootError: bootErr, Services: services}
-	store.Claim = newClaim(keyring, output)
-	running := <-booted
-	store.GoHost, store.Initramfs, store.Kernel = running.gohost, running.initramfs, running.kernel
-	store.KernelRelease = kernelRelease()
-	store.Restart = func() {
-		restartRequested.Store(int64(uptime()))
-		restarting.Store(true)
-		stop()
-	}
-	clock.times.API = clock.stage()
-	clock.log()
-	store.Boot, store.Uptime = &clock.times, uptime
-	store.Handshakes = failedHandshakes
-	store.Relaxed = relaxedLimits
-	store.VolumeSpace = bootdisk.VolumeSpace
-	built, err := builtRelease(builtTag)
-	if err != nil {
-		log.Printf("GoHost update: %v, so the node takes any release its channel names", err)
-	}
-	updates := &update.Client{
-		Dir:     filepath.Join(bootdisk.Root, updatesDir),
-		NewHTTP: updateClient,
-		Keyring: keyring,
-		Settings: func() settings.Node {
-			node := nodeSettings.Load()
-			if node == nil {
-				// A node with no settings has no operator to choose for it.
-				return settings.Node{UpdateChannel: settings.ChannelNone}
-			}
-			return *node
-		},
-		Booted: update.Booted{Kernel: running.kernel, Initramfs: running.initramfs, Release: built},
-		Try:    store.TryRelease,
-	}
-	store.Release = updates.Push
-	store.Updates = func() any { return updates.Status() }
-	// A node that reaches its deploy API on a new file keeps it, before the
-	// API takes an upload that could replace that file. One that does not
-	// runs its current files at the next boot. A release is kept only if
-	// the app that ran before runs again on it, too.
-	listening := func() {
-		kept := false
-		appFailed := bootErr != nil && !errors.Is(bootErr, settings.ErrNone) && !errors.Is(bootErr, deploy.ErrNoRelease)
-		switch {
-		case tried && appFailed:
-			log.Printf("GoHost init: the app did not start on the new release, so the node restarts on the files it had: %v", bootErr)
-			events.Send(events.Event{Level: events.LevelError, Event: "gohost.upgrade_app_failed",
-				Message: "The app did not start on the new release, so the node falls back", Attributes: events.ErrorAttributes(bootErr)})
-			go func() {
-				events.Flush(5 * time.Second)
-				store.Restart()
-			}()
-			return
-		case tried:
-			err := store.ConfirmTry()
-			if err != nil {
-				log.Printf("GoHost init: keep the new kernel and initramfs: %v", err)
-			} else {
-				log.Print("GoHost init: the new kernel and initramfs booted, and are now the current ones")
-				kept = true
-			}
-		}
-		err := updates.Open(kept)
-		if err != nil {
-			log.Printf("GoHost update: no automatic upgrades: %v", err)
-		} else {
-			go updates.Run(ctx)
-		}
-		err = store.InstallBootLoader(bootLoaderSource)
-		if err != nil {
-			log.Printf("GoHost init: install GRUB's files: %v", err)
-		}
-	}
-	err = startDeployAPI(ctx, store, apps, listening)
-	if err != nil {
-		log.Printf("GoHost deploy: setup failed: %v", err)
-	}
-	<-ctx.Done()
-}
-
-// bootLoaderSource holds the grub.cfg and GRUB modules GoHost carries.
-const bootLoaderSource = "/grub"
-
-// triedRelease reports whether GRUB booted a new kernel and initramfs once,
-// from gohost.try=release on the kernel command line.
-func triedRelease() bool {
-	cmdline, err := os.ReadFile("/proc/cmdline")
-	if err != nil {
-		log.Printf("GoHost init: read the kernel command line: %v", err)
-		return false
-	}
-	for _, field := range strings.Fields(string(cmdline)) {
-		if field == "gohost.try="+intent.ComponentRelease {
-			log.Print("GoHost init: GRUB booted the new kernel and initramfs once")
-			return true
-		}
-	}
-	return false
-}
-
-// bootedSystem names what the node is running, for its status: the SHA-256
-// of GoHost's own executable, and of the kernel and initramfs on the disk
-// that this boot started from, the new ones when tried. It must run before
-// the deploy API, which can replace them.
-func bootedSystem(tried bool) (gohost, initramfs, kernel string) {
-	executable, err := os.ReadFile("/init")
-	if err != nil {
-		log.Printf("GoHost init: read GoHost's executable: %v", err)
-	} else {
-		sum := sha256.Sum256(executable)
-		gohost = hex.EncodeToString(sum[:])
-	}
-	kernel, initramfs, err = deploy.Booted(bootdisk.Root, tried)
-	if err != nil {
-		log.Printf("GoHost init: read %v", err)
-	}
-	if gohost != "" && builtTag != "" {
-		log.Printf("GoHost init: running GoHost %s, built at %s", gohost, builtTag)
-	} else if gohost != "" {
-		log.Printf("GoHost init: running GoHost %s", gohost)
-	}
-	if kernel != "" {
-		log.Printf("GoHost init: booted kernel %s %s", kernelRelease(), kernel)
-	}
-	return gohost, initramfs, kernel
-}
-
-// kernelRelease asks the running kernel for its release, such as 7.3.7.
-func kernelRelease() string {
-	var name syscall.Utsname
-	err := syscall.Uname(&name)
-	if err != nil {
-		log.Printf("GoHost init: ask the kernel for its release: %v", err)
-		return ""
-	}
-	release := make([]byte, 0, len(name.Release))
-	for _, c := range name.Release {
-		if c == 0 {
-			break
-		}
-		release = append(release, byte(c))
-	}
-	return string(release)
+	return bootErr
 }
 
 // applySettings makes the node what its settings say: its name, where its
 // logs go, and the proxy on port 443, which answers 503 until an app runs.
 // It runs once, at boot, or when ghost enrol sends a new node its settings.
-func applySettings(ctx context.Context, stop context.CancelFunc, output io.Writer, apps *live.Apps, node settings.Node) error {
-
+func applySettings(ctx context.Context, apps *live.Apps, node settings.Node) error {
 	if node.Debug {
 		// GoHost's request logging and the app both read this.
 		os.Setenv("GOHOST_APP_DEBUG", "1")
@@ -340,7 +207,7 @@ func applySettings(ctx context.Context, stop context.CancelFunc, output io.Write
 // runs that one. The app has no health check here: a helper that breaks it
 // is put right with ghost rollback, run for the helper.
 func restartForHelper(store *deploy.Server, apps *live.Apps, name string) {
-	if store == nil || !store.ListsHelper(name) {
+	if !store.ListsHelper(name) {
 		return
 	}
 	log.Printf("GoHost services: restarting the app for a new release of the helper %s", name)
@@ -373,21 +240,4 @@ func bootRelease(apps *live.Apps) error {
 	}
 	events.Send(events.Event{Level: events.LevelInfo, Event: "supervisor.app_started", Message: "App started", Release: id})
 	return nil
-}
-
-// updateClient returns the HTTP client the update client fetches with: the
-// public CAs, and the node's update CA if its settings give one.
-func updateClient(node settings.Node) (*http.Client, error) {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	if node.UpdateCA != "" {
-		roots, err := x509.SystemCertPool()
-		if err != nil {
-			roots = x509.NewCertPool()
-		}
-		if !roots.AppendCertsFromPEM([]byte(node.UpdateCA)) {
-			return nil, errors.New("the update CA holds no certificate")
-		}
-		transport.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
-	}
-	return &http.Client{Timeout: 5 * time.Minute, Transport: transport}, nil
 }
