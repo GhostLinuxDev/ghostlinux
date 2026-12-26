@@ -30,6 +30,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/rootkey"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/claim"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/claim/claimtest"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
 	hostapi "github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/identity"
@@ -250,14 +251,14 @@ func TestEnrol(t *testing.T) {
 		store, node := newStore(t, dir)
 		keyring, err := keys.NewKeyring(nil, nil, func([]byte) error { return nil })
 		testutil.NoError(t, err)
-		var console []string
+		authority := claimtest.Init{Fingerprint: node.Fingerprint()}
 		var configured []settings.Node
 		api := &hostapi.Server{Root: store, Keyring: keyring, Identity: node, Updates: noUpdates,
 			Configure: func(node settings.Node) error {
 				configured = append(configured, node)
 				return nil
 			}}
-		api.Claim, err = hostapi.NewClaim(node.Fingerprint(), func(code string) { console = append(console, code) })
+		api.Claim, err = hostapi.DelegatedClaim(authority.Fingerprint, authority.Offer, authority.Take)
 		testutil.NoError(t, err)
 		serveNode(t, node, api, api.AllowClient)
 		originalAskLine := passphrase.AskLine
@@ -274,7 +275,7 @@ func TestEnrol(t *testing.T) {
 		// An IP-only configuration must fail before the claim is consumed.
 		target := app.Hosts["test"]
 		app.Hosts["test"] = config.Host{Address: target.Address}
-		err = runEnrol(dir, app, options, enrolOptions{code: console[0]})
+		err = runEnrol(dir, app, options, enrolOptions{code: authority.Code})
 		if exit.Code(err) != exit.CodeUsage || !strings.Contains(err.Error(), "hostname") || keyring.HasRoots() {
 			t.Fatalf("enrol without public hostname: %v, claimed %t", err, keyring.HasRoots())
 		}
@@ -291,7 +292,7 @@ func TestEnrol(t *testing.T) {
 		}
 		// A code whose check is not of the key ghost reached, as when something
 		// poses as the node, is not used: ghost sends no claim.
-		code := console[0]
+		code := authority.Code
 		last := code[len(code)-1:]
 		other := "0"
 		if last == "0" {

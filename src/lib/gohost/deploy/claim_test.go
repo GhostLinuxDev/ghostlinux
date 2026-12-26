@@ -10,16 +10,17 @@ import (
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/claim"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/claim/claimtest"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
 // claimNode is a node that holds no roots, with the codes its console showed
 // and a clock the test moves.
 type claimNode struct {
-	server  *Server
-	handler http.Handler
-	codes   []string
-	now     time.Time
+	server    *Server
+	handler   http.Handler
+	authority claimtest.Init
+	now       time.Time
 }
 
 func newClaimNode(t *testing.T) *claimNode {
@@ -33,18 +34,15 @@ func newClaimNode(t *testing.T) *claimNode {
 	}
 	node := &claimNode{now: time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)}
 	node.server = &Server{Root: t.TempDir(), Keyring: keyring, Identity: &fakeIdentity{}}
-	node.server.Claim, err = NewClaim("SHA256:test", func(code string) { node.codes = append(node.codes, code) })
+	authority := &node.authority
+	authority.Fingerprint = "SHA256:test"
+	node.server.Claim, err = DelegatedClaim(authority.Fingerprint, authority.Offer, authority.Take)
 	if err != nil {
 		t.Fatal(err)
 	}
 	node.server.Claim.clock = func() time.Time { return node.now }
 	node.handler = node.server.Handler()
 	return node
-}
-
-// code returns the code the console shows now.
-func (n *claimNode) code() string {
-	return n.codes[len(n.codes)-1]
 }
 
 // offer reads GET /v1/claim, as any client may.
@@ -104,12 +102,12 @@ func TestClaim(t *testing.T) {
 	list := signList(t, keys.List{Name: "operator", Version: 1, Keys: []keys.Entry{rootEntry, laptop}}, root)
 	payload := claim.Payload{Fingerprint: "SHA256:test", Roots: []keys.PublicKey{root.Public()}, Scopes: keys.OperatorScopes, List: list}
 
-	if len(node.codes) != 1 {
-		t.Fatalf("the console showed %d codes at first", len(node.codes))
+	if node.authority.Offers != 1 {
+		t.Fatalf("the console showed %d codes at first", node.authority.Offers)
 	}
 	// The code ends with a check of the node's key that ghost can work out
 	// from the secret and the key it reached.
-	secret, check, err := claim.Split(node.code())
+	secret, check, err := claim.Split(node.authority.Code)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +116,7 @@ func TestClaim(t *testing.T) {
 		t.Fatal(err)
 	}
 	if claim.Check(key, "SHA256:test") != check || claim.Check(key, "SHA256:other") == check {
-		t.Fatalf("the console code %s does not check the node's key", node.code())
+		t.Fatal("the console code does not check the node key")
 	}
 	// Until it is claimed, the node takes any client, and serves it only claims.
 	if node.server.AllowClient(stranger.Public().(ed25519.PublicKey)) != nil {
@@ -131,9 +129,9 @@ func TestClaim(t *testing.T) {
 		}
 	}
 
-	w, _, _ := node.claim(t, testKey, wrongCode(node.code()), payload)
+	w, _, _ := node.claim(t, testKey, wrongCode(node.authority.Code), payload)
 	var data []byte
-	if w.Code != 403 {
+	if w.Code != 403 || node.server.Keyring.HasRoots() {
 		t.Fatalf("a wrong code: %d %s", w.Code, w.Body)
 	}
 	// A second claim within a second is turned away before its code is checked.
@@ -146,30 +144,35 @@ func TestClaim(t *testing.T) {
 	// The right code for another node key, as a relay would send, is refused.
 	relayed := payload
 	relayed.Fingerprint = "SHA256:other"
-	w, _, _ = node.claim(t, testKey, node.code(), relayed)
+	w, _, _ = node.claim(t, testKey, node.authority.Code, relayed)
 	if w.Code != 403 || node.server.Keyring.HasRoots() {
 		t.Fatalf("a claim for another node key: %d %s", w.Code, w.Body)
 	}
 	// So is a list that would shut out the client claiming the node.
-	w, _, _ = node.claim(t, stranger, node.code(), payload)
+	w, _, _ = node.claim(t, stranger, node.authority.Code, payload)
 	if w.Code != 403 || node.server.Keyring.HasRoots() {
 		t.Fatalf("a claim by a key the list does not let enrol: %d %s", w.Code, w.Body)
 	}
 
+	// Only the first attempt, with a wrong code, reached init.
+	if node.authority.Attempts != 1 {
+		t.Fatalf("init received %d attempts, want 1", node.authority.Attempts)
+	}
+
 	// Five wrong codes make a new one, and the old one no longer claims.
-	old := node.code()
+	old := node.authority.Code
 	for range maxWrongCodes - 1 {
 		node.claim(t, testKey, wrongCode(old), payload)
 	}
-	if len(node.codes) != 2 || node.code() == old {
-		t.Fatalf("after five wrong codes the console showed %d codes", len(node.codes))
+	if node.authority.Offers != 2 || node.authority.Code == old {
+		t.Fatalf("after five wrong codes the console showed %d codes", node.authority.Offers)
 	}
 	w, _, _ = node.claim(t, testKey, old, payload)
 	if w.Code != 403 {
 		t.Fatalf("the old code: %d %s", w.Code, w.Body)
 	}
 
-	w, key, data = node.claim(t, testKey, node.code(), payload)
+	w, key, data = node.claim(t, testKey, node.authority.Code, payload)
 	if w.Code != 200 || !node.server.Keyring.HasRoots() {
 		t.Fatalf("claiming with the code: %d %s", w.Code, w.Body)
 	}
