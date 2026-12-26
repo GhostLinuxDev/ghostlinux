@@ -4,9 +4,12 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github/githubtest"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/passphrase"
@@ -52,4 +55,26 @@ func answers(t *testing.T, replies ...string) *int {
 	t.Cleanup(func() { passphrase.Ask = original })
 	t.Setenv(signing.Passphrase.Variable, "")
 	return asked
+}
+
+func TestPositionalArguments(t *testing.T) {
+	for _, command := range []string{"deploy prod --json", "deploy --json prod", "deploy prod --host prod --json"} {
+		line, err := readOptions("deploy", strings.Fields(command))
+		if err != nil || line.hosts.Host != "prod" || !line.hosts.JSON {
+			t.Errorf("%s gave %+v, %v", command, line.hosts, err)
+		}
+	}
+	for _, command := range []string{"keys add --label ci key", "keys --label ci add key"} {
+		line, err := readOptions("keys", strings.Fields(command))
+		if err != nil || line.subcommand != "add" || line.keyList.label != "ci" || !slices.Equal(line.arguments, []string{"key"}) {
+			t.Errorf("%s gave %+v, %v", command, line, err)
+		}
+	}
+	for _, command := range []string{"deploy prod --host staging", "deploy prod staging", "status prod", "init extra"} {
+		args := strings.Fields(command)
+		_, err := readOptions(args[0], args)
+		if exit.Code(err) != exit.CodeUsage {
+			t.Errorf("%s should fail with a usage error, got %v", command, err)
+		}
+	}
 }
