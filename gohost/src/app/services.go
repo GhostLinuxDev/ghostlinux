@@ -15,16 +15,13 @@ import (
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/agent"
+	"github.com/ghostlinuxdev/ghostlinux/gohost/src/bootdisk"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/logbuffer"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/uids"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
-
-// servicesDir holds one release store per background service, beside the
-// app's, on the boot disk.
-var servicesDir = filepath.Join(releaseMount, "services")
 
 // serviceUsers gives each background service a user of its own, which comes
 // from its name and so never changes.
@@ -73,7 +70,7 @@ func newService(ctx context.Context, name string, keyring *keys.Keyring, console
 
 // root is the service's release store.
 func (s *service) root() string {
-	return filepath.Join(servicesDir, s.name)
+	return filepath.Join(bootdisk.Services, s.name)
 }
 
 // Start checks release id and runs it.
@@ -154,15 +151,9 @@ func (s *service) run(id string, candidate bool) {
 				return nil, fmt.Errorf("start %s: %w", s.name, err)
 			}
 			// A service whose host named a volume the node lacks does not start.
-			volume, err := deploy.VolumeName(s.root(), candidate)
+			volume, err := bootdisk.MountVolume(s.root(), candidate, uid)
 			if err != nil {
 				return nil, fmt.Errorf("start %s: %w", s.name, err)
-			}
-			if volume != "" {
-				_, err = useVolume(volume, uid)
-				if err != nil {
-					return nil, fmt.Errorf("start %s: %w", s.name, err)
-				}
 			}
 			cmd := exec.Command("/init", "--release-service", s.name, id, strconv.Itoa(uid), volume)
 			cmd.Env = []string{}
@@ -209,9 +200,9 @@ func execServiceRelease(name, id, user, volume string) error {
 	if err != nil {
 		return fmt.Errorf("start service %s: %w", name, err)
 	}
-	data, err := volumePath(volume)
+	data, err := bootdisk.VolumePath(volume)
 	if err != nil {
 		return fmt.Errorf("start service %s: %w", name, err)
 	}
-	return execRelease(filepath.Join(servicesDir, name, "releases", id), "", uid, nil, data)
+	return execRelease(filepath.Join(bootdisk.Services, name, "releases", id), "", uid, nil, data)
 }

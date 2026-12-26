@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/gohost/src/bootdisk"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/live"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/deploy"
@@ -46,7 +47,7 @@ func nodeCertificate() func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 // against. The image carries no key. A node not yet enrolled serves a
 // self-signed certificate, which ghost accepts only to enrol it.
 func loadNodeIdentity() {
-	loaded, err := identity.Load(filepath.Join(releaseMount, "identity"))
+	loaded, err := identity.Load(filepath.Join(bootdisk.Root, "identity"))
 	if err != nil {
 		log.Printf("GoHost identity: %v", err)
 		events.Send(events.Event{Level: events.LevelError, Event: "gohost.identity_failed",
@@ -76,9 +77,9 @@ const keyringFile = "keys.json"
 // trusts nothing.
 func loadKeyring() *keys.Keyring {
 	save := func(data []byte) error {
-		return deploy.WriteFileSynced(releaseMount, keyringFile, data)
+		return deploy.WriteFileSynced(bootdisk.Root, keyringFile, data)
 	}
-	stored, err := os.ReadFile(filepath.Join(releaseMount, keyringFile))
+	stored, err := os.ReadFile(filepath.Join(bootdisk.Root, keyringFile))
 	if errors.Is(err, os.ErrNotExist) {
 		err = nil
 	}

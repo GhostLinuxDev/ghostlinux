@@ -9,6 +9,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/ghostlinuxdev/ghostlinux/gohost/src/bootdisk"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/deploy"
 )
 
@@ -74,10 +75,10 @@ func seconds(milliseconds int64) float64 {
 // before the disk is unmounted.
 func recordStopping() {
 	requested := restartRequested.Load()
-	if requested == 0 || !storeMounted {
+	if requested == 0 || !bootdisk.Mounted() {
 		return
 	}
-	err := deploy.WriteStopping(releaseMount, uptime()-time.Duration(requested))
+	err := deploy.WriteStopping(bootdisk.Root, uptime()-time.Duration(requested))
 	if err != nil {
 		log.Printf("GoHost init: record how long stopping took: %v", err)
 	}

@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/gohost/src/bootdisk"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 )
 
@@ -22,6 +23,7 @@ import (
 // node, such as other releases or GoHost's own files, is there to be reached.
 
 const (
+	dataDir = "data"
 	// configDir holds GoHost's copy of each process's config, in a folder of
 	// its own for each start. Only root can reach it.
 	configDir = "/run/private/config"
@@ -152,7 +154,7 @@ func enterReleaseRoot(src, config string, service bool, helpers map[string]strin
 	if data != "" {
 		// The one place a release can write: its volume, which holds data
 		// and runs nothing.
-		err = bindReadOnly(data, dataDir, volumeFlags)
+		err = bindReadOnly(data, dataDir, bootdisk.VolumeFlags)
 		if err != nil {
 			return fmt.Errorf("mount volume: %w", err)
 		}

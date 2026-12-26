@@ -1,6 +1,6 @@
 //go:build linux
 
-package app
+package bootdisk
 
 import (
 	"fmt"
@@ -9,8 +9,6 @@ import (
 	"path/filepath"
 	"syscall"
 	"unsafe"
-
-	"github.com/ghostlinuxdev/ghostlinux/gohost/src/bootdisk"
 )
 
 // The ioctls that grow the boot disk and volumes.
@@ -24,7 +22,7 @@ const (
 )
 
 // growPartition grows the GOHOST partition into the rest of the disk, up to
-// bootdisk.Target, before it is mounted. The image is a small disk, and a
+// Target, before it is mounted. The image is a small disk, and a
 // node's own is larger. It does nothing once the partition is that large, and
 // a failure leaves the partition as it was, so the node boots either way.
 func growPartition(partition string) {
@@ -35,7 +33,7 @@ func growPartition(partition string) {
 }
 
 func tryGrowPartition(partition string) error {
-	name, err := bootdisk.ParentDisk(filepath.Base(partition))
+	name, err := ParentDisk(filepath.Base(partition))
 	if err != nil {
 		return err
 	}
@@ -53,12 +51,12 @@ func tryGrowPartition(partition string) error {
 	if err != nil {
 		return fmt.Errorf("size of %s: %w", disk, err)
 	}
-	sector0 := make([]byte, bootdisk.SectorSize)
+	sector0 := make([]byte, SectorSize)
 	_, err = f.ReadAt(sector0, 0)
 	if err != nil {
 		return fmt.Errorf("read the partition table: %w", err)
 	}
-	grown, sectors, changed, err := bootdisk.Grow(sector0, partitionBytes/bootdisk.SectorSize, diskBytes/bootdisk.SectorSize)
+	grown, sectors, changed, err := Grow(sector0, partitionBytes/SectorSize, diskBytes/SectorSize)
 	if err != nil || !changed {
 		return err
 	}
@@ -69,7 +67,7 @@ func tryGrowPartition(partition string) error {
 	if err != nil {
 		return fmt.Errorf("write the partition table: %w", err)
 	}
-	log.Printf("GoHost storage: grew the boot disk's partition from %s to %s", mib(partitionBytes), mib(sectors*bootdisk.SectorSize))
+	log.Printf("GoHost storage: grew the boot disk's partition from %s to %s", mib(partitionBytes), mib(sectors*SectorSize))
 	// Nothing on the disk is open yet, so the kernel can read the table
 	// again now. If it cannot, it reads it at the next boot.
 	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), blkRRPart, 0)
@@ -79,16 +77,16 @@ func tryGrowPartition(partition string) error {
 	return nil
 }
 
-// growFilesystem grows the mounted boot disk's ext4 filesystem to fill its
-// partition. It does nothing once the filesystem fills it.
-func growFilesystem(partition string) {
-	from, to, err := growExt4(partition, releaseMount)
+// Grow the mounted filesystem if the host enlarged its device.
+// On failure the existing filesystem is still usable.
+func growFilesystem(device, target, name string) {
+	from, to, err := growExt4(device, target)
 	if err != nil {
-		log.Printf("GoHost storage: could not grow the boot disk's filesystem: %v", err)
+		log.Printf("GoHost storage: could not grow %s's filesystem: %v", name, err)
 		return
 	}
 	if to > from {
-		log.Printf("GoHost storage: grew the boot disk's filesystem from %s to %s", mib(from), mib(to))
+		log.Printf("GoHost storage: grew %s's filesystem from %s to %s", name, mib(from), mib(to))
 	}
 }
 
@@ -111,7 +109,7 @@ func growExt4(device, mount string) (from, to uint64, err error) {
 	if err != nil {
 		return 0, 0, fmt.Errorf("read the ext4 superblock: %w", err)
 	}
-	blocks, blockSize, err := bootdisk.Blocks(superblock)
+	blocks, blockSize, err := Blocks(superblock)
 	if err != nil {
 		return 0, 0, err
 	}

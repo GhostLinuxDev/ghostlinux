@@ -11,6 +11,8 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
+
+	"github.com/ghostlinuxdev/ghostlinux/gohost/src/bootdisk"
 )
 
 // prepareSystem mounts /proc and writes the resolvers DHCP supplied to
@@ -41,7 +43,7 @@ func quietKernelConsole() {
 // useTLSCache keeps GoHost's Let's Encrypt cache on the boot disk, in a
 // folder only root can reach, so a certificate survives a restart.
 func useTLSCache() error {
-	cache := filepath.Join(releaseMount, "gohost", "tls")
+	cache := filepath.Join(bootdisk.Root, "gohost", "tls")
 	err := os.MkdirAll(cache, 0700)
 	if err != nil {
 		return fmt.Errorf("create TLS cache: %w", err)
@@ -104,11 +106,6 @@ func configureDNS() error {
 		return fmt.Errorf("DHCP supplied no DNS resolver")
 	}
 	return os.WriteFile("/etc/resolv.conf", []byte(resolv.String()), 0644)
-}
-
-func isGoHostPartition(path string) bool {
-	_, label, ok := ext4Identity(path)
-	return ok && label == "GOHOST"
 }
 
 // execApp replaces this process with the release at /app/app. An app

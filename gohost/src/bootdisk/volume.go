@@ -1,6 +1,6 @@
 //go:build linux
 
-package app
+package bootdisk
 
 import (
 	"errors"
@@ -16,17 +16,15 @@ import (
 	"unsafe"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/deploy"
 )
 
 // volumesDir holds each attached volume GoHost has mounted, by its name.
 // Only root can reach it: a release sees its own volume at /data.
 const volumesDir = "/run/private/volumes"
 
-// dataDir is where a release finds the volume it names.
-const dataDir = "data"
-
-// volumeFlags keep a volume for data: nothing on it runs or gains privileges.
-const volumeFlags = syscall.MS_NOSUID | syscall.MS_NODEV | syscall.MS_NOEXEC
+// VolumeFlags keep a volume for data: nothing on it runs or gains privileges.
+const VolumeFlags = syscall.MS_NOSUID | syscall.MS_NODEV | syscall.MS_NOEXEC
 
 // mountedVolumes are the volumes mounted under volumesDir.
 var mountedVolumes struct {
@@ -34,20 +32,35 @@ var mountedVolumes struct {
 	names map[string]bool
 }
 
-// useVolume mounts the attached volume called name, unless it is mounted
-// already, for the release that runs as uid, and returns where. GoHost mounts
-// no disk that a signed release did not name.
+// VolumePath returns where GoHost mounted the volume called name, for the
+// child that starts a release, or "" for no volume.
+func VolumePath(name string) (string, error) {
+	if name == "" {
+		return "", nil
+	}
+	if !apprelease.ValidName(name) {
+		return "", fmt.Errorf("invalid volume name %q", name)
+	}
+	return filepath.Join(volumesDir, name), nil
+}
+
+// MountVolume mounts the volume selected for this release and returns its
+// name for the child process. An empty selection needs no mount.
 //
 // A volume belongs to one user: the app's, or one service's, which comes
 // from the service's name and so is the same on every node. A new volume's
 // top folder is root's, and is given to the first user to name the volume.
 // Nothing below it is changed. A volume whose top folder is another user's
 // is refused, so one release never gets another's data.
-func useVolume(name string, uid int) (string, error) {
-	if !apprelease.ValidName(name) {
-		return "", fmt.Errorf("invalid volume name %q", name)
+func MountVolume(root string, candidate bool, uid int) (string, error) {
+	name, err := deploy.VolumeName(root, candidate)
+	if err != nil || name == "" {
+		return "", err
 	}
-	target := filepath.Join(volumesDir, name)
+	target, err := VolumePath(name)
+	if err != nil {
+		return "", err
+	}
 	mountedVolumes.mu.Lock()
 	defer mountedVolumes.mu.Unlock()
 	if !mountedVolumes.names[name] {
@@ -63,7 +76,7 @@ func useVolume(name string, uid int) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		err = syscall.Mount(device, target, "ext4", volumeFlags, "")
+		err = syscall.Mount(device, target, "ext4", VolumeFlags, "")
 		if err != nil {
 			return "", fmt.Errorf("mount volume %s: %w", name, err)
 		}
@@ -72,7 +85,7 @@ func useVolume(name string, uid int) (string, error) {
 		}
 		mountedVolumes.names[name] = true
 		log.Printf("GoHost storage: mounted volume %s, %s", name, filepath.Base(device))
-		growVolume(name, device, target)
+		growFilesystem(device, target, "volume "+name)
 	}
 	info, err := os.Stat(target)
 	if err != nil {
@@ -93,24 +106,7 @@ func useVolume(name string, uid int) (string, error) {
 	default:
 		return "", fmt.Errorf("volume %s belongs to user %d, and this release runs as user %d: a volume belongs to one app or one service", name, stat.Uid, uid)
 	}
-	return target, nil
-}
-
-// growVolume grows a volume's filesystem to fill its disk once it is
-// mounted, as a host lets a volume be made larger but leaves its filesystem
-// as it was. A volume made larger while it is attached may not be seen
-// until the node restarts, as the kernel reads a disk's size when it finds
-// it. A failure leaves the filesystem as it was, and the release still
-// starts with its data.
-func growVolume(name, device, target string) {
-	from, to, err := growExt4(device, target)
-	if err != nil {
-		log.Printf("GoHost storage: could not grow volume %s's filesystem: %v", name, err)
-		return
-	}
-	if to > from {
-		log.Printf("GoHost storage: grew volume %s's filesystem from %s to %s", name, mib(from), mib(to))
-	}
+	return name, nil
 }
 
 // volumeDevice returns the SCSI disk called name, by its serial number or
@@ -159,24 +155,13 @@ func volumeDevice(name string) (string, error) {
 // check that a node cannot run. A filesystem that was not unmounted cleanly
 // is fine: mounting it replays its journal.
 func checkVolumeFilesystem(device string) error {
-	_, _, ok := ext4Identity(device)
+	_, _, state, ok := ext4Identity(device)
 	if !ok {
 		return errors.New("the disk is not formatted as ext4, on the whole disk with no partitions, as its host offers to do")
 	}
-	f, err := os.Open(device)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	// s_state is at offset 58 of the superblock, which starts at 1024. Its
-	// second bit says that errors were found.
-	var state [2]byte
-	_, err = f.ReadAt(state[:], 1024+58)
-	if err != nil {
-		return err
-	}
+	// Bit 1 of s_state at offset 58 indicates filesystem errors.
 	const errorsFound = 2
-	if state[0]&errorsFound != 0 {
+	if state&errorsFound != 0 {
 		return errors.New("its filesystem has recorded errors: attach it to a machine with e2fsck and check it")
 	}
 	return nil
@@ -189,16 +174,7 @@ func closeVolumes() {
 	defer mountedVolumes.mu.Unlock()
 	for name := range mountedVolumes.names {
 		target := filepath.Join(volumesDir, name)
-		// As for the boot disk: read-only empties the journal even if a
-		// process in a mount namespace of its own still holds the volume.
-		err := syscall.Mount("", target, "", syscall.MS_REMOUNT|syscall.MS_RDONLY|volumeFlags, "")
-		if err != nil {
-			log.Printf("GoHost init: make volume %s read-only: %v", name, err)
-		}
-		err = syscall.Unmount(target, 0)
-		if err != nil {
-			log.Printf("GoHost init: unmount volume %s: %v", name, err)
-		}
+		unmount(target, "volume "+name, VolumeFlags)
 		delete(mountedVolumes.names, name)
 	}
 }
@@ -302,10 +278,10 @@ func scsiInquiry(f *os.File, pageCode byte) ([]byte, error) {
 	return page[:answered], nil
 }
 
-// volumeSpace returns the size and free space of the volume called name, in
+// VolumeSpace returns the size and free space of the volume called name, in
 // bytes, if GoHost has mounted it. Free counts what the volume's owner can
 // still write.
-func volumeSpace(name string) (int64, int64, bool) {
+func VolumeSpace(name string) (int64, int64, bool) {
 	mountedVolumes.mu.Lock()
 	mounted := mountedVolumes.names[name]
 	mountedVolumes.mu.Unlock()

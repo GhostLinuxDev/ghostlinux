@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/gohost/src/bootdisk"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/logbuffer"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/events"
 )
@@ -100,7 +101,7 @@ func runApp(ctx context.Context, stop context.CancelFunc, output io.Writer) {
 	if err != nil {
 		log.Printf("GoHost network: %v", err)
 	}
-	disk, err := bootDisk()
+	disk, err := bootdisk.Find()
 	if err != nil {
 		log.Printf("GoHost init: release setup failed: %v", err)
 		<-ctx.Done()
@@ -127,8 +128,7 @@ func halt(what string, command int) {
 	if command == syscall.LINUX_REBOOT_CMD_RESTART {
 		recordStopping()
 	}
-	closeVolumes()
-	closeReleaseStore()
+	bootdisk.Close()
 	syscall.Sync()
 	err := syscall.Reboot(command)
 	if err != nil {

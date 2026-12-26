@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/gohost/src/bootdisk"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/certs"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/live"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/src/logbuffer"
@@ -51,15 +52,14 @@ const updatesDir = "updates"
 // ghost can set the node up, or recover it with a deploy or a rollback.
 func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, disk string) {
 	log.Print("GoHost storage: using the boot disk for app releases")
-	growPartition(disk)
-	err := useReleaseStore(disk)
+	err := bootdisk.Mount(disk)
 	if err != nil {
 		log.Printf("GoHost init: release setup failed: %v", err)
 		<-ctx.Done()
 		return
 	}
-	growFilesystem(disk)
-	clock := newBootClock(deploy.ReadStopping(releaseMount))
+
+	clock := newBootClock(deploy.ReadStopping(bootdisk.Root))
 	clock.times.Disk = clock.stage()
 	// A node may have to look up its collector or Let's Encrypt.
 	err = prepareSystem()
@@ -75,7 +75,7 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 		if name := appName.Load(); name != nil {
 			trust.App = *name
 		}
-		release, err := trust.Release(releaseMount, id)
+		release, err := trust.Release(bootdisk.Root, id)
 		if err != nil {
 			return nil, fmt.Errorf("verify release %s: %w", id, err)
 		}
@@ -86,17 +86,11 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 		// The volume is the host's, named in the deploy, not the release's.
 		// Mounted here, by GoHost, so that a release does not start without
 		// it: starting with no data would be worse.
-		volume, err := deploy.VolumeName(releaseMount, candidate)
+		volume, err := bootdisk.MountVolume(bootdisk.Root, candidate, uids.App)
 		if err != nil {
 			return nil, fmt.Errorf("start release %s: %w", id, err)
 		}
-		if volume != "" {
-			_, err = useVolume(volume, uids.App)
-			if err != nil {
-				return nil, fmt.Errorf("start release %s: %w", id, err)
-			}
-		}
-		process, err := launchApp(id, deploy.ConfigPath(releaseMount, candidate), volume, helpers, output)
+		process, err := launchApp(id, deploy.ConfigPath(bootdisk.Root, candidate), volume, helpers, output)
 		if err != nil {
 			return nil, err
 		}
@@ -107,16 +101,16 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 	defer apps.Shutdown()
 	// store is the app's release store, made below.
 	var store *deploy.Server
-	services := &deploy.Services{Root: servicesDir, Keyring: keyring, New: func(name, kind string) deploy.Service {
+	services := &deploy.Services{Root: bootdisk.Services, Keyring: keyring, New: func(name, kind string) deploy.Service {
 		// A helper is kept among the services and never run.
 		if kind == deploy.KindHelper {
 			trust := deploy.Trust{App: name, Kind: deploy.KindHelper, Keyring: keyring}
-			return deploy.NewHelper(filepath.Join(servicesDir, name), trust, func() {
+			return deploy.NewHelper(filepath.Join(bootdisk.Services, name), trust, func() {
 				restartForHelper(store, apps, name)
 			})
 		}
 		return newService(ctx, name, keyring, output)
-	}, VolumeSpace: volumeSpace}
+	}, VolumeSpace: bootdisk.VolumeSpace}
 	defer services.Shutdown()
 	configure := func(node settings.Node) error {
 		nodeSettings.Store(&node)
@@ -135,13 +129,13 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 
 	// Apps are told the release the node booted, which a release changes
 	// only by restarting the node.
-	if name := update.BootedRelease(filepath.Join(releaseMount, updatesDir), tried); name != "" {
+	if name := update.BootedRelease(filepath.Join(bootdisk.Root, updatesDir), tried); name != "" {
 		os.Setenv("GOHOST_RELEASE", name)
 		log.Printf("GoHost init: running Ghost Linux %s", name)
 	}
 
 	app := ""
-	node, bootErr := settings.Load(filepath.Join(releaseMount, deploy.SettingsFile))
+	node, bootErr := settings.Load(filepath.Join(bootdisk.Root, deploy.SettingsFile))
 	switch {
 	case errors.Is(bootErr, settings.ErrNone):
 		log.Print("GoHost init: this node has no settings. Run ghost enrol.")
@@ -164,7 +158,7 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 		services.Boot()
 	}
 	clock.times.App = clock.stage()
-	store = &deploy.Server{Root: releaseMount, App: app, Configure: configure, Keyring: keyring, Activate: apps.Activate,
+	store = &deploy.Server{Root: bootdisk.Root, App: app, Configure: configure, Keyring: keyring, Activate: apps.Activate,
 		Restarts: apps.Restarts, Logs: recentLogs.Lines, BootError: bootErr, Services: services}
 	store.Claim = newClaim(keyring, output)
 	running := <-booted
@@ -180,13 +174,13 @@ func runNode(ctx context.Context, stop context.CancelFunc, output io.Writer, dis
 	store.Boot, store.Uptime = &clock.times, uptime
 	store.Handshakes = failedHandshakes
 	store.Relaxed = relaxedLimits
-	store.VolumeSpace = volumeSpace
+	store.VolumeSpace = bootdisk.VolumeSpace
 	built, err := builtRelease(builtTag)
 	if err != nil {
 		log.Printf("GoHost update: %v, so the node takes any release its channel names", err)
 	}
 	updates := &update.Client{
-		Dir:     filepath.Join(releaseMount, updatesDir),
+		Dir:     filepath.Join(bootdisk.Root, updatesDir),
 		NewHTTP: updateClient,
 		Keyring: keyring,
 		Settings: func() settings.Node {
@@ -278,7 +272,7 @@ func bootedSystem(tried bool) (gohost, initramfs, kernel string) {
 		sum := sha256.Sum256(executable)
 		gohost = hex.EncodeToString(sum[:])
 	}
-	kernel, initramfs, err = deploy.Booted(releaseMount, tried)
+	kernel, initramfs, err = deploy.Booted(bootdisk.Root, tried)
 	if err != nil {
 		log.Printf("GoHost init: read %v", err)
 	}
@@ -320,7 +314,7 @@ func applySettings(ctx context.Context, stop context.CancelFunc, output io.Write
 		// GoHost's request logging and the app both read this.
 		os.Setenv("GOHOST_APP_DEBUG", "1")
 		quietKernelConsole()
-		logExt4Volumes()
+		bootdisk.LogVolumes()
 	}
 	if node.Name != "" {
 		err := syscall.Sethostname([]byte(node.Name))
@@ -396,7 +390,7 @@ func selectHelpers(listed []string, keyring *keys.Keyring) ([]string, error) {
 	for _, name := range listed {
 		// A helper's store is among the services', and its signed manifest
 		// says that it is a helper: a service is never mounted as one.
-		root := filepath.Join(servicesDir, name)
+		root := filepath.Join(bootdisk.Services, name)
 		id, err := deploy.Selected(root)
 		if errors.Is(err, deploy.ErrNoRelease) {
 			return nil, fmt.Errorf("the release lists the helper %s, which this node does not have", name)
@@ -432,7 +426,7 @@ func restartForHelper(store *deploy.Server, apps *live.Apps, name string) {
 
 // bootRelease starts the selected release.
 func bootRelease(apps *live.Apps) error {
-	id, err := deploy.Selected(releaseMount)
+	id, err := deploy.Selected(bootdisk.Root)
 	if errors.Is(err, deploy.ErrNoRelease) {
 		// A new node. Nothing has gone wrong, so no event is sent.
 		return err
@@ -464,7 +458,7 @@ func execVolumeApp(id, config, volume string, helpers []string) error {
 	if !apprelease.ValidName(id) {
 		return fmt.Errorf("invalid release ID")
 	}
-	data, err := volumePath(volume)
+	data, err := bootdisk.VolumePath(volume)
 	if err != nil {
 		return err
 	}
@@ -477,21 +471,9 @@ func execVolumeApp(id, config, volume string, helpers []string) error {
 		if !found || !apprelease.ValidName(name) || !apprelease.ValidName(release) || mounts[name] != "" {
 			return fmt.Errorf("invalid helper %q", helper)
 		}
-		mounts[name] = filepath.Join(servicesDir, name, "releases", release, "app")
+		mounts[name] = filepath.Join(bootdisk.Services, name, "releases", release, "app")
 	}
-	return execRelease(filepath.Join(releaseMount, "releases", id), config, uids.App, mounts, data)
-}
-
-// volumePath returns where GoHost mounted the volume called name, for the
-// child that starts a release, or "" for no volume.
-func volumePath(name string) (string, error) {
-	if name == "" {
-		return "", nil
-	}
-	if !apprelease.ValidName(name) {
-		return "", fmt.Errorf("invalid volume name %q", name)
-	}
-	return filepath.Join(volumesDir, name), nil
+	return execRelease(filepath.Join(bootdisk.Root, "releases", id), config, uids.App, mounts, data)
 }
 
 // execRelease runs as root in a new mount namespace and becomes the release
