@@ -41,3 +41,42 @@ func CheckPrivateDir(path string) error {
 	}
 	return nil
 }
+
+// MakePrivateDirs creates and checks each parent before descending into it.
+func MakePrivateDirs(dirs ...string) error {
+	for _, dir := range dirs {
+		err := os.MkdirAll(dir, 0700)
+		if err != nil {
+			return err
+		}
+		err = CheckPrivateDir(dir)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ReadPrivateKey returns the contents of a private key file after
+// checking that Git ignores it, that it and the folders holding it are
+// private.
+func ReadPrivateKey(path string, directories ...string) ([]byte, error) {
+	err := CheckIgnored(path)
+	if err != nil {
+		return nil, err
+	}
+	for _, directory := range append(directories, filepath.Dir(path)) {
+		err = CheckPrivateDir(directory)
+		if err != nil {
+			return nil, err
+		}
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&^0600 != 0 {
+		return nil, fmt.Errorf("%s must be a regular file with mode 0600 or tighter", path)
+	}
+	return os.ReadFile(path)
+}

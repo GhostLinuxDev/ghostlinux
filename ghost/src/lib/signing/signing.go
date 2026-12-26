@@ -4,6 +4,7 @@
 package signing
 
 import (
+	"cmp"
 	"crypto/ed25519"
 	"crypto/rand"
 	"fmt"
@@ -28,28 +29,17 @@ func Generate(secrets string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	for _, directory := range []string{secrets, filepath.Dir(path)} {
-		err = os.MkdirAll(directory, 0700)
-		if err != nil && !os.IsExist(err) {
-			return "", err
-		}
-		err = config.CheckPrivateDir(directory)
-		if err != nil {
-			return "", err
-		}
+	err = config.MakePrivateDirs(secrets, filepath.Dir(path))
+	if err != nil {
+		return "", err
 	}
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		return "", err
 	}
-	err = WriteNewFile(path, private.Seed(), 0600)
-	if err != nil {
-		return "", err
-	}
 	encoded := keys.Ed25519Key(public).String()
-	err = WriteNewFile(path+".pub", []byte(encoded+"\n"), 0644)
+	err = WriteKeyPair(path, private.Seed(), encoded)
 	if err != nil {
-		os.Remove(path)
 		return "", err
 	}
 	return encoded, nil
@@ -70,67 +60,39 @@ func Load(secrets string) (ed25519.PrivateKey, error) {
 	if found {
 		return key, nil
 	}
-	data, err := readFile(secrets)
+	seed, _, err := readSeed(secrets)
 	if err != nil {
 		return nil, err
-	}
-	seed := data
-	if passphrase.IsSealed(data) {
-		seed, err = Passphrase.Open(data)
-		if err != nil {
-			return nil, err
-		}
 	}
 	key = ed25519.NewKeyFromSeed(seed)
 	opened[path] = key
 	return key, nil
 }
 
-// readFile returns the contents of the deploy key file, a plain seed or a
-// sealed one, after checking that it is private.
-func readFile(secrets string) ([]byte, error) {
+// readSeed opens the deploy key and reports whether it was sealed.
+func readSeed(secrets string) ([]byte, bool, error) {
 	path := Path(secrets)
-	err := config.CheckIgnored(path)
+	data, err := config.ReadPrivateKey(path, secrets)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	for _, directory := range []string{secrets, filepath.Dir(path)} {
-		err = config.CheckPrivateDir(directory)
-		if err != nil {
-			return nil, err
-		}
+	if passphrase.IsSealed(data) {
+		seed, err := Passphrase.Open(data)
+		return seed, true, err
 	}
-	info, err := os.Lstat(path)
-	if err != nil {
-		return nil, err
+	if len(data) != ed25519.SeedSize {
+		return nil, false, fmt.Errorf("%s is neither an Ed25519 seed nor a deploy key sealed by ghost", path)
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&^0600 != 0 {
-		return nil, fmt.Errorf("%s must be a regular file with mode 0600 or tighter", path)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	if len(data) != ed25519.SeedSize && !passphrase.IsSealed(data) {
-		return nil, fmt.Errorf("%s is neither an Ed25519 seed nor a deploy key sealed by ghost", path)
-	}
-	return data, nil
+	return data, false, nil
 }
 
 // SetPassphrase protects the deploy key with a new passphrase, replacing
 // any it has. The key itself, and so its public key, does not change. It
 // reports whether the key had a passphrase before.
 func SetPassphrase(secrets string) (bool, error) {
-	data, err := readFile(secrets)
+	seed, sealed, err := readSeed(secrets)
 	if err != nil {
-		return false, err
-	}
-	seed, sealed := data, passphrase.IsSealed(data)
-	if sealed {
-		seed, err = Passphrase.Open(data)
-		if err != nil {
-			return sealed, err
-		}
+		return sealed, err
 	}
 	phrase, err := Passphrase.Fresh()
 	if err != nil {
@@ -147,16 +109,9 @@ func SetPassphrase(secrets string) (bool, error) {
 // itself, and so its public key, does not change. It reports whether the key
 // had a passphrase.
 func RemovePassphrase(secrets string) (bool, error) {
-	data, err := readFile(secrets)
-	if err != nil {
-		return false, err
-	}
-	if !passphrase.IsSealed(data) {
-		return false, nil
-	}
-	seed, err := Passphrase.Open(data)
-	if err != nil {
-		return true, err
+	seed, sealed, err := readSeed(secrets)
+	if err != nil || !sealed {
+		return sealed, err
 	}
 	return true, replace(secrets, seed)
 }
@@ -164,18 +119,38 @@ func RemovePassphrase(secrets string) (bool, error) {
 // replace puts contents in the deploy key file in one step.
 func replace(secrets string, contents []byte) error {
 	path := Path(secrets)
+	err := ReplaceFile(path, contents, 0600)
+	if err == nil {
+		delete(opened, path)
+	}
+	return err
+}
+
+// WriteKeyPair creates both key files, undoing the first write if the second fails.
+func WriteKeyPair(path string, seed []byte, public string) error {
+	err := WriteNewFile(path, seed, 0600)
+	if err != nil {
+		return err
+	}
+	err = WriteNewFile(path+".pub", []byte(public+"\n"), 0644)
+	if err != nil {
+		os.Remove(path)
+	}
+	return err
+}
+
+// ReplaceFile publishes a complete file without overwriting a pending write.
+func ReplaceFile(path string, data []byte, mode os.FileMode) error {
 	temporary := path + ".new"
-	err := WriteNewFile(temporary, contents, 0600)
+	err := WriteNewFile(temporary, data, mode)
 	if err != nil {
 		return err
 	}
 	err = os.Rename(temporary, path)
 	if err != nil {
 		os.Remove(temporary)
-		return err
 	}
-	delete(opened, path)
-	return nil
+	return err
 }
 
 // WriteNewFile writes a key file, or another file kept with keys, that must
@@ -186,12 +161,9 @@ func WriteNewFile(path string, data []byte, mode os.FileMode) error {
 		return err
 	}
 	_, writeErr := f.Write(data)
-	closeErr := f.Close()
-	if writeErr != nil || closeErr != nil {
+	err = cmp.Or(writeErr, f.Close())
+	if err != nil {
 		os.Remove(path)
-		if writeErr != nil {
-			return writeErr
-		}
 	}
-	return closeErr
+	return err
 }

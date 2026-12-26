@@ -73,7 +73,7 @@ func OpenSigning(secrets string, current *keys.List, label, file string) (Root, 
 	if err != nil {
 		return Root{}, fmt.Errorf("root %q cannot sign the key list: %w", label, err)
 	}
-	data, err := readPrivateKeyFile(path, secrets, filepath.Join(secrets, "roots"))
+	data, err := config.ReadPrivateKey(path, secrets, filepath.Join(secrets, "roots"))
 	if err != nil {
 		return Root{}, err
 	}
@@ -165,15 +165,9 @@ func Create(secrets, label string, sealed passphrase.Key) (*keys.HybridKey, erro
 	if err != nil {
 		return nil, err
 	}
-	for _, directory := range []string{secrets, filepath.Dir(filepath.Dir(path)), filepath.Dir(path)} {
-		err = os.MkdirAll(directory, 0700)
-		if err != nil {
-			return nil, err
-		}
-		err = config.CheckPrivateDir(directory)
-		if err != nil {
-			return nil, err
-		}
+	err = config.MakePrivateDirs(secrets, filepath.Join(secrets, "roots"), filepath.Dir(path))
+	if err != nil {
+		return nil, err
 	}
 	key, err := keys.GenerateHybridKey()
 	if err != nil {
@@ -183,38 +177,9 @@ func Create(secrets, label string, sealed passphrase.Key) (*keys.HybridKey, erro
 	if err != nil {
 		return nil, err
 	}
-	err = signing.WriteNewFile(path, sealedSeed, 0600)
+	err = signing.WriteKeyPair(path, sealedSeed, key.Public().String())
 	if err != nil {
-		return nil, err
-	}
-	err = signing.WriteNewFile(path+".pub", []byte(key.Public().String()+"\n"), 0644)
-	if err != nil {
-		os.Remove(path)
 		return nil, err
 	}
 	return key, nil
-}
-
-// readPrivateKeyFile returns the contents of a private key file after
-// checking that Git ignores it, that it and the folders holding it are
-// private.
-func readPrivateKeyFile(path string, directories ...string) ([]byte, error) {
-	err := config.CheckIgnored(path)
-	if err != nil {
-		return nil, err
-	}
-	for _, directory := range append(directories, filepath.Dir(path)) {
-		err = config.CheckPrivateDir(directory)
-		if err != nil {
-			return nil, err
-		}
-	}
-	info, err := os.Lstat(path)
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&^0600 != 0 {
-		return nil, fmt.Errorf("%s must be a regular file with mode 0600 or tighter", path)
-	}
-	return os.ReadFile(path)
 }

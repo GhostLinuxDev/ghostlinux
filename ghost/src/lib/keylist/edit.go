@@ -52,18 +52,8 @@ func Write(secrets string, envelope keys.Envelope, replace bool) error {
 	if !replace {
 		return signing.WriteNewFile(path, data, 0644)
 	}
-	temporary := path + ".new"
-	os.Remove(temporary)
-	err = signing.WriteNewFile(temporary, data, 0644)
-	if err != nil {
-		return err
-	}
-	err = os.Rename(temporary, path)
-	if err != nil {
-		os.Remove(temporary)
-		return err
-	}
-	return nil
+	os.Remove(path + ".new")
+	return signing.ReplaceFile(path, data, 0644)
 }
 
 // ReadPublicKey reads the public key in the file at path, written as
