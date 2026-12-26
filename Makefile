@@ -7,7 +7,7 @@ GOHOST_TOP := $(firstword $(MAKEFILE_LIST))
 
 # Local overrides, such as LINUX_VERSION, as plain NAME=value lines. An image
 # takes no settings: ghost enrol gives each node its own. Git ignores .env.
-ifeq ($(filter test check-local check-previous,$(MAKECMDGOALS)),)
+ifeq ($(filter test check-local check-previous sign-unpushed,$(MAKECMDGOALS)),)
 -include $(GOHOST)/.env
 endif
 
@@ -68,6 +68,10 @@ test:
 	if [ -d "$$cache" ] && [ ! -w "$$cache" ]; then export GOCACHE="$(GOHOST)/output/tmp/go-cache"; fi; \
 	go test ./ghost/... ./gohost/... ./src/... ./tests/... \
 		./apps/canary/... ./apps/ghostgit/... ./apps/web/src/...
+
+.PHONY: sign-unpushed
+sign-unpushed:
+	@cd "$(GOHOST)" && sh src/build/sign-unpushed.sh
 
 # Build ghost for this machine and install it where the shell finds it. The
 # Go output goes to its log, and only the result or the error is printed.

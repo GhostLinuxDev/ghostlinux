@@ -26,6 +26,12 @@ curl --cacert output/qemu/web.crt --resolve app.localhost:8443:127.0.0.1 https:/
 
 Run `make stop-image` when finished.
 
+## Sign local commits
+
+Run `make sign-unpushed` before tagging or pushing. Git fetches the current branch's upstream and signs each local commit with your configured signing key. Commits already on the upstream or other known remote branches keep their IDs.
+
+Only the current branch moves, and only after every signature succeeds. The command preserves authors, messages, file contents and merges. It leaves your working files, staging area and tags alone. Review the new commits with `git log --show-signature '@{upstream}..HEAD'` before pushing.
+
 ## Release process
 
 This section is for the project's own releases of the kernel and GoHost, which nodes upgrade to. A release is named by its month and its number in it, such as 2026.12.9, and tagged with an `r`, as `r2026.12.9`. From 2027 the number has two digits, as in 2027.01.01, so that releases sort in order by name. Nodes older than 2026.12.11 cannot read those names, so upgrade them to 2026.12.11 first. The `v` tags are ghost's own, for `go install`, and build no image.
