@@ -1,8 +1,6 @@
 package deploy
 
 import (
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/storage"
-
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
@@ -17,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/storage"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
@@ -366,6 +365,7 @@ func retainedReleases(active string, history ...string) [2]string {
 }
 
 func (s *Server) pruneReleases(keep [2]string) error {
+	defer s.diskChanged()
 	root := filepath.Join(s.Root, "releases")
 	entries, err := os.ReadDir(root)
 	if err != nil {

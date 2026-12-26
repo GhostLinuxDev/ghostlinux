@@ -151,9 +151,10 @@ func TestHelperDeployAndRemove(t *testing.T) {
 	// After a restart the store is a helper's again, from what is on the disk.
 	rebooted := &Services{Root: node.Services.Root, Keys: node.Keys, New: node.Services.New}
 	rebooted.Boot()
-	if rebooted.current(KindHelper)["git"] != id || len(rebooted.current(KindService)) != 0 || *changed != 1 {
+	servicesRunning, helpersRunning := rebooted.current()
+	if helpersRunning["git"] != id || len(servicesRunning) != 0 || *changed != 1 {
 		t.Fatalf("after a restart: helpers %v, services %v, changed %d times",
-			rebooted.current(KindHelper), rebooted.current(KindService), *changed)
+			helpersRunning, servicesRunning, *changed)
 	}
 
 	// The node now takes the app's release, whose signed manifest names the

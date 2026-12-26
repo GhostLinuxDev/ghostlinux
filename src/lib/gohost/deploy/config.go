@@ -1,8 +1,6 @@
 package deploy
 
 import (
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/storage"
-
 	"bytes"
 	"errors"
 	"io"
@@ -11,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/storage"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 

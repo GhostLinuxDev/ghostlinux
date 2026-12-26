@@ -1,8 +1,6 @@
 package deploy
 
 import (
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/storage"
-
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
@@ -17,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/storage"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
@@ -327,6 +326,7 @@ func (s *Server) verifySystem(request intent.Signed) (intent.System, error) {
 // replaceBootFile puts data in place of the boot file at name, relative to
 // the boot disk, in one step, so that the disk always holds a whole one.
 func (s *Server) replaceBootFile(name string, data []byte) error {
+	defer s.diskChanged()
 	return storage.WriteFile(filepath.Join(s.Root, name), upgradePrefix+"*", data)
 }
 

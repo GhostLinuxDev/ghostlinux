@@ -278,7 +278,7 @@ func TestServicesBoot(t *testing.T) {
 	if len(fakes) != 2 || len(fakes["agent"].started) != 1 || fakes["agent"].started[0] != id || len(fakes["idle"].started) != 0 {
 		t.Fatalf("boot started %+v", fakes)
 	}
-	running := services.current(KindService)
+	running, _ := services.current()
 	if len(running) != 1 || running["agent"] != id {
 		t.Fatalf("running after boot: %v", running)
 	}

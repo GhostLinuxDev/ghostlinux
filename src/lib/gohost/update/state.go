@@ -1,8 +1,6 @@
 package update
 
 import (
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/storage"
-
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -10,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/storage"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
 )
 

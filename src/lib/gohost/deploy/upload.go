@@ -1,8 +1,6 @@
 package deploy
 
 import (
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/storage"
-
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
@@ -19,6 +17,7 @@ import (
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/storage"
 )
 
 const (
@@ -406,6 +405,7 @@ func (s *Server) stageRelease() (string, error) {
 // publishRelease writes the manifest and signature beside the executable in
 // the staging folder dir, and makes the folder the release id.
 func (s *Server) publishRelease(id, dir string, files map[string][]byte) error {
+	defer s.diskChanged()
 	releases := filepath.Join(s.Root, "releases")
 	for field, name := range map[string]string{"manifest": "manifest.json", "signature": "manifest.sig"} {
 		f, err := os.OpenFile(filepath.Join(dir, name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)

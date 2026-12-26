@@ -1,8 +1,6 @@
 package deploy
 
 import (
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/storage"
-
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
@@ -12,10 +10,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"sync"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/storage"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
@@ -159,7 +159,8 @@ func (s *Services) add(name, kind string, run Service, bootErr error) *serviceSt
 		s.stores = map[string]*serviceStore{}
 	}
 	server := &Server{
-		Root: filepath.Join(s.Root, name), App: name, Kind: kind, Keys: s.Keys, Keyring: s.Keyring,
+		owner: s,
+		Root:  filepath.Join(s.Root, name), App: name, Kind: kind, Keys: s.Keys, Keyring: s.Keyring,
 		Activate: func(id, _ string, settle time.Duration, _ Signer, persist func() error) error {
 			return run.Activate(id, settle, persist)
 		},
@@ -239,25 +240,26 @@ func (s *Services) store(name, kind string) (*serviceStore, error) {
 	return store, nil
 }
 
-// current returns the running release of each service of kind that has one.
-func (s *Services) current(kind string) map[string]string {
+// current snapshots services and helpers in a single pass.
+func (s *Services) current() (services, helpers map[string]string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	running := map[string]string{}
-	names := make([]string, 0, len(s.stores))
-	for name := range s.stores {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		server := s.stores[name].server
+	services, helpers = map[string]string{}, map[string]string{}
+	for name, store := range s.stores {
+		server := store.server
 		server.mu.Lock()
-		if server.Kind == kind && server.running != "" {
-			running[name] = server.running
-		}
+		id := server.running
 		server.mu.Unlock()
+		if id == "" {
+			continue
+		}
+		if server.Kind == KindHelper {
+			helpers[name] = id
+		} else {
+			services[name] = id
+		}
 	}
-	return running
+	return services, helpers
 }
 
 func (s *Services) routes(mux *http.ServeMux) {
@@ -314,12 +316,7 @@ func (s *Server) ListsHelper(name string) bool {
 	if err != nil {
 		return false
 	}
-	for _, helper := range manifest.Helpers {
-		if helper == name {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(manifest.Helpers, name)
 }
 
 // helper is the Service of a helper, which is stored and never run.
@@ -428,6 +425,7 @@ func (s *Services) remove(server *Server, w http.ResponseWriter, r *http.Request
 	store.run.Stop()
 	delete(s.stores, server.App)
 	err := os.RemoveAll(server.Root)
+	server.diskChanged()
 	if err == nil {
 		err = storage.SyncDir(s.Root)
 	}
