@@ -367,6 +367,9 @@ func TestPush(t *testing.T) {
 	if err != nil || name != "release 2026.12.2" {
 		t.Fatalf("push: %s %v", name, err)
 	}
+	if trying := n.state.Trying; trying == nil || trying.Kernel != release.HashFile(kernel) || trying.Initramfs != release.HashFile(initramfs) {
+		t.Fatalf("recorded boot files: %+v", trying)
+	}
 	n.tried = [][]byte{kernel, initramfs}
 	n = n.boot(t, p, true)
 	if running, ok := n.Running(); !ok || running.String() != "2026.12.2" {
