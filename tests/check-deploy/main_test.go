@@ -3,9 +3,11 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
+	"debug/buildinfo"
 	"encoding/json"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,6 +16,35 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
 	"github.com/ghostlinuxdev/ghostlinux/tests/qemu"
 )
+
+func TestBuildFixtures(t *testing.T) {
+	if testing.Short() {
+		t.Skip("cross-compiles the deploy fixtures")
+	}
+	t.Chdir("../..")
+	for _, name := range []string{serviceName, helperName} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			err := writeFixtureMakefile(dir, name, "-s -w -X main.build=fixture-test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command("make", "ghost-build")
+			cmd.Dir = dir
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("build %s: %v\n%s", name, err, out)
+			}
+			info, err := buildinfo.ReadFile(filepath.Join(dir, "bin", "app"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if filepath.Base(info.Path) != name {
+				t.Fatalf("built %q, want fixture %q", info.Path, name)
+			}
+		})
+	}
+}
 
 func TestConfigureUsesOnlyLocalDeployHost(t *testing.T) {
 	c := checker{appDir: t.TempDir(), deployPort: 12345, nodeName: "check-node"}

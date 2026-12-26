@@ -64,6 +64,7 @@ func TestCopyInputs(t *testing.T) {
 	inputs := []string{
 		"Makefile", "src/build/Dockerfile", "gohost/init/main.go", "src/lib/new.go", "apps/canary/Makefile",
 		"tests/check-deploy/main.go", "tests/internal/fixture/files.go", "tests/qemu/images.sh",
+		"tests/check-deploy/testdata/echoer/main.go", "tests/check-deploy/testdata/sleeper/main.go",
 	}
 	excluded := []string{"src/lib/ignored.go", "tests/README.md", "apps/canary/ghost.json", "output/node.img", "images/test.img"}
 	for _, path := range append(inputs, excluded...) {

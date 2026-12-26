@@ -187,17 +187,20 @@ type checker struct {
 	// deployFrom is the node's deploy_from, when set.
 	deployFrom []string
 	// Extended checks use a local TLS feed when updates is set.
-	feed                      *feed
-	feedPort                  int
-	feedCA                    string
-	updates                   bool
-	serviceDir, serviceSource string
+	feed     *feed
+	feedPort int
+	feedCA   string
+	updates  bool
+
+	serviceDir string
 	// Keep the previous service release for rollback.
 	serviceRelease, serviceLabel, servicePrevious string
-	helperDir, helperSource                       string
+
+	helperDir string
 	// Track dependencies separately from the selected helper and its label.
 	helpers                    []string
 	helperRelease, helperLabel string
+
 	// An empty volumeSource skips volume checks. Attach a copy as a SCSI disk
 	// and retain the first app report to verify persistence.
 	volumeSource, volumeImage string
@@ -223,24 +226,21 @@ func run(ctx context.Context, image, keyList, unclaimed, volume string, groups m
 	defer func() { err = errors.Join(err, work.Close()) }()
 	temp := work.Dir
 	c := &checker{
-		releases: map[string]string{},
-		ctx:      ctx,
-		log:      work.Log,
-		appDir:   filepath.Join(temp, "app"),
-		secrets:  filepath.Join(temp, "secrets"),
-		keyList:  keyList,
-		ghost:    fixture.Ghost{Path: filepath.Join(temp, "ghost")},
-		image:    filepath.Join(temp, "disk.img"),
-		// The service's source must be inside the module to build.
-		serviceDir:    filepath.Join(temp, serviceName),
-		serviceSource: filepath.Join(temp, serviceName+"-source"),
-		helperDir:     filepath.Join(temp, helperName),
-		volumeSource:  volume,
-		volumeImage:   filepath.Join(temp, "volume.img"),
-		helperSource:  filepath.Join(temp, helperName+"-source"),
-		nonce:         strconv.FormatInt(time.Now().UnixNano(), 36),
-		groups:        groups,
-		unclaimed:     unclaimed,
+		releases:     map[string]string{},
+		ctx:          ctx,
+		log:          work.Log,
+		appDir:       filepath.Join(temp, "app"),
+		secrets:      filepath.Join(temp, "secrets"),
+		keyList:      keyList,
+		ghost:        fixture.Ghost{Path: filepath.Join(temp, "ghost")},
+		image:        filepath.Join(temp, "disk.img"),
+		serviceDir:   filepath.Join(temp, serviceName),
+		helperDir:    filepath.Join(temp, helperName),
+		volumeSource: volume,
+		volumeImage:  filepath.Join(temp, "volume.img"),
+		nonce:        strconv.FormatInt(time.Now().UnixNano(), 36),
+		groups:       groups,
+		unclaimed:    unclaimed,
 	}
 	c.step("Checking %s, built %s. The image itself is not changed.", image, info.ModTime().Format(time.DateTime))
 	if err := c.prepare(image); err != nil {
@@ -590,6 +590,14 @@ func (c *checker) configure(ldflags, health string) error {
 	}
 	// Vary the build number to give each release a unique hash.
 	return writeMakefile(c.appDir, ".", fmt.Sprintf("-s -w -X main.build=%s-%d %s", c.nonce, c.build, ldflags))
+}
+
+func writeFixtureMakefile(dir, name, ldflags string) error {
+	source, err := filepath.Abs(filepath.Join("tests", "check-deploy", "testdata", name))
+	if err != nil {
+		return err
+	}
+	return writeMakefile(dir, source, ldflags)
 }
 
 func writeMakefile(dir, source, ldflags string) error {

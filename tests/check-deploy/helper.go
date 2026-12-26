@@ -18,31 +18,8 @@ const helperName = "echoer"
 // appUID is the user every app runs as, and so the user its helpers run as.
 const appUID = 65534
 
-// Report the helper's UID and environment as seen from the app.
-const echoerSource = `package main
-
-import (
-	"fmt"
-	"os"
-)
-
-var build string
-
-func main() {
-	fmt.Printf("echoer %s uid=%d env=%d\n", build, os.Getuid(), len(os.Environ()))
-}
-`
-
 func (c *checker) prepareHelper() error {
-	err := os.MkdirAll(c.helperSource, 0755)
-	if err != nil {
-		return err
-	}
-	err = os.WriteFile(filepath.Join(c.helperSource, "main.go"), []byte(echoerSource), 0644)
-	if err != nil {
-		return err
-	}
-	err = os.MkdirAll(filepath.Join(c.helperDir, "secrets"), 0700)
+	err := os.MkdirAll(filepath.Join(c.helperDir, "secrets"), 0700)
 	if err != nil {
 		return err
 	}
@@ -72,7 +49,7 @@ func (c *checker) runHelper(args ...string) ([]byte, error) {
 func (c *checker) deployHelper() error {
 	c.build++
 	label := fmt.Sprintf("%s-h%d", c.nonce, c.build)
-	err := writeMakefile(c.helperDir, c.helperSource, "-s -w -X main.build="+label)
+	err := writeFixtureMakefile(c.helperDir, helperName, "-s -w -X main.build="+label)
 	if err != nil {
 		return err
 	}
