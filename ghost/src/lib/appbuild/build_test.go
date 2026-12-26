@@ -10,51 +10,20 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/internal/testutil"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 )
 
-// testExecutable returns the header of an x86-64 Linux executable, with a
-// loader when dynamic is true, followed by tag so that each differs.
-func testExecutable(t *testing.T, dynamic bool, tag string) []byte {
-	t.Helper()
-	header := elf.Header64{
-		Type: uint16(elf.ET_EXEC), Machine: uint16(elf.EM_X86_64), Version: uint32(elf.EV_CURRENT),
-		Ehsize: 64, Phentsize: 56, Shentsize: 64,
-	}
-	copy(header.Ident[:], elf.ELFMAG)
-	header.Ident[elf.EI_CLASS] = byte(elf.ELFCLASS64)
-	header.Ident[elf.EI_DATA] = byte(elf.ELFDATA2LSB)
-	header.Ident[elf.EI_VERSION] = byte(elf.EV_CURRENT)
-	var progs []elf.Prog64
-	if dynamic {
-		progs = append(progs, elf.Prog64{Type: uint32(elf.PT_INTERP), Off: 64 + 56, Filesz: 1, Memsz: 1})
-		header.Phoff, header.Phnum = 64, 1
-	}
-	var out bytes.Buffer
-	err := binary.Write(&out, binary.LittleEndian, header)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, prog := range progs {
-		err = binary.Write(&out, binary.LittleEndian, prog)
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	out.WriteString(tag)
-	return out.Bytes()
-}
-
 func TestCheckExecutable(t *testing.T) {
 	dir := t.TempDir()
-	arm := testExecutable(t, false, "arm")
+	arm := testutil.Executable(t, false, "arm")
 	binary.LittleEndian.PutUint16(arm[18:], uint16(elf.EM_AARCH64))
 	for name, test := range map[string]struct {
 		data []byte
 		want string
 	}{
-		"static":       {testExecutable(t, false, "static"), ""},
-		"dynamic":      {testExecutable(t, true, "dynamic"), "linked dynamically"},
+		"static":       {testutil.Executable(t, false, "static"), ""},
+		"dynamic":      {testutil.Executable(t, true, "dynamic"), "linked dynamically"},
 		"another arch": {arm, "not x86-64"},
 		"not ELF":      {[]byte("#!/bin/sh\n"), "not a Linux executable"},
 	} {
@@ -81,7 +50,7 @@ func TestBuildRunsMake(t *testing.T) {
 	}
 	appConfig := config.App{Name: "demo"}
 	// Outside Git, a build has no revision and is never counted as changed.
-	write("static.elf", testExecutable(t, false, "one"))
+	write("static.elf", testutil.Executable(t, false, "one"))
 	write("Makefile", []byte("ghost-build:\n\tmkdir -p bin\n\tcp static.elf bin/app\n"))
 	manifest, err := Build(app, appConfig, true, false)
 	if err != nil || manifest.VCSRevision != "" || manifest.VCSDirty || manifest.Size == 0 || manifest.GoVersion != "" {
@@ -98,7 +67,7 @@ func TestBuildRunsMake(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "wrote no bin/app") {
 		t.Fatalf("a build that wrote nothing: %v", err)
 	}
-	write("dynamic.elf", testExecutable(t, true, "two"))
+	write("dynamic.elf", testutil.Executable(t, true, "two"))
 	write("Makefile", []byte("ghost-build:\n\tmkdir -p bin\n\tcp dynamic.elf bin/app\n"))
 	_, err = Build(app, appConfig, true, false)
 	if err == nil || !strings.Contains(err.Error(), "linked dynamically") {
@@ -138,7 +107,7 @@ func TestOnlyAppFolderMakesBuildDirty(t *testing.T) {
 	// bin/ is deliberately not ignored: ghost's own output must not count.
 	write(".gitignore", []byte("/app/secrets/\n"))
 	write("app/Makefile", []byte("ghost-build:\n\tmkdir -p bin\n\tcp app.elf bin/app\n"))
-	write("app/app.elf", testExecutable(t, false, "app"))
+	write("app/app.elf", testutil.Executable(t, false, "app"))
 	write("notes.txt", []byte("one\n"))
 	git("init", "-q")
 	git("add", ".")
@@ -166,7 +135,7 @@ func TestOnlyAppFolderMakesBuildDirty(t *testing.T) {
 	if err := os.Remove(filepath.Join(app, "new.txt")); err != nil {
 		t.Fatal(err)
 	}
-	write("app/app.elf", testExecutable(t, false, "changed"))
+	write("app/app.elf", testutil.Executable(t, false, "changed"))
 	check("modified file in the app", true)
 	git("add", "app/app.elf")
 	check("staged file in the app", true)

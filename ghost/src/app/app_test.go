@@ -1,7 +1,6 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
@@ -9,8 +8,6 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
-	"debug/elf"
-	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -23,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/internal/testutil"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/github/githubtest"
@@ -149,38 +147,6 @@ func (f *fakeService) Restarts() uint64 { return 0 }
 
 func (f *fakeService) Logs() []string { return nil }
 
-// testExecutable returns the header of an x86-64 Linux executable, with a
-// loader when dynamic is true, followed by tag so that each differs.
-func testExecutable(t *testing.T, dynamic bool, tag string) []byte {
-	t.Helper()
-	header := elf.Header64{
-		Type: uint16(elf.ET_EXEC), Machine: uint16(elf.EM_X86_64), Version: uint32(elf.EV_CURRENT),
-		Ehsize: 64, Phentsize: 56, Shentsize: 64,
-	}
-	copy(header.Ident[:], elf.ELFMAG)
-	header.Ident[elf.EI_CLASS] = byte(elf.ELFCLASS64)
-	header.Ident[elf.EI_DATA] = byte(elf.ELFDATA2LSB)
-	header.Ident[elf.EI_VERSION] = byte(elf.EV_CURRENT)
-	var progs []elf.Prog64
-	if dynamic {
-		progs = append(progs, elf.Prog64{Type: uint32(elf.PT_INTERP), Off: 64 + 56, Filesz: 1, Memsz: 1})
-		header.Phoff, header.Phnum = 64, 1
-	}
-	var out bytes.Buffer
-	err := binary.Write(&out, binary.LittleEndian, header)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, prog := range progs {
-		err = binary.Write(&out, binary.LittleEndian, prog)
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	out.WriteString(tag)
-	return out.Bytes()
-}
-
 func served(t *testing.T, node *identity.Node) *x509.Certificate {
 	t.Helper()
 	certificate, err := node.GetCertificate(nil)
@@ -224,20 +190,9 @@ func releaseCheckout(t *testing.T) (root, secrets string) {
 	t.Helper()
 	dir := t.TempDir()
 	root, secrets = filepath.Join(dir, "ghostlinux"), filepath.Join(dir, "secrets")
-	err := os.MkdirAll(filepath.Join(secrets, "deploy"), 0700)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, private, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = os.WriteFile(filepath.Join(secrets, "deploy", "key"), private.Seed(), 0600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	giveKeyList(t, secrets)
-	err = os.MkdirAll(root, 0755)
+	testutil.DeployKey(t, secrets)
+	testutil.GiveKeyList(t, secrets)
+	err := os.MkdirAll(root, 0755)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -361,34 +316,6 @@ func mustOwnList(t *testing.T, secrets string) *keys.List {
 	return list
 }
 
-// giveKeyList writes the operator's key list in secrets, as ghost root new
-// would: a new root, and the deploy key in secrets with the deploy scopes.
-// It returns the list's envelope, which an image would carry.
-func giveKeyList(t *testing.T, secrets string) keys.Envelope {
-	t.Helper()
-	root, err := keys.GenerateHybridKey()
-	if err != nil {
-		t.Fatal(err)
-	}
-	deploy, err := signing.Load(secrets)
-	if err != nil {
-		t.Fatal(err)
-	}
-	list := keys.List{Name: keylist.Name, Version: 1, Keys: []keys.Entry{
-		{Key: root.Public(), Label: "root", Scopes: []string{keys.ScopeRoot}},
-		{Key: keys.Ed25519Signer(deploy).Public(), Label: "deploy", Scopes: keys.DeployScopes},
-	}}
-	envelope, err := keys.SignList(list, root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = keylist.Write(secrets, envelope, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return envelope
-}
-
 // bakedKeyring returns the keyring of a node whose image carried envelope:
 // it holds the list and its roots, as GoHost takes them at boot.
 func bakedKeyring(t *testing.T, envelope keys.Envelope) *keys.Keyring {
@@ -505,20 +432,9 @@ func enrolledNode(t *testing.T) *testNode {
 	t.Helper()
 	dir := t.TempDir()
 	credentials := filepath.Join(dir, "credentials")
-	err := os.MkdirAll(filepath.Join(credentials, "deploy"), 0700)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, private, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = os.WriteFile(filepath.Join(credentials, "deploy", "key"), private.Seed(), 0600)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.DeployKey(t, credentials)
 	store := filepath.Join(dir, "store")
-	err = os.MkdirAll(filepath.Join(store, "releases"), 0755)
+	err := os.MkdirAll(filepath.Join(store, "releases"), 0755)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -527,7 +443,7 @@ func enrolledNode(t *testing.T) *testNode {
 		t.Fatal(err)
 	}
 	agent := &fakeService{}
-	keyring := bakedKeyring(t, giveKeyList(t, credentials))
+	keyring := bakedKeyring(t, testutil.GiveKeyList(t, credentials))
 	api := &hostapi.Server{Root: store, Keyring: keyring, Identity: node, Updates: noUpdates, Relaxed: func() bool { return true },
 		Configure: func(settings.Node) error { return nil },
 		// The app's releases start at once and stay healthy.
@@ -565,7 +481,7 @@ func serviceFolder(t *testing.T, secrets string, targets map[string]config.Host)
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = os.WriteFile(filepath.Join(dir, "agent.elf"), testExecutable(t, false, "agent"), 0644)
+	err = os.WriteFile(filepath.Join(dir, "agent.elf"), testutil.Executable(t, false, "agent"), 0644)
 	if err != nil {
 		t.Fatal(err)
 	}

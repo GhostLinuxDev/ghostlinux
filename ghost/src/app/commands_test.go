@@ -29,6 +29,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/ghost/src/internal/testutil"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/appbuild"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
@@ -92,17 +93,7 @@ func TestEnrol(t *testing.T) {
 	// it.
 	t.Run("a new node", func(t *testing.T) {
 		dir := t.TempDir()
-		credentials := filepath.Join(dir, "credentials", "deploy")
-		for _, path := range []string{credentials} {
-			err := os.MkdirAll(path, 0700)
-			if err != nil {
-				t.Fatal(err)
-			}
-		}
-		public, private, err := ed25519.GenerateKey(rand.Reader)
-		if err != nil {
-			t.Fatal(err)
-		}
+		public, private := testutil.DeployKey(t, filepath.Join(dir, "credentials"))
 		write := func(path string, data []byte) {
 			t.Helper()
 			err := os.WriteFile(path, data, 0600)
@@ -110,11 +101,10 @@ func TestEnrol(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		write(filepath.Join(credentials, "key"), private.Seed())
 		// The host: a new node, with an empty release store, no settings, and
 		// a key it has just made.
 		store := filepath.Join(dir, "store")
-		err = os.MkdirAll(filepath.Join(store, "releases"), 0755)
+		err := os.MkdirAll(filepath.Join(store, "releases"), 0755)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -124,7 +114,7 @@ func TestEnrol(t *testing.T) {
 		}
 		var configured []settings.Node
 		agent := &fakeService{}
-		keyring := bakedKeyring(t, giveKeyList(t, filepath.Join(dir, "credentials")))
+		keyring := bakedKeyring(t, testutil.GiveKeyList(t, filepath.Join(dir, "credentials")))
 		// The test enrols the node more often than a key may in a minute.
 		api := &hostapi.Server{Root: store, Keyring: keyring, Identity: node, Updates: noUpdates, Relaxed: func() bool { return true },
 			Configure: func(node settings.Node) error {
@@ -322,7 +312,7 @@ func TestEnrol(t *testing.T) {
 			t.Fatal(err)
 		}
 		// A service is built by make, as an app is, and need not be Go.
-		write(filepath.Join(serviceDir, "agent.elf"), testExecutable(t, false, "agent"))
+		write(filepath.Join(serviceDir, "agent.elf"), testutil.Executable(t, false, "agent"))
 		write(filepath.Join(serviceDir, makefileName), []byte("ghost-build:\n\tmkdir -p bin\n\tcp agent.elf bin/app\n"))
 		service := config.App{Schema: 1, Name: "agent", Kind: config.KindService,
 			Secrets: filepath.Join(dir, "credentials"), Hosts: app.Hosts}
@@ -358,23 +348,12 @@ func TestEnrol(t *testing.T) {
 		t.Cleanup(func() { claim.Iterations = iterations })
 		dir := t.TempDir()
 		secrets := filepath.Join(dir, "credentials")
-		err := os.MkdirAll(filepath.Join(secrets, "deploy"), 0700)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, private, err := ed25519.GenerateKey(rand.Reader)
-		if err != nil {
-			t.Fatal(err)
-		}
-		err = os.WriteFile(filepath.Join(secrets, "deploy", "key"), private.Seed(), 0600)
-		if err != nil {
-			t.Fatal(err)
-		}
-		giveKeyList(t, secrets)
+		testutil.DeployKey(t, secrets)
+		testutil.GiveKeyList(t, secrets)
 
 		// The node holds no roots, and shows its code on the console.
 		store := filepath.Join(dir, "store")
-		err = os.MkdirAll(filepath.Join(store, "releases"), 0755)
+		err := os.MkdirAll(filepath.Join(store, "releases"), 0755)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -486,19 +465,8 @@ func TestEnrol(t *testing.T) {
 	t.Run("key list", func(t *testing.T) {
 		dir := t.TempDir()
 		secrets := filepath.Join(dir, "credentials")
-		err := os.MkdirAll(filepath.Join(secrets, "deploy"), 0700)
-		if err != nil {
-			t.Fatal(err)
-		}
-		public, private, err := ed25519.GenerateKey(rand.Reader)
-		if err != nil {
-			t.Fatal(err)
-		}
-		err = os.WriteFile(signing.Path(secrets), private.Seed(), 0600)
-		if err != nil {
-			t.Fatal(err)
-		}
-		err = os.WriteFile(signing.Path(secrets)+".pub", []byte(keys.Ed25519Key(public).String()+"\n"), 0644)
+		public, _ := testutil.DeployKey(t, secrets)
+		err := os.WriteFile(signing.Path(secrets)+".pub", []byte(keys.Ed25519Key(public).String()+"\n"), 0644)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -623,12 +591,8 @@ func TestDeploy(t *testing.T) {
 			}
 		}
 
-		public, privateKey, err := ed25519.GenerateKey(rand.Reader)
-		if err != nil {
-			t.Fatal(err)
-		}
-		write(filepath.Join(credentials, "key"), privateKey.Seed())
-		giveKeyList(t, filepath.Dir(credentials))
+		public, privateKey := testutil.DeployKey(t, filepath.Dir(credentials))
+		testutil.GiveKeyList(t, filepath.Dir(credentials))
 		binary := []byte("test app")
 		sum := sha256.Sum256(binary)
 		hash := hex.EncodeToString(sum[:])
@@ -807,7 +771,7 @@ func TestRollback(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, tag := range []string{"first", "second"} {
-			err = os.WriteFile(filepath.Join(n.dir, "demo.elf"), testExecutable(t, false, tag), 0644)
+			err = os.WriteFile(filepath.Join(n.dir, "demo.elf"), testutil.Executable(t, false, tag), 0644)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -940,15 +904,8 @@ func TestRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	public, private, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = os.WriteFile(filepath.Join(credentials, "key"), private.Seed(), 0600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	keyring := bakedKeyring(t, giveKeyList(t, filepath.Dir(credentials)))
+	public, _ := testutil.DeployKey(t, filepath.Dir(credentials))
+	keyring := bakedKeyring(t, testutil.GiveKeyList(t, filepath.Dir(credentials)))
 	node, err := identity.Load(filepath.Join(store, "identity"))
 	if err != nil {
 		t.Fatal(err)
@@ -1045,10 +1002,7 @@ func TestUpgrade(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		public, private, err := ed25519.GenerateKey(rand.Reader)
-		if err != nil {
-			t.Fatal(err)
-		}
+		public, private := testutil.DeployKey(t, filepath.Dir(credentials))
 		write := func(path string, data []byte) {
 			t.Helper()
 			err := os.WriteFile(path, data, 0600)
@@ -1056,9 +1010,8 @@ func TestUpgrade(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		write(filepath.Join(credentials, "key"), private.Seed())
 		secrets := filepath.Dir(credentials)
-		keyring := bakedKeyring(t, giveKeyList(t, secrets))
+		keyring := bakedKeyring(t, testutil.GiveKeyList(t, secrets))
 		bootFile := filepath.Join(store, "boot", "initramfs.cpio.gz")
 		write(bootFile, []byte("\x1f\x8bfirst"))
 		kernelFile := filepath.Join(store, "boot", "bzImage")
@@ -1354,20 +1307,9 @@ func TestUpgrade(t *testing.T) {
 	t.Run("needs a release key", func(t *testing.T) {
 		dir := t.TempDir()
 		secrets := filepath.Join(dir, "credentials")
-		err := os.MkdirAll(filepath.Join(secrets, "deploy"), 0700)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, private, err := ed25519.GenerateKey(rand.Reader)
-		if err != nil {
-			t.Fatal(err)
-		}
-		err = os.WriteFile(filepath.Join(secrets, "deploy", "key"), private.Seed(), 0600)
-		if err != nil {
-			t.Fatal(err)
-		}
+		_, private := testutil.DeployKey(t, secrets)
 		kernel := filepath.Join(dir, "bzImage")
-		err = os.WriteFile(kernel, bzImage("second"), 0600)
+		err := os.WriteFile(kernel, bzImage("second"), 0600)
 		if err != nil {
 			t.Fatal(err)
 		}
