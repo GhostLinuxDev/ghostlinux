@@ -141,6 +141,15 @@ func (client *Client) Status(ctx context.Context) (Status, error) {
 	return status, nil
 }
 
+// AppStatus checks that the node is configured for this app before changing it.
+func (client *Client) AppStatus(ctx context.Context, host, app string) (Status, error) {
+	status, err := client.Status(ctx)
+	if err != nil {
+		return status, err
+	}
+	return status, ServesApp(host, status.App, app)
+}
+
 // Request calls the deploy API, and decodes the JSON reply into result
 // unless it is nil. A client for a background service calls the service's
 // own routes, which mirror the app's under /v1/services/{name}.

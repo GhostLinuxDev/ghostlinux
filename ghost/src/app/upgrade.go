@@ -2,7 +2,6 @@ package app
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"mime/multipart"
@@ -53,12 +52,9 @@ func runUpgrade(dir string, app config.App, options hosts.Options, choice upgrad
 	if app.Background() {
 		return exit.Usage(fmt.Errorf("run ghost upgrade from the folder of the node's app, not of a %s", app.What()))
 	}
-	hosts, err := app.Targets(options.Host)
+	hosts, err := options.Targets(app)
 	if err != nil {
 		return err
-	}
-	if options.Timeout <= 0 {
-		return exit.Usage(fmt.Errorf("--timeout must be positive"))
 	}
 	err = keylist.CheckReleaseKey(app.Secrets)
 	if err != nil {
@@ -100,26 +96,13 @@ func runUpgrade(dir string, app config.App, options hosts.Options, choice upgrad
 			pair.Initramfs.Path, report.Short(pair.Initramfs.Hash), len(pair.Initramfs.Data))
 	}
 
-	var results []upgradeResult
-	var upgradeErr error
-	for _, host := range hosts {
+	return runHosts(hosts, options.JSON, func(host string) (upgradeResult, error) {
 		result, err := upgradeHost(app, host, pair, options)
-		if err != nil {
-			upgradeErr = fmt.Errorf("%s: %w", host, err)
-			break
-		}
-		results = append(results, result)
-		if !options.JSON {
+		if err == nil && !options.JSON {
 			printUpgrade(host, result)
 		}
-	}
-	if options.JSON && len(results) != 0 {
-		err := json.NewEncoder(os.Stdout).Encode(results)
-		if err != nil {
-			return err
-		}
-	}
-	return upgradeErr
+		return result, err
+	})
 }
 
 // The files make image builds, relative to the Go module root, which ghost
@@ -255,13 +238,11 @@ func channelRelease(app config.App, hosts []string, options hosts.Options, fetch
 
 // readHostStatus reads one host's status.
 func readHostStatus(app config.App, host string, options hosts.Options) (nodeclient.Status, error) {
-	client, err := nodeclient.New(app, host, app.Hosts[host].Address, options.Verbose)
+	client, ctx, cleanup, err := options.Open(app, host)
 	if err != nil {
 		return nodeclient.Status{}, err
 	}
-	defer client.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), options.Timeout)
-	defer cancel()
+	defer cleanup()
 	return client.Status(ctx)
 }
 
@@ -315,18 +296,12 @@ func printUpgrade(host string, result upgradeResult) {
 // boots them once together, and waits for it to come back running both.
 func upgradeHost(app config.App, host string, pair systemrelease.Pair, options hosts.Options) (upgradeResult, error) {
 	result := upgradeResult{Host: host, Release: pair.Name}
-	client, err := nodeclient.New(app, host, app.Hosts[host].Address, options.Verbose)
+	client, ctx, cleanup, err := options.Open(app, host)
 	if err != nil {
 		return result, err
 	}
-	defer client.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), options.Timeout)
-	defer cancel()
-	before, err := client.Status(ctx)
-	if err != nil {
-		return result, err
-	}
-	err = nodeclient.ServesApp(host, before.App, app.Name)
+	defer cleanup()
+	before, err := client.AppStatus(ctx, host, app.Name)
 	if err != nil {
 		return result, err
 	}

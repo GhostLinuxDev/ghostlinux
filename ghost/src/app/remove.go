@@ -2,7 +2,6 @@ package app
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -11,7 +10,6 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/hosts"
-	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/signing"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 )
@@ -29,26 +27,20 @@ func runRemove(app config.App, options hosts.Options) error {
 		return exit.Usage(fmt.Errorf("ghost remove needs --host: it removes the service from one host at a time"))
 	}
 	host := options.Host
-	target, err := app.Host(host)
+	_, err := app.Host(host)
 	if err != nil {
 		return err
 	}
 	if options.Timeout <= 0 {
 		return exit.Usage(fmt.Errorf("--timeout must be positive"))
 	}
-	client, err := nodeclient.New(app, host, target.Address, options.Verbose)
+	client, ctx, cleanup, err := options.Open(app, host)
 	if err != nil {
 		return err
 	}
-	defer client.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), options.Timeout)
-	defer cancel()
+	defer cleanup()
 
-	status, err := client.Status(ctx)
-	if err != nil {
-		return err
-	}
-	err = nodeclient.ServesApp(host, status.App, app.Name)
+	status, err := client.AppStatus(ctx, host, app.Name)
 	if err != nil {
 		return err
 	}

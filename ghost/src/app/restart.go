@@ -2,11 +2,9 @@ package app
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os"
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
@@ -25,33 +23,17 @@ func runRestart(app config.App, options hosts.Options) error {
 	if app.Background() {
 		return exit.Usage(fmt.Errorf("run ghost restart from the folder of the node's app, not of a %s", app.What()))
 	}
-	names, err := app.Targets(options.Host)
+	names, err := options.Targets(app)
 	if err != nil {
 		return err
 	}
-	if options.Timeout <= 0 {
-		return exit.Usage(fmt.Errorf("--timeout must be positive"))
-	}
-	var results []restartResult
-	var restartErr error
-	for _, host := range names {
+	return runHosts(names, options.JSON, func(host string) (restartResult, error) {
 		result, err := restartHost(app, host, options)
-		if err != nil {
-			restartErr = fmt.Errorf("%s: %w", host, err)
-			break
-		}
-		results = append(results, result)
-		if !options.JSON {
+		if err == nil && !options.JSON {
 			fmt.Printf("%s: %s.\n", host, result.Times)
 		}
-	}
-	if options.JSON && len(results) != 0 {
-		err := json.NewEncoder(os.Stdout).Encode(results)
-		if err != nil {
-			return err
-		}
-	}
-	return restartErr
+		return result, err
+	})
 }
 
 // restartResult is what ghost restart reports for one host.
@@ -68,18 +50,12 @@ var restartPoll = time.Second
 // restartHost restarts one host and waits for it to come back.
 func restartHost(app config.App, host string, options hosts.Options) (restartResult, error) {
 	result := restartResult{Host: host}
-	client, err := nodeclient.New(app, host, app.Hosts[host].Address, options.Verbose)
+	client, ctx, cleanup, err := options.Open(app, host)
 	if err != nil {
 		return result, err
 	}
-	defer client.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), options.Timeout)
-	defer cancel()
-	before, err := client.Status(ctx)
-	if err != nil {
-		return result, err
-	}
-	err = nodeclient.ServesApp(host, before.App, app.Name)
+	defer cleanup()
+	before, err := client.AppStatus(ctx, host, app.Name)
 	if err != nil {
 		return result, err
 	}

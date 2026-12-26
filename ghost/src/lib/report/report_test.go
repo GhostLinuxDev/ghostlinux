@@ -32,3 +32,22 @@ func TestKernelName(t *testing.T) {
 		t.Errorf("without a release: %q", got)
 	}
 }
+
+func TestPrintResults(t *testing.T) {
+	results := []HostStatus{{Host: "one"}}
+	for _, test := range []struct {
+		host    string
+		results []HostStatus
+		prefix  string
+	}{
+		{"", nil, ""},
+		{"", results, `[{"host":"one",`},
+		{"one", results, `{"app":`},
+	} {
+		var out strings.Builder
+		err := PrintResults(&out, test.results, test.host)
+		if err != nil || !strings.HasPrefix(out.String(), test.prefix) || test.prefix == "" && out.Len() != 0 {
+			t.Errorf("results for %q: %s, %v", test.host, out.String(), err)
+		}
+	}
+}

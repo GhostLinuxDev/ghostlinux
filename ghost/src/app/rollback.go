@@ -22,65 +22,29 @@ import (
 // Selects the previous release, or the one target names, on each host in
 // turn, and stops at the first host to fail.
 func runRollback(dir string, app config.App, options hosts.Options, target string) error {
-	names, err := app.Targets(options.Host)
-	if err != nil {
-		return err
-	}
-	if options.Timeout <= 0 {
-		return exit.Usage(fmt.Errorf("--timeout must be positive"))
-	}
-	var results []report.HostStatus
-	var rollbackErr error
-	for _, name := range names {
-		if !options.JSON && len(names) > 1 {
+	return runForStatus(app, options, func(name string, multiple bool) (nodeclient.Status, error) {
+		if !options.JSON && multiple {
 			fmt.Printf("%s:\n", name)
 		}
 		status, err := rollbackHost(dir, app, name, options, target)
-		if err != nil {
-			rollbackErr = err
-			if len(names) > 1 {
-				rollbackErr = fmt.Errorf("%s: %w", name, err)
-			}
-			break
+		if err == nil && !options.JSON {
+			report.Print(status)
 		}
-		results = append(results, report.HostStatus{Host: name, Status: status})
-		if !options.JSON {
-			err = report.Print(status, false)
-			if err != nil {
-				return err
-			}
-		}
-	}
-	if options.JSON && len(results) != 0 {
-		var output any = results
-		if options.Host != "" {
-			output = results[0].Status
-		}
-		err = json.NewEncoder(os.Stdout).Encode(output)
-		if err != nil {
-			return err
-		}
-	}
-	return rollbackErr
+		return status, err
+	})
 }
 
 // rollbackHost rolls one host back and waits for the release to be active.
 // It returns the host's status afterwards.
 func rollbackHost(dir string, app config.App, host string, options hosts.Options, target string) (nodeclient.Status, error) {
 	var none nodeclient.Status
-	client, err := nodeclient.New(app, host, app.Hosts[host].Address, options.Verbose)
+	client, ctx, cleanup, err := options.Open(app, host)
 	if err != nil {
 		return none, err
 	}
-	defer client.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), options.Timeout)
-	defer cancel()
+	defer cleanup()
 
-	before, err := client.Status(ctx)
-	if err != nil {
-		return none, err
-	}
-	err = nodeclient.ServesApp(host, before.App, app.Name)
+	before, err := client.AppStatus(ctx, host, app.Name)
 	if err != nil {
 		return none, err
 	}

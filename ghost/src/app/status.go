@@ -12,7 +12,6 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/appbuild"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/config"
-	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/hosts"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/report"
@@ -22,37 +21,9 @@ import (
 // Shows the status of each host in turn, and stops at the first it cannot
 // read.
 func runStatus(dir string, app config.App, options hosts.Options) error {
-	names, err := app.Targets(options.Host)
-	if err != nil {
-		return err
-	}
-	if options.Timeout <= 0 {
-		return exit.Usage(fmt.Errorf("--timeout must be positive"))
-	}
-	var results []report.HostStatus
-	var statusErr error
-	for _, name := range names {
-		status, err := hostStatusOf(dir, app, name, options)
-		if err != nil {
-			statusErr = err
-			if len(names) > 1 {
-				statusErr = fmt.Errorf("%s: %w", name, err)
-			}
-			break
-		}
-		results = append(results, report.HostStatus{Host: name, Status: status})
-	}
-	if options.JSON && len(results) != 0 {
-		var output any = results
-		if options.Host != "" {
-			output = results[0].Status
-		}
-		err = json.NewEncoder(os.Stdout).Encode(output)
-		if err != nil {
-			return err
-		}
-	}
-	return statusErr
+	return runForStatus(app, options, func(name string, _ bool) (nodeclient.Status, error) {
+		return hostStatusOf(dir, app, name, options)
+	})
 }
 
 // hostStatusOf reads one host's status, and prints it unless the output is
@@ -60,14 +31,13 @@ func runStatus(dir string, app config.App, options hosts.Options) error {
 func hostStatusOf(dir string, app config.App, host string, options hosts.Options) (nodeclient.Status, error) {
 	var status nodeclient.Status
 	target := app.Hosts[host]
-	client, err := nodeclient.New(app, host, target.Address, options.Verbose)
+	client, ctx, cleanup, err := options.Open(app, host)
 	if err != nil {
 		return status, err
 	}
-	defer client.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), options.Timeout)
-	defer cancel()
+	defer cleanup()
 
+	// Read-only status also works on older hosts that Client.Status refuses.
 	err = client.Request(ctx, http.MethodGet, "/v1/status", "", nil, &status)
 	if err != nil {
 		return status, err

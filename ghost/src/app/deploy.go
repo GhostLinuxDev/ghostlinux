@@ -31,12 +31,9 @@ import (
 // Builds the app's signed release, unless choice.noBuild, and deploys it to
 // each host in turn, waiting for it to start there.
 func runDeploy(dir string, app config.App, options hosts.Options, choice deployOptions) error {
-	names, err := app.Targets(options.Host)
+	names, err := options.Targets(app)
 	if err != nil {
 		return err
-	}
-	if options.Timeout <= 0 {
-		return exit.Usage(fmt.Errorf("--timeout must be positive"))
 	}
 	app, err = appbuild.WithHealth(app)
 	if err != nil {
@@ -83,9 +80,7 @@ func runDeploy(dir string, app config.App, options hosts.Options, choice deployO
 				if status.Activation.State == "pending_restart" {
 					fmt.Printf("%s: release %s staged. Restart GoHost to activate it.\n", name, report.ShortRelease(manifest.SHA256))
 				}
-				if err := report.Print(status, false); err != nil {
-					return err
-				}
+				report.Print(status)
 			}
 		}
 		if err != nil {
@@ -97,12 +92,9 @@ func runDeploy(dir string, app config.App, options hosts.Options, choice deployO
 			break
 		}
 	}
-	if options.JSON && len(results) != 0 {
-		var output any = results
-		if options.Host != "" {
-			output = results[0].Status
-		}
-		if err := json.NewEncoder(os.Stdout).Encode(output); err != nil {
+	if options.JSON {
+		err = report.PrintResults(os.Stdout, results, options.Host)
+		if err != nil {
 			return err
 		}
 	}
@@ -149,18 +141,12 @@ type deployOptions struct {
 
 func deployTo(dir string, app config.App, host string, files releaseFiles, manifest appbuild.Manifest, options hosts.Options, choice deployOptions) (nodeclient.Status, error) {
 	var status nodeclient.Status
-	client, err := nodeclient.New(app, host, app.Hosts[host].Address, options.Verbose)
+	client, ctx, cleanup, err := options.Open(app, host)
 	if err != nil {
 		return status, err
 	}
-	defer client.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), options.Timeout)
-	defer cancel()
-	status, err = client.Status(ctx)
-	if err != nil {
-		return status, err
-	}
-	err = nodeclient.ServesApp(host, status.App, app.Name)
+	defer cleanup()
+	status, err = client.AppStatus(ctx, host, app.Name)
 	if err != nil {
 		return status, err
 	}

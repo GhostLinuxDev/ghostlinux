@@ -20,15 +20,22 @@ type HostStatus struct {
 	nodeclient.Status
 }
 
-// Print writes a host's status after a command changed it: its current
-// and previous releases and its recent logs, or the status as JSON.
-func Print(status nodeclient.Status, asJSON bool) error {
-	if asJSON {
-		return json.NewEncoder(os.Stdout).Encode(status)
+// PrintResults writes the hosts reached so far. Only an explicit host
+// selection gives a single object, even if there is just one host.
+func PrintResults(w io.Writer, results []HostStatus, host string) error {
+	if len(results) == 0 {
+		return nil
 	}
+	if host != "" {
+		return json.NewEncoder(w).Encode(results[0].Status)
+	}
+	return json.NewEncoder(w).Encode(results)
+}
+
+// Print writes a host's releases and recent logs after a change.
+func Print(status nodeclient.Status) {
 	fmt.Printf("Current: %s; previous: %s\n", ShortRelease(status.Current), ShortRelease(status.Previous))
 	Logs(os.Stdout, status.Logs, LogLines)
-	return nil
 }
 
 // LogLines is how many log lines deploy, rollback and status show.
