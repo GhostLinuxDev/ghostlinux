@@ -19,7 +19,7 @@ Run `make image` first. The deploy and multi-node checks need a private image bu
 | --- | --- |
 | `make check` | Boots without a disk using a static IP, checks PID 1 and the canary's user, then requests `/info`. |
 | `make check-dhcp` | Runs the same boot check and requires a DHCP lease. |
-| `make check-deploy` | Enrols a node, deploys and replaces an app, and checks HTTPS, isolation, private networking, services, helpers, volumes and settings across a restart. |
+| `make check-deploy` | Enrols a node, deploys and replaces an app, and checks HTTPS, isolation, private networking, services, continuous HTTPS during a helper update, volumes and settings across a restart. |
 | `make check-upgrade` | Runs the deploy checks plus kernel and GoHost upgrades, the update feed and fallback from a failed boot. |
 | `make check-recovery` | Runs the deploy checks plus rejected releases, rollback, crash recovery, interrupted uploads and power loss. |
 | `make check-claim` | Claims a fresh node with its console code and checks that missing and incorrect codes fail. |

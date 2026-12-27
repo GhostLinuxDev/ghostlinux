@@ -18,6 +18,7 @@ import (
 )
 
 type fakeApp struct {
+	launch  Launch
 	handle  uint64
 	id      string
 	done    chan struct{}
@@ -43,15 +44,15 @@ type launcher struct {
 	active  atomic.Uint64
 }
 
-func (l *launcher) start(id string, _ bool) (*Process, error) {
-	f := &fakeApp{handle: l.nextID.Add(1), id: id, done: make(chan struct{}), stopped: make(chan struct{})}
+func (l *launcher) start(id string, launch Launch) (*Process, error) {
+	f := &fakeApp{launch: launch, handle: l.nextID.Add(1), id: id, done: make(chan struct{}), stopped: make(chan struct{})}
 	f.exit = sync.OnceFunc(func() { l.active.CompareAndSwap(f.handle, 0); close(f.done) })
 	stop := sync.OnceFunc(func() {
 		f.exit()
 		close(f.stopped)
 	})
 	l.started <- f
-	return &Process{ID: f.handle, Transport: f, Done: f.done, Stop: stop}, nil
+	return &Process{ID: f.handle, Helpers: []string{"echoer"}, Transport: f, Done: f.done, Stop: stop}, nil
 }
 
 func (l *launcher) next(t *testing.T) *fakeApp {
@@ -75,7 +76,7 @@ func booted(t *testing.T) (*Apps, *launcher, *fakeApp, context.CancelFunc) {
 		cancel()
 		apps.Shutdown()
 	})
-	err := apps.Boot("v1")
+	err := apps.Boot("v1", deploy.Health{Path: "/ready", Timeout: 3 * time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,18 +249,29 @@ func TestShutdownDuringHealthCheck(t *testing.T) {
 	}
 }
 
-func TestRestartReplacesTheActiveApp(t *testing.T) {
+func TestHelperReplacesTheActiveAppAfterHealthCheck(t *testing.T) {
 	apps, l, first, _ := booted(t)
-	err := apps.Restart()
-	if err != nil {
-		t.Fatal(err)
-	}
+	saved := atomic.Bool{}
+	result := make(chan error, 1)
+	go func() {
+		result <- apps.ActivateHelper("echoer", "new", func() error {
+			saved.Store(true)
+			return nil
+		})
+	}()
 	second := l.next(t)
+	if second.launch != (Launch{Helper: "echoer", HelperRelease: "new"}) || saved.Load() || l.active.Load() != first.handle {
+		t.Fatal("switched before checking the proposed helper")
+	}
+	second.healthy.Store(true)
+	if err := wait(t, result, "helper activation"); err != nil || !saved.Load() {
+		t.Fatalf("helper activation: saved %t, err %v", saved.Load(), err)
+	}
 	if second.id != "v1" || second == first {
 		t.Fatalf("restart started %q", second.id)
 	}
-	if closed(first.stopped) {
-		t.Fatal("manager stopped the old process")
+	if second.checks.Load() == 0 || closed(first.stopped) {
+		t.Fatal("skipped health check or stopped old process")
 	}
 	first.exit()
 	if apps.Restarts() != 1 || l.active.Load() != second.handle {
@@ -328,4 +340,22 @@ func TestReconcileAfterManagerRestart(t *testing.T) {
 	if got != 0 {
 		t.Errorf("advertised exited app %d", got)
 	}
+}
+
+func TestHelperFailureKeepsAppAndSelection(t *testing.T) {
+	apps, l, first, _ := booted(t)
+	result := make(chan error, 1)
+	var saved atomic.Bool
+	go func() {
+		result <- apps.ActivateHelper("echoer", "bad", func() error {
+			saved.Store(true)
+			return nil
+		})
+	}()
+	candidate := l.next(t)
+	candidate.exit()
+	if err := wait(t, result, "helper rejection"); err == nil || saved.Load() || l.active.Load() != first.handle || apps.Restarts() != 0 {
+		t.Fatalf("helper rejection: saved %t, err %v", saved.Load(), err)
+	}
+	wait(t, candidate.stopped, "failed candidate cleanup")
 }

@@ -9,6 +9,7 @@ import (
 	"log"
 	"maps"
 	"net/http"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -19,10 +20,17 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/route"
 )
 
+// Launch selects staged app settings or a single proposed helper.
+type Launch struct {
+	Candidate             bool
+	Helper, HelperRelease string
+}
+
 // Process is a started release. The caller of New fills in every field.
 type Process struct {
 	// ID is the supervisor handle assigned to this process by init.
-	ID uint64
+	ID      uint64
+	Helpers []string
 	// Limits are the limits on a request that the release asked for.
 	Limits route.Limits
 	// Transport reaches the process for health checks.
@@ -41,7 +49,7 @@ type Apps struct {
 	Revert func(failed, reason string) error
 
 	ctx   context.Context
-	start func(id string, candidate bool) (*Process, error)
+	start func(id string, launch Launch) (*Process, error)
 	// activation allows one switch at a time. Take it before mu.
 	activation sync.Mutex
 	// Release mu during health checks so crashed apps can restart.
@@ -55,24 +63,25 @@ type app struct {
 	*Process
 	id      string
 	started time.Time
+	health  deploy.Health
 	// Only the active watcher accesses crash history across restarts.
 	crashes *crashloop.Crashes
 }
 
-// New calls start with candidate=true only for pre-activation checks. Cancelling
-// ctx stops health checks and restarts.
-func New(ctx context.Context, start func(id string, candidate bool) (*Process, error)) *Apps {
+// Cancelling ctx stops health checks and restarts.
+func New(ctx context.Context, start func(id string, launch Launch) (*Process, error)) *Apps {
 	return &Apps{ctx: ctx, start: start}
 }
 
 // Boot starts the selected release without a health check.
-func (m *Apps) Boot(id string) error {
+func (m *Apps) Boot(id string, health deploy.Health) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	initial, err := m.launch(id, false)
+	initial, err := m.launch(id, Launch{})
 	if err != nil {
 		return err
 	}
+	initial.health = health
 	initial.crashes = crashloop.Booted()
 	m.swap(initial)
 	return nil
@@ -108,11 +117,12 @@ func (m *Apps) Activate(id, healthPath string, timeout time.Duration, signer dep
 	}
 	events.Send(events.Event{Level: events.LevelInfo, Event: "deploy.started", Message: "Checking release",
 		Release: id, Attributes: withSigner(nil, signer)})
-	candidate, err := m.launch(id, true)
+	candidate, err := m.launch(id, Launch{Candidate: true})
 	if err != nil {
 		reportFailedActivation(id, signer, 0, err, nil)
 		return err
 	}
+	candidate.health = deploy.Health{Path: healthPath, Timeout: timeout}
 	err = candidate.checkHealth(ctx, healthPath)
 	if err != nil {
 		output := candidate.reportOutput()
@@ -120,7 +130,7 @@ func (m *Apps) Activate(id, healthPath string, timeout time.Duration, signer dep
 		reportFailedActivation(id, signer, events.StatusCandidateHealthFailed, err, output)
 		return err
 	}
-	err = m.promote(candidate, persist)
+	err = m.promote(candidate, nil, persist)
 	if err != nil {
 		output := candidate.reportOutput()
 		go candidate.Stop()
@@ -134,7 +144,7 @@ func (m *Apps) Activate(id, healthPath string, timeout time.Duration, signer dep
 }
 
 // promote saves the selection before asking init to switch traffic.
-func (m *Apps) promote(candidate *app, persist func() error) error {
+func (m *Apps) promote(candidate, replacing *app, persist func() error) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	err := m.ctx.Err()
@@ -144,12 +154,20 @@ func (m *Apps) promote(candidate *app, persist func() error) error {
 	if candidate.exited() {
 		return errors.New("candidate exited after its health check")
 	}
+	if replacing != nil && (m.active != replacing || replacing.exited()) {
+		return errors.New("active app changed during helper update")
+	}
 	err = persist()
 	if err != nil {
 		return err
 	}
-	m.restarts.Store(0)
-	candidate.crashes = crashloop.Activated(time.Now())
+	if replacing != nil {
+		m.restarts.Add(1)
+		candidate.crashes = replacing.crashes
+	} else {
+		m.restarts.Store(0)
+		candidate.crashes = crashloop.Activated(time.Now())
+	}
 	m.swap(candidate)
 	return nil
 }
@@ -201,8 +219,8 @@ func (a *app) reportOutput() []string {
 	return lines
 }
 
-func (m *Apps) launch(id string, candidate bool) (*app, error) {
-	process, err := m.start(id, candidate)
+func (m *Apps) launch(id string, launch Launch) (*app, error) {
+	process, err := m.start(id, launch)
 	if err != nil {
 		return nil, err
 	}
@@ -286,44 +304,45 @@ func (m *Apps) restart(exited *app) (bool, error) {
 	if m.active != exited || m.ctx.Err() != nil {
 		return false, nil
 	}
-	next, err := m.launch(exited.id, false)
+	next, err := m.launch(exited.id, Launch{})
 	if err != nil {
 		return false, err
 	}
+	next.health = exited.health
 	next.crashes = exited.crashes
 	m.restarts.Add(1)
 	m.swap(next)
 	return true, nil
 }
 
-// Restart replaces the active process without a health check and retires the old
-// one after its grace period. It does nothing if idle.
-func (m *Apps) Restart() error {
-	old, err := m.replaceActive()
-	if err != nil || old == nil {
+// ActivateHelper tests the new helper with the running app's committed config.
+func (m *Apps) ActivateHelper(name, id string, persist func() error) error {
+	m.activation.Lock()
+	defer m.activation.Unlock()
+	m.mu.Lock()
+	current := m.active
+	m.mu.Unlock()
+	if current == nil || !slices.Contains(current.Helpers, name) {
+		return persist()
+	}
+	ctx, cancel := context.WithTimeout(m.ctx, current.health.Timeout)
+	defer cancel()
+	next, err := m.launch(current.id, Launch{Helper: name, HelperRelease: id})
+	if err != nil {
 		return err
 	}
-	m.restarts.Add(1)
-	events.Send(events.Event{Level: events.LevelInfo, Event: "supervisor.app_restarted",
-		Message: "App restarted", Release: old.id})
-	return nil
-}
-
-// replaceActive returns the previous process or nil if idle.
-func (m *Apps) replaceActive() (*app, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	current := m.active
-	if current == nil || m.ctx.Err() != nil {
-		return nil, nil
+	next.health = current.health
+	err = next.checkHealth(ctx, current.health.Path)
+	if err == nil {
+		err = m.promote(next, current, persist)
 	}
-	next, err := m.launch(current.id, false)
 	if err != nil {
-		return nil, err
+		go next.Stop()
+		return err
 	}
-	next.crashes = current.crashes
-	m.swap(next)
-	return current, nil
+	events.Send(events.Event{Level: events.LevelInfo, Event: "supervisor.app_restarted",
+		Message: "App restarted", Release: current.id})
+	return nil
 }
 
 func (m *Apps) isActive(candidate *app) bool {

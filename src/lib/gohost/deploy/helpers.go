@@ -56,15 +56,14 @@ func (s *Server) ListsHelper(name string) bool {
 
 // helper is the Service of a helper, which is stored and never run.
 type helper struct {
-	root    string
-	trust   Trust
-	changed func()
+	root     string
+	trust    Trust
+	activate func(string, func() error) error
 }
 
-// NewHelper verifies and selects releases without running them. After a selection
-// change, changed can restart dependent apps.
-func NewHelper(root string, trust Trust, changed func()) Service {
-	return &helper{root: root, trust: trust, changed: changed}
+// The dependent app must pass its health check before selecting a new helper.
+func NewHelper(root string, trust Trust, activate func(string, func() error) error) Service {
+	return &helper{root: root, trust: trust, activate: activate}
 }
 
 func (h *helper) Start(id string) error {
@@ -76,14 +75,10 @@ func (h *helper) Activate(id string, _ time.Duration, persist func() error) erro
 	if err != nil {
 		return fmt.Errorf("verify release %s: %w", id, err)
 	}
-	err = persist()
-	if err != nil {
-		return err
+	if h.activate == nil {
+		return persist()
 	}
-	if h.changed != nil {
-		h.changed()
-	}
-	return nil
+	return h.activate(id, persist)
 }
 
 func (h *helper) Stop()            {}

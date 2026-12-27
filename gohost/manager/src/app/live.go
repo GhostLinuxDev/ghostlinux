@@ -31,8 +31,8 @@ func runNode(ctx context.Context, stop context.CancelFunc) {
 	clock := newBootClock(deploy.ReadStopping(releaseMount))
 	loadNodeIdentity()
 	keyring := loadKeyring()
-	apps := live.New(ctx, func(id string, candidate bool) (*live.Process, error) {
-		return startRelease(deploy.Trust{App: settingsApp(), Keyring: keyring}, id, candidate)
+	apps := live.New(ctx, func(id string, launch live.Launch) (*live.Process, error) {
+		return startRelease(deploy.Trust{App: settingsApp(), Keyring: keyring}, id, launch)
 	})
 	defer apps.Shutdown()
 	store := &deploy.Server{
@@ -44,8 +44,8 @@ func runNode(ctx context.Context, stop context.CancelFunc) {
 		// A helper is kept among the services and never run.
 		if kind == deploy.KindHelper {
 			trust := deploy.Trust{App: name, Kind: deploy.KindHelper, Keyring: keyring}
-			return deploy.NewHelper(filepath.Join(releaseMount+"/services", name), trust, func() {
-				restartForHelper(store, apps, name)
+			return deploy.NewHelper(filepath.Join(releaseMount+"/services", name), trust, func(id string, persist func() error) error {
+				return apps.ActivateHelper(name, id, persist)
 			})
 		}
 		return NewService(ctx, name, keyring)
@@ -162,21 +162,6 @@ func applySettings(node settings.Node) error {
 	return err
 }
 
-// Restart dependent apps without a health check to pick up the new helper. Roll
-// back the helper if it breaks startup.
-func restartForHelper(store *deploy.Server, apps *live.Apps, name string) {
-	if !store.ListsHelper(name) {
-		return
-	}
-	log.Printf("GoHost services: restarting the app for a new release of the helper %s", name)
-	err := apps.Restart()
-	if err != nil {
-		log.Printf("GoHost services: the app did not restart for the helper %s: %v", name, err)
-		events.Send(events.Event{Level: events.LevelError, Event: "supervisor.app_restart_failed",
-			Message: "App did not restart for a new helper release", Attributes: events.ErrorAttributes(err)})
-	}
-}
-
 // bootRelease starts the selected release.
 func bootRelease(apps *live.Apps) error {
 	id, err := deploy.Selected(releaseMount)
@@ -190,7 +175,7 @@ func bootRelease(apps *live.Apps) error {
 		return err
 	}
 	log.Printf("GoHost init: selected app release %s", id)
-	err = apps.Boot(id)
+	err = apps.Boot(id, deploy.HealthFor(releaseMount, id))
 	if err != nil {
 		events.Send(events.Event{Level: events.LevelError, Event: "supervisor.app_start_failed",
 			Message: "App did not start", Release: id, Attributes: events.ErrorAttributes(err)})

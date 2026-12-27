@@ -73,8 +73,11 @@ func TestPruneOnlyAfterVerifiedActivation(t *testing.T) {
 		}
 	}
 	activate(good, "active")
-	if s.health.path != "/health" || s.health.timeout != time.Second {
+	if s.health.Path != "/health" || s.health.Timeout != time.Second {
 		t.Fatalf("running health check: %+v", s.health)
+	}
+	if got := HealthFor(root, good); got != s.health {
+		t.Fatalf("saved health check: %+v, want %+v", got, s.health)
 	}
 	current, prior, err := s.selection()
 	if err != nil || current != good || prior != "v3" {
@@ -95,5 +98,25 @@ func TestPruneOnlyAfterVerifiedActivation(t *testing.T) {
 	}
 	if _, _, err := s.selection(); err == nil {
 		t.Fatal("read a selection of three releases")
+	}
+}
+
+func TestRestoreHealth(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "releases", "app"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{Root: root, App: "demo"}
+	s.prepare("app", nil)
+	if s.health != (Health{Path: "/health", Timeout: 15 * time.Second}) {
+		t.Fatalf("legacy health check: %+v", s.health)
+	}
+	want := Health{Path: "/ready", Timeout: 7 * time.Second}
+	if err := saveHealth(root, "app", want); err != nil {
+		t.Fatal(err)
+	}
+	s.prepare("app", nil)
+	if s.health != want {
+		t.Fatalf("restored health check: %+v, want %+v", s.health, want)
 	}
 }

@@ -41,7 +41,7 @@ func revertServer(t *testing.T, selection string) (*Server, chan error) {
 		},
 	}
 	s.Handler()
-	s.health.path, s.health.timeout = "/ready", 3*time.Second
+	s.health.Path, s.health.Timeout = "/ready", 3*time.Second
 	return s, results
 }
 

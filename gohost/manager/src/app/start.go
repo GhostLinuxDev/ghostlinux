@@ -23,23 +23,23 @@ const exitOutputLines = 12
 
 // Start verifies and launches a release on its own loopback port alongside the
 // active release.
-func startRelease(trust deploy.Trust, id string, candidate bool) (*live.Process, error) {
+func startRelease(trust deploy.Trust, id string, launch live.Launch) (*live.Process, error) {
 	// Recheck on every start to catch changes since upload.
 	release, err := trust.Release(releaseMount, id)
 	if err != nil {
 		return nil, fmt.Errorf("verify release %s: %w", id, err)
 	}
-	helpers, err := selectHelpers(release.Helpers, trust.Keyring)
+	helpers, err := selectHelpers(release.Helpers, trust.Keyring, launch)
 	if err != nil {
 		return nil, fmt.Errorf("start release %s: %w", id, err)
 	}
 	// The deploy selects the host's volume. Fail startup rather than run
 	// without its data.
-	volume, err := deploy.VolumeName(releaseMount, candidate)
+	volume, err := deploy.VolumeName(releaseMount, launch.Candidate)
 	if err != nil {
 		return nil, fmt.Errorf("start release %s: %w", id, err)
 	}
-	config := deploy.ConfigPath(releaseMount, candidate)
+	config := deploy.ConfigPath(releaseMount, launch.Candidate)
 	var data []byte
 	if config != "" {
 		data, err = os.ReadFile(config)
@@ -49,14 +49,14 @@ func startRelease(trust deploy.Trust, id string, candidate bool) (*live.Process,
 	}
 	tail := logbuffer.New(exitOutputLines)
 	logs := tail.Writer("")
-	c, err := host.start(ipc.Request{Op: ipc.OpStart, Release: id, Config: data, Volume: volume, Helpers: helpers, Candidate: candidate}, logs)
+	c, err := host.start(ipc.Request{Op: ipc.OpStart, Release: id, Config: data, Volume: volume, Helpers: helpers, Candidate: launch.Candidate || launch.Helper != ""}, logs)
 	if err != nil {
 		return nil, err
 	}
 	address := fmt.Sprintf("127.0.0.1:%d", c.Port)
 	done := make(chan struct{})
 	go func() { <-c.done; logs.Flush(); close(done) }()
-	return &live.Process{ID: c.ID, Limits: release.Limits, Transport: healthTransport(address), Done: done, Stop: c.stop, Output: tail.Lines}, nil
+	return &live.Process{ID: c.ID, Helpers: release.Helpers, Limits: release.Limits, Transport: healthTransport(address), Done: done, Stop: c.stop, Output: tail.Lines}, nil
 }
 
 // Probe the release address regardless of the Host header.
@@ -73,12 +73,16 @@ func healthTransport(address string) *http.Transport {
 
 // Verify every required helper on startup and return name:release pairs. Missing
 // helpers prevent startup.
-func selectHelpers(listed []string, keyring *keys.Keyring) ([]string, error) {
+func selectHelpers(listed []string, keyring *keys.Keyring, launch live.Launch) ([]string, error) {
 	var helpers []string
 	for _, name := range listed {
 		// Check signed kind because helpers share service storage.
 		root := filepath.Join(releaseMount+"/services", name)
-		id, err := deploy.Selected(root)
+		id := launch.HelperRelease
+		var err error
+		if name != launch.Helper {
+			id, err = deploy.Selected(root)
+		}
 		if errors.Is(err, deploy.ErrNoRelease) {
 			return nil, fmt.Errorf("the release lists the helper %s, which this node does not have", name)
 		}

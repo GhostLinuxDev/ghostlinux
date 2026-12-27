@@ -18,13 +18,13 @@ func main() {
 	if err == nil {
 		time.AfterFunc(delay, func() { log.Fatalf("test crash after %s", delay) })
 	}
-	srv, err := server.Setup()
-	if err != nil {
-		log.Fatal(err)
-	}
 	wait, err := time.ParseDuration(startDelay)
 	if err == nil {
 		time.Sleep(wait)
+	}
+	srv, err := server.Setup()
+	if err != nil {
+		log.Fatal(err)
 	}
 	err = server.Run(srv)
 	if err != nil {

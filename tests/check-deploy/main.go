@@ -368,7 +368,8 @@ func (c *checker) scenario() (err error) {
 	}
 	c.step("ok  app answered on the private address a new node was given")
 
-	second, err := c.deploy("", healthPath)
+	// Leave a measurable gap before the replacement listens on a helper update.
+	second, err := c.deploy("-X main.startDelay=1s", healthPath)
 	if err != nil {
 		return err
 	}

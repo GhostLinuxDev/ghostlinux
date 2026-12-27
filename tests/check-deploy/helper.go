@@ -102,7 +102,7 @@ func (c *checker) checkHelper() error {
 	if err != nil {
 		return err
 	}
-	err = c.deployHelper()
+	err = c.updateHelperWhileServing(before.Current)
 	if err != nil {
 		return err
 	}
@@ -132,4 +132,24 @@ func (c *checker) checkHelper() error {
 	}
 	c.step("ok  helper that the running app lists could not be removed")
 	return nil
+}
+
+// A helper update must keep serving the same app throughout the handover.
+func (c *checker) updateHelperWhileServing(release string) error {
+	done := make(chan error, 1)
+	go func() { done <- c.deployHelper() }()
+	for {
+		version, err := c.appVersion()
+		if err == nil && version != release {
+			err = fmt.Errorf("served %q, want %q", version, release)
+		}
+		if err != nil {
+			return errors.Join(fmt.Errorf("during helper update: %w", err), <-done)
+		}
+		select {
+		case err := <-done:
+			return err
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
 }

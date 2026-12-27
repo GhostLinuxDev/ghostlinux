@@ -26,7 +26,10 @@ func helperNode(t *testing.T) (*Server, http.Handler, *int) {
 			return &fakeService{}
 		}
 		trust := Trust{App: name, Kind: KindHelper, Keyring: ring}
-		return NewHelper(filepath.Join(services.Root, name), trust, func() { *changed++ })
+		return NewHelper(filepath.Join(services.Root, name), trust, func(_ string, persist func() error) error {
+			*changed++
+			return persist()
+		})
 	}
 	err := os.MkdirAll(services.Root, 0755)
 	if err != nil {
@@ -210,7 +213,10 @@ func TestHelperActivationChecksTheRelease(t *testing.T) {
 		}
 	}
 	saved, changed := 0, 0
-	run := NewHelper(root, Trust{App: "git", Kind: KindHelper, Keyring: ring}, func() { changed++ })
+	run := NewHelper(root, Trust{App: "git", Kind: KindHelper, Keyring: ring}, func(_ string, persist func() error) error {
+		changed++
+		return persist()
+	})
 	persist := func() error {
 		saved++
 		return nil

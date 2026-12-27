@@ -117,6 +117,12 @@ func (s *Server) beginActivation(w http.ResponseWriter, signed verifiedIntent) {
 		durable := false
 		err := s.Activate(id, healthPath, timeout, signed.signer, func() error {
 			var saveErr error
+			if healthPath != "" {
+				saveErr = saveHealth(s.Root, id, Health{Path: healthPath, Timeout: timeout})
+				if saveErr != nil {
+					return saveErr
+				}
+			}
 			durable, saveErr = s.saveSelection(keep)
 			if saveErr != nil {
 				return saveErr
@@ -143,7 +149,7 @@ func (s *Server) beginActivation(w http.ResponseWriter, signed verifiedIntent) {
 			return
 		}
 		s.running, s.startupError = id, ""
-		s.health.path, s.health.timeout = healthPath, timeout
+		s.health = Health{Path: healthPath, Timeout: timeout}
 		result.State = "active"
 		if durable {
 			if err := s.pruneReleases(keep); err != nil {
@@ -187,11 +193,11 @@ func (s *Server) Revert(failed, reason string) error {
 		err = s.dropStaged(stagedVolumeFile)
 	}
 	if err != nil {
-		s.result = activation{SHA256: failed, State: "active", HealthPath: s.health.path,
+		s.result = activation{SHA256: failed, State: "active", HealthPath: s.health.Path,
 			Error: fmt.Sprintf("release %s; could not switch back: %v", reason, err)}
 		return err
 	}
-	healthPath, timeout := s.health.path, s.health.timeout
+	healthPath, timeout := s.health.Path, s.health.Timeout
 	started := time.Now().UTC()
 	result := activation{SHA256: previous, State: "activating", HealthPath: healthPath, StartedAt: &started}
 	s.result = result
