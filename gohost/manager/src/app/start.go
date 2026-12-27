@@ -63,8 +63,14 @@ func startRelease(trust deploy.Trust, id string, launch live.Launch) (*live.Proc
 	}
 	address := fmt.Sprintf("127.0.0.1:%d", c.Port)
 	done := make(chan struct{})
-	go func() { <-c.done; logs.Flush(); close(done) }()
-	return &live.Process{ID: c.ID, Helpers: release.Helpers, Limits: release.Limits, Transport: healthTransport(address), Done: done, Stop: c.stop, Output: tail.Lines}, nil
+	process := &live.Process{ID: c.ID, Helpers: release.Helpers, Limits: release.Limits, Transport: healthTransport(address), Done: done, Stop: c.stop, Output: tail.Lines}
+	go func() {
+		<-c.done
+		logs.Flush()
+		process.ExitSummary = c.summary
+		close(done)
+	}()
+	return process, nil
 }
 
 // Probe the release address regardless of the Host header.

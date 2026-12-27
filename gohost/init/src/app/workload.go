@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"strconv"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/gohost/init/src/bootdisk"
@@ -206,6 +207,10 @@ func (h *supervisor) start(q ipc.Request, out *ipc.Writer) error {
 	go func() {
 		err := waitChild(c.cmd)
 		m := ipc.Message{ID: c.ID}
+		if state := c.cmd.ProcessState; state != nil {
+			m.CPU = state.UserTime() + state.SystemTime()
+			m.PeakRSSKiB = int64(state.SysUsage().(*syscall.Rusage).Maxrss)
+		}
 		if err != nil {
 			m.Error = err.Error()
 		}

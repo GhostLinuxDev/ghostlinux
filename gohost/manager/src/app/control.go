@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"os"
@@ -28,9 +29,11 @@ var host = control{replies: make(chan ipc.Message), children: make(map[uint64]*c
 
 type child struct {
 	ipc.Process
-	done   chan struct{}
-	output io.Writer
-	err    error
+	done    chan struct{}
+	output  io.Writer
+	err     error
+	since   time.Time
+	summary string
 }
 
 type control struct {
@@ -93,10 +96,7 @@ func (h *control) read(in io.Reader) {
 		}
 		c := h.children[m.ID]
 		if c != nil && len(m.Output) == 0 {
-			if m.Error != "" {
-				c.err = errors.New(m.Error)
-			}
-			close(c.done)
+			c.finish(m)
 			delete(h.children, m.ID)
 		}
 		if c != nil && c.output != nil && len(m.Output) > 0 {
@@ -110,7 +110,22 @@ func (h *control) read(in io.Reader) {
 }
 
 func (h *control) add(p ipc.Process) {
-	h.children[p.ID] = &child{Process: p, done: make(chan struct{})}
+	h.children[p.ID] = &child{Process: p, done: make(chan struct{}), since: time.Now()}
+}
+
+// An adopted process may have started before this manager.
+func (c *child) finish(m ipc.Message) {
+	reason := m.Error
+	if reason == "" {
+		reason = "exit status 0"
+	} else {
+		c.err = errors.New(reason)
+	}
+	c.summary = fmt.Sprintf("exited (%s), observed for %s", reason, time.Since(c.since).Round(time.Millisecond))
+	if m.CPU != 0 || m.PeakRSSKiB != 0 {
+		c.summary += fmt.Sprintf(", CPU %s, peak RSS %.1f MiB", m.CPU.Round(time.Millisecond), float64(m.PeakRSSKiB)/1024)
+	}
+	close(c.done)
 }
 
 func (h *control) call(q ipc.Request, tail ...[]byte) (ipc.Message, error) {

@@ -112,6 +112,7 @@ func (s *service) run(id string, candidate bool) {
 	exited := make(chan error, 1)
 	s.id, s.cancel, s.done, s.exited, s.started = id, cancel, done, exited, time.Now()
 	s.restarts.Store(0)
+	var summary string
 	supervisor := agent.Supervisor{
 		Name:    s.name,
 		Console: s.tail.Writer(""),
@@ -132,10 +133,15 @@ func (s *service) run(id string, candidate bool) {
 				c.stop()
 				return nil
 			case <-c.done:
+				summary = c.summary
 				return c.err
 			}
 		},
 		Exited: func(err error) {
+			if summary != "" {
+				fmt.Fprintf(s.tail.Writer(""), "GoHost service %.12s %s\n", id, summary)
+				summary = ""
+			}
 			s.restarts.Add(1)
 			select {
 			case exited <- err:

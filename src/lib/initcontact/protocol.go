@@ -103,6 +103,9 @@ type Message struct {
 	Output     []byte `json:",omitempty"`
 	Data       []byte `json:",omitempty"`
 	Size, Free int64
+	// Linux reports these lifetime totals when init waits for a workload.
+	CPU        time.Duration `json:",omitempty"`
+	PeakRSSKiB int64         `json:",omitempty"`
 }
 
 type Writer struct {

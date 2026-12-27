@@ -37,6 +37,8 @@ type Process struct {
 	Transport http.RoundTripper
 	// Done is closed when the process has exited.
 	Done <-chan struct{}
+	// ExitSummary is available after Done closes.
+	ExitSummary string
 	// Output returns the last lines the process printed. It may be nil.
 	Output func() []string
 	// Stop waits for exit and releases resources.
@@ -257,7 +259,7 @@ func (m *Apps) watch(watched *app, pending bool) {
 	// Init already withdrew the route if this was the active app.
 	if m.isActive(watched) {
 		events.Send(events.Event{Level: events.LevelWarn, Event: "supervisor.app_exited",
-			Message: "App exited", Release: watched.id, Attributes: withOutput(nil, watched.reportOutput())})
+			Message: "App " + watched.ExitSummary, Release: watched.id, Attributes: withOutput(nil, watched.reportOutput())})
 	}
 	// Apps stopped on purpose are no longer active by the time they exit.
 	for m.isActive(watched) {
