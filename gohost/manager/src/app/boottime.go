@@ -36,10 +36,10 @@ func (c *bootClock) stage() int64 {
 // log writes the boot's times to the console.
 func (c *bootClock) log() {
 	t := c.times
-	log.Printf("GoHost init: up %.1fs after the kernel started: kernel %.1fs, disk %.1fs, settings and app %.1fs, deploy API %.1fs",
+	log.Printf("GoHost manager: up %.1fs after the kernel started: kernel %.1fs, disk %.1fs, settings and app %.1fs, deploy API %.1fs",
 		c.last.Seconds(), seconds(t.Kernel), seconds(t.Disk), seconds(t.App), seconds(t.API))
 	if t.Stopping != 0 {
-		log.Printf("GoHost init: the last run took %.1fs to stop before its restart", seconds(t.Stopping))
+		log.Printf("GoHost manager: the last run took %.1fs to stop before its restart", seconds(t.Stopping))
 	}
 }
 
@@ -55,6 +55,6 @@ func recordStopping() {
 	}
 	err := deploy.WriteStopping(releaseMount, ipc.Uptime()-time.Duration(requested))
 	if err != nil {
-		log.Printf("GoHost init: record how long stopping took: %v", err)
+		log.Printf("GoHost manager: record how long stopping took: %v", err)
 	}
 }

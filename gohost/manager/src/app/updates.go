@@ -27,7 +27,7 @@ func kernelRelease() string {
 	var name syscall.Utsname
 	err := syscall.Uname(&name)
 	if err != nil {
-		log.Printf("GoHost init: ask the kernel for its release: %v", err)
+		log.Printf("GoHost manager: ask the kernel for its release: %v", err)
 		return ""
 	}
 	release := make([]byte, 0, len(name.Release))
@@ -86,7 +86,7 @@ func setupUpdates(ctx context.Context, store *deploy.Server, tried bool) func() 
 		appFailed := bootErr != nil && !errors.Is(bootErr, settings.ErrNone) && !errors.Is(bootErr, deploy.ErrNoRelease)
 		switch {
 		case tried && appFailed:
-			log.Printf("GoHost init: the app did not start on the new release, so the node restarts on the files it had: %v", bootErr)
+			log.Printf("GoHost manager: the app did not start on the new release, so the node restarts on the files it had: %v", bootErr)
 			events.Send(events.Event{Level: events.LevelError, Event: "gohost.upgrade_app_failed",
 				Message: "The app did not start on the new release, so the node falls back", Attributes: events.ErrorAttributes(bootErr)})
 			go func() {
@@ -97,9 +97,9 @@ func setupUpdates(ctx context.Context, store *deploy.Server, tried bool) func() 
 		case tried:
 			_, err := host.call(ipc.Request{Op: ipc.OpConfirm})
 			if err != nil {
-				log.Printf("GoHost init: keep the new kernel and initramfs: %v", err)
+				log.Printf("GoHost manager: keep the new kernel and initramfs: %v", err)
 			} else {
-				log.Print("GoHost init: the new kernel and initramfs booted, and are now the current ones")
+				log.Print("GoHost manager: the new kernel and initramfs booted, and are now the current ones")
 				kept = true
 			}
 		}

@@ -98,12 +98,12 @@ func ReadStopping(root string) int64 {
 		return 0
 	}
 	if err != nil {
-		log.Printf("GoHost init: read how long the last stop took: %v", err)
+		log.Printf("GoHost manager: read how long the last stop took: %v", err)
 		return 0
 	}
 	err = os.Remove(path)
 	if err != nil {
-		log.Printf("GoHost init: remove the record of the last stop: %v", err)
+		log.Printf("GoHost manager: remove the record of the last stop: %v", err)
 	}
 	stopping, err := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64)
 	if err != nil || stopping < 0 {

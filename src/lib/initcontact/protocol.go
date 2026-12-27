@@ -51,7 +51,7 @@ type Request struct {
 	Helpers                   []string
 	Config                    []byte
 	Name, Private, Version    string
-	Debug, Candidate          bool
+	Debug                     bool
 	RollbackWindow            time.Duration `json:",omitempty"`
 	Limits                    route.Limits
 	Web                       route.Config

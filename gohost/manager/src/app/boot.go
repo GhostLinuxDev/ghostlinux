@@ -3,7 +3,6 @@
 package app
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -28,108 +27,33 @@ var nodeSettings atomic.Pointer[settings.Node]
 // updatesDir is the update client's folder on the boot disk.
 const updatesDir = "updates"
 
-// Keep the deploy API available even if startup fails so operators can recover.
-func runNode(ctx context.Context, stop context.CancelFunc) {
-	clock := newBootClock(deploy.ReadStopping(releaseMount))
-	loadNodeIdentity()
-	keyring := loadKeyring()
-	apps := live.New(ctx, func(id string, launch live.Launch) (*live.Process, error) {
-		return startRelease(deploy.Trust{App: settingsApp(), Keyring: keyring}, id, launch)
-	})
-	defer apps.Shutdown()
-	store := &deploy.Server{
-		Root: releaseMount, Keyring: keyring, Activate: apps.Activate,
-		Restarts: apps.Restarts, Logs: recentLogs.Lines,
-		Relaxed: relaxedLimits, VolumeSpace: volumeSpace, Boot: &clock.times, Uptime: ipc.Uptime,
-	}
-	store.Services = &deploy.Services{Root: releaseMount + "/services", Keyring: keyring, New: func(name, kind string) deploy.Service {
-		// A helper is kept among the services and never run.
-		if kind == deploy.KindHelper {
-			trust := deploy.Trust{App: name, Kind: deploy.KindHelper, Keyring: keyring}
-			return deploy.NewHelper(filepath.Join(releaseMount+"/services", name), trust, func(id string, persist func() error) error {
-				return apps.ActivateHelper(name, id, persist)
-			})
-		}
-		return NewService(ctx, name, keyring)
-	}, VolumeSpace: volumeSpace}
-	defer store.Services.Shutdown()
-	store.Configure = func(node settings.Node) error {
-		nodeSettings.Store(&node)
-		return applySettings(node)
-	}
-
-	tried := host.boot.Tried
-	configureTrust(store)
-	store.BootError = bootReleases(store, apps, tried)
-	clock.times.App = clock.stage()
-
-	apps.Serve(activate)
-	host.mu.Lock()
-	var orphaned []*child
-	for _, p := range host.inherited {
-		if c := host.children[p.ID]; c != nil {
-			if c.Service != "" {
-				root := filepath.Join(store.Services.Root, c.Service)
-				id, err := deploy.Selected(root)
-				if err == nil && id == c.Release && store.App != "" {
-					continue
-				}
-			}
-			orphaned = append(orphaned, c)
-		}
-	}
-	host.mu.Unlock()
-	for _, c := range orphaned {
-		// Init retires the old active app. Other unclaimed apps never
-		// served traffic.
-		if c.ID != host.boot.Active {
-			c.stop()
-		}
-	}
-	store.GoHost, store.Initramfs, store.Kernel = host.boot.GoHost, host.boot.Initramfs, host.boot.Kernel
-	store.KernelRelease = kernelRelease()
-	store.Restart = func() {
-		restartRequested.Store(int64(ipc.Uptime()))
-
-		stop()
-	}
-	clock.times.API = clock.stage()
-	clock.log()
-	listening := setupUpdates(ctx, store, tried)
-	err := startDeployAPI(ctx, store, apps, listening)
-	if err != nil {
-		log.Printf("GoHost deploy: setup failed: %v", err)
-	}
-	<-ctx.Done()
-}
-
 // bootReleases leaves the API available even if enrolment or boot failed.
 func bootReleases(store *deploy.Server, apps *live.Apps, tried bool) error {
 	// The booted release changes only on restart.
 	if name := update.BootedRelease(filepath.Join(releaseMount, updatesDir), tried); name != "" {
 		os.Setenv("GOHOST_RELEASE", name)
-		log.Printf("GoHost init: running Ghost Linux %s", name)
+		log.Printf("GoHost manager: running Ghost Linux %s", name)
 	}
 
 	node, bootErr := settings.Load(filepath.Join(releaseMount, deploy.SettingsFile))
 	switch {
 	case errors.Is(bootErr, settings.ErrNone):
-		log.Print("GoHost init: this node has no settings. Run ghost enrol.")
+		log.Print("GoHost manager: this node has no settings. Run ghost enrol.")
 	case bootErr != nil:
 		// The node takes new settings as if it had none.
-		log.Printf("GoHost init: the stored settings cannot be used, so run ghost enrol: %v", bootErr)
+		log.Printf("GoHost manager: the stored settings cannot be used, so run ghost enrol: %v", bootErr)
 	default:
 		store.App = node.App
 		// Without a proxy the deploy API still runs.
 		err := store.Configure(node)
 		if err != nil {
-			log.Printf("GoHost init: %v", err)
+			log.Printf("GoHost manager: %v", err)
 		}
 		bootErr = bootRelease(apps)
 		if errors.Is(bootErr, deploy.ErrNoRelease) {
-			log.Print("GoHost init: no release has been deployed. Run ghost deploy.")
+			log.Print("GoHost manager: no release has been deployed. Run ghost deploy.")
 		} else if bootErr != nil {
-			log.Printf("GoHost init: no app is running: %v", bootErr)
+			log.Printf("GoHost manager: no app is running: %v", bootErr)
 		}
 		store.Services.Boot()
 	}
@@ -138,6 +62,7 @@ func bootReleases(store *deploy.Server, apps *live.Apps, tried bool) error {
 
 // Apply settings at boot or enrolment. Return 503 until an app runs.
 func applySettings(node settings.Node) error {
+	nodeSettings.Store(&node)
 	options := events.Options{
 		URL:    node.LogURL,
 		Key:    node.LogKey,
@@ -147,12 +72,12 @@ func applySettings(node settings.Node) error {
 	}
 	err := events.Setup(options)
 	if err != nil {
-		log.Printf("GoHost init: events: %v", err)
+		log.Printf("GoHost manager: events: %v", err)
 		// The system's CAs may be enough.
 		options.CA = nil
 		err = events.Setup(options)
 		if err != nil {
-			log.Printf("GoHost init: events: %v", err)
+			log.Printf("GoHost manager: events: %v", err)
 		}
 	}
 	if node.LogURL != "" {
@@ -176,7 +101,7 @@ func bootRelease(apps *live.Apps) error {
 			Message: "No usable release is selected", Release: id, Attributes: events.ErrorAttributes(err)})
 		return err
 	}
-	log.Printf("GoHost init: selected app release %s", id)
+	log.Printf("GoHost manager: selected app release %s", id)
 	crashes := crashloop.Booted()
 	if trial := host.boot.Trial; trial.Release == id {
 		crashes = crashloop.Resume(time.Now(), trial.Deadline-ipc.Uptime(), trial.Exits)

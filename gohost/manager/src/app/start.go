@@ -22,10 +22,8 @@ import (
 
 const exitOutputLines = 12
 
-// Start verifies and launches a release on its own loopback port alongside the
-// active release.
+// Verify the release even when adopting a process left by the last manager.
 func startRelease(trust deploy.Trust, id string, launch live.Launch) (*live.Process, error) {
-	// Recheck on every start to catch changes since upload.
 	release, err := trust.Release(releaseMount, id)
 	if err != nil {
 		return nil, fmt.Errorf("verify release %s: %w", id, err)
@@ -52,12 +50,12 @@ func startRelease(trust deploy.Trust, id string, launch live.Launch) (*live.Proc
 	logs := tail.Writer("")
 	request := ipc.Request{
 		Op: ipc.OpStart, Release: id, Config: data, Volume: volume, Helpers: helpers,
-		Candidate: launch.Candidate || launch.Helper != "",
 	}
 	if launch.Candidate {
 		request.RollbackWindow = crashloop.Window
 	}
-	c, err := host.start(request, logs)
+	fresh := launch.Candidate || launch.Helper != ""
+	c, err := host.start(request, fresh, logs)
 	if err != nil {
 		return nil, err
 	}
