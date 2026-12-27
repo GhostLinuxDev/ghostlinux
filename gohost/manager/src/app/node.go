@@ -71,11 +71,6 @@ func runNode(ctx context.Context, stop context.CancelFunc) {
 	store.BootError = bootReleases(store, apps, tried)
 	clock.times.App = clock.stage()
 
-	apps.Serve(activate)
-	for _, c := range host.unclaimed(store) {
-		c.stop()
-	}
-
 	store.Restart = func() {
 		restartRequested.Store(int64(ipc.Uptime()))
 		stop()
@@ -83,7 +78,12 @@ func runNode(ctx context.Context, stop context.CancelFunc) {
 	clock.times.API = clock.stage()
 	clock.log()
 	listening := setupUpdates(ctx, store, tried)
-	err := startDeployAPI(ctx, store, apps, listening)
+	handler := store.Handler()
+	apps.Serve(activate, store.Revert)
+	for _, c := range host.unclaimed(store) {
+		c.stop()
+	}
+	err := startDeployAPI(ctx, store, handler, listening)
 	if err != nil {
 		log.Printf("GoHost deploy: setup failed: %v", err)
 	}
@@ -93,6 +93,7 @@ func runNode(ctx context.Context, stop context.CancelFunc) {
 func newStore(ctx context.Context, apps *live.Apps, keyring *keys.Keyring, clock *bootClock) *deploy.Server {
 	store := &deploy.Server{
 		Root:          releaseMount,
+		Identity:      node,
 		Keyring:       keyring,
 		Configure:     applySettings,
 		Activate:      apps.Activate,

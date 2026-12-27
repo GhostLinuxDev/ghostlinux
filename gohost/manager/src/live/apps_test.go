@@ -76,7 +76,7 @@ func booted(t *testing.T) (*Apps, *launcher, *fakeApp, context.CancelFunc) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	apps.Serve(func(id uint64, _ route.Limits) { l.active.Store(id) })
+	apps.Serve(func(id uint64, _ route.Limits) { l.active.Store(id) }, nil)
 	return apps, l, l.next(t), cancel
 }
 
@@ -338,13 +338,15 @@ func TestDeployEventsNameTheSigner(t *testing.T) {
 }
 
 func TestReconcileAfterManagerRestart(t *testing.T) {
-	apps, l, first, _ := booted(t)
-	if l.active.Load() != first.handle {
-		t.Fatal("did not restore the active app")
+	l := &launcher{started: make(chan *fakeApp, 1)}
+	apps := New(t.Context(), l.start)
+	if err := apps.Boot("v1", deploy.Health{}, crashloop.Booted()); err != nil {
+		t.Fatal(err)
 	}
+	first := l.next(t)
 	first.exit()
-	var got uint64 = first.handle
-	apps.Serve(func(id uint64, _ route.Limits) { got = id })
+	got := first.handle
+	apps.Serve(func(id uint64, _ route.Limits) { got = id }, nil)
 	if got != 0 {
 		t.Errorf("advertised exited app %d", got)
 	}
@@ -380,7 +382,7 @@ func TestResumePendingRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	reverted := make(chan string, 1)
-	apps.EnableRollback(func(id, reason string) error {
+	apps.Serve(func(uint64, route.Limits) {}, func(id, reason string) error {
 		reverted <- id
 		return nil
 	})

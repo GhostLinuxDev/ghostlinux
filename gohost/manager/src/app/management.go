@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/ghostlinuxdev/ghostlinux/gohost/manager/src/live"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/events"
@@ -78,16 +77,15 @@ func reportDeployBan(address string, bans uint64) {
 }
 
 // Call listening after binding but before serving requests.
-func startDeployAPI(ctx context.Context, store *deploy.Server, apps *live.Apps, listening func()) error {
+func startDeployAPI(ctx context.Context, store *deploy.Server, handler http.Handler, listening func()) error {
 	if node == nil {
 		return errors.New("the node has no identity to serve")
 	}
 	if store.Keyring == nil {
 		return errors.New("the node has no keys to check clients with")
 	}
-	store.Identity = node
 	api := &http.Server{
-		Handler: store.Handler(),
+		Handler: handler,
 		TLSConfig: &tls.Config{
 			MinVersion: tls.VersionTLS13, GetCertificate: node.GetCertificate,
 		},
@@ -118,7 +116,6 @@ func startDeployAPI(ctx context.Context, store *deploy.Server, apps *live.Apps, 
 	go unlocks.Serve(knocks)
 	listener.Banned = reportDeployBan
 	log.Print("GoHost deploy: serving mTLS on port 44678")
-	apps.EnableRollback(store.Revert)
 	listening()
 	go func() {
 		if err := api.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {

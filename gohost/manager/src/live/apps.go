@@ -47,8 +47,7 @@ type Process struct {
 
 // Apps checks releases and asks init to activate the selected process.
 type Apps struct {
-	rollbackReady chan struct{}
-	rollback      func(failed, reason string) error
+	rollback func(failed, reason string) error
 
 	ctx   context.Context
 	start func(id string, launch Launch) (*Process, error)
@@ -72,13 +71,7 @@ type app struct {
 
 // Cancelling ctx stops health checks and restarts.
 func New(ctx context.Context, start func(id string, launch Launch) (*Process, error)) *Apps {
-	return &Apps{ctx: ctx, start: start, rollbackReady: make(chan struct{})}
-}
-
-// EnableRollback runs once after the deploy store has read its selection.
-func (m *Apps) EnableRollback(revert func(failed, reason string) error) {
-	m.rollback = revert
-	close(m.rollbackReady)
+	return &Apps{ctx: ctx, start: start}
 }
 
 // Boot starts the selected release without a health check.
@@ -91,7 +84,7 @@ func (m *Apps) Boot(id string, health deploy.Health, crashes *crashloop.Crashes)
 	}
 	initial.health = health
 	initial.crashes = crashes
-	m.swap(initial)
+	m.active = initial
 	return nil
 }
 
@@ -100,16 +93,16 @@ func (m *Apps) Restarts() uint64 {
 	return m.restarts.Load()
 }
 
-// Serve reconciles routing on startup. A zero handle withdraws the old route.
-func (m *Apps) Serve(activate func(uint64, route.Limits)) {
+// Serve starts supervision once the store has loaded its selection.
+func (m *Apps) Serve(activate func(uint64, route.Limits), rollback func(string, string) error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.serve = activate
-	if m.active == nil || m.active.exited() {
+	m.serve, m.rollback = activate, rollback
+	if m.active == nil {
 		activate(0, route.Limits{})
 		return
 	}
-	activate(m.active.ID, m.active.Limits)
+	m.swap(m.active)
 }
 
 // Activate keeps the current app serving and restarting until the candidate passes
@@ -237,7 +230,9 @@ func (m *Apps) launch(id string, launch Launch) (*app, error) {
 
 // Ask init to switch and retire the previous process while holding mu.
 func (m *Apps) swap(next *app) {
-	if m.serve != nil {
+	if next.exited() {
+		m.serve(0, route.Limits{})
+	} else {
 		m.serve(next.ID, next.Limits)
 	}
 	m.active = next
@@ -291,11 +286,6 @@ func (m *Apps) watch(watched *app, pending bool) {
 
 // If another activation is in progress, retry rollback on the next exit.
 func (m *Apps) revert(crashing *app) {
-	select {
-	case <-m.ctx.Done():
-		return
-	case <-m.rollbackReady:
-	}
 	reason := fmt.Sprintf("crashed %d times within %s of activation", crashloop.Limit, crashloop.Window)
 	log.Printf("GoHost app %s: %s, switching to the previous release", crashing.id, reason)
 	events.Send(events.Event{Level: events.LevelError, Event: "supervisor.crash_loop",
