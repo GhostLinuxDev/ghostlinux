@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/gohost/manager/src/crashloop"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/route"
 )
@@ -76,7 +77,7 @@ func booted(t *testing.T) (*Apps, *launcher, *fakeApp, context.CancelFunc) {
 		cancel()
 		apps.Shutdown()
 	})
-	err := apps.Boot("v1", deploy.Health{Path: "/ready", Timeout: 3 * time.Second})
+	err := apps.Boot("v1", deploy.Health{Path: "/ready", Timeout: 3 * time.Second}, crashloop.Booted())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -358,4 +359,25 @@ func TestHelperFailureKeepsAppAndSelection(t *testing.T) {
 		t.Fatalf("helper rejection: saved %t, err %v", saved.Load(), err)
 	}
 	wait(t, candidate.stopped, "failed candidate cleanup")
+}
+
+func TestResumePendingRollback(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	l := &launcher{started: make(chan *fakeApp, 1)}
+	apps := New(ctx, l.start)
+	defer apps.Shutdown()
+	defer cancel()
+	// The third exit happened while the manager was down.
+	crashes := crashloop.Resume(time.Now(), -time.Second, 3)
+	if err := apps.Boot("broken", deploy.Health{}, crashes); err != nil {
+		t.Fatal(err)
+	}
+	reverted := make(chan string, 1)
+	apps.EnableRollback(func(id, reason string) error {
+		reverted <- id
+		return nil
+	})
+	if got := wait(t, reverted, "restored rollback"); got != "broken" {
+		t.Fatalf("reverted %q", got)
+	}
 }

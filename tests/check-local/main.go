@@ -22,12 +22,19 @@ import (
 
 func main() {
 	previous := flag.Bool("previous", false, "upgrade from a previous release in QEMU")
+	manager := flag.Bool("manager", false, "test crash rollback across a manager restart")
 	flag.Parse()
+	if *previous && *manager {
+		fmt.Fprintln(os.Stderr, "choose either -previous or -manager")
+		os.Exit(2)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, *previous); err != nil {
+	if err := run(ctx, *previous, *manager); err != nil {
 		name := "check-local"
-		if *previous {
+		if *manager {
+			name = "check-manager"
+		} else if *previous {
 			name = "check-previous"
 		}
 		fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
@@ -35,8 +42,11 @@ func main() {
 	}
 }
 
-func run(ctx context.Context, previous bool) (err error) {
+func run(ctx context.Context, previous, manager bool) (err error) {
 	logPath := "output/log/check-local.log"
+	if manager {
+		logPath = "output/log/check-manager.log"
+	}
 	var tag string
 	if previous {
 		logPath = "output/log/check-previous.log"
@@ -81,6 +91,8 @@ func run(ctx context.Context, previous bool) (err error) {
 	list := filepath.Join(config, "ghost", "keys", "operator.json")
 	if previous {
 		err = checkPrevious(ctx, work, env, list, tag)
+	} else if manager {
+		err = checkManager(ctx, work, env, list)
 	} else {
 		err = checkLocal(ctx, work, env, list)
 	}
@@ -95,6 +107,23 @@ func run(ctx context.Context, previous bool) (err error) {
 		return fmt.Errorf("%w (see %s)", err, logPath)
 	}
 	return nil
+}
+
+func checkManager(ctx context.Context, work *fixture.Workspace, env []string, list string) error {
+	dest := filepath.Join(work.Dir, "gohost/init/src/app/crash_manager_linux.go")
+	if err := fixture.CopyFile(dest, "tests/check-local/testdata/crash_manager.go"); err != nil {
+		return err
+	}
+	run := func(tool string, args ...string) error {
+		cmd := exec.CommandContext(ctx, tool, args...)
+		cmd.Dir, cmd.Env = work.Dir, env
+		cmd.Stdout, cmd.Stderr = io.MultiWriter(os.Stdout, work.Log), io.MultiWriter(os.Stderr, work.Log)
+		return cmd.Run()
+	}
+	if err := run("make", "--no-print-directory", "-j1", "NODE_RELEASE=", "NODE_LIST="+list, "image", "qemu-images"); err != nil {
+		return err
+	}
+	return run("go", "run", "./tests/check-deploy", "-keys", list, "-check", "manager", "output/qemu/node-keys.img")
 }
 
 func checkLocal(ctx context.Context, work *fixture.Workspace, env []string, list string) error {

@@ -24,10 +24,11 @@ const retirement = 30 * time.Second
 
 type workload struct {
 	ipc.Process
-	cmd      *exec.Cmd
-	done     chan struct{}
-	once     sync.Once
-	retiring bool
+	cmd            *exec.Cmd
+	done           chan struct{}
+	once           sync.Once
+	retiring       bool
+	rollbackWindow time.Duration
 }
 
 func (c *workload) stop() { c.once.Do(func() { stopChild("workload", c.cmd, c.done, shutdownWait) }) }
@@ -62,6 +63,14 @@ func (h *supervisor) activate(id uint64, limits route.Limits) error {
 		if err := target.Validate(); err != nil {
 			return err
 		}
+		// Consume the window once. Adoption, restarts and helper switches
+		// must keep the original deadline even for the same release ID.
+		if c.rollbackWindow > 0 {
+			h.boot.Trial = ipc.AppTrial{Release: c.Release, Deadline: ipc.Uptime() + c.rollbackWindow}
+			c.rollbackWindow = 0
+		} else if h.boot.Trial.Release != c.Release {
+			h.boot.Trial = ipc.AppTrial{}
+		}
 	}
 	old := h.children[h.active]
 	h.setRoute(id, target)
@@ -90,6 +99,10 @@ func (h *supervisor) setRoute(id uint64, target route.Target) {
 func (h *supervisor) exited(c *workload) {
 	delete(h.children, c.ID)
 	if h.active == c.ID {
+		trial := &h.boot.Trial
+		if trial.Release == c.Release && trial.Deadline > 0 && ipc.Uptime() <= trial.Deadline {
+			trial.Exits++
+		}
 		h.setRoute(0, route.Target{})
 	}
 	close(c.done)
@@ -163,6 +176,7 @@ func (h *supervisor) start(q ipc.Request, out *ipc.Writer) error {
 		if err != nil {
 			return err
 		}
+		c.rollbackWindow = q.RollbackWindow
 		c.Port = l.Addr().(*net.TCPAddr).Port
 		l.Close()
 		// At boot the deploy API may not have bound its reserved port yet.

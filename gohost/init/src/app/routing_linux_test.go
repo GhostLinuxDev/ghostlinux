@@ -17,7 +17,7 @@ import (
 
 func TestActivateAndRecover(t *testing.T) {
 	first := &workload{Process: ipc.Process{ID: 1, Port: 32001}, done: make(chan struct{})}
-	next := &workload{Process: ipc.Process{ID: 2, Port: 32002}, done: make(chan struct{})}
+	next := &workload{Process: ipc.Process{ID: 2, Port: 32002, Release: "v2"}, done: make(chan struct{}), rollbackWindow: time.Minute}
 	service := &workload{Process: ipc.Process{ID: 3, Service: "db"}}
 	h := supervisor{children: map[uint64]*workload{1: first, 2: next, 3: service}}
 	var sent []route.Target
@@ -56,6 +56,10 @@ func TestActivateAndRecover(t *testing.T) {
 	if err := ipc.Read(bufio.NewReader(&response), &reply); err != nil || reply.Boot == nil || reply.Boot.Active != 2 || len(reply.Boot.Processes) != 2 {
 		t.Fatalf("boot: %+v, %v", reply.Boot, err)
 	}
+	trial := reply.Boot.Trial
+	if trial.Release != "v2" || trial.Deadline <= ipc.Uptime() || trial.Exits != 0 {
+		t.Fatalf("manager received wrong trial: %+v", trial)
+	}
 	for _, p := range reply.Boot.Processes {
 		if p.ID == first.ID {
 			t.Fatal("retiring app offered for adoption")
@@ -65,11 +69,11 @@ func TestActivateAndRecover(t *testing.T) {
 		t.Fatal("adopting the active app retired it")
 	}
 	h.exited(first)
-	if h.active != 2 || h.target.Port != next.Port {
+	if h.active != 2 || h.target.Port != next.Port || h.boot.Trial != trial {
 		t.Fatal("old exit changed active route")
 	}
 	h.exited(next)
-	if h.active != 0 || sent[len(sent)-1] != (route.Target{}) {
+	if h.active != 0 || sent[len(sent)-1] != (route.Target{}) || h.boot.Trial.Exits != 1 {
 		t.Fatal("active app exit did not clear the route")
 	}
 }

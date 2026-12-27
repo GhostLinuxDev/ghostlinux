@@ -46,3 +46,20 @@ func TestLateCrashesDoNotRevert(t *testing.T) {
 		}
 	}
 }
+
+func TestResumeUsesOriginalDeadlineAndCrashCount(t *testing.T) {
+	now := time.Now()
+	c := Resume(now, 5*time.Second, 1)
+	if delay, revert := c.Record(now, time.Second); delay != 4*time.Second || revert {
+		t.Fatalf("second crash: delay %s, revert %t", delay, revert)
+	}
+	if _, revert := c.Record(now.Add(4*time.Second), time.Second); !revert {
+		t.Fatal("forgot crash before manager restart")
+	}
+	for _, remaining := range []time.Duration{0, 5 * time.Second} {
+		c = Resume(now, remaining, 2)
+		if _, revert := c.Record(now.Add(6*time.Second), time.Second); revert {
+			t.Fatal("manager restart extended the rollback window")
+		}
+	}
+}

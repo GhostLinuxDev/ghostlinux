@@ -28,6 +28,8 @@ Init retains the web listeners and restarts either worker independently. Each pr
 
 A new manager receives the active app ID and the list of live processes from init. It compares launch specifications with the releases selected on disk and adopts matching workloads. Init keeps retirement timers across manager failures and excludes retiring processes from adoption.
 
+Init also keeps the rollback deadline and counts exits of the active app. If a newly deployed app crashes three times in its first minute, the manager tries the previous release, even if the manager restarted during that minute. A node reboot clears this history.
+
 ## Privilege boundaries
 
 Only the manager inherits the private request and response pipes to init. Requests name operations such as starting a release or staging a boot pair. Init chooses the executable, user and mount paths. The manager's writable store excludes the boot tree and TLS cache. Init protects the trusted key list and checks enrolment, key rotation, upgrade authorization, signatures and file hashes before changing protected state. The manager schedules downloads and decides when to try or confirm a release.

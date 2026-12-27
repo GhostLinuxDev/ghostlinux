@@ -1,4 +1,4 @@
-// Package crashloop decides how PID 1 treats an app that keeps exiting.
+// Package crashloop controls app restart delays and automatic rollback.
 package crashloop
 
 import "time"
@@ -28,6 +28,23 @@ func Booted() *Crashes { return &Crashes{} }
 // Activated tracks a release that was switched in live at the given time.
 func Activated(at time.Time) *Crashes { return &Crashes{activated: at} }
 
+// Resume restores only the current boot's trial. Time spent without a
+// manager counts against the original window.
+func Resume(now time.Time, remaining time.Duration, exits int) *Crashes {
+	if remaining <= 0 && exits < Limit {
+		return Booted()
+	}
+	c := Activated(now.Add(remaining - Window))
+	for range min(exits, Limit) {
+		c.Record(c.activated, 0)
+	}
+	return c
+}
+
+func (c *Crashes) Pending() bool {
+	return !c.settled && c.early >= Limit
+}
+
 // Record counts exits and launch failures and returns the restart delay and
 // rollback decision. Rollback requests persist until Settle.
 func (c *Crashes) Record(now time.Time, uptime time.Duration) (delay time.Duration, revert bool) {
@@ -40,7 +57,7 @@ func (c *Crashes) Record(now time.Time, uptime time.Duration) (delay time.Durati
 	if !c.activated.IsZero() && now.Sub(c.activated) <= Window {
 		c.early++
 	}
-	return c.delay, !c.settled && c.early >= Limit
+	return c.delay, c.Pending()
 }
 
 // Settle stops Record asking for the previous release.

@@ -9,6 +9,7 @@ Run these commands from the repository root. Start with `make test` for Go tests
 | `make test` | Runs Go tests without Docker, QEMU or access to the top-level `keys/` directory. This includes the web packages and `src/lib/keys`. |
 | `go test ./...` | Runs the full suite used by CI, including the web command's check of the signed key list embedded from `keys/`. |
 | `make check-local` | Builds disposable images with temporary keys and runs `check` and `check-deploy`. No existing image or operator setup is needed. |
+| `make check-manager` | Kills the manager after the first app crash in a disposable image. Checks that the third crash still triggers rollback and HTTPS serves the previous release. |
 | `make check-previous` | Boots the newest reachable release tag, deploys twice, then upgrades to the working tree and checks the app, rollback release and node identity. Set `PREVIOUS_RELEASE` to test a specific tag. |
 
 ## Check an image
@@ -32,7 +33,7 @@ Run `make image` first. The deploy and multi-node checks need a private image bu
 - `make check-deploy-extended` runs the deploy, upgrade, recovery and claim checks together, then `check-nodes` and `check-rotate`.
 - `make check-all` runs `check`, `check-dhcp`, `check-deploy-extended` and `check-git` in order. It stops at the first failure.
 
-Run `check-local`, `check-previous`, Go tests and `make check-reproducible` separately. The reproducibility check rebuilds the release twice and compares file hashes. It clears cached builds and staged release files, so save any release work first.
+Run `check-local`, `check-manager`, `check-previous`, Go tests and `make check-reproducible` separately. The reproducibility check rebuilds the release twice and compares file hashes. It clears cached builds and staged release files, so save any release work first.
 
 ## Find a failure
 

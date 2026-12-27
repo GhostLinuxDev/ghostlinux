@@ -52,6 +52,7 @@ type Request struct {
 	Config                    []byte
 	Name, Private, Version    string
 	Debug, Candidate          bool
+	RollbackWindow            time.Duration `json:",omitempty"`
 	Limits                    route.Limits
 	Web                       route.Config
 	Data, Manifest            []byte
@@ -76,7 +77,15 @@ type Process struct {
 	Port             int
 }
 
+// AppTrial survives manager restarts within one boot. Deadline is kernel uptime.
+type AppTrial struct {
+	Release  string
+	Deadline time.Duration
+	Exits    int
+}
+
 type Boot struct {
+	Trial                     AppTrial
 	Started, Mounted          time.Duration
 	Protocol                  int
 	Tried                     bool

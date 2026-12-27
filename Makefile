@@ -4,7 +4,7 @@ GOHOST := $(abspath $(patsubst %/,%,$(dir $(lastword $(MAKEFILE_LIST)))))
 GOHOST_TOP := $(firstword $(MAKEFILE_LIST))
 
 # Local build overrides stay out of images. Enrolment supplies node settings.
-ifeq ($(filter test check-local check-previous sign-unpushed,$(MAKECMDGOALS)),)
+ifeq ($(filter test check-local check-manager check-previous sign-unpushed,$(MAKECMDGOALS)),)
 -include $(GOHOST)/.env
 endif
 
@@ -288,6 +288,10 @@ CHECK_VOLUME = output/check-volume.img
 .PHONY: check-local
 check-local:
 	cd "$(GOHOST)" && go run ./tests/check-local
+
+.PHONY: check-manager
+check-manager:
+	cd "$(GOHOST)" && go run ./tests/check-local -manager
 
 # Upgrade from PREVIOUS_RELEASE or the newest reachable tag to the working tree's
 # boot pair.

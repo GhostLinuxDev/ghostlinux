@@ -9,9 +9,9 @@
 //   - claim tests console enrolment on a keyless image. On its own it skips
 //     the essential checks.
 //
-// -check all excludes two standalone checks with separate inputs. Run
-// make check-git for HTTPS clones and pushes with the prebuilt helper, or
-// make check-previous to upgrade a tagged image with its original boot loader.
+// The standalone checks use separate inputs. Run make check-manager for a
+// manager crash, make check-git for HTTPS Git or make check-previous for
+// an upgrade from a tagged image.
 package main
 
 import (
@@ -71,6 +71,7 @@ const (
 	groupClaim    = "claim"
 	groupGit      = "git"
 	groupPrevious = "previous"
+	groupManager  = "manager"
 )
 
 var allGroups = []string{groupUpgrade, groupRecovery, groupClaim}
@@ -88,20 +89,22 @@ func parseGroups(text string) (map[string]bool, error) {
 			for _, group := range allGroups {
 				groups[group] = true
 			}
-		case slices.Contains(allGroups, name) || name == groupGit || name == groupPrevious:
+		case slices.Contains(allGroups, name) || name == groupGit || name == groupPrevious || name == groupManager:
 			groups[name] = true
 		default:
-			return nil, fmt.Errorf("no group of checks %q: choose from %s, %s, previous, or all", name, strings.Join(allGroups, ", "), groupGit)
+			return nil, fmt.Errorf("no group of checks %q: choose from %s, %s, previous, manager, or all", name, strings.Join(allGroups, ", "), groupGit)
 		}
 	}
-	if groups[groupPrevious] && len(groups) != 1 {
-		return nil, errors.New("the previous group runs alone")
+	for _, standalone := range []string{groupPrevious, groupManager} {
+		if groups[standalone] && len(groups) != 1 {
+			return nil, fmt.Errorf("the %s group runs alone", standalone)
+		}
 	}
 	return groups, nil
 }
 
 func main() {
-	check := flag.String("check", "", "groups of checks to run beside the essential ones, separated by commas: "+strings.Join(allGroups, ", ")+", git, previous, or all")
+	check := flag.String("check", "", "groups of checks to run beside the essential ones, separated by commas: "+strings.Join(allGroups, ", ")+", git, previous, manager, or all")
 	keyList := flag.String("keys", defaultKeyList, "the signed key list the image was built with")
 	unclaimed := flag.String("unclaimed", "", "an image that carries no key list, which the claim group claims with the code on its console")
 	volume := flag.String("volume", "", "an empty ext4 disk image, which the node gets a copy of as an attached volume; without it the volume checks are skipped")
@@ -339,6 +342,9 @@ func (c *checker) scenario() (err error) {
 		return err
 	}
 	defer vm.Kill()
+	if c.groups[groupManager] {
+		return c.checkManagerRestart(vm)
+	}
 	err = errors.Join(c.expectUnavailable("no release has been deployed"), c.expectReleases())
 	if err != nil {
 		return fmt.Errorf("new node: %w", err)

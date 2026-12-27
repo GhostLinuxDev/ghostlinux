@@ -43,8 +43,12 @@ func (c *checker) boot(number int, serving bool) (*qemu.Machine, error) {
 }
 
 func (c *checker) waitReady(vm *qemu.Machine, serving bool) error {
-	deadline := time.Now().Add(bootTimeout)
-	if err := vm.Wait(c.ctx, bootTimeout, vm.Listening); err != nil {
+	timeout := bootTimeout
+	if c.groups[groupManager] {
+		timeout = 2 * time.Minute
+	}
+	deadline := time.Now().Add(timeout)
+	if err := vm.Wait(c.ctx, timeout, vm.Listening); err != nil {
 		return err
 	}
 	// Enrol only once. Retrying could prompt for a passphrase each time.

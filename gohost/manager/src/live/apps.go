@@ -45,8 +45,8 @@ type Process struct {
 
 // Apps checks releases and asks init to activate the selected process.
 type Apps struct {
-	// Set Revert before Activate to handle crash loops.
-	Revert func(failed, reason string) error
+	rollbackReady chan struct{}
+	rollback      func(failed, reason string) error
 
 	ctx   context.Context
 	start func(id string, launch Launch) (*Process, error)
@@ -70,11 +70,17 @@ type app struct {
 
 // Cancelling ctx stops health checks and restarts.
 func New(ctx context.Context, start func(id string, launch Launch) (*Process, error)) *Apps {
-	return &Apps{ctx: ctx, start: start}
+	return &Apps{ctx: ctx, start: start, rollbackReady: make(chan struct{})}
+}
+
+// EnableRollback runs once after the deploy store has read its selection.
+func (m *Apps) EnableRollback(revert func(failed, reason string) error) {
+	m.rollback = revert
+	close(m.rollbackReady)
 }
 
 // Boot starts the selected release without a health check.
-func (m *Apps) Boot(id string, health deploy.Health) error {
+func (m *Apps) Boot(id string, health deploy.Health, crashes *crashloop.Crashes) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	initial, err := m.launch(id, Launch{})
@@ -82,7 +88,7 @@ func (m *Apps) Boot(id string, health deploy.Health) error {
 		return err
 	}
 	initial.health = health
-	initial.crashes = crashloop.Booted()
+	initial.crashes = crashes
 	m.swap(initial)
 	return nil
 }
@@ -233,11 +239,15 @@ func (m *Apps) swap(next *app) {
 		m.serve(next.ID, next.Limits)
 	}
 	m.active = next
-	go m.watch(next)
+	go m.watch(next, next.crashes.Pending())
 }
 
 // Back off on restart and revert new releases that crash repeatedly.
-func (m *Apps) watch(watched *app) {
+func (m *Apps) watch(watched *app, pending bool) {
+	// Init may have seen the threshold exit while the manager was down.
+	if pending {
+		m.revert(watched)
+	}
 	select {
 	case <-m.ctx.Done():
 		return
@@ -279,12 +289,17 @@ func (m *Apps) watch(watched *app) {
 
 // If another activation is in progress, retry rollback on the next exit.
 func (m *Apps) revert(crashing *app) {
+	select {
+	case <-m.ctx.Done():
+		return
+	case <-m.rollbackReady:
+	}
 	reason := fmt.Sprintf("crashed %d times within %s of activation", crashloop.Limit, crashloop.Window)
 	log.Printf("GoHost app %s: %s, switching to the previous release", crashing.id, reason)
 	events.Send(events.Event{Level: events.LevelError, Event: "supervisor.crash_loop",
 		Message: "App keeps crashing, switching to the previous release", Release: crashing.id})
 	// Must not hold mu here: the switch calls Activate.
-	err := m.Revert(crashing.id, reason)
+	err := m.rollback(crashing.id, reason)
 	if errors.Is(err, deploy.ErrBusy) {
 		log.Printf("GoHost app %s: switch to previous release: %v", crashing.id, err)
 		return

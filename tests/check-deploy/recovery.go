@@ -8,6 +8,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/ghostlinuxdev/ghostlinux/tests/qemu"
 )
 
 // Keep the candidate pending through a restart of the active app. Allow for 2s
@@ -326,4 +328,63 @@ func (c *checker) waitForRevert(id string) error {
 			return err
 		}
 	}
+}
+
+// The disposable init kills the manager on the first restart of this release.
+func (c *checker) checkManagerRestart(vm *qemu.Machine) error {
+	c.healthTimeout = "15s"
+	good, err := c.deploy("", healthPath)
+	if err != nil {
+		return err
+	}
+	err = vm.Wait(c.ctx, 30*time.Second, func() error {
+		return c.expect(good, "", "active")
+	})
+	if err != nil {
+		return err
+	}
+	c.step("ok  first deploy is serving HTTPS")
+	bad, err := c.deploy("-X main.crashAfter=7s", healthPath)
+	if err != nil {
+		return err
+	}
+	err = vm.Wait(c.ctx, 40*time.Second, func() error {
+		data, err := os.ReadFile(vm.Console)
+		if err != nil {
+			return err
+		}
+		if !bytes.Contains(data, []byte("check-manager: killed manager")) || bytes.Count(data, []byte("GoHost deploy: serving mTLS")) < 2 {
+			return errors.New("waiting for a replacement manager")
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	c.step("ok  manager restarted after the first app crash")
+	quiet := *c
+	quiet.log = io.Discard
+	err = vm.Wait(c.ctx, 45*time.Second, func() error {
+		state, err := quiet.status()
+		if err != nil {
+			return err
+		}
+		if state.Activation.SHA256 != bad || state.Activation.State != "rolled_back" {
+			return fmt.Errorf("expected automatic rollback, got %q after %d restarts", state.Activation.State, state.Restarts)
+		}
+		return quiet.expect(good, "", "rolled_back")
+	})
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(vm.Console)
+	if err != nil {
+		return err
+	}
+	// Count launches before rollback, including the initial healthy app.
+	if n := bytes.Count(data, []byte("\nGoHost app listening on ")); n != 5 {
+		return fmt.Errorf("saw %d app starts, want original, three crashes and rollback", n)
+	}
+	c.step("ok  three crashes across the manager restart rolled back to the healthy app")
+	return vm.Shutdown(stopTimeout)
 }

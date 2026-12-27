@@ -10,7 +10,9 @@ import (
 	"os"
 	"path/filepath"
 	"sync/atomic"
+	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/gohost/manager/src/crashloop"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/manager/src/live"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/events"
@@ -175,7 +177,11 @@ func bootRelease(apps *live.Apps) error {
 		return err
 	}
 	log.Printf("GoHost init: selected app release %s", id)
-	err = apps.Boot(id, deploy.HealthFor(releaseMount, id))
+	crashes := crashloop.Booted()
+	if trial := host.boot.Trial; trial.Release == id {
+		crashes = crashloop.Resume(time.Now(), trial.Deadline-ipc.Uptime(), trial.Exits)
+	}
+	err = apps.Boot(id, deploy.HealthFor(releaseMount, id), crashes)
 	if err != nil {
 		events.Send(events.Event{Level: events.LevelError, Event: "supervisor.app_start_failed",
 			Message: "App did not start", Release: id, Attributes: events.ErrorAttributes(err)})

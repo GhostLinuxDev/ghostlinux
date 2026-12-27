@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/gohost/manager/src/crashloop"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/manager/src/live"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/manager/src/logbuffer"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/deploy"
@@ -49,7 +50,14 @@ func startRelease(trust deploy.Trust, id string, launch live.Launch) (*live.Proc
 	}
 	tail := logbuffer.New(exitOutputLines)
 	logs := tail.Writer("")
-	c, err := host.start(ipc.Request{Op: ipc.OpStart, Release: id, Config: data, Volume: volume, Helpers: helpers, Candidate: launch.Candidate || launch.Helper != ""}, logs)
+	request := ipc.Request{
+		Op: ipc.OpStart, Release: id, Config: data, Volume: volume, Helpers: helpers,
+		Candidate: launch.Candidate || launch.Helper != "",
+	}
+	if launch.Candidate {
+		request.RollbackWindow = crashloop.Window
+	}
+	c, err := host.start(request, logs)
 	if err != nil {
 		return nil, err
 	}
