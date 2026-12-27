@@ -22,8 +22,6 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
-const releaseMount = "/store"
-
 var recentLogs = logbuffer.New(200)
 
 func Run() {

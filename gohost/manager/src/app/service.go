@@ -1,5 +1,3 @@
-//go:build linux
-
 package app
 
 import (
@@ -32,12 +30,10 @@ type service struct {
 	restarts atomic.Uint64
 
 	// mu guards the running release.
-	mu      sync.Mutex
-	id      string
-	cancel  context.CancelFunc
-	done    chan struct{}
-	exited  chan error
-	started time.Time
+	mu     sync.Mutex
+	id     string
+	cancel context.CancelFunc
+	done   chan struct{}
 }
 
 func NewService(ctx context.Context, name string, keyring *keys.Keyring) *service {
@@ -61,7 +57,7 @@ func (s *service) Start(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.stop()
-	s.run(id, false)
+	s.run(id, nil)
 	return nil
 }
 
@@ -71,17 +67,11 @@ func (s *service) Activate(id string, settle time.Duration, persist func() error
 	defer s.mu.Unlock()
 	old := s.id
 	s.stop()
-	s.run(id, true)
-	timer := time.NewTimer(settle)
-	defer timer.Stop()
-	var err error
-	select {
-	case exitErr := <-s.exited:
-		err = fmt.Errorf("release %s exited after %s: %v", id, time.Since(s.started).Round(time.Second), exitErr)
-	case <-timer.C:
+	launch := make(chan error, 2)
+	s.run(id, launch)
+	err := waitForService(s.ctx, launch, settle)
+	if err == nil {
 		err = persist()
-	case <-s.ctx.Done():
-		err = s.ctx.Err()
 	}
 	if err == nil {
 		s.restarts.Store(0)
@@ -89,9 +79,27 @@ func (s *service) Activate(id string, settle time.Duration, persist func() error
 	}
 	s.stop()
 	if old != "" && s.ctx.Err() == nil {
-		s.run(old, false)
+		s.run(old, nil)
 	}
 	return err
+}
+
+// A successful start sends nil. A failed start or an early exit sends an error.
+func waitForService(ctx context.Context, launch <-chan error, settle time.Duration) error {
+	var timer <-chan time.Time
+	for {
+		select {
+		case err := <-launch:
+			if err != nil {
+				return err
+			}
+			timer = time.After(settle)
+		case <-timer:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 }
 
 // Stop stops the service.
@@ -106,11 +114,10 @@ func (s *service) Restarts() uint64 { return s.restarts.Load() }
 func (s *service) Logs() []string { return s.tail.Lines() }
 
 // The caller holds mu with no service running.
-func (s *service) run(id string, candidate bool) {
+func (s *service) run(id string, launch chan<- error) {
 	ctx, cancel := context.WithCancel(s.ctx)
 	done := make(chan struct{})
-	exited := make(chan error, 1)
-	s.id, s.cancel, s.done, s.exited, s.started = id, cancel, done, exited, time.Now()
+	s.id, s.cancel, s.done = id, cancel, done
 	s.restarts.Store(0)
 	var summary string
 	supervisor := agent.Supervisor{
@@ -120,6 +127,7 @@ func (s *service) run(id string, candidate bool) {
 			if err := s.trust.Verify(s.root(), id); err != nil {
 				return fmt.Errorf("verify release %s: %w", id, err)
 			}
+			candidate := launch != nil
 			volume, err := deploy.VolumeName(s.root(), candidate)
 			if err != nil {
 				return err
@@ -127,6 +135,9 @@ func (s *service) run(id string, candidate bool) {
 			c, err := host.start(ipc.Request{Op: ipc.OpStart, Service: s.name, Release: id, Volume: volume}, candidate, output)
 			if err != nil {
 				return err
+			}
+			if candidate {
+				launch <- nil
 			}
 			select {
 			case <-ctx.Done():
@@ -139,13 +150,14 @@ func (s *service) run(id string, candidate bool) {
 		},
 		Exited: func(err error) {
 			if summary != "" {
+				err = fmt.Errorf("release %.12s %s", id, summary)
 				fmt.Fprintf(s.tail.Writer(""), "GoHost service %.12s %s\n", id, summary)
 				summary = ""
 			}
 			s.restarts.Add(1)
-			select {
-			case exited <- err:
-			default:
+			if launch != nil {
+				launch <- err
+				launch = nil
 			}
 		},
 	}
@@ -162,5 +174,5 @@ func (s *service) stop() {
 	}
 	s.cancel()
 	<-s.done
-	s.id, s.cancel, s.done, s.exited = "", nil, nil, nil
+	s.id, s.cancel, s.done = "", nil, nil
 }

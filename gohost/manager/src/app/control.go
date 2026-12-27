@@ -13,6 +13,8 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/route"
 )
 
+const releaseMount = "/store"
+
 var host = control{replies: make(chan ipc.Message), children: make(map[uint64]*child)}
 
 type child struct {
