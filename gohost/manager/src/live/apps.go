@@ -37,7 +37,8 @@ type Process struct {
 	Transport http.RoundTripper
 	// Done is closed when the process has exited.
 	Done <-chan struct{}
-	// ExitSummary is available after Done closes.
+	// ExitSummary and the trial failure count are available after Done closes.
+	Failures    int
 	ExitSummary string
 	// Output returns the last lines the process printed. It may be nil.
 	Output func() []string
@@ -54,10 +55,11 @@ type Apps struct {
 	// activation allows one switch at a time. Take it before mu.
 	activation sync.Mutex
 	// Release mu during health checks so crashed apps can restart.
-	mu       sync.Mutex
-	active   *app
-	restarts atomic.Uint64
-	serve    func(uint64, route.Limits)
+	mu          sync.Mutex
+	active      *app
+	restarts    atomic.Uint64
+	serve       func(uint64, route.Limits) int
+	startFailed func(string) int
 }
 
 type app struct {
@@ -65,8 +67,8 @@ type app struct {
 	id      string
 	started time.Time
 	health  deploy.Health
-	// Only the active watcher accesses crash history across restarts.
-	crashes *crashloop.Crashes
+	delay   time.Duration
+	settled bool
 }
 
 // Cancelling ctx stops health checks and restarts.
@@ -75,7 +77,7 @@ func New(ctx context.Context, start func(id string, launch Launch) (*Process, er
 }
 
 // Boot starts the selected release without a health check.
-func (m *Apps) Boot(id string, health deploy.Health, crashes *crashloop.Crashes) error {
+func (m *Apps) Boot(id string, health deploy.Health) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	initial, err := m.launch(id, Launch{})
@@ -83,7 +85,6 @@ func (m *Apps) Boot(id string, health deploy.Health, crashes *crashloop.Crashes)
 		return err
 	}
 	initial.health = health
-	initial.crashes = crashes
 	m.active = initial
 	return nil
 }
@@ -94,10 +95,10 @@ func (m *Apps) Restarts() uint64 {
 }
 
 // Serve starts supervision once the store has loaded its selection.
-func (m *Apps) Serve(activate func(uint64, route.Limits), rollback func(string, string) error) {
+func (m *Apps) Serve(activate func(uint64, route.Limits) int, startFailed func(string) int, rollback func(string, string) error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.serve, m.rollback = activate, rollback
+	m.serve, m.startFailed, m.rollback = activate, startFailed, rollback
 	if m.active == nil {
 		activate(0, route.Limits{})
 		return
@@ -164,10 +165,9 @@ func (m *Apps) promote(candidate, replacing *app, persist func() error) error {
 	}
 	if replacing != nil {
 		m.restarts.Add(1)
-		candidate.crashes = replacing.crashes
+		candidate.delay, candidate.settled = replacing.delay, replacing.settled
 	} else {
 		m.restarts.Store(0)
-		candidate.crashes = crashloop.Activated(time.Now())
 	}
 	m.swap(candidate)
 	return nil
@@ -230,21 +230,25 @@ func (m *Apps) launch(id string, launch Launch) (*app, error) {
 
 // Ask init to switch and retire the previous process while holding mu.
 func (m *Apps) swap(next *app) {
+	var failures int
 	if next.exited() {
 		m.serve(0, route.Limits{})
 	} else {
-		m.serve(next.ID, next.Limits)
+		failures = m.serve(next.ID, next.Limits)
+	}
+	if next.delay == 0 {
+		for range min(failures, crashloop.Limit) {
+			next.delay = crashloop.Delay(next.delay, 0)
+		}
 	}
 	m.active = next
-	go m.watch(next, next.crashes.Pending())
+	go m.watch(next, failures)
 }
 
 // Back off on restart and revert new releases that crash repeatedly.
-func (m *Apps) watch(watched *app, pending bool) {
+func (m *Apps) watch(watched *app, failures int) {
 	// Init may have seen the threshold exit while the manager was down.
-	if pending {
-		m.revert(watched)
-	}
+	m.revert(watched, failures)
 	select {
 	case <-m.ctx.Done():
 		return
@@ -257,22 +261,23 @@ func (m *Apps) watch(watched *app, pending bool) {
 			Message: "App " + watched.ExitSummary, Release: watched.id, Attributes: withOutput(nil, watched.reportOutput())})
 	}
 	// Apps stopped on purpose are no longer active by the time they exit.
+	failures = watched.Failures
+	delay := watched.delay
 	for m.isActive(watched) {
-		delay, revert := watched.crashes.Record(time.Now(), uptime)
-		if revert {
-			m.revert(watched)
-		}
+		delay = crashloop.Delay(delay, uptime)
+		m.revert(watched, failures)
 		log.Printf("GoHost app %s: restarting in %s", watched.id, delay)
 		select {
 		case <-m.ctx.Done():
 			return
 		case <-time.After(delay):
 		}
-		restarted, err := m.restart(watched)
+		restarted, err := m.restart(watched, delay)
 		if err != nil {
 			log.Printf("GoHost app %s: restart failed: %v", watched.id, err)
 			events.Send(events.Event{Level: events.LevelError, Event: "supervisor.app_restart_failed",
 				Message: "App did not restart", Release: watched.id, Attributes: events.ErrorAttributes(err)})
+			failures = m.startFailed(watched.id)
 			uptime = 0
 			continue
 		}
@@ -285,27 +290,31 @@ func (m *Apps) watch(watched *app, pending bool) {
 }
 
 // If another activation is in progress, retry rollback on the next exit.
-func (m *Apps) revert(crashing *app) {
+func (m *Apps) revert(crashing *app, failures int) {
+	if failures < crashloop.Limit || crashing.settled {
+		return
+	}
 	reason := fmt.Sprintf("crashed %d times within %s of activation", crashloop.Limit, crashloop.Window)
 	log.Printf("GoHost app %s: %s, switching to the previous release", crashing.id, reason)
 	events.Send(events.Event{Level: events.LevelError, Event: "supervisor.crash_loop",
 		Message: "App keeps crashing, switching to the previous release", Release: crashing.id})
 	// Must not hold mu here: the switch calls Activate.
 	err := m.rollback(crashing.id, reason)
-	if errors.Is(err, deploy.ErrBusy) {
-		log.Printf("GoHost app %s: switch to previous release: %v", crashing.id, err)
-		return
-	}
 	if err != nil {
 		log.Printf("GoHost app %s: switch to previous release: %v", crashing.id, err)
+		if errors.Is(err, deploy.ErrBusy) {
+			return
+		}
 		events.Send(events.Event{Level: events.LevelError, Event: "supervisor.revert_failed",
 			Message: "Could not switch to the previous release", Release: crashing.id, Attributes: events.ErrorAttributes(err)})
 	}
-	crashing.crashes.Settle()
+	m.mu.Lock()
+	crashing.settled = true
+	m.mu.Unlock()
 }
 
 // Skip restart if another release has taken over.
-func (m *Apps) restart(exited *app) (bool, error) {
+func (m *Apps) restart(exited *app, delay time.Duration) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.active != exited || m.ctx.Err() != nil {
@@ -316,7 +325,7 @@ func (m *Apps) restart(exited *app) (bool, error) {
 		return false, err
 	}
 	next.health = exited.health
-	next.crashes = exited.crashes
+	next.delay, next.settled = delay, exited.settled
 	m.restarts.Add(1)
 	m.swap(next)
 	return true, nil

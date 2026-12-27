@@ -23,6 +23,22 @@ import (
 
 const retirement = 30 * time.Second
 
+type appTrial struct {
+	release  string
+	deadline time.Duration
+	failures int
+}
+
+func (t *appTrial) failed(release string) int {
+	if t.release != release || t.deadline == 0 {
+		return 0
+	}
+	if ipc.Uptime() <= t.deadline {
+		t.failures++
+	}
+	return t.failures
+}
+
 type workload struct {
 	ipc.Process
 	cmd            *exec.Cmd
@@ -51,7 +67,7 @@ func (h *supervisor) shutdown() {
 
 // Use only supervisor handles. Switch and retire atomically even if the manager
 // exits before reading the reply.
-func (h *supervisor) activate(id uint64, limits route.Limits) error {
+func (h *supervisor) activate(id uint64, limits route.Limits, reply *ipc.Message) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	var target route.Target
@@ -67,11 +83,12 @@ func (h *supervisor) activate(id uint64, limits route.Limits) error {
 		// Consume the window once. Adoption, restarts and helper switches
 		// must keep the original deadline even for the same release ID.
 		if c.rollbackWindow > 0 {
-			h.boot.Trial = ipc.AppTrial{Release: c.Release, Deadline: ipc.Uptime() + c.rollbackWindow}
+			h.trial = appTrial{release: c.Release, deadline: ipc.Uptime() + c.rollbackWindow}
 			c.rollbackWindow = 0
-		} else if h.boot.Trial.Release != c.Release {
-			h.boot.Trial = ipc.AppTrial{}
+		} else if h.trial.release != c.Release {
+			h.trial = appTrial{}
 		}
+		reply.Failures = h.trial.failures
 	}
 	old := h.children[h.active]
 	h.setRoute(id, target)
@@ -97,16 +114,14 @@ func (h *supervisor) setRoute(id uint64, target route.Target) {
 }
 
 // Hold h.mu. Withdraw the port before notification and ignore superseded apps.
-func (h *supervisor) exited(c *workload) {
+func (h *supervisor) exited(c *workload) (failures int) {
 	delete(h.children, c.ID)
 	if h.active == c.ID {
-		trial := &h.boot.Trial
-		if trial.Release == c.Release && trial.Deadline > 0 && ipc.Uptime() <= trial.Deadline {
-			trial.Exits++
-		}
+		failures = h.trial.failed(c.Release)
 		h.setRoute(0, route.Target{})
 	}
 	close(c.done)
+	return failures
 }
 
 func (h *supervisor) stopWorkload(id uint64) {
@@ -215,7 +230,7 @@ func (h *supervisor) start(q ipc.Request, out *ipc.Writer) error {
 			m.Error = err.Error()
 		}
 		h.mu.Lock()
-		h.exited(c)
+		m.Failures = h.exited(c)
 		p := h.reports
 		h.mu.Unlock()
 		if p != nil {

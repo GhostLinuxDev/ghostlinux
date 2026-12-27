@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	Version    = 2
+	Version    = 3
 	MaxMessage = 2 << 20
 	MaxImage   = 32 << 20
 	// Allow init time to sync both boot files before replying.
@@ -26,22 +26,23 @@ const (
 
 // Only install appends boot files to the newline-delimited JSON request.
 const (
-	OpBoot      = "boot"
-	OpStart     = "start"
-	OpConfigure = "configure"
-	OpActivate  = "activate"
-	OpStop      = "stop"
-	OpSpace     = "space"
-	OpRestart   = "restart"
-	OpConfirm   = "confirm"
-	OpKeys      = "keys"
-	OpRotate    = "rotate"
-	OpOffer     = "offer"
-	OpClaim     = "claim"
-	OpNonce     = "nonce"
-	OpRoots     = "roots"
-	OpChannel   = "channel"
-	OpInstall   = "install"
+	OpBoot        = "boot"
+	OpStart       = "start"
+	OpConfigure   = "configure"
+	OpActivate    = "activate"
+	OpStartFailed = "start-failed"
+	OpStop        = "stop"
+	OpSpace       = "space"
+	OpRestart     = "restart"
+	OpConfirm     = "confirm"
+	OpKeys        = "keys"
+	OpRotate      = "rotate"
+	OpOffer       = "offer"
+	OpClaim       = "claim"
+	OpNonce       = "nonce"
+	OpRoots       = "roots"
+	OpChannel     = "channel"
+	OpInstall     = "install"
 )
 
 type Request struct {
@@ -77,15 +78,7 @@ type Process struct {
 	Port             int
 }
 
-// AppTrial survives manager restarts within one boot. Deadline is kernel uptime.
-type AppTrial struct {
-	Release  string
-	Deadline time.Duration
-	Exits    int
-}
-
 type Boot struct {
-	Trial                     AppTrial
 	Started, Mounted          time.Duration
 	Protocol                  int
 	Tried                     bool
@@ -95,9 +88,11 @@ type Boot struct {
 }
 
 type Message struct {
-	Error   string   `json:",omitempty"`
-	Boot    *Boot    `json:",omitempty"`
-	Process *Process `json:",omitempty"`
+	// Failures counts early exits and failed restarts in the current app trial.
+	Failures int      `json:",omitempty"`
+	Error    string   `json:",omitempty"`
+	Boot     *Boot    `json:",omitempty"`
+	Process  *Process `json:",omitempty"`
 	// ID identifies unsolicited output or exit reports.
 	ID         uint64 `json:",omitempty"`
 	Output     []byte `json:",omitempty"`

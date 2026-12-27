@@ -20,27 +20,28 @@ func TestActivateAndRecover(t *testing.T) {
 	next := &workload{Process: ipc.Process{ID: 2, Port: 32002, Release: "v2"}, done: make(chan struct{}), rollbackWindow: time.Minute}
 	service := &workload{Process: ipc.Process{ID: 3, Service: "db"}}
 	h := supervisor{children: map[uint64]*workload{1: first, 2: next, 3: service}}
+	var activation ipc.Message
 	var sent []route.Target
 	h.sendRoute = func(target route.Target) { sent = append(sent, target) }
-	if err := h.activate(1, route.Limits{}); err != nil {
+	if err := h.activate(1, route.Limits{}, &activation); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []uint64{3, 4} {
-		if h.activate(id, route.Limits{}) == nil {
+		if h.activate(id, route.Limits{}, &activation) == nil {
 			t.Fatalf("accepted non-app handle %d", id)
 		}
 	}
-	if h.activate(2, route.Limits{MaxRequestBytes: -1}) == nil || len(sent) != 1 || first.retiring {
+	if h.activate(2, route.Limits{MaxRequestBytes: -1}, &activation) == nil || len(sent) != 1 || first.retiring {
 		t.Fatal("invalid activation disturbed the current app")
 	}
 	limits := route.Limits{MaxRequestBytes: 1234, RequestTimeout: time.Minute}
-	if err := h.activate(2, limits); err != nil {
+	if err := h.activate(2, limits, &activation); err != nil {
 		t.Fatal(err)
 	}
 	if !first.retiring || retirement != 30*time.Second || len(sent) != 2 || sent[1] != (route.Target{Port: next.Port, Limits: limits}) {
 		t.Fatalf("bad switch: %+v", sent)
 	}
-	if h.activate(1, limits) == nil {
+	if h.activate(1, limits, &activation) == nil {
 		t.Fatal("reactivated a retiring app")
 	}
 
@@ -56,25 +57,48 @@ func TestActivateAndRecover(t *testing.T) {
 	if err := ipc.Read(bufio.NewReader(&response), &reply); err != nil || reply.Boot == nil || reply.Boot.Active != 2 || len(reply.Boot.Processes) != 2 {
 		t.Fatalf("boot: %+v, %v", reply.Boot, err)
 	}
-	trial := reply.Boot.Trial
-	if trial.Release != "v2" || trial.Deadline <= ipc.Uptime() || trial.Exits != 0 {
-		t.Fatalf("manager received wrong trial: %+v", trial)
+	trial := h.trial
+	if trial.release != "v2" || trial.deadline <= ipc.Uptime() || activation.Failures != 0 {
+		t.Fatalf("wrong trial: %+v", trial)
 	}
 	for _, p := range reply.Boot.Processes {
 		if p.ID == first.ID {
 			t.Fatal("retiring app offered for adoption")
 		}
 	}
-	if err := h.activate(2, limits); err != nil || next.retiring {
+	if err := h.activate(2, limits, &activation); err != nil || next.retiring {
 		t.Fatal("adopting the active app retired it")
 	}
 	h.exited(first)
-	if h.active != 2 || h.target.Port != next.Port || h.boot.Trial != trial {
+	if h.active != 2 || h.target.Port != next.Port || h.trial != trial {
 		t.Fatal("old exit changed active route")
 	}
-	h.exited(next)
-	if h.active != 0 || sent[len(sent)-1] != (route.Target{}) || h.boot.Trial.Exits != 1 {
+	if h.exited(next) != 1 || h.active != 0 || sent[len(sent)-1] != (route.Target{}) {
 		t.Fatal("active app exit did not clear the route")
+	}
+}
+
+// The manager saved the selection, then died before asking init to route it.
+func TestTrialOnAdoption(t *testing.T) {
+	c := &workload{Process: ipc.Process{ID: 2, Port: 32002, Release: "new"}, done: make(chan struct{}), rollbackWindow: time.Minute}
+	h := supervisor{children: map[uint64]*workload{2: c}}
+	var reply ipc.Message
+	if err := h.handle(ipc.Request{Op: ipc.OpActivate, ID: 2}, nil, &reply); err != nil || h.exited(c) != 1 {
+		t.Fatalf("adopted candidate did not start a trial: %v", err)
+	}
+	for _, want := range []int{2, 3} {
+		if err := h.handle(ipc.Request{Op: ipc.OpStartFailed, Release: "new"}, nil, &reply); err != nil || reply.Failures != want {
+			t.Fatalf("restart failure: %+v, %v", reply, err)
+		}
+	}
+	h.trial.deadline = -1
+	if h.trial.failed("new") != 3 || h.trial.failed("other") != 0 {
+		t.Fatal("late or unrelated failure changed the trial")
+	}
+	c.ID, c.done = 3, make(chan struct{})
+	h.children[3] = c
+	if err := h.handle(ipc.Request{Op: ipc.OpActivate, ID: 3}, nil, &reply); err != nil || reply.Failures != 3 || h.trial.deadline != -1 {
+		t.Fatalf("pending rollback lost on restart: %+v, %v", reply, err)
 	}
 }
 

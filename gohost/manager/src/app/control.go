@@ -25,6 +25,7 @@ type child struct {
 	inherited bool
 	since     time.Time
 	summary   string
+	failures  int
 }
 
 type control struct {
@@ -76,6 +77,7 @@ func (h *control) add(p ipc.Process) *child {
 
 // An adopted process may have started before this manager.
 func (c *child) finish(m ipc.Message) {
+	c.failures = m.Failures
 	reason := m.Error
 	if reason == "" {
 		reason = "exit status 0"
@@ -151,18 +153,28 @@ func volumeSpace(name string) (int64, int64, bool) {
 	return m.Size, m.Free, err == nil
 }
 
-func activate(id uint64, limits route.Limits) {
-	if _, err := host.call(ipc.Request{Op: ipc.OpActivate, ID: id, Limits: limits}); err != nil {
+func startFailed(id string) int {
+	m, err := host.call(ipc.Request{Op: ipc.OpStartFailed, Release: id})
+	if err != nil {
+		log.Fatal(err)
+	}
+	return m.Failures
+}
+
+func activate(id uint64, limits route.Limits) int {
+	m, err := host.call(ipc.Request{Op: ipc.OpActivate, ID: id, Limits: limits})
+	if err != nil {
 		// Let the watcher handle exits during persistence to preserve
 		// crash history.
 		host.mu.Lock()
 		child := host.children[id]
 		host.mu.Unlock()
 		if id != 0 && child == nil {
-			return
+			return 0
 		}
 		// The selection is durable. Reconcile with init on restart before
 		// reporting success.
 		log.Fatalf("activate app %d: %v", id, err)
 	}
+	return m.Failures
 }

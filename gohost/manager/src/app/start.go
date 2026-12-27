@@ -66,6 +66,7 @@ func startRelease(trust deploy.Trust, id string, launch live.Launch) (*live.Proc
 		<-c.done
 		logs.Flush()
 		process.ExitSummary = c.summary
+		process.Failures = c.failures
 		close(done)
 	}()
 	return process, nil

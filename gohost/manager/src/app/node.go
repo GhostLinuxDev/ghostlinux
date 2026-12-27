@@ -77,7 +77,7 @@ func runNode(ctx context.Context, stop context.CancelFunc) {
 	clock.log()
 	listening := setupUpdates(ctx, store, tried)
 	handler := store.Handler()
-	apps.Serve(activate, store.Revert)
+	apps.Serve(activate, startFailed, store.Revert)
 	for _, c := range host.unclaimed(store) {
 		c.stop()
 	}

@@ -33,6 +33,7 @@ type supervisor struct {
 	mu        sync.Mutex
 	reports   *ipc.Writer
 	children  map[uint64]*workload
+	trial     appTrial
 	active    uint64
 	target    route.Target
 	sendRoute func(route.Target)

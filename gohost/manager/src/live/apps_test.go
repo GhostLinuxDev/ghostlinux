@@ -72,11 +72,11 @@ func booted(t *testing.T) (*Apps, *launcher, *fakeApp, context.CancelFunc) {
 		cancel()
 		apps.Shutdown()
 	})
-	err := apps.Boot("v1", deploy.Health{Path: "/ready", Timeout: 3 * time.Second}, crashloop.Booted())
+	err := apps.Boot("v1", deploy.Health{Path: "/ready", Timeout: 3 * time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
-	apps.Serve(func(id uint64, _ route.Limits) { l.active.Store(id) }, nil)
+	apps.Serve(func(id uint64, _ route.Limits) int { l.active.Store(id); return 0 }, nil, nil)
 	return apps, l, l.next(t), cancel
 }
 
@@ -340,13 +340,13 @@ func TestDeployEventsNameTheSigner(t *testing.T) {
 func TestReconcileAfterManagerRestart(t *testing.T) {
 	l := &launcher{started: make(chan *fakeApp, 1)}
 	apps := New(t.Context(), l.start)
-	if err := apps.Boot("v1", deploy.Health{}, crashloop.Booted()); err != nil {
+	if err := apps.Boot("v1", deploy.Health{}); err != nil {
 		t.Fatal(err)
 	}
 	first := l.next(t)
 	first.exit()
 	got := first.handle
-	apps.Serve(func(id uint64, _ route.Limits) { got = id }, nil)
+	apps.Serve(func(id uint64, _ route.Limits) int { got = id; return 0 }, nil, nil)
 	if got != 0 {
 		t.Errorf("advertised exited app %d", got)
 	}
@@ -377,16 +377,45 @@ func TestResumePendingRollback(t *testing.T) {
 	defer apps.Shutdown()
 	defer cancel()
 	// The third exit happened while the manager was down.
-	crashes := crashloop.Resume(time.Now(), -time.Second, 3)
-	if err := apps.Boot("broken", deploy.Health{}, crashes); err != nil {
+	if err := apps.Boot("broken", deploy.Health{}); err != nil {
 		t.Fatal(err)
 	}
 	reverted := make(chan string, 1)
-	apps.Serve(func(uint64, route.Limits) {}, func(id, reason string) error {
+	apps.Serve(func(uint64, route.Limits) int { return crashloop.Limit }, nil, func(id, reason string) error {
 		reverted <- id
 		return nil
 	})
 	if got := wait(t, reverted, "restored rollback"); got != "broken" {
 		t.Fatalf("reverted %q", got)
 	}
+}
+
+func TestRollbackUsesInitFailures(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan struct{})
+		app := &Process{ID: 1, Done: done}
+		apps := New(ctx, func(string, Launch) (*Process, error) { return app, nil })
+		if err := apps.Boot("new", deploy.Health{}); err != nil {
+			t.Fatal(err)
+		}
+		var attempts []time.Duration
+		start := time.Now()
+		apps.Serve(func(uint64, route.Limits) int { return 1 }, func(string) int { return 3 }, func(string, string) error {
+			attempts = append(attempts, time.Since(start))
+			if len(attempts) == 1 {
+				return deploy.ErrBusy
+			}
+			return nil
+		})
+		apps.start = func(string, Launch) (*Process, error) { return nil, errors.New("failed start") }
+		app.Failures = 2
+		close(done)
+		time.Sleep(30 * time.Second)
+		synctest.Wait()
+		if len(attempts) != 2 || attempts[0] != 4*time.Second || attempts[1] != 12*time.Second {
+			t.Fatalf("rollback attempts at %v, want busy at 4s and accepted at 12s", attempts)
+		}
+	})
 }
