@@ -17,6 +17,9 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/privateip"
 )
 
 // MaxSize bounds the encoded settings. The CA certificates are the bulk.
@@ -231,26 +234,7 @@ func (n Node) DeployAllows(address netip.Addr) bool {
 	return false
 }
 
-// ParsePrivate requires a host address in a private IPv4 network.
-func ParsePrivate(value string) (netip.Prefix, error) {
-	prefix, err := netip.ParsePrefix(value)
-	if err != nil || !prefix.Addr().Is4() || !prefix.Addr().IsPrivate() || prefix.Bits() < 8 || prefix.Bits() > 30 {
-		return netip.Prefix{}, errors.New("the private address must look like 10.131.0.7/16: an IPv4 address in a private range, with its network's size")
-	}
-	// The first address of a network names it, and the last is for broadcast.
-	network := prefix.Masked()
-	last := net.IP(network.Addr().AsSlice())
-	for i, bits := range net.CIDRMask(prefix.Bits(), 32) {
-		last[i] |= ^bits
-	}
-	if prefix.Addr() == network.Addr() || net.IP(prefix.Addr().AsSlice()).Equal(last) {
-		return netip.Prefix{}, fmt.Errorf("the private address %s is its network's own address or its broadcast address, not a host's", prefix.Addr())
-	}
-	return prefix, nil
-}
-
 var (
-	appName  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
 	nodeName = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
 	hostname = regexp.MustCompile(`^[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+$`)
 	logURL   = regexp.MustCompile(`^https?://[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?(:[0-9]{1,5})?$`)
@@ -304,7 +288,7 @@ func (n Node) LogSource() string {
 }
 
 func (n Node) check() error {
-	if !appName.MatchString(n.App) {
+	if !apprelease.ValidName(n.App) {
 		return errors.New("node settings need a valid app name")
 	}
 	if strings.HasSuffix(n.App, gohostEnding) {
@@ -321,7 +305,7 @@ func (n Node) check() error {
 		return errors.New("the node name must be a DNS label of up to 63 characters")
 	}
 	if n.Private != "" {
-		_, err := ParsePrivate(n.Private)
+		_, err := privateip.Parse(n.Private)
 		if err != nil {
 			return err
 		}

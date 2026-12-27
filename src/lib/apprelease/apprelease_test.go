@@ -1,6 +1,22 @@
 package apprelease
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
+
+func TestValidName(t *testing.T) {
+	for _, name := range []string{"0", "aA0._-", strings.Repeat("z", 64)} {
+		if !ValidName(name) {
+			t.Errorf("rejected %q", name)
+		}
+	}
+	for _, name := range []string{"", ".a", "-a", "_a", "a/b", "a b", "a\n", "aé", "a\xff", strings.Repeat("z", 65)} {
+		if ValidName(name) {
+			t.Errorf("accepted %q", name)
+		}
+	}
+}
 
 func TestID(t *testing.T) {
 	base := Manifest{Schema: 1, App: "canary", SHA256: "ab", Size: 10}

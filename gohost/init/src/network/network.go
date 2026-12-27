@@ -10,7 +10,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/privateip"
 )
 
 // SetAppIPv4 passes the preferred non-loopback address to app processes.
@@ -74,8 +74,7 @@ func ConfigureDNS() error {
 // ConfigurePrivate sets up the optional second network interface.
 func ConfigurePrivate(address string) {
 	if address != "" {
-		// Before the events below, since the log URL may be on the private network.
-		prefix, err := settings.ParsePrivate(address)
+		prefix, err := privateip.Parse(address)
 		if err == nil {
 			err = configurePrivate(prefix)
 		}
@@ -85,5 +84,4 @@ func ConfigurePrivate(address string) {
 			log.Printf("GoHost network: private IPv4 %s %s", privateCard, prefix)
 		}
 	}
-	// Each app has a separate event source and key for GoHost logs.
 }

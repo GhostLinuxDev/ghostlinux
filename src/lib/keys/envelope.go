@@ -33,9 +33,6 @@ type readable struct {
 	Keys      map[string]string `json:"keys"`
 }
 
-// keyToken matches a key written as a JSON string, as algorithm:hex.
-var keyToken = regexp.MustCompile(`"(?:` + regexp.QuoteMeta(algEd25519) + `|` + regexp.QuoteMeta(algMLDSA65Ed25519) + `):[0-9a-f]+"`)
-
 // Readable embeds JSON under "signed" and lists full keys under "keys". Readers
 // restore keys from fingerprints and compact the payload to recover the signed
 // bytes, so formatting changes preserve the signature.
@@ -51,6 +48,8 @@ func (e Envelope) Readable() ([]byte, error) {
 	// Avoid substituting keys when a literal fingerprint would make decoding
 	// ambiguous.
 	if !bytes.Contains(e.Payload, []byte(`"sha256:`)) {
+		// Only the CLI writes this format. Keep the regexp out of node startup.
+		keyToken := regexp.MustCompile(`"(?:` + regexp.QuoteMeta(algEd25519) + `|` + regexp.QuoteMeta(algMLDSA65Ed25519) + `):[0-9a-f]+"`)
 		signed = keyToken.ReplaceAllFunc(e.Payload, func(token []byte) []byte {
 			key, err := ParsePublicKey(string(token[1 : len(token)-1]))
 			if err != nil {

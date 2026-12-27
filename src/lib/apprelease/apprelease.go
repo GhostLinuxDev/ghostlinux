@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"regexp"
 )
 
 // Manifest includes only fields affecting node behavior. Exclude build metadata
@@ -39,7 +38,18 @@ func ID(m Manifest) string {
 // IDs marks manifest-based release_ids. Older nodes use the executable hash.
 const IDs = "manifest"
 
-var validName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
-
-// ValidName checks a single release ID, service, helper or volume name.
-func ValidName(name string) bool { return validName.MatchString(name) }
+// ValidName accepts 1–64 ASCII characters, starting with a letter or digit.
+func ValidName(name string) bool {
+	if len(name) == 0 || len(name) > 64 {
+		return false
+	}
+	for i, c := range name {
+		switch {
+		case 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z', '0' <= c && c <= '9':
+		case i > 0 && (c == '.' || c == '_' || c == '-'):
+		default:
+			return false
+		}
+	}
+	return true
+}

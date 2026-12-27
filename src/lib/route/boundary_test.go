@@ -18,14 +18,12 @@ func dependencies(t *testing.T, path string) []string {
 	}
 	var packages []string
 	for _, line := range strings.Fields(string(output)) {
-		if strings.HasPrefix(line, module) || line == "net/http" || line == "crypto/tls" || line == "os/exec" {
-			packages = append(packages, strings.TrimPrefix(line, module))
-		}
+		packages = append(packages, strings.TrimPrefix(line, module))
 	}
 	return packages
 }
 
-// Keep HTTP and TLS out of init and the init protocol out of the proxy.
+// Keep HTTP, TLS and certificate parsing out of init and the init protocol out of the proxy.
 func TestBoundary(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs go list")
@@ -35,7 +33,7 @@ func TestBoundary(t *testing.T) {
 			if strings.HasPrefix(p, "gohost/") && p != name && !strings.HasPrefix(p, name+"/") {
 				t.Errorf("%s imports %s", name, p)
 			}
-			if name == "gohost/init" && (p == "net/http" || p == "crypto/tls") {
+			if name == "gohost/init" && (p == "net/http" || p == "crypto/tls" || p == "crypto/x509") {
 				t.Errorf("init imports %s", p)
 			}
 			if name != "gohost/init" && p == "os/exec" {
