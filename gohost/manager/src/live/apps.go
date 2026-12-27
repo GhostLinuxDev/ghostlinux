@@ -95,11 +95,19 @@ func (m *Apps) Serve(activate func(uint64, route.Limits) int, startFailed func(s
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.serve, m.startFailed, m.rollback = activate, startFailed, rollback
-	if m.active == nil {
+	initial := m.active
+	if initial == nil || initial.exited() {
 		activate(0, route.Limits{})
+		if initial != nil {
+			go m.watch(initial, 0)
+		}
 		return
 	}
-	m.swap(m.active)
+	failures := activate(initial.ID, initial.Limits)
+	for range min(failures, crashloop.Limit) {
+		initial.delay = crashloop.Delay(initial.delay, 0, crashloop.AppMaxDelay)
+	}
+	go m.watch(initial, failures)
 }
 
 // Activate keeps the current app serving and restarting until the candidate passes
@@ -244,17 +252,7 @@ func (m *Apps) launch(id string, launch Launch, health deploy.Health) (*app, err
 
 // Ask init to switch and retire the previous process while holding mu.
 func (m *Apps) swap(next *app) {
-	var failures int
-	if next.exited() {
-		m.serve(0, route.Limits{})
-	} else {
-		failures = m.serve(next.ID, next.Limits)
-	}
-	if next.delay == 0 {
-		for range min(failures, crashloop.Limit) {
-			next.delay = crashloop.Delay(next.delay, 0, crashloop.AppMaxDelay)
-		}
-	}
+	failures := m.serve(next.ID, next.Limits)
 	m.active = next
 	go m.watch(next, failures)
 }
@@ -275,7 +273,7 @@ func (m *Apps) watch(watched *app, failures int) {
 			Message: "App " + watched.ExitSummary, Release: watched.id, Attributes: withOutput(nil, watched.reportOutput())})
 	}
 	// Apps stopped on purpose are no longer active by the time they exit.
-	failures = watched.Failures
+	failures = max(failures, watched.Failures)
 	delay := watched.delay
 	for m.isActive(watched) {
 		delay = crashloop.Delay(delay, uptime, crashloop.AppMaxDelay)
@@ -286,20 +284,15 @@ func (m *Apps) watch(watched *app, failures int) {
 			return
 		case <-time.After(delay):
 		}
-		restarted, err := m.restart(watched, delay)
-		if err != nil {
-			log.Printf("GoHost app %s: restart failed: %v", watched.id, err)
-			events.Send(events.Event{Level: events.LevelError, Event: "supervisor.app_restart_failed",
-				Message: "App did not restart", Release: watched.id, Attributes: events.ErrorAttributes(err)})
-			failures = m.startFailed(watched.id)
-			uptime = 0
-			continue
+		var err error
+		failures, err = m.restart(watched, delay)
+		if err == nil {
+			return
 		}
-		if restarted {
-			events.Send(events.Event{Level: events.LevelInfo, Event: "supervisor.app_restarted",
-				Message: "App restarted", Release: watched.id})
-		}
-		return
+		log.Printf("GoHost app %s: restart failed: %v", watched.id, err)
+		events.Send(events.Event{Level: events.LevelError, Event: "supervisor.app_restart_failed",
+			Message: "App did not restart", Release: watched.id, Attributes: events.ErrorAttributes(err)})
+		uptime = 0
 	}
 }
 
@@ -328,20 +321,21 @@ func (m *Apps) revert(crashing *app, failures int) {
 }
 
 // Skip restart if another release has taken over.
-func (m *Apps) restart(exited *app, delay time.Duration) (bool, error) {
+func (m *Apps) restart(exited *app, delay time.Duration) (int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.active != exited || m.ctx.Err() != nil {
-		return false, nil
+		return 0, nil
 	}
 	next, err := m.launch(exited.id, Launch{}, exited.health)
 	if err != nil {
-		return false, err
+		return m.startFailed(exited.id), err
 	}
 	next.delay, next.settled = delay, exited.settled
 	m.restarts.Add(1)
 	m.swap(next)
-	return true, nil
+	events.Send(events.Event{Level: events.LevelInfo, Event: "supervisor.app_restarted", Message: "App restarted", Release: next.id})
+	return 0, nil
 }
 
 func (m *Apps) isActive(candidate *app) bool {

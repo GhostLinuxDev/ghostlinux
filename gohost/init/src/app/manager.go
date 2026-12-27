@@ -152,9 +152,7 @@ func (h *supervisor) handle(q ipc.Request, in io.Reader, m *ipc.Message) error {
 		return h.activate(q.ID, q.Limits, m)
 	case ipc.OpStartFailed:
 		h.mu.Lock()
-		if h.active == 0 {
-			m.Failures = h.trial.failed(q.Release)
-		}
+		m.Failures = h.trial.failed(q.Release)
 		h.mu.Unlock()
 	case ipc.OpStop:
 		h.stopWorkload(q.ID)

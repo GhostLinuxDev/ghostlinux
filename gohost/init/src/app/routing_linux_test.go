@@ -79,6 +79,20 @@ func TestActivateAndRecover(t *testing.T) {
 	}
 }
 
+func TestExitDuringSelection(t *testing.T) {
+	old := &workload{Process: ipc.Process{ID: 1, Release: "old", Port: 32001}, done: make(chan struct{})}
+	next := &workload{Process: ipc.Process{ID: 2, Release: "new", Port: 32002}, done: make(chan struct{}), rollbackWindow: time.Minute}
+	h := supervisor{children: map[uint64]*workload{1: old, 2: next}, active: 1}
+	h.exited(next)
+	var reply ipc.Message
+	if err := h.activate(next.ID, route.Limits{}, &reply); err != nil || reply.Failures != 1 || h.active != old.ID || old.retiring {
+		t.Fatalf("lost route or missed failed candidate: %+v, %v", reply, err)
+	}
+	if h.activate(next.ID, route.Limits{}, &reply) == nil {
+		t.Fatal("reused a dead candidate")
+	}
+}
+
 // The manager saved the selection, then died before asking init to route it.
 func TestTrialOnAdoption(t *testing.T) {
 	c := &workload{Process: ipc.Process{ID: 2, Port: 32002, Release: "new"}, done: make(chan struct{}), rollbackWindow: time.Minute}

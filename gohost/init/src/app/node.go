@@ -34,6 +34,8 @@ type supervisor struct {
 	reports   *ipc.Writer
 	children  map[uint64]*workload
 	trial     appTrial
+	lostID    uint64
+	lostTrial appTrial
 	active    uint64
 	target    route.Target
 	sendRoute func(route.Target)

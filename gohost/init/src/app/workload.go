@@ -49,6 +49,10 @@ type workload struct {
 	rollbackWindow time.Duration
 }
 
+func (c *workload) trial() appTrial {
+	return appTrial{release: c.Release, deadline: ipc.Uptime() + c.rollbackWindow}
+}
+
 func (c *workload) stop() { c.once.Do(func() { stopChild("workload", c.cmd, c.done, shutdownWait) }) }
 
 func (h *supervisor) shutdown() {
@@ -71,6 +75,13 @@ func (h *supervisor) activate(id uint64, limits route.Limits, reply *ipc.Message
 	var target route.Target
 	if id != 0 {
 		c := h.children[id]
+		// The selected candidate died during persistence. Keep serving the old
+		// app while the manager retries the selected release.
+		if id == h.lostID {
+			h.trial, h.lostID = h.lostTrial, 0
+			reply.Failures = h.trial.failures
+			return nil
+		}
 		if c == nil || c.Service != "" || c.retiring || c.Port == 0 {
 			return errors.New("not a live app")
 		}
@@ -81,7 +92,8 @@ func (h *supervisor) activate(id uint64, limits route.Limits, reply *ipc.Message
 		// Consume the window once. Adoption, restarts and helper switches
 		// must keep the original deadline even for the same release ID.
 		if c.rollbackWindow > 0 {
-			h.trial = appTrial{release: c.Release, deadline: ipc.Uptime() + c.rollbackWindow}
+			h.trial = c.trial()
+			h.lostID = 0
 			c.rollbackWindow = 0
 		} else if h.trial.release != c.Release {
 			h.trial = appTrial{}
@@ -117,6 +129,9 @@ func (h *supervisor) exited(c *workload) (failures int) {
 	if h.active == c.ID {
 		failures = h.trial.failed(c.Release)
 		h.setRoute(0, route.Target{})
+	} else if c.rollbackWindow > 0 && !c.retiring {
+		h.lostID, h.lostTrial = c.ID, c.trial()
+		h.lostTrial.failures = 1
 	}
 	close(c.done)
 	return failures
