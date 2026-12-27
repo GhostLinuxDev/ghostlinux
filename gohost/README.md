@@ -18,15 +18,15 @@ The app runs as UID 65534. Background services each have a UID in the 20000–29
 2. The [manager](manager/src/live/apps.go) asks init to start the new release alongside the current app. If the health check fails, the manager stops the new app. If it passes, the manager saves the selection and sends init an [`activate` request](../src/lib/initcontact/protocol.go) with the new app's supervisor ID and request limits.
 3. [Init](init/src/app/workload.go) checks that the ID belongs to a live app that is not retiring, validates the limits and looks up the loopback port it assigned at launch. It sends the [route](../src/lib/route/route.go) to the [proxy](proxy/src/proxy/router.go) over a one-way pipe and schedules the old app for retirement.
 
-The proxy sends new requests to the new app. Requests already in progress stay with the old app. Init sends SIGTERM after **30 seconds**, even if the old app is idle, and allows another five seconds before SIGKILL. Long requests can be interrupted. The proxy sends no acknowledgements or request counts.
+The proxy reads the backend, body limit and timeout together for each request. Requests already in progress keep the old app and its limits. Init sends SIGTERM after **30 seconds**, even if the old app is idle, and allows another five seconds before SIGKILL. Long requests can be interrupted. The proxy sends no acknowledgements or request counts.
 
 If the active app exits, init immediately sends a zero port. The proxy returns HTTP 503 until a new app is active. This also works while the manager is down.
 
 ## Worker restarts
 
-Init retains the web listeners and restarts either worker independently. Each proxy receives a fresh read-only pipe on file descriptor 3, HTTPS on 4 and optional HTTP on 5. It reads the current route before serving, then waits for updates. Writes are non-blocking. If the pipe fills, init restarts the stalled proxy with the latest route.
+Init retains the web listeners and restarts either worker independently. Each [proxy](init/src/app/proxy.go) receives a fresh read-only pipe on file descriptor 3, HTTPS on 4 and optional HTTP on 5. It reads the current route before serving, then waits for updates. Writes are non-blocking. If the pipe fills, init restarts the stalled proxy with the latest route.
 
-A new manager receives the active app ID and the list of live processes from init. It compares launch specifications with the releases selected on disk and adopts matching workloads. Init keeps retirement timers across manager failures and excludes retiring processes from adoption.
+A [new manager](manager/src/app/node.go) receives the active app ID and list of live processes from [init](init/src/app/manager.go). It [adopts matching workloads](manager/src/app/adopt.go) by comparing launch specifications with the releases selected on disk. If two apps match, it prefers the active one. A new deploy always starts a fresh candidate. Init keeps retirement timers across manager failures and excludes retiring processes from adoption.
 
 Init also keeps the rollback deadline and counts exits of the active app. If a newly deployed app crashes three times in its first minute, the manager tries the previous release, even if the manager restarted during that minute. A node reboot clears this history.
 
