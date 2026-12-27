@@ -9,6 +9,7 @@ import (
 	"io"
 	"os/exec"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	ipc "github.com/ghostlinuxdev/ghostlinux/src/lib/initcontact"
@@ -146,4 +147,24 @@ func TestProxySnapshotAndBackpressure(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &target); err != nil || target != h.target || target.Port == 31000 {
 		t.Fatalf("new proxy got %v, want %v: %v", target, h.target, err)
 	}
+}
+
+func TestOutputWaitsForHandleWithoutLockingSupervisor(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var data bytes.Buffer
+		h := &supervisor{reports: &ipc.Writer{Out: &data}}
+		ready := make(chan struct{})
+		w := reportOutput{h, 1, ready}
+		go w.Write([]byte("first"))
+		synctest.Wait()
+		if data.Len() != 0 || !h.mu.TryLock() {
+			t.Fatal("output preceded the handle or blocked supervision")
+		}
+		h.mu.Unlock()
+		close(ready)
+		synctest.Wait()
+		if data.Len() == 0 {
+			t.Fatal("lost initial output")
+		}
+	})
 }

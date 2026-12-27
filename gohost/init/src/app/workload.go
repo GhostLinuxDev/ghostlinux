@@ -5,6 +5,7 @@ package app
 import (
 	"errors"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -52,10 +53,7 @@ func (c *workload) stop() { c.once.Do(func() { stopChild("workload", c.cmd, c.do
 
 func (h *supervisor) shutdown() {
 	h.mu.Lock()
-	var all []*workload
-	for _, c := range h.children {
-		all = append(all, c)
-	}
+	all := maps.Clone(h.children)
 	h.mu.Unlock()
 	for _, c := range all {
 		go c.stop()
@@ -136,12 +134,29 @@ func (h *supervisor) stopWorkload(id uint64) {
 	}
 }
 
+// Only the manager session starts workloads. Concurrent exits can only free slots.
+func (h *supervisor) canStart(service string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.children) >= 256 {
+		return errors.New("workload limit reached")
+	}
+	for _, c := range h.children {
+		if service != "" && c.Service == service {
+			return errors.New("service still running")
+		}
+	}
+	return nil
+}
+
 type reportOutput struct {
-	h  *supervisor
-	id uint64
+	h     *supervisor
+	id    uint64
+	ready <-chan struct{}
 }
 
 func (w reportOutput) Write(data []byte) (int, error) {
+	<-w.ready
 	w.h.mu.Lock()
 	p := w.h.reports
 	w.h.mu.Unlock()
@@ -167,17 +182,8 @@ func (h *supervisor) start(q ipc.Request, out *ipc.Writer) error {
 			return err
 		}
 	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if len(h.children) >= 256 {
-		return errors.New("workload limit reached")
-	}
-	if q.Service != "" {
-		for _, current := range h.children {
-			if current.Service == q.Service {
-				return errors.New("service still running")
-			}
-		}
+	if err := h.canStart(q.Service); err != nil {
+		return err
 	}
 	if _, err := bootdisk.MountVolume(q.Volume, uid); err != nil {
 		return err
@@ -206,7 +212,8 @@ func (h *supervisor) start(q ipc.Request, out *ipc.Writer) error {
 		c.cmd = sandbox.App(q.Release, config, q.Volume, q.Helpers)
 		c.cmd.Env = Environment(strconv.Itoa(c.Port))
 	}
-	output := io.MultiWriter(h.console, reportOutput{h, c.ID})
+	ready := make(chan struct{})
+	output := io.MultiWriter(h.console, reportOutput{h, c.ID, ready})
 	c.cmd.Stdout, c.cmd.Stderr = output, output
 	c.cmd.WaitDelay = time.Second
 	if err := startChild(c.cmd); err != nil {
@@ -215,10 +222,15 @@ func (h *supervisor) start(q ipc.Request, out *ipc.Writer) error {
 		}
 		return err
 	}
+	h.mu.Lock()
 	h.children[c.ID] = c
+	h.mu.Unlock()
 	if config != "" {
 		go sandbox.ExpireConfig(config, c.done)
 	}
+	// The manager must receive the handle before any output or exit report.
+	err := out.Send(ipc.Message{Process: &c.Process})
+	close(ready)
 	go func() {
 		err := waitChild(c.cmd)
 		m := ipc.Message{ID: c.ID}
@@ -237,5 +249,5 @@ func (h *supervisor) start(q ipc.Request, out *ipc.Writer) error {
 			_ = p.Send(m)
 		}
 	}()
-	return out.Send(ipc.Message{Process: &c.Process})
+	return err
 }
