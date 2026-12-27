@@ -74,7 +74,6 @@ func (s *service) Activate(id string, settle time.Duration, persist func() error
 		err = persist()
 	}
 	if err == nil {
-		s.restarts.Store(0)
 		return nil
 	}
 	s.stop()
@@ -119,7 +118,6 @@ func (s *service) run(id string, launch chan<- error) {
 	done := make(chan struct{})
 	s.id, s.cancel, s.done = id, cancel, done
 	s.restarts.Store(0)
-	var summary string
 	supervisor := agent.Supervisor{
 		Name: s.name,
 		Logs: s.tail,
@@ -144,16 +142,11 @@ func (s *service) run(id string, launch chan<- error) {
 				c.stop()
 				return nil
 			case <-c.done:
-				summary = c.summary
-				return c.err
+				return fmt.Errorf("%.12s %s", id, c.summary)
 			}
 		},
 		Exited: func(err error) {
-			if summary != "" {
-				err = fmt.Errorf("release %.12s %s", id, summary)
-				fmt.Fprintf(s.tail.Writer(""), "GoHost service %.12s %s\n", id, summary)
-				summary = ""
-			}
+			fmt.Fprintf(s.tail.Writer(""), "GoHost service %v\n", err)
 			s.restarts.Add(1)
 			if launch != nil {
 				launch <- err

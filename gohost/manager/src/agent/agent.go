@@ -7,13 +7,8 @@ import (
 	"log"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/gohost/manager/src/crashloop"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/manager/src/logbuffer"
-)
-
-const (
-	firstDelay = 2 * time.Second
-	maxDelay   = 5 * time.Minute
-	settled    = time.Minute
 )
 
 // Supervisor runs one background service.
@@ -31,7 +26,7 @@ type Supervisor struct {
 // Run restarts until cancellation. Backoff doubles after short runs and resets
 // after a minute of uptime.
 func (s Supervisor) Run(ctx context.Context) {
-	delay := firstDelay
+	var delay time.Duration
 	for ctx.Err() == nil {
 		started := time.Now()
 		w := s.Logs.Writer(s.Name + ": ")
@@ -40,18 +35,15 @@ func (s Supervisor) Run(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if time.Since(started) >= settled {
-			delay = firstDelay
-		}
+		delay = crashloop.Delay(delay, time.Since(started), 5*time.Minute)
 		if s.Exited != nil {
 			s.Exited(err)
 		}
-		log.Printf("GoHost %s: exited (%v). Restarting in %s.", s.Name, err, delay)
+		log.Printf("GoHost %s: %v. Restarting in %s.", s.Name, err, delay)
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(delay):
 		}
-		delay = min(delay*2, maxDelay)
 	}
 }

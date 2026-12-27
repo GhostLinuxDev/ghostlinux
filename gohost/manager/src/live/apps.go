@@ -252,7 +252,7 @@ func (m *Apps) swap(next *app) {
 	}
 	if next.delay == 0 {
 		for range min(failures, crashloop.Limit) {
-			next.delay = crashloop.Delay(next.delay, 0)
+			next.delay = crashloop.Delay(next.delay, 0, crashloop.AppMaxDelay)
 		}
 	}
 	m.active = next
@@ -278,7 +278,7 @@ func (m *Apps) watch(watched *app, failures int) {
 	failures = watched.Failures
 	delay := watched.delay
 	for m.isActive(watched) {
-		delay = crashloop.Delay(delay, uptime)
+		delay = crashloop.Delay(delay, uptime, crashloop.AppMaxDelay)
 		m.revert(watched, failures)
 		log.Printf("GoHost app %s: restarting in %s", watched.id, delay)
 		select {

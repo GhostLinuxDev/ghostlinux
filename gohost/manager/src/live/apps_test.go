@@ -62,8 +62,7 @@ func (l *launcher) next(t *testing.T) *fakeApp {
 	return wait(t, l.started, "a process to start")
 }
 
-// booted returns Apps serving release v1.
-func booted(t *testing.T) (*Apps, *launcher, *fakeApp, context.CancelFunc) {
+func boot(t *testing.T) (*Apps, *launcher, *fakeApp, context.CancelFunc) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	l := &launcher{started: make(chan *fakeApp, 10)}
@@ -76,8 +75,14 @@ func booted(t *testing.T) (*Apps, *launcher, *fakeApp, context.CancelFunc) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	apps.Serve(func(id uint64, _ route.Limits) int { l.active.Store(id); return 0 }, nil, nil)
 	return apps, l, l.next(t), cancel
+}
+
+func booted(t *testing.T) (*Apps, *launcher, *fakeApp, context.CancelFunc) {
+	t.Helper()
+	apps, l, first, cancel := boot(t)
+	apps.Serve(func(id uint64, _ route.Limits) int { l.active.Store(id); return 0 }, nil, nil)
+	return apps, l, first, cancel
 }
 
 // activate starts an activation and returns its result.
@@ -338,12 +343,7 @@ func TestDeployEventsNameTheSigner(t *testing.T) {
 }
 
 func TestReconcileAfterManagerRestart(t *testing.T) {
-	l := &launcher{started: make(chan *fakeApp, 1)}
-	apps := New(t.Context(), l.start)
-	if err := apps.Boot("v1", deploy.Health{}); err != nil {
-		t.Fatal(err)
-	}
-	first := l.next(t)
+	apps, _, first, _ := boot(t)
 	first.exit()
 	got := first.handle
 	apps.Serve(func(id uint64, _ route.Limits) int { got = id; return 0 }, nil, nil)
@@ -371,35 +371,27 @@ func TestHelperFailureKeepsAppAndSelection(t *testing.T) {
 }
 
 func TestResumePendingRollback(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	l := &launcher{started: make(chan *fakeApp, 1)}
-	apps := New(ctx, l.start)
-	defer apps.Shutdown()
-	defer cancel()
-	// The third exit happened while the manager was down.
-	if err := apps.Boot("broken", deploy.Health{}); err != nil {
-		t.Fatal(err)
-	}
+	apps, _, first, _ := boot(t)
 	reverted := make(chan string, 1)
-	apps.Serve(func(uint64, route.Limits) int { return crashloop.Limit }, nil, func(id, reason string) error {
+	apps.Serve(func(id uint64, _ route.Limits) int {
+		if id != first.handle {
+			t.Errorf("restored handle %d, want %d", id, first.handle)
+		}
+		return crashloop.Limit
+	}, nil, func(id, reason string) error {
 		reverted <- id
 		return nil
 	})
-	if got := wait(t, reverted, "restored rollback"); got != "broken" {
+	if got := wait(t, reverted, "restored rollback"); got != first.id {
 		t.Fatalf("reverted %q", got)
 	}
 }
 
 func TestRollbackUsesInitFailures(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		done := make(chan struct{})
-		app := &Process{ID: 1, Done: done}
-		apps := New(ctx, func(string, Launch) (*Process, error) { return app, nil })
-		if err := apps.Boot("new", deploy.Health{}); err != nil {
-			t.Fatal(err)
-		}
+		apps, _, first, _ := boot(t)
+		apps.active.Failures = 2
+		apps.start = func(string, Launch) (*Process, error) { return nil, errors.New("failed start") }
 		var attempts []time.Duration
 		start := time.Now()
 		apps.Serve(func(uint64, route.Limits) int { return 1 }, func(string) int { return 3 }, func(string, string) error {
@@ -409,9 +401,7 @@ func TestRollbackUsesInitFailures(t *testing.T) {
 			}
 			return nil
 		})
-		apps.start = func(string, Launch) (*Process, error) { return nil, errors.New("failed start") }
-		app.Failures = 2
-		close(done)
+		first.exit()
 		time.Sleep(30 * time.Second)
 		synctest.Wait()
 		if len(attempts) != 2 || attempts[0] != 4*time.Second || attempts[1] != 12*time.Second {

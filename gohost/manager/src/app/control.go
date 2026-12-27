@@ -21,7 +21,6 @@ type child struct {
 	ipc.Process
 	done      chan struct{}
 	output    io.Writer
-	err       error
 	inherited bool
 	since     time.Time
 	summary   string
@@ -81,8 +80,6 @@ func (c *child) finish(m ipc.Message) {
 	reason := m.Error
 	if reason == "" {
 		reason = "exit status 0"
-	} else {
-		c.err = errors.New(reason)
 	}
 	c.summary = fmt.Sprintf("exited (%s), observed for %s", reason, time.Since(c.since).Round(time.Millisecond))
 	if m.CPU != 0 || m.PeakRSSKiB != 0 {
