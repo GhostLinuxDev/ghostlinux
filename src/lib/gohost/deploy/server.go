@@ -102,8 +102,6 @@ type Server struct {
 	restarting bool
 	// Status issues the nonce. The next accepted intent consumes it.
 	nonce string
-	// health is the check the running release passed. Revert reuses it.
-	health Health
 }
 
 func (s *Server) signedBy(data, signature []byte) bool {
@@ -192,9 +190,6 @@ func (s *Server) prepare(current string, err error) {
 		s.result = activation{SHA256: current, State: "unavailable", Error: s.startupError}
 	} else {
 		s.running = current
-		if s.Kind == "" {
-			s.health = HealthFor(s.Root, current)
-		}
 		s.result = activation{SHA256: current, State: "active"}
 	}
 }

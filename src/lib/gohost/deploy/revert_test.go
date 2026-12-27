@@ -41,7 +41,9 @@ func revertServer(t *testing.T, selection string) (*Server, chan error) {
 		},
 	}
 	s.Handler()
-	s.health.Path, s.health.Timeout = "/ready", 3*time.Second
+	if err := saveHealth(root, "good", Health{Path: "/ready", Timeout: 3 * time.Second}); err != nil {
+		t.Fatal(err)
+	}
 	return s, results
 }
 
