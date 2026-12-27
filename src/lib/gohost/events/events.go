@@ -86,7 +86,7 @@ type sender struct {
 
 var (
 	current atomic.Pointer[sender]
-	queue   = make(chan Event, queueSize)
+	queue   chan Event
 	pending sync.WaitGroup
 	start   sync.Once
 	// sleep waits before a retry, and is replaced in tests.
@@ -125,11 +125,17 @@ func Setup(options Options) error {
 	return nil
 }
 
+// Print writes a console event. The proxy has no log credentials.
+func Print(event Event) {
+	log.Print(Line(event))
+}
+
 // Send prints and queues an event without waiting for network I/O.
 func Send(event Event) {
+	Print(event)
 	s := current.Load()
-	if s == nil {
-		s = &sender{}
+	if s == nil || s.url == "" {
+		return
 	}
 	if event.Level == 0 {
 		event.Level = LevelInfo
@@ -145,11 +151,10 @@ func Send(event Event) {
 	}
 	event.Version = 1
 	event.EventID = rand.Text()
-	log.Print(Line(event))
-	if s.url == "" {
-		return
-	}
-	start.Do(func() { go send() })
+	start.Do(func() {
+		queue = make(chan Event, queueSize)
+		go send()
+	})
 	pending.Add(1)
 	select {
 	case queue <- event:

@@ -61,7 +61,7 @@ func HandleRedirect(w http.ResponseWriter, r *http.Request) {
 var refusedEvents = ratelimit.New(1, time.Minute)
 
 // Proxy events go to the console. Only the manager has log credentials.
-var sendEvent = events.Send
+var sendEvent = events.Print
 
 // Flag possible HTTP misconfiguration without reading headers or bodies that may
 // contain plaintext credentials.
@@ -85,17 +85,6 @@ func reportRefused(r *http.Request, host string) {
 		// No query, which may hold a secret.
 		URL:        "http://" + strings.ToLower(host) + path,
 		Attributes: events.Attributes(map[string]any{"method": r.Method, "remote": remote}),
-	})
-}
-
-// Redirect aliases for every method, preserving path and query.
-func redirectNames(host string, names []string, next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !named(names, requestHost(r)) {
-			next.ServeHTTP(w, r)
-			return
-		}
-		http.Redirect(w, r, onHost(host, r), http.StatusPermanentRedirect)
 	})
 }
 

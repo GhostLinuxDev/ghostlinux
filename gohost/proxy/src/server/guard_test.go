@@ -25,10 +25,14 @@ func freshGuard(t *testing.T) *[]events.Event {
 	var sent []events.Event
 	sendEvent = func(event events.Event) { sent = append(sent, event) }
 	t.Cleanup(func() {
-		sendEvent = events.Send
+		sendEvent = events.Print
 		bans = &banList{until: map[string]time.Time{}}
 	})
 	return &sent
+}
+
+func fixedRoute(app http.Handler, limits route.Limits) func() (http.Handler, route.Limits) {
+	return func() (http.Handler, route.Limits) { return app, limits }
 }
 
 func guarded(target, remote string) (int, bool) {
@@ -37,7 +41,7 @@ func guarded(target, remote string) (int, bool) {
 	r := httptest.NewRequest(http.MethodGet, target, nil)
 	r.RemoteAddr = remote
 	w := httptest.NewRecorder()
-	guard(app).ServeHTTP(w, r)
+	guard("app.test", nil, fixedRoute(app, route.Limits{})).ServeHTTP(w, r)
 	return w.Code, reached
 }
 
@@ -153,7 +157,7 @@ func TestGuardLimitsRequests(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
 	r.RemoteAddr = "192.0.2.1:1000"
 	w := httptest.NewRecorder()
-	guard(app).ServeHTTP(w, r)
+	guard("app.test", nil, fixedRoute(app, route.Limits{})).ServeHTTP(w, r)
 	if w.Code != http.StatusTooManyRequests || reached || w.Header().Get("Retry-After") == "" {
 		t.Fatalf("past the limit: got %d, reached %v, Retry-After %q", w.Code, reached, w.Header().Get("Retry-After"))
 	}
@@ -216,7 +220,7 @@ func TestGuardLimitsBodies(t *testing.T) {
 	r.RemoteAddr = "192.0.2.1:1000"
 	r.ContentLength = maxBodyBytes + 1
 	w := httptest.NewRecorder()
-	guard(app).ServeHTTP(w, r)
+	guard("app.test", nil, fixedRoute(app, route.Limits{})).ServeHTTP(w, r)
 	if w.Code != http.StatusRequestEntityTooLarge || reached {
 		t.Fatalf("declared too large: got %d, reached %v", w.Code, reached)
 	}
@@ -232,7 +236,7 @@ func TestGuardLimitsBodies(t *testing.T) {
 	r = httptest.NewRequest(http.MethodPost, "/upload", io.LimitReader(zeros{}, maxBodyBytes+1))
 	r.RemoteAddr = "192.0.2.1:1000"
 	r.ContentLength = -1
-	guard(app).ServeHTTP(httptest.NewRecorder(), r)
+	guard("app.test", nil, fixedRoute(app, route.Limits{})).ServeHTTP(httptest.NewRecorder(), r)
 	var tooLarge *http.MaxBytesError
 	if !errors.As(read, &tooLarge) {
 		t.Fatalf("reading an undeclared body past the limit: %v", read)
@@ -265,7 +269,7 @@ func (d *deadlines) SetWriteDeadline(deadline time.Time) error {
 
 func TestGuardUsesTheLimitsOfTheRelease(t *testing.T) {
 	freshGuard(t)
-	t.Cleanup(func() { appLimits.Store(nil) })
+	var limits route.Limits
 	reached := false
 	app := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached = true })
 	send := func(length int64) (*deadlines, int) {
@@ -275,12 +279,12 @@ func TestGuardUsesTheLimitsOfTheRelease(t *testing.T) {
 		r.ContentLength = length
 		recorder := httptest.NewRecorder()
 		w := &deadlines{ResponseWriter: recorder}
-		guard(app).ServeHTTP(w, r)
+		guard("app.test", nil, fixedRoute(app, limits)).ServeHTTP(w, r)
 		return w, recorder.Code
 	}
 
 	// A release that asks for more gets it, and one timeout for the request.
-	SetLimits(route.Limits{MaxRequestBytes: 4 << 30, RequestTimeout: time.Hour})
+	limits = route.Limits{MaxRequestBytes: 4 << 30, RequestTimeout: time.Hour}
 	start := time.Now()
 	w, code := send(maxBodyBytes + 1)
 	if code != http.StatusOK || !reached {
@@ -295,14 +299,14 @@ func TestGuardUsesTheLimitsOfTheRelease(t *testing.T) {
 	}
 
 	// A release may also ask for less.
-	SetLimits(route.Limits{MaxRequestBytes: 4})
+	limits = route.Limits{MaxRequestBytes: 4}
 	_, code = send(5)
 	if code != http.StatusRequestEntityTooLarge || reached {
 		t.Fatalf("a body past a lower limit: got %d, reached %v", code, reached)
 	}
 
 	// The next release asks for nothing, and has the proxy's own limits.
-	SetLimits(route.Limits{})
+	limits = route.Limits{}
 	w, code = send(maxBodyBytes)
 	if code != http.StatusOK || !w.read.IsZero() || !w.write.IsZero() {
 		t.Fatalf("a release with no limits: got %d, deadlines %s and %s", code, w.read, w.write)

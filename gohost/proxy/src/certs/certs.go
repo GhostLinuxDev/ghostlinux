@@ -74,7 +74,7 @@ func reportFailure(failures *ratelimit.Limiter, allowed []string, name string, e
 	for key, value := range events.Attributes(map[string]any{"name": name}) {
 		attributes[key] = value
 	}
-	events.Send(events.Event{Level: events.LevelError, Event: "gohost.certificate_failed",
+	events.Print(events.Event{Level: events.LevelError, Event: "gohost.certificate_failed",
 		Message: "Could not get a Let's Encrypt certificate", Attributes: attributes})
 	return true
 }
@@ -102,7 +102,7 @@ func Watch(ctx context.Context, get func(*tls.ClientHelloInfo) (*tls.Certificate
 			}
 			if event != nil {
 				log.Printf("GoHost HTTPS: %s", event.Message)
-				events.Send(*event)
+				events.Print(*event)
 			}
 		}
 	}

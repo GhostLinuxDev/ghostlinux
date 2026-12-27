@@ -9,9 +9,13 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/route"
 )
 
+type backend struct {
+	target route.Target
+	proxy  *httputil.ReverseProxy
+}
+
 type router struct {
-	current atomic.Pointer[httputil.ReverseProxy]
-	target  route.Target
+	current atomic.Pointer[backend]
 }
 
 // Only init can write this pipe. Lose the route immediately if it breaks.
@@ -22,28 +26,34 @@ func (r *router) read(input *route.Reader) error {
 }
 
 func (r *router) replace(t route.Target) {
-	if t == r.target {
+	if old := r.current.Load(); old != nil && old.target == t {
 		return
 	}
-	r.target = t
-	var next *httputil.ReverseProxy
+	var next *backend
 	if t.Port != 0 {
-		next = server.Proxy(t.Address())
+		next = &backend{t, server.Proxy(t.Address())}
 	}
-	server.SetLimits(t.Limits)
-	old := r.current.Swap(next)
-	if old != nil {
-		if transport, ok := old.Transport.(*http.Transport); ok {
+	if old := r.current.Swap(next); old != nil {
+		if transport, ok := old.proxy.Transport.(*http.Transport); ok {
 			transport.CloseIdleConnections()
 		}
 	}
 }
 
-func (r *router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
-	h := r.current.Load()
-	if h == nil {
-		http.Error(w, "app unavailable", http.StatusServiceUnavailable)
-		return
+// A request keeps the same release from the first size check through forwarding.
+func (r *router) lookup() (http.Handler, route.Limits) {
+	if b := r.current.Load(); b != nil {
+		return b.proxy, b.target.Limits
 	}
-	h.ServeHTTP(w, req)
+	return http.HandlerFunc(unavailable), route.Limits{}
+}
+
+func unavailable(w http.ResponseWriter, _ *http.Request) {
+	http.Error(w, "app unavailable", http.StatusServiceUnavailable)
+}
+
+// Loopback event delivery on port 80 bypasses the public guard.
+func (r *router) serveLocal(w http.ResponseWriter, req *http.Request) {
+	app, _ := r.lookup()
+	app.ServeHTTP(w, req)
 }

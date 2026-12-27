@@ -9,6 +9,7 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/events"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/ratelimit"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/route"
 )
 
 func collectRefused(t *testing.T) *[]events.Event {
@@ -88,7 +89,8 @@ func TestRedirectReportsRefused(t *testing.T) {
 func TestRedirectNames(t *testing.T) {
 	reached := 0
 	app := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached++ })
-	handler := redirectNames("app.test", []string{"www.app.test", "old.test"}, app)
+	freshGuard(t)
+	handler := guard("app.test", []string{"www.app.test", "old.test"}, fixedRoute(app, route.Limits{}))
 	for _, test := range []struct {
 		method, url string
 		status      int

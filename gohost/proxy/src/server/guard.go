@@ -43,29 +43,12 @@ var (
 	unreportedBans atomic.Int64
 )
 
-var appLimits atomic.Pointer[route.Limits]
-
-// SetLimits applies validated release overrides to subsequent requests.
-func SetLimits(limits route.Limits) {
-	appLimits.Store(&limits)
-}
-
-// bodyLimit is the largest request body that reaches the app now.
-func bodyLimit() int64 {
-	limits := appLimits.Load()
-	if limits == nil || limits.MaxRequestBytes <= 0 {
-		return maxBodyBytes
-	}
-	return limits.MaxRequestBytes
-}
-
 // The override covers the whole transfer. Progress never resets deadlines.
-func allowTime(w http.ResponseWriter) {
-	limits := appLimits.Load()
-	if limits == nil || limits.RequestTimeout <= 0 {
+func allowTime(w http.ResponseWriter, timeout time.Duration) {
+	if timeout <= 0 {
 		return
 	}
-	deadline := time.Now().Add(limits.RequestTimeout)
+	deadline := time.Now().Add(timeout)
 	controller := http.NewResponseController(w)
 	err := controller.SetReadDeadline(deadline)
 	if err == nil {
@@ -79,7 +62,7 @@ func allowTime(w http.ResponseWriter) {
 // Reject scanner paths, malformed requests, oversized bodies and excess traffic
 // before forwarding. Cap unknown-length bodies while reading and block repeat
 // probes before TLS.
-func guard(next http.Handler) http.Handler {
+func guard(host string, redirects []string, lookup func() (http.Handler, route.Limits)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// An IPv4 address, or an IPv6 /64, as for the connection limits.
 		address := ratelimit.AddressKey(r.RemoteAddr)
@@ -102,7 +85,11 @@ func guard(next http.Handler) http.Handler {
 			http.Error(w, http.StatusText(http.StatusTooManyRequests), http.StatusTooManyRequests)
 			return
 		}
-		maxBody := bodyLimit()
+		next, limits := lookup()
+		maxBody := limits.MaxRequestBytes
+		if maxBody == 0 {
+			maxBody = maxBodyBytes
+		}
 		if r.ContentLength > maxBody {
 			http.Error(w, http.StatusText(http.StatusRequestEntityTooLarge), http.StatusRequestEntityTooLarge)
 			return
@@ -110,7 +97,11 @@ func guard(next http.Handler) http.Handler {
 		if r.Body != nil && r.Body != http.NoBody {
 			r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 		}
-		allowTime(w)
+		allowTime(w, limits.RequestTimeout)
+		if len(redirects) != 0 && named(redirects, requestHost(r)) {
+			http.Redirect(w, r, onHost(host, r), http.StatusPermanentRedirect)
+			return
+		}
 		next.ServeHTTP(w, r)
 	})
 }

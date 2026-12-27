@@ -14,6 +14,8 @@ import (
 	"os"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/route"
+
 	"golang.org/x/crypto/acme"
 )
 
@@ -55,7 +57,7 @@ func (serverErrorLog) Write(p []byte) (int, error) {
 }
 
 // Setup serves the public hostname and redirects its alternate names.
-func Setup(host string, redirects []string, certificate func(*tls.ClientHelloInfo) (*tls.Certificate, error), handler http.Handler) (*http.Server, error) {
+func Setup(host string, redirects []string, certificate func(*tls.ClientHelloInfo) (*tls.Certificate, error), lookup func() (http.Handler, route.Limits)) (*http.Server, error) {
 	if host == "" || net.ParseIP(host) != nil {
 		return nil, errors.New("public HTTPS requires a hostname")
 	}
@@ -66,10 +68,7 @@ func Setup(host string, redirects []string, certificate func(*tls.ClientHelloInf
 	config := &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: certificate}
 	// Let's Encrypt uses TLS-ALPN-01 on this listener.
 	config.NextProtos = []string{"h2", "http/1.1", acme.ALPNProto}
-	if len(redirects) != 0 {
-		handler = redirectNames(host, redirects, handler)
-	}
-	return limit(&http.Server{Handler: guard(handler), TLSConfig: config}), nil
+	return limit(&http.Server{Handler: guard(host, redirects, lookup), TLSConfig: config}), nil
 }
 
 // StrictTransportSecurity defaults hostname responses to one year of HSTS. Leave

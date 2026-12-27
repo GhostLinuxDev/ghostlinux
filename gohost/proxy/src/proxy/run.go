@@ -29,7 +29,7 @@ func Run(ctx context.Context, config route.Config, https net.Listener, plain fun
 	if err := routes.read(input); err != nil {
 		return err
 	}
-	public, err := server.Setup(config.Host, config.Redirects, certificate, routes)
+	public, err := server.Setup(config.Host, config.Redirects, certificate, routes.lookup)
 	if err != nil {
 		return err
 	}
@@ -56,7 +56,7 @@ func Run(ctx context.Context, config route.Config, https net.Listener, plain fun
 		} else {
 			var local http.Handler
 			if config.Local {
-				local = routes
+				local = http.HandlerFunc(routes.serveLocal)
 			}
 			redirect := server.SetupRedirect(config.Host, config.Redirects, local)
 			servers = append(servers, redirect)

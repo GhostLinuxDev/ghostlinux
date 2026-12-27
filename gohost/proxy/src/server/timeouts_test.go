@@ -5,19 +5,22 @@ import (
 	"net/http"
 	"testing"
 	"time"
+
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/route"
 )
 
 // Every server on port 443 bounds how long a client can hold a connection.
 func TestFrontendTimeouts(t *testing.T) {
+	lookup := fixedRoute(http.NotFoundHandler(), route.Limits{})
 	certificate := func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return nil, nil }
-	if _, err := Setup("192.0.2.1", nil, certificate, http.NotFoundHandler()); err == nil {
+	if _, err := Setup("192.0.2.1", nil, certificate, lookup); err == nil {
 		t.Fatal("accepted an IP address for public HTTPS")
 	}
-	public, err := Setup("app.test", nil, certificate, http.NotFoundHandler())
+	public, err := Setup("app.test", nil, certificate, lookup)
 	if err != nil {
 		t.Fatal(err)
 	}
-	named, err := Setup("app.test", []string{"www.app.test"}, certificate, http.NotFoundHandler())
+	named, err := Setup("app.test", []string{"www.app.test"}, certificate, lookup)
 	if err != nil {
 		t.Fatal(err)
 	}
