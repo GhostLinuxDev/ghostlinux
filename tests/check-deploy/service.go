@@ -69,7 +69,7 @@ func (c *checker) checkService() error {
 // service running.
 func (c *checker) checkServiceRollback() error {
 	first, firstLabel := c.serviceRelease, c.serviceLabel
-	exiting, _, err := c.deployFixture(c.service, "-X main.exitAfter=0s")
+	exiting, _, err := c.deployFixture(c.service, "-X main.exitEarly=true")
 	if err == nil {
 		return errors.New("a service release that exits at once was accepted")
 	}

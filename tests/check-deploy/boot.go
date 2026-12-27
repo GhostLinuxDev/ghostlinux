@@ -23,6 +23,9 @@ func (c *checker) boot(number int, serving bool) (*qemu.Machine, error) {
 			"-nic", fmt.Sprintf("user,restrict=on,ipv6=off,model=virtio-net-pci,net=%s,hostfwd=tcp:127.0.0.1:%d-%s:443", privateNetwork, c.privatePort, privateAddress),
 		},
 	}
+	if c.signals != nil {
+		config.ExtraForwards += c.signals.forward()
+	}
 	if c.volumeSource != "" {
 		// DigitalOcean identifies attached volumes by SCSI device ID.
 		config.ExtraArgs = append(config.ExtraArgs,

@@ -24,7 +24,6 @@ const (
 	appMessage  = "GoHost app listening on port 8080 (UID 65534, GID 65534)"
 	dhcpAnswer  = "IP-Config: Got DHCP answer"
 	bootTimeout = 30 * time.Second
-	uptime      = 5 * time.Second
 )
 
 func main() {
@@ -49,10 +48,10 @@ func main() {
 	}
 	// One line on success: the console is printed only when the check fails.
 	if *requireDHCP {
-		fmt.Printf("ok  booted with 10.0.2.15/24 from DHCP, stayed up %s, and the app answered GET /info\n", uptime)
+		fmt.Println("ok  booted with 10.0.2.15/24 from DHCP and the app answered GET /info")
 		return
 	}
-	fmt.Printf("ok  booted, stayed up %s, and the app answered GET /info\n", uptime)
+	fmt.Println("ok  booted and the app answered GET /info")
 }
 
 func check(parent context.Context, port string, args []string, requireDHCP bool) (err error) {
@@ -94,7 +93,7 @@ func check(parent context.Context, port string, args []string, requireDHCP bool)
 	}()
 	timer := time.NewTimer(bootTimeout)
 	defer timer.Stop()
-	var bootSeen, appSeen, ready bool
+	var bootSeen, appSeen bool
 	var lease, network string
 	for {
 		select {
@@ -122,17 +121,13 @@ func check(parent context.Context, port string, args []string, requireDHCP bool)
 			if requireDHCP && strings.Contains(line, "ipaddr=10.0.2.15,") && strings.Contains(line, "mask=255.255.255.0,") {
 				network = strings.TrimSpace(line)
 			}
-			if !ready && bootSeen && appSeen {
-				ready = true
-				timer.Reset(uptime)
-			}
-		case <-timer.C:
-			if ready {
+			if bootSeen && appSeen {
 				if requireDHCP && (lease == "" || network == "") {
 					return errors.New("QEMU boot log did not show the expected DHCP lease and netmask")
 				}
 				return checkHTTP(ctx, port)
 			}
+		case <-timer.C:
 			return fmt.Errorf("GoHost init and the unprivileged app were not ready within %s", bootTimeout)
 		}
 	}

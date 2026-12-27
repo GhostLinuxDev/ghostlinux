@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/gohost/manager/src/crashloop"
@@ -58,13 +59,7 @@ func (l *launcher) start(id string, launch Launch) (*Process, error) {
 
 func (l *launcher) next(t *testing.T) *fakeApp {
 	t.Helper()
-	select {
-	case f := <-l.started:
-		return f
-	case <-time.After(5 * time.Second):
-		t.Fatal("no process was started")
-		return nil
-	}
+	return wait(t, l.started, "a process to start")
 }
 
 // booted returns Apps serving release v1.
@@ -97,7 +92,7 @@ func wait[T any](t *testing.T, channel <-chan T, what string) T {
 	select {
 	case value := <-channel:
 		return value
-	case <-time.After(5 * time.Second):
+	case <-time.After(time.Second):
 		t.Fatalf("timed out waiting for %s", what)
 		var zero T
 		return zero
@@ -114,61 +109,68 @@ func closed(channel <-chan struct{}) bool {
 }
 
 func TestActiveAppRestartsDuringHealthCheck(t *testing.T) {
-	apps, l, first, _ := booted(t)
-	var saved atomic.Int32
-	result := activate(apps, "v2", func() error {
-		saved.Add(1)
-		return nil
+	synctest.Test(t, func(t *testing.T) {
+		apps, l, first, _ := booted(t)
+		var saved atomic.Int32
+		result := activate(apps, "v2", func() error {
+			saved.Add(1)
+			return nil
+		})
+		candidate := l.next(t)
+
+		// The restart happens while the candidate is still failing its check.
+		first.exit()
+		restarted := <-l.started
+		if restarted.id != "v1" {
+			t.Fatalf("started %s in place of the crashed app", restarted.id)
+		}
+		// l.next observes launch. Check the switch after swap releases the lock.
+		apps.mu.Lock()
+		active := l.active.Load()
+		apps.mu.Unlock()
+		if active != restarted.handle || saved.Load() != 0 || len(result) != 0 || apps.Restarts() != 1 {
+			t.Fatalf("serving %d, saved %d, restarts %d", l.active.Load(), saved.Load(), apps.Restarts())
+		}
+
+		candidate.healthy.Store(true)
+		err := wait(t, result, "the activation")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if l.active.Load() != candidate.handle || saved.Load() != 1 || apps.Restarts() != 0 {
+			t.Fatalf("serving %d, saved %d, restarts %d", l.active.Load(), saved.Load(), apps.Restarts())
+		}
+		if closed(restarted.stopped) {
+			t.Fatal("manager stopped the app instead of leaving retirement to init")
+		}
+		restarted.exit()
 	})
-	candidate := l.next(t)
-
-	// The restart happens while the candidate is still failing its check.
-	first.exit()
-	restarted := l.next(t)
-	if restarted.id != "v1" {
-		t.Fatalf("started %s in place of the crashed app", restarted.id)
-	}
-	// l.next observes launch. Check the switch after swap releases the lock.
-	apps.mu.Lock()
-	active := l.active.Load()
-	apps.mu.Unlock()
-	if active != restarted.handle || saved.Load() != 0 || len(result) != 0 || apps.Restarts() != 1 {
-		t.Fatalf("serving %d, saved %d, restarts %d", l.active.Load(), saved.Load(), apps.Restarts())
-	}
-
-	candidate.healthy.Store(true)
-	err := wait(t, result, "the activation")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if l.active.Load() != candidate.handle || saved.Load() != 1 || apps.Restarts() != 0 {
-		t.Fatalf("serving %d, saved %d, restarts %d", l.active.Load(), saved.Load(), apps.Restarts())
-	}
-	if closed(restarted.stopped) {
-		t.Fatal("manager stopped the app instead of leaving retirement to init")
-	}
-	restarted.exit()
 }
 
 // A successful activation supersedes a pending restart.
 func TestSwitchWhileRestartIsPending(t *testing.T) {
-	apps, l, first, _ := booted(t)
-	result := activate(apps, "v2", func() error { return nil })
-	candidate := l.next(t)
-	first.exit()
-	candidate.healthy.Store(true)
-	err := wait(t, result, "the activation")
-	if err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case f := <-l.started:
-		t.Fatalf("restarted %s after it was replaced", f.id)
-	case <-time.After(2500 * time.Millisecond):
-	}
-	if l.active.Load() != candidate.handle {
-		t.Fatalf("serving %d", l.active.Load())
-	}
+	synctest.Test(t, func(t *testing.T) {
+		apps, l, first, _ := booted(t)
+		result := activate(apps, "v2", func() error { return nil })
+		candidate := l.next(t)
+		first.exit()
+		synctest.Wait() // The watcher has scheduled the restart.
+		candidate.healthy.Store(true)
+		err := wait(t, result, "the activation")
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(crashloop.FirstDelay) // Advance the virtual clock past the restart.
+		synctest.Wait()
+		select {
+		case f := <-l.started:
+			t.Fatalf("restarted %s after it was replaced", f.id)
+		default:
+		}
+		if l.active.Load() != candidate.handle {
+			t.Fatalf("serving %d", l.active.Load())
+		}
+	})
 }
 
 func TestFailedActivationKeepsActiveApp(t *testing.T) {
@@ -251,44 +253,47 @@ func TestShutdownDuringHealthCheck(t *testing.T) {
 }
 
 func TestHelperReplacesTheActiveAppAfterHealthCheck(t *testing.T) {
-	apps, l, first, _ := booted(t)
-	saved := atomic.Bool{}
-	result := make(chan error, 1)
-	go func() {
-		result <- apps.ActivateHelper("echoer", "new", func() error {
-			saved.Store(true)
-			return nil
-		})
-	}()
-	second := l.next(t)
-	if second.launch != (Launch{Helper: "echoer", HelperRelease: "new"}) || saved.Load() || l.active.Load() != first.handle {
-		t.Fatal("switched before checking the proposed helper")
-	}
-	second.healthy.Store(true)
-	if err := wait(t, result, "helper activation"); err != nil || !saved.Load() {
-		t.Fatalf("helper activation: saved %t, err %v", saved.Load(), err)
-	}
-	if second.id != "v1" || second == first {
-		t.Fatalf("restart started %q", second.id)
-	}
-	if second.checks.Load() == 0 || closed(first.stopped) {
-		t.Fatal("skipped health check or stopped old process")
-	}
-	first.exit()
-	if apps.Restarts() != 1 || l.active.Load() != second.handle {
-		t.Fatalf("after restart: %d restarts, serving %d", apps.Restarts(), l.active.Load())
-	}
-	select {
-	case extra := <-l.started:
-		t.Fatalf("the stopped process was restarted as %s", extra.id)
-	case <-time.After(50 * time.Millisecond):
-	}
-	// The new process is watched as any active app is.
-	second.exit()
-	third := l.next(t)
-	if third.id != "v1" {
-		t.Fatalf("after the new process exited, %q started", third.id)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		apps, l, first, _ := booted(t)
+		saved := atomic.Bool{}
+		result := make(chan error, 1)
+		go func() {
+			result <- apps.ActivateHelper("echoer", "new", func() error {
+				saved.Store(true)
+				return nil
+			})
+		}()
+		second := l.next(t)
+		if second.launch != (Launch{Helper: "echoer", HelperRelease: "new"}) || saved.Load() || l.active.Load() != first.handle {
+			t.Fatal("switched before checking the proposed helper")
+		}
+		second.healthy.Store(true)
+		if err := wait(t, result, "helper activation"); err != nil || !saved.Load() {
+			t.Fatalf("helper activation: saved %t, err %v", saved.Load(), err)
+		}
+		if second.id != "v1" || second == first {
+			t.Fatalf("restart started %q", second.id)
+		}
+		if second.checks.Load() == 0 || closed(first.stopped) {
+			t.Fatal("skipped health check or stopped old process")
+		}
+		first.exit()
+		if apps.Restarts() != 1 || l.active.Load() != second.handle {
+			t.Fatalf("after restart: %d restarts, serving %d", apps.Restarts(), l.active.Load())
+		}
+		synctest.Wait()
+		select {
+		case extra := <-l.started:
+			t.Fatalf("the stopped process was restarted as %s", extra.id)
+		default:
+		}
+		// The new process is watched as any active app is.
+		second.exit()
+		third := <-l.started
+		if third.id != "v1" {
+			t.Fatalf("after the new process exited, %q started", third.id)
+		}
+	})
 }
 
 func TestDeployEventsNameTheSigner(t *testing.T) {
@@ -305,27 +310,29 @@ func TestDeployEventsNameTheSigner(t *testing.T) {
 		{"unsigned", deploy.Signer{}, nil, []string{"deploy.started: Checking release release=v2\n", "deploy.activated: Release activated release=v2 status=1101\n"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			apps, l, _, _ := booted(t)
-			var logged bytes.Buffer
-			before := log.Writer()
-			log.SetOutput(&logged)
-			defer log.SetOutput(before)
-			result := make(chan error, 1)
-			go func() {
-				result <- apps.Activate("v2", "/health", 20*time.Second, test.signer, func() error { return test.persist })
-			}()
-			l.next(t).healthy.Store(true)
-			err := wait(t, result, "the activation")
-			if !errors.Is(err, test.persist) {
-				t.Fatal(err)
-			}
-			// Nothing writes to logged after this.
-			log.SetOutput(before)
-			for _, want := range test.want {
-				if !strings.Contains(logged.String(), want) {
-					t.Errorf("no %q in:\n%s", want, logged.String())
+			synctest.Test(t, func(t *testing.T) {
+				apps, l, _, _ := booted(t)
+				var logged bytes.Buffer
+				before := log.Writer()
+				log.SetOutput(&logged)
+				defer log.SetOutput(before)
+				result := make(chan error, 1)
+				go func() {
+					result <- apps.Activate("v2", "/health", 20*time.Second, test.signer, func() error { return test.persist })
+				}()
+				l.next(t).healthy.Store(true)
+				err := wait(t, result, "the activation")
+				if !errors.Is(err, test.persist) {
+					t.Fatal(err)
 				}
-			}
+				// Nothing writes to logged after this.
+				log.SetOutput(before)
+				for _, want := range test.want {
+					if !strings.Contains(logged.String(), want) {
+						t.Errorf("no %q in:\n%s", want, logged.String())
+					}
+				}
+			})
 		})
 	}
 }

@@ -101,7 +101,7 @@ func (vm *Machine) Wait(ctx context.Context, timeout time.Duration, check func()
 			return vm.exitError()
 		case <-timer.C:
 			return fmt.Errorf("not ready within %s (%s): %w", timeout, vm.Console, err)
-		case <-time.After(200 * time.Millisecond):
+		case <-time.After(100 * time.Millisecond):
 		}
 	}
 }

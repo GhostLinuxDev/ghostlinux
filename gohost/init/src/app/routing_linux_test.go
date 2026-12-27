@@ -79,12 +79,18 @@ func TestActivateAndRecover(t *testing.T) {
 }
 
 func TestProxySnapshotAndBackpressure(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	h := supervisor{ctx: ctx, target: route.Target{Port: 31000}}
 	// A stalled proxy must be killed without blocking init or losing state.
 	done := make(chan error, 1)
-	go func() { done <- h.runProxy(exec.Command("sleep", "30")) }()
+	stalled := exec.Command("cat")
+	stdin, err := stalled.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stdin.Close()
+	go func() { done <- h.runProxy(stalled) }()
 	for {
 		h.mu.Lock()
 		ready := h.sendRoute != nil

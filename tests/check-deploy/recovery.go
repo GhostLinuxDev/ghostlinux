@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"time"
@@ -12,19 +15,60 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/tests/qemu"
 )
 
-// Keep the candidate pending through a restart of the active app. Allow for 2s
-// then 4s backoff and rollback after three crashes in a minute.
-const (
-	activeCrashAfter  = "4s"
-	slowStartDelay    = "12s"
-	slowHealthTimeout = "15s"
-)
+// The active app requests a crash signal in the background. The candidate
+// waits for a start signal before listening, so a slow VM can't miss the switch.
+type appSignals struct {
+	server       *httptest.Server
+	crash, start chan struct{}
+}
+
+func newAppSignals() *appSignals {
+	s := &appSignals{crash: make(chan struct{}), start: make(chan struct{})}
+	mux := http.NewServeMux()
+	wait := func(signal <-chan struct{}) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			select {
+			case <-signal:
+				w.WriteHeader(http.StatusOK)
+			case <-r.Context().Done():
+			}
+		}
+	}
+	mux.HandleFunc("/crash", wait(s.crash))
+	mux.HandleFunc("/start", wait(s.start))
+	s.server = httptest.NewServer(mux)
+	return s
+}
+
+func (s *appSignals) forward() string {
+	return fmt.Sprintf(",guestfwd=tcp:10.0.2.101:80-cmd:nc 127.0.0.1 %d", s.server.Listener.Addr().(*net.TCPAddr).Port)
+}
+
+// Each process requests one signal, so the previous process can't consume
+// a second crash while the manager is restarting it.
+func (c *checker) crashServing(vm *qemu.Machine, release string) error {
+	return vm.Wait(c.ctx, crashTimeout, func() error {
+		id, err := c.appVersion()
+		if err != nil {
+			return err
+		}
+		if id != release {
+			return fmt.Errorf("serving %q, want %q", id, release)
+		}
+		select {
+		case c.signals.crash <- struct{}{}:
+			return nil
+		default:
+			return errors.New("waiting for the app to request a crash")
+		}
+	})
+}
 
 // Start with second active and first retained. Return the final healthy release
 // with first still available for rollback.
-func (c *checker) checkRejectionAndRollback(second, first string) (string, error) {
+func (c *checker) checkRejectionAndRollback(vm *qemu.Machine, second, first string) (string, error) {
 	c.healthTimeout = rejectHealthTimeout
-	bad, err := c.deploy("", "/missing")
+	bad, err := c.deploy("-X main.signal=reject", "/missing")
 	c.healthTimeout = ""
 	if err == nil {
 		return "", errors.New("a release with a failing health check was accepted")
@@ -55,7 +99,7 @@ func (c *checker) checkRejectionAndRollback(second, first string) (string, error
 	}
 	c.step("ok  rollback switched back and removed the rejected release")
 
-	err = c.checkCrashingRelease(first)
+	err = c.checkCrashingRelease(vm, first)
 	if err != nil {
 		return "", err
 	}
@@ -73,10 +117,15 @@ func (c *checker) checkRejectionAndRollback(second, first string) (string, error
 }
 
 // Trigger rollback by crashing only after the health check passes.
-func (c *checker) checkCrashingRelease(previous string) error {
-	crashing, err := c.deploy("-X main.crashAfter="+crashAfter, healthPath)
+func (c *checker) checkCrashingRelease(vm *qemu.Machine, previous string) error {
+	crashing, err := c.deploy("-X main.signal=crash", healthPath)
 	if err != nil {
 		return err
+	}
+	for range 3 {
+		if err := c.crashServing(vm, crashing); err != nil {
+			return err
+		}
 	}
 	err = c.waitForRevert(crashing)
 	if err != nil {
@@ -186,7 +235,7 @@ func (c *checker) checkRecovery(last, first string) (err error) {
 	}
 	c.step("ok  interrupted release deployed after the restart")
 
-	err = c.crashDuringSlowCheck()
+	err = c.crashDuringSlowCheck(vm)
 	if err != nil {
 		return fmt.Errorf("crash during a slow health check: %w", err)
 	}
@@ -215,14 +264,14 @@ func (c *checker) recoverByRollback(previous string) error {
 
 // The active release must restart and serve while the candidate is still awaiting
 // health checks.
-func (c *checker) crashDuringSlowCheck() error {
-	crashing, err := c.deploy("-X main.crashAfter="+activeCrashAfter, healthPath)
+func (c *checker) crashDuringSlowCheck(vm *qemu.Machine) error {
+	crashing, err := c.deploy("-X main.signal=crash", healthPath)
 	if err != nil {
 		return err
 	}
-	c.healthTimeout = slowHealthTimeout
+	c.healthTimeout = "15s"
 	defer func() { c.healthTimeout = "" }()
-	slow, err := c.buildRelease("-X main.startDelay="+slowStartDelay, healthPath)
+	slow, err := c.buildRelease("-X main.signal=start", healthPath)
 	if err != nil {
 		return err
 	}
@@ -251,6 +300,9 @@ func (c *checker) crashDuringSlowCheck() error {
 		}
 		if active && !started {
 			restarts, started = state.Restarts, true
+			if err := c.crashServing(vm, crashing); err != nil {
+				return err
+			}
 		}
 		if active && state.Restarts > restarts {
 			// The app is briefly unavailable while it restarts.
@@ -271,6 +323,7 @@ func (c *checker) crashDuringSlowCheck() error {
 			return err
 		}
 	}
+	close(c.signals.start)
 	err = <-deployed
 	if err != nil {
 		return err
@@ -314,7 +367,7 @@ func (c *checker) waitForRevert(id string) error {
 		}
 		if state.Activation.SHA256 == id && state.Activation.State == "rolled_back" {
 			logs := strings.Join(state.Logs, "\n")
-			for _, want := range []string{"[" + id[:12] + "] ", "test crash after " + crashAfter, "crashed 3 times"} {
+			for _, want := range []string{"[" + id[:12] + "] ", "test crash on request", "crashed 3 times"} {
 				if !strings.Contains(logs, want) {
 					return fmt.Errorf("status logs do not contain %q", want)
 				}
@@ -344,8 +397,11 @@ func (c *checker) checkManagerRestart(vm *qemu.Machine) error {
 		return err
 	}
 	c.step("ok  first deploy is serving HTTPS")
-	bad, err := c.deploy("-X main.crashAfter=7s", healthPath)
+	bad, err := c.deploy("-X main.signal=crash", healthPath)
 	if err != nil {
+		return err
+	}
+	if err := c.crashServing(vm, bad); err != nil {
 		return err
 	}
 	err = vm.Wait(c.ctx, 40*time.Second, func() error {
@@ -362,6 +418,11 @@ func (c *checker) checkManagerRestart(vm *qemu.Machine) error {
 		return err
 	}
 	c.step("ok  manager restarted after the first app crash")
+	for range 2 {
+		if err := c.crashServing(vm, bad); err != nil {
+			return err
+		}
+	}
 	quiet := *c
 	quiet.log = io.Discard
 	err = vm.Wait(c.ctx, 45*time.Second, func() error {

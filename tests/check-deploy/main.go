@@ -49,19 +49,15 @@ const (
 	privateAddress = "10.99.0.15"
 	// The guest sees forwarded connections from this address.
 	qemuHost = "10.0.2.2"
-	// Keep waits short. A normal boot takes about 3s.
+	// Failure bounds only. QEMU reports readiness as soon as the API is listening.
 	bootTimeout  = 15 * time.Second
 	crashTimeout = 20 * time.Second
 	// GoHost gives the app 5s to stop and its log 2s to flush.
 	stopTimeout = 10 * time.Second
 	healthPath  = "/health"
 	// healthTimeout is how long a release has to pass its health check.
-	healthTimeout = "3s"
-	// One second was too short to observe the intended 404.
-	rejectHealthTimeout = "2s"
-	// The release must pass a 200ms health poll before crashing. At 500ms it
-	// had only one chance.
-	crashAfter = "1s"
+	healthTimeout       = "3s"
+	rejectHealthTimeout = "1s"
 )
 
 // The groups of checks that -check can name, beside the essential ones.
@@ -193,6 +189,7 @@ type checker struct {
 	nodeName string
 	// deployFrom is the node's deploy_from, when set.
 	deployFrom []string
+	signals    *appSignals
 	// Extended checks use a local TLS feed when updates is set.
 	feed     *feed
 	feedPort int
@@ -251,6 +248,11 @@ func run(ctx context.Context, image, keyList, unclaimed, volume string, groups m
 	c.step("Checking %s, built %s. The image itself is not changed.", image, info.ModTime().Format(time.DateTime))
 	if err := c.prepare(image); err != nil {
 		return err
+	}
+	if groups[groupRecovery] || groups[groupManager] {
+		c.signals = newAppSignals()
+		defer c.signals.server.Close()
+		defer c.signals.server.CloseClientConnections()
 	}
 	return c.scenario()
 }
@@ -375,7 +377,7 @@ func (c *checker) scenario() (err error) {
 	c.step("ok  app answered on the private address a new node was given")
 
 	// Leave a measurable gap before the replacement listens on a helper update.
-	second, err := c.deploy("-X main.startDelay=1s", healthPath)
+	second, err := c.deploy("-X main.startDelay=250ms", healthPath)
 	if err != nil {
 		return err
 	}
@@ -407,17 +409,21 @@ func (c *checker) scenario() (err error) {
 		if err != nil {
 			return err
 		}
-		current, err = c.checkRejectionAndRollback(second, first)
-		if err != nil {
-			return err
-		}
 	}
 
+	// Use the service checks above to cover the config expiry interval.
 	err = c.expectReleaseRoot()
 	if err != nil {
 		return err
 	}
 	c.step("ok  app read its config at startup, the config was then removed, and its root has no /proc or GoHost files")
+	if c.groups[groupRecovery] {
+		current, err = c.checkRejectionAndRollback(vm, second, first)
+		if err != nil {
+			return err
+		}
+	}
+
 	// The proxy reports how it runs on the console, so this costs no time.
 	err = expectConfinedProxy(vm.Console)
 	if err != nil {
@@ -622,6 +628,13 @@ func (c *checker) deploy(ldflags, health string) (string, error) {
 // buildRelease builds a new signed release and returns its ID.
 func (c *checker) buildRelease(ldflags, health string) (string, error) {
 	c.build++
+	if strings.Contains(ldflags, "-X main.signal=") {
+		file := filepath.Join(c.appDir, "signal.go")
+		if err := fixture.CopyFile(file, "tests/check-deploy/testdata/signal.go"); err != nil {
+			return "", err
+		}
+		defer os.Remove(file)
+	}
 	if err := c.configure(ldflags, health); err != nil {
 		return "", err
 	}
@@ -785,7 +798,9 @@ func (c *checker) expectReleaseRoot() error {
 		if time.Now().After(deadline) {
 			return fmt.Errorf("release root: the app has %q, want %q", home.Root, want)
 		}
-		time.Sleep(500 * time.Millisecond)
+		if err := c.pause(100 * time.Millisecond); err != nil {
+			return err
+		}
 	}
 }
 

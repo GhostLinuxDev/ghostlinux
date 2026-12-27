@@ -514,7 +514,7 @@ func TestRemoveDoesNotBlockRegistry(t *testing.T) {
 	case <-b.stopping:
 	case w := <-done:
 		t.Fatalf("removal failed: %s", w.Body)
-	case <-time.After(3 * time.Second):
+	case <-time.After(time.Second):
 		t.Fatal("stop did not start")
 	}
 	if !node.Services.mu.TryLock() {
@@ -533,7 +533,7 @@ func TestRemoveDoesNotBlockRegistry(t *testing.T) {
 		if w.Code != 200 {
 			t.Fatal(w.Body)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(time.Second):
 		t.Fatal("removal did not finish")
 	}
 }

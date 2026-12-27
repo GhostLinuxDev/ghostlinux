@@ -5,13 +5,14 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 )
 
-var build, exitAfter string
+var build, exitEarly string
 
 // Return "none" if no other workload is running, "denied" if isolated,
 // or the operations that unexpectedly succeeded.
@@ -83,13 +84,10 @@ func main() {
 		data = "absent"
 	}
 	fmt.Printf("sleeper %s uid=%d env=%d pid1=%s app=%s data=%s\n", build, os.Getuid(), len(os.Environ()), proc, access, data)
-	if exitAfter != "" {
-		delay, _ := time.ParseDuration(exitAfter)
-		time.Sleep(delay)
+	if exitEarly != "" {
 		os.Exit(1)
 	}
-	// An empty select would trigger Go's deadlock detector.
-	for {
-		time.Sleep(time.Hour)
-	}
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGTERM)
+	<-stop
 }

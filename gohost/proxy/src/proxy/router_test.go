@@ -68,7 +68,7 @@ func TestSwitchWhileServing(t *testing.T) {
 	go func() { done <- serve() }()
 	select {
 	case <-started:
-	case <-time.After(3 * time.Second):
+	case <-time.After(time.Second):
 		t.Fatal("no request")
 	}
 	publish(func(w http.ResponseWriter, req *http.Request) { io.WriteString(w, "new") })
@@ -90,7 +90,7 @@ func TestSwitchWhileServing(t *testing.T) {
 		if got := w.Body.String(); got != "old" {
 			t.Fatal(got)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(time.Second):
 		t.Fatal("request never returned")
 	}
 }

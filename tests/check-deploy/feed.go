@@ -238,7 +238,7 @@ func (c *checker) waitForUpdates(done func(nodeUpdates) bool) (nodeUpdates, erro
 				return last, nil
 			}
 		}
-		err = c.pause(time.Second)
+		err = c.pause(250 * time.Millisecond)
 		if err != nil {
 			return last, err
 		}
