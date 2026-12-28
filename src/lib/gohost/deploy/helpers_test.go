@@ -68,7 +68,7 @@ func helperIntent(t *testing.T, handler http.Handler, name string, request inten
 	return signedBody(t, testKey, request)
 }
 
-func TestHelperDeployAndRemove(t *testing.T) {
+func TestHelperDeploy(t *testing.T) {
 	node, handler, changed := helperNode(t)
 	upload := func(path string, binary, manifest []byte) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
@@ -165,36 +165,8 @@ func TestHelperDeployAndRemove(t *testing.T) {
 	if err != nil || fmt.Sprint(listed) != "[git]" {
 		t.Fatalf("the release's helpers: %v, %v", listed, err)
 	}
-	// The live app owns its verified dependencies even if the manifest disappears.
-	if err := os.Remove(filepath.Join(node.Root, "releases", appID, "manifest.json")); err != nil {
-		t.Fatal(err)
-	}
-	node.Services.RemoveHelper = func(name string, remove func() error) error {
-		if name == listed[0] {
-			return ErrHelperInUse
-		}
-		return remove()
-	}
-	removal := intent.Intent{App: "git", Kind: KindHelper, Remove: true}
-	w = call(t, handler, http.MethodDelete, base, helperIntent(t, handler, "git", removal))
-	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "helper_in_use") {
-		t.Fatalf("remove a helper in use: %d %s", w.Code, w.Body)
-	}
-	node.Services.RemoveHelper = func(_ string, remove func() error) error { return remove() }
-	w = call(t, handler, http.MethodDelete, base, helperIntent(t, handler, "git", removal))
-	if w.Code != http.StatusOK {
-		t.Fatalf("remove: %d %s", w.Code, w.Body)
-	}
-	_, err = os.Stat(filepath.Join(node.Services.Root, "git"))
-	if !os.IsNotExist(err) {
-		t.Fatalf("the helper's store is still there: %v", err)
-	}
-	if *changed != 1 {
-		t.Fatalf("a removal is no new release: changed %d times", *changed)
-	}
 }
 
-// A helper's release that changed on the disk is not selected.
 func TestHelperActivationChecksTheRelease(t *testing.T) {
 	ring := testKeyring(t, testPublic)
 	root := t.TempDir()

@@ -108,7 +108,7 @@ func newStore(ctx context.Context, apps *live.Apps, keyring *keys.Keyring, clock
 	}
 	store.Services = &deploy.Services{
 		Root: releaseMount + "/services", Keyring: keyring,
-		VolumeSpace: volumeSpace, RemoveHelper: apps.RemoveHelper,
+		VolumeSpace: volumeSpace,
 	}
 	store.Services.New = func(name, kind string, logs *logbuffer.Buffer) deploy.Service {
 		root := filepath.Join(store.Services.Root, name)

@@ -28,11 +28,8 @@ type Intent struct {
 	// App is the name of the service the host runs.
 	App string `json:"app"`
 	// Kind prevents reusing app intents for services or helpers.
-	Kind string `json:"kind,omitempty"`
-	// Release is empty for removal.
+	Kind    string `json:"kind,omitempty"`
 	Release string `json:"release"`
-	// Remove asks the host to stop a background service and delete it.
-	Remove bool `json:"remove,omitempty"`
 	// Config is ConfigHash of the config the release starts with.
 	Config string `json:"config"`
 	// Nonce binds the intent to one host and prevents replay.

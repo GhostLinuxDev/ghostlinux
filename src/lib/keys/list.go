@@ -13,7 +13,7 @@ import (
 const (
 	// ScopeRoot signs the next version of the list, and nothing else.
 	ScopeRoot = "root"
-	// ScopeDeploy deploys, rolls back, restarts and removes apps.
+	// ScopeDeploy deploys and restarts apps and services.
 	ScopeDeploy = "deploy"
 	// ScopeEnrol enrols nodes and signs their certificates.
 	ScopeEnrol = "enrol"

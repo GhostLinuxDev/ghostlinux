@@ -132,7 +132,7 @@ const KindService = apprelease.KindService
 // /helpers/<name> under its own UID.
 const KindHelper = apprelease.KindHelper
 
-// Serialize uploads, removals and system changes node-wide. Lock in order of
+// Serialize uploads and system changes node-wide. Lock in order of
 // uploading, Services.mu, then Server.mu. Never look up another store while
 // holding Server.mu.
 var uploading sync.Mutex

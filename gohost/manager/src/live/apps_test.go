@@ -257,32 +257,6 @@ func TestShutdownDuringHealthCheck(t *testing.T) {
 	}
 }
 
-func TestHelperRemoval(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		apps, _, _, _ := booted(t)
-		removed := 0
-		remove := func() error {
-			if apps.activation.TryLock() {
-				t.Fatal("app can switch during removal")
-			}
-			removed++
-			return nil
-		}
-		if err := apps.RemoveHelper("echoer", remove); err != deploy.ErrHelperInUse {
-			t.Fatalf("active dependency: %v", err)
-		}
-		apps.activation.Lock()
-		err := apps.RemoveHelper("other", remove)
-		apps.activation.Unlock()
-		if err != deploy.ErrBusy {
-			t.Fatalf("during activation: %v", err)
-		}
-		if err := apps.RemoveHelper("other", remove); err != nil || removed != 1 {
-			t.Fatalf("unused helper: %v, removals %d", err, removed)
-		}
-	})
-}
-
 func TestHelperReplacesTheActiveAppAfterHealthCheck(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		apps, l, first, _ := booted(t)

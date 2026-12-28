@@ -36,8 +36,6 @@ type Services struct {
 	Keyring *keys.Keyring
 	// New receives the store log so process output and release events share one history.
 	New func(name, kind string, logs *logbuffer.Buffer) Service
-	// RemoveHelper excludes app switches and checks the running app's dependencies.
-	RemoveHelper func(name string, remove func() error) error
 	// VolumeSpace reports usage for status.
 	VolumeSpace func(name string) (size, free int64, ok bool)
 

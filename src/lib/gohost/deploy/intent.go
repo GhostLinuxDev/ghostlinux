@@ -54,10 +54,6 @@ func (s *Server) readIntent(w http.ResponseWriter, r *http.Request) (verifiedInt
 // Services use the timeout as a settling period without a path. Helpers use the
 // same intent format. A zero duration means the request was rejected.
 func (s *Server) checkActivation(w http.ResponseWriter, signed intent.Intent) time.Duration {
-	if signed.Remove {
-		fail(w, 403, "intent", "deploy intent asks for a removal")
-		return 0
-	}
 	duration, err := time.ParseDuration(signed.HealthTimeout)
 	if s.Kind != "" {
 		if signed.HealthPath != "" || err != nil || duration <= 0 || duration > time.Minute {

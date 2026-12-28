@@ -17,7 +17,6 @@ type serviceStore struct {
 	// Under Services.mu, keep the store registered while a handler uses it,
 	// even before first upload.
 	requests int
-	removing bool
 	server   *Server
 	run      Service
 	// added orders the stores by when each was made.
@@ -105,17 +104,12 @@ func (s *Services) forgetEmpty() {
 
 var errOtherKind = errors.New("the name belongs to a store of another kind")
 
-var errStoreBusy = errors.New("service store is busy")
-
 // Empty stores adopt the requested kind. A blank kind accepts the existing one,
 // but explicit mismatches fail.
 func (s *Services) acquire(name, kind string, create bool) (*serviceStore, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if store := s.stores[name]; store != nil {
-		if store.removing {
-			return nil, errStoreBusy
-		}
 		if kind == "" || kind == store.server.Kind {
 			store.requests++
 			return store, nil
@@ -145,32 +139,8 @@ func (s *Services) release(store *serviceStore) {
 	store.requests--
 }
 
-// Block new handlers during removal. Caller holds a request and the upload lock.
-// Check activation under the store lock because it can outlive its request.
-func (s *Services) reserveRemoval(server *Server, nonce string) (*serviceStore, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	store := s.stores[server.App]
-	if store == nil || store.server != server || store.requests != 1 {
-		return nil, errStoreBusy
-	}
-	server.mu.Lock()
-	defer server.mu.Unlock()
-	if server.result.State == "activating" {
-		return nil, ErrBusy
-	}
-	if !server.useNonce(nonce) {
-		return nil, errNonce
-	}
-	store.removing = true
-	return store, nil
-}
-
-// A store being removed is unavailable. Caller holds Services.mu.
+// Caller holds Services.mu.
 func (store *serviceStore) current() string {
-	if store.removing {
-		return ""
-	}
 	store.server.mu.Lock()
 	defer store.server.mu.Unlock()
 	return store.server.running

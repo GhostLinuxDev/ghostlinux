@@ -27,7 +27,6 @@ type fakeService struct {
 	logs    *logbuffer.Buffer
 	mu      sync.Mutex
 	started []string
-	stopped bool
 	// fail makes activations fail.
 	fail error
 }
@@ -52,11 +51,7 @@ func (f *fakeService) Activate(id string, _ time.Duration, persist func() error)
 	return persist()
 }
 
-func (f *fakeService) Stop() {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.stopped = true
-}
+func (f *fakeService) Stop() {}
 
 func (f *fakeService) Restarts() uint64 { return 0 }
 
@@ -130,7 +125,7 @@ func serviceIntent(t *testing.T, handler http.Handler, name string, request inte
 	return signedBody(t, testKey, request)
 }
 
-func TestServiceDeployAndRemove(t *testing.T) {
+func TestServiceDeploy(t *testing.T) {
 	node, handler, fakes := serviceNode(t)
 	binary := []byte("the agent")
 	base := "/v1/services/agent"
@@ -169,11 +164,10 @@ func TestServiceDeployAndRemove(t *testing.T) {
 
 	activate := base + "/releases/" + id + "/activate"
 	valid := intent.Intent{App: "agent", Kind: KindService, Release: id, HealthTimeout: "1s"}
-	appKind, withHealth, longSettle, removal := valid, valid, valid, valid
+	appKind, withHealth, longSettle := valid, valid, valid
 	appKind.Kind = ""
 	withHealth.HealthPath = "/health"
 	longSettle.HealthTimeout = "2m"
-	removal.Remove = true
 	for _, test := range []struct {
 		name    string
 		request intent.Intent
@@ -182,7 +176,6 @@ func TestServiceDeployAndRemove(t *testing.T) {
 		{"app intent", appKind, http.StatusForbidden},
 		{"health path", withHealth, http.StatusBadRequest},
 		{"long settle", longSettle, http.StatusBadRequest},
-		{"removal", removal, http.StatusForbidden},
 	} {
 		w = call(t, handler, http.MethodPost, activate, serviceIntent(t, handler, "agent", test.request))
 		if w.Code != test.want {
@@ -214,24 +207,6 @@ func TestServiceDeployAndRemove(t *testing.T) {
 		t.Fatalf("node status does not name the service: %s", w.Body)
 	}
 
-	// Removal needs an intent that asks for it.
-	w = call(t, handler, http.MethodDelete, base, serviceIntent(t, handler, "agent", valid))
-	if w.Code != http.StatusForbidden || fakes["agent"].stopped {
-		t.Fatalf("removal without asking: %d %s", w.Code, w.Body)
-	}
-	removal.Release, removal.HealthTimeout = "", ""
-	w = call(t, handler, http.MethodDelete, base, serviceIntent(t, handler, "agent", removal))
-	if w.Code != http.StatusOK || !fakes["agent"].stopped {
-		t.Fatalf("removal: %d %s", w.Code, w.Body)
-	}
-	_, err := os.Stat(filepath.Join(node.Services.Root, "agent"))
-	if !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("store left after removal: %v", err)
-	}
-	w = call(t, handler, http.MethodGet, "/v1/status", "")
-	if !strings.Contains(w.Body.String(), `"services":{}`) {
-		t.Fatalf("node status after removal: %s", w.Body)
-	}
 }
 
 func TestFailedServiceActivationKeepsSelection(t *testing.T) {
@@ -508,60 +483,6 @@ func TestInFlightServiceCannotBeReplaced(t *testing.T) {
 	}
 	if _, err := s.acquire("worker", KindHelper, true); !errors.Is(err, errOtherKind) {
 		t.Fatalf("changed kind while in use: %v", err)
-	}
-}
-
-// Block name reuse during removal without delaying unrelated status requests.
-type blockingService struct {
-	fakeService
-	stopping chan struct{}
-	resume   chan struct{}
-}
-
-func (b *blockingService) Stop() {
-	close(b.stopping)
-	<-b.resume
-}
-
-func TestRemoveDoesNotBlockRegistry(t *testing.T) {
-	node, handler, _ := serviceNode(t)
-	b := &blockingService{stopping: make(chan struct{}), resume: make(chan struct{})}
-	unblock := sync.OnceFunc(func() { close(b.resume) })
-	defer unblock()
-	node.Services.New = func(name, kind string, _ *logbuffer.Buffer) Service { return b }
-	body := serviceIntent(t, handler, "agent", intent.Intent{App: "agent", Kind: KindService, Remove: true})
-	done := make(chan *httptest.ResponseRecorder, 1)
-	req := asClient(httptest.NewRequest("DELETE", "/v1/services/agent", strings.NewReader(body)), testKey)
-	go func() {
-		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, req)
-		done <- w
-	}()
-	select {
-	case <-b.stopping:
-	case w := <-done:
-		t.Fatalf("removal failed: %s", w.Body)
-	case <-time.After(time.Second):
-		t.Fatal("stop did not start")
-	}
-	if !node.Services.mu.TryLock() {
-		t.Fatal("stop holds registry lock")
-	}
-	node.Services.mu.Unlock()
-	for path, want := range map[string]int{"/v1/services/agent/status": 409, "/v1/services/other/status": 200} {
-		w := call(t, handler, "GET", path, "")
-		if w.Code != want {
-			t.Fatalf("%s: %d %s", path, w.Code, w.Body)
-		}
-	}
-	unblock()
-	select {
-	case w := <-done:
-		if w.Code != 200 {
-			t.Fatal(w.Body)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("removal did not finish")
 	}
 }
 

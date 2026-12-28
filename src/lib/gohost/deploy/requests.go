@@ -19,7 +19,7 @@ type requestLimit struct {
 var (
 	// Cover trust, settings, upgrade and restart operations.
 	limitTrust = requestLimit{2, 10}
-	// limitDeploy is for uploads, activations, rollbacks, config and removals.
+	// limitDeploy is for uploads, activations, and config.
 	limitDeploy = requestLimit{10, 60}
 	// limitRead is for what ghost reads once in a command.
 	limitRead = requestLimit{10, 60}
