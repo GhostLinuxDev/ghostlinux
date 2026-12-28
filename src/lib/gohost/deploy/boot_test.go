@@ -157,6 +157,30 @@ func TestDeployRecoversBadSelection(t *testing.T) {
 	}
 }
 
+func TestActivateNamedBootstrapRelease(t *testing.T) {
+	const id = "bootstrap-v1"
+	root := brokenStore(t, goodRelease+"\n"+id+"\n")
+	if err := os.Rename(filepath.Join(root, "releases", newRelease), filepath.Join(root, "releases", id)); err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{Root: root, App: "demo", Keyring: testKeyring(t, testPublic), Activate: succeed}
+	handler := s.Handler()
+	signed := signedIntent(t, s, id)
+	for _, bad := range []struct {
+		id   string
+		code int
+	}{{"another", http.StatusForbidden}, {"bad%2Fid", http.StatusBadRequest}} {
+		w := call(t, handler, http.MethodPost, "/v1/releases/"+bad.id+"/activate", signed)
+		if w.Code != bad.code {
+			t.Fatalf("target %s: %d %s", bad.id, w.Code, w.Body)
+		}
+	}
+	w := call(t, handler, http.MethodPost, "/v1/releases/"+id+"/activate", signed)
+	if w.Code != http.StatusAccepted || settled(t, handler).Current != id {
+		t.Fatalf("select bootstrap: %d %s", w.Code, w.Body)
+	}
+}
+
 func TestRollbackRecoversBadRelease(t *testing.T) {
 	root := brokenStore(t, brokenRelease+"\n"+goodRelease+"\n")
 	var checked string

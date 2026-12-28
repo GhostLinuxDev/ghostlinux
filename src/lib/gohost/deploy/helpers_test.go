@@ -246,10 +246,10 @@ func TestHelperRollbackHistory(t *testing.T) {
 		r.URL.Path = base + "/status"
 		handler.ServeHTTP(w, r)
 	})
-	selectRelease := func(path, id string) reply {
+	selectRelease := func(id string) reply {
 		t.Helper()
 		body := helperIntent(t, handler, "git", intent.Intent{App: "git", Kind: KindHelper, Release: id, HealthTimeout: "1s"})
-		w := call(t, handler, http.MethodPost, base+path, body)
+		w := call(t, handler, http.MethodPost, base+"/releases/"+id+"/activate", body)
 		if w.Code != http.StatusAccepted {
 			t.Fatalf("select: %d %s", w.Code, w.Body)
 		}
@@ -263,14 +263,14 @@ func TestHelperRollbackHistory(t *testing.T) {
 		if w.Code != http.StatusCreated {
 			t.Fatalf("upload: %d %s", w.Code, w.Body)
 		}
-		if got := selectRelease("/releases/"+id+"/activate", id); got.Current != id {
+		if got := selectRelease(id); got.Current != id {
 			t.Fatalf("activate: %+v", got)
 		}
 		return id
 	}
 	first := deploy([]byte("first"))
 	second := deploy([]byte("second"))
-	rolled := selectRelease("/rollback", first)
+	rolled := selectRelease(first)
 	if rolled.Current != first || rolled.Previous != second {
 		t.Fatalf("rollback: %+v", rolled)
 	}
@@ -278,7 +278,7 @@ func TestHelperRollbackHistory(t *testing.T) {
 
 	// Reverify even a previously selected helper. A corrupt target must stay inactive.
 	write(t, filepath.Join(node.Services.Root, "git", "releases", second, "app"), []byte("changed"))
-	failed := selectRelease("/rollback", second)
+	failed := selectRelease(second)
 	if failed.Current != first || failed.Activation.State != "rolled_back" {
 		t.Fatalf("failed rollback: %+v", failed)
 	}

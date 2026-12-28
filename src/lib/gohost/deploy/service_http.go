@@ -19,7 +19,7 @@ func (s *Services) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/services/{name}/status", s.node.limited(limitStatus, s.serve((*Server).status)))
 	mux.HandleFunc(listReleases, s.node.limited(limitRead, s.serve((*Server).list)))
 	mux.HandleFunc("PUT /v1/services/{name}/releases/{sha256}", s.node.limited(limitDeploy, s.serve((*Server).upload)))
-	mux.HandleFunc("POST /v1/services/{name}/releases/{sha256}/activate", s.node.limited(limitDeploy, s.serve((*Server).activate)))
+	mux.HandleFunc("POST /v1/services/{name}/releases/{id}/activate", s.node.limited(limitDeploy, s.serve((*Server).activate)))
 	mux.HandleFunc("POST /v1/services/{name}/rollback", s.node.limited(limitDeploy, s.serve((*Server).activate)))
 	mux.HandleFunc("DELETE /v1/services/{name}", s.node.limited(limitDeploy, s.serve(s.remove)))
 }

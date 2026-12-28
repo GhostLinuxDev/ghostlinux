@@ -9,14 +9,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 )
 
 func (s *Server) activate(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("sha256")
-	// Rollback takes its ID from the signed intent alone.
-	if id != "" && !digest.MatchString(id) {
-		fail(w, 400, "invalid_release", "expected a SHA-256 release ID")
+	id := r.PathValue("id")
+	// Legacy rollback requests carry the ID only in the signed intent.
+	if id != "" && !apprelease.ValidName(id) {
+		fail(w, 400, "invalid_release", "invalid release ID")
 		return
 	}
 	signed, ok := s.readIntent(w, r)
@@ -114,6 +115,10 @@ func (s *Server) beginActivation(w http.ResponseWriter, signed verifiedIntent, t
 	// An unusable release cannot be a rollback target.
 	if s.checkReleaseLayout(previous) != nil {
 		previous = ""
+	}
+	// Selecting the retained predecessor is a rollback, regardless of the client.
+	if id == previous {
+		action = "rollback"
 	}
 	keep := retainedReleases(id, s.running, previous)
 	s.startActivation(id, healthPath)
