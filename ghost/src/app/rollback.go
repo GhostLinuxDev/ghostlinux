@@ -46,7 +46,7 @@ func rollbackHost(dir string, app config.App, host string, options hosts.Options
 	case target == before.Previous || target == before.Current || target == before.Selected:
 		// A release reported by status can also be a named bootstrap release.
 	default:
-		target, err = client.ResolveReleasePrefix(ctx, target)
+		target, err = client.ResolveReleasePrefix(ctx, &before, target)
 		if err != nil {
 			return none, err
 		}

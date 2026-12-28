@@ -187,11 +187,11 @@ func deployTo(dir string, app config.App, host string, files nodeclient.ReleaseF
 		}
 	}
 
-	releases, err := client.Releases(ctx)
+	releases, err := client.Releases(ctx, &status)
 	if err != nil {
 		return status, err
 	}
-	hasRelease := slices.ContainsFunc(releases, func(r nodeclient.Release) bool { return r.SHA256 == release })
+	hasRelease := slices.Contains(releases, release)
 	path := "/v1/releases/" + release
 	if !hasRelease {
 		if err := client.Upload(ctx, path, files); err != nil {

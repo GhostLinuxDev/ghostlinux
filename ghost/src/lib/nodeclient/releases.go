@@ -13,31 +13,37 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 )
 
-// Release identifies a stored release. Named bootstrap releases have no SHA256.
-type Release struct {
-	ID     string `json:"id"`
-	SHA256 string `json:"sha256"`
-}
-
-// Releases lists the host's stored releases, including named bootstrap releases.
-func (client *Client) Releases(ctx context.Context) ([]Release, error) {
-	var list struct {
-		Releases []Release `json:"releases"`
+// Releases uses the status snapshot. Only older managers omit the list.
+func (client *Client) Releases(ctx context.Context, status *Status) ([]string, error) {
+	if status.Releases != nil {
+		return status.Releases, nil
 	}
-	err := client.Request(ctx, http.MethodGet, "/v1/releases", "", nil, &list)
-	return list.Releases, err
+	var list struct {
+		Releases []struct {
+			ID string `json:"id"`
+		} `json:"releases"`
+	}
+	if err := client.Request(ctx, http.MethodGet, "/v1/releases", "", nil, &list); err != nil {
+		return nil, err
+	}
+	ids := make([]string, len(list.Releases))
+	for i, release := range list.Releases {
+		ids[i] = release.ID
+	}
+	slices.Sort(ids)
+	return ids, nil
 }
 
 // Require the full ghost status prefix to avoid accidental matches.
 const minReleasePrefix = 12
 
 // ResolveReleasePrefix requires a unique match on the host.
-func (client *Client) ResolveReleasePrefix(ctx context.Context, prefix string) (string, error) {
+func (client *Client) ResolveReleasePrefix(ctx context.Context, status *Status, prefix string) (string, error) {
 	err := checkReleasePrefix(prefix)
 	if err != nil {
 		return "", err
 	}
-	releases, err := client.Releases(ctx)
+	releases, err := client.Releases(ctx, status)
 	if err != nil {
 		return "", err
 	}
@@ -56,11 +62,10 @@ func checkReleasePrefix(prefix string) error {
 }
 
 // matchRelease returns the one digest in releases that begins with prefix.
-func matchRelease(releases []Release, prefix string) (string, error) {
+func matchRelease(releases []string, prefix string) (string, error) {
 	var match string
-	for _, release := range releases {
-		id := release.SHA256
-		if strings.HasPrefix(id, prefix) {
+	for _, id := range releases {
+		if isDigest(id) && strings.HasPrefix(id, prefix) {
 			if match != "" {
 				return "", fmt.Errorf("release prefix %q is ambiguous", prefix)
 			}
@@ -84,15 +89,10 @@ func (client *Client) Inspect(ctx context.Context) (Status, error) {
 		return Status{}, err
 	}
 	status.Nonce = ""
-	releases, err := client.Releases(ctx)
+	status.Releases, err = client.Releases(ctx, &status)
 	if err != nil {
 		return Status{}, err
 	}
-	status.Releases = make([]string, 0, len(releases))
-	for _, r := range releases {
-		status.Releases = append(status.Releases, r.ID)
-	}
-	slices.Sort(status.Releases)
 	if client.Peer != nil {
 		status.CertificateExpires = &client.Peer.NotAfter
 	}

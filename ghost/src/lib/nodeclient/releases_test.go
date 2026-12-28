@@ -31,7 +31,7 @@ func TestReleasePrefix(t *testing.T) {
 		first := "a6df76c7f99a" + strings.Repeat("1", 52)
 		second := "a6df76c7f99a" + strings.Repeat("2", 52)
 		other := "594b13cc4cc0" + strings.Repeat("3", 52)
-		ids := []Release{{SHA256: first}, {SHA256: second}, {SHA256: other}, {ID: "bootstrap"}}
+		ids := []string{first, second, other, "bootstrap", "594b13cc4cc0-named"}
 
 		got, err := matchRelease(ids, "594b13cc4cc0")
 		if err != nil || got != other {

@@ -153,6 +153,23 @@ func TestTrustKey(t *testing.T) {
 	}
 }
 
+func TestInspectUsesStatusReleases(t *testing.T) {
+	for _, ids := range []string{`[]`, `["bootstrap"]`} {
+		transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.RequestURI() != "/v1/services/git/status?kind=helper" {
+				t.Fatalf("unexpected request %s", r.URL)
+			}
+			data := `{"app":"git","kind":"helper","nonce":"one-time","releases":` + ids + `}`
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(data))}, nil
+		})
+		client := Client{baseURL: "https://node.test", app: "git", kind: "helper", http: &http.Client{Transport: transport}}
+		status, err := client.Inspect(t.Context())
+		if err != nil || status.Releases == nil || status.Nonce != "" || (ids == "[]") != (len(status.Releases) == 0) {
+			t.Fatalf("inspect %s: %+v, %v", ids, status, err)
+		}
+	}
+}
+
 // Old nodes can still be inspected, including releases without a digest.
 func TestInspectOldNode(t *testing.T) {
 	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
