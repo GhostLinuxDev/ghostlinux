@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/logbuffer"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
@@ -65,7 +66,7 @@ type Server struct {
 	Claim    *Claim
 	Activate Activator
 	Restarts func() uint64
-	Logs     func() []string
+	Logs     *logbuffer.Buffer
 	// A missing Identity disables the identity API.
 	Identity Identity
 	// BootError says why the selected release did not start at boot.

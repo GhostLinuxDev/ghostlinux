@@ -91,12 +91,12 @@ func BenchmarkNodeStatus(b *testing.B) {
 
 func TestStatusSnapshot(t *testing.T) {
 	s := &Server{Root: t.TempDir(), Keyring: testKeyring(t)}
-	s.Logs = func() []string {
+	s.Restarts = func() uint64 {
 		if !s.mu.TryLock() {
-			t.Fatal("status collected logs under deployment lock")
+			t.Fatal("status collected restarts under deployment lock")
 		}
 		s.mu.Unlock()
-		return []string{}
+		return 0
 	}
 	s.status(httptest.NewRecorder(), httptest.NewRequest("GET", "/v1/status", nil))
 	if err := os.Mkdir(filepath.Join(s.Root, "services"), 0700); err != nil {

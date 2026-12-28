@@ -33,6 +33,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/claim/claimtest"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
 	hostapi "github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/deploy"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/logbuffer"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/identity"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
@@ -53,7 +54,7 @@ func TestEnrol(t *testing.T) {
 				return nil
 			},
 			Services: &hostapi.Services{Root: filepath.Join(store, "services"), Keyring: keyring,
-				New: func(string, string) hostapi.Service { return agent }}}
+				New: func(string, string, *logbuffer.Buffer) hostapi.Service { return agent }}}
 		serveNode(t, node, api, keyring.Client)
 		const address = "127.0.0.1:44678"
 
@@ -339,7 +340,7 @@ func TestEnrol(t *testing.T) {
 		api := &hostapi.Server{Root: store, Keyring: keyring, Identity: node, Updates: noUpdates,
 			Configure: func(settings.Node) error { return nil },
 			Services: &hostapi.Services{Root: filepath.Join(store, "services"), Keyring: keyring,
-				New: func(string, string) hostapi.Service { return &fakeService{} }}}
+				New: func(string, string, *logbuffer.Buffer) hostapi.Service { return &fakeService{} }}}
 		serveNode(t, node, api, keyring.Client)
 
 		app := config.App{Name: "demo", Secrets: filepath.Join(dir, "credentials"),

@@ -9,7 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/ghostlinuxdev/ghostlinux/gohost/manager/src/logbuffer"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/logbuffer"
 )
 
 func TestRunRestartsAndStops(t *testing.T) {

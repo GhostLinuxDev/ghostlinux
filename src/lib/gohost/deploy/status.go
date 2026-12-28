@@ -72,7 +72,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		result.Restarts = &n
 	}
 	if s.Logs != nil {
-		lines := s.Logs()
+		lines := s.Logs.Lines()
 		result.Logs = &lines
 	}
 	if s.Updates != nil {

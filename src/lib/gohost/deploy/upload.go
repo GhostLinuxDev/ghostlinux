@@ -53,6 +53,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	// Publish the streamed files only after verification.
 	dir, err := s.stageRelease()
 	if err != nil {
+		s.record(id, "could not stage upload")
 		log.Printf("GoHost deploy: stage %s release %s: %v", app, id, err)
 		fail(w, 500, "storage", "could not stage release")
 		return
@@ -60,11 +61,13 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	defer os.RemoveAll(dir)
 	files, ok := s.readRelease(w, r, dir, app, id)
 	if !ok {
+		s.record(id, "upload rejected")
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.checkReleaseLayout(id) == nil {
+		s.record(id, "upload verified, already stored")
 		w.WriteHeader(http.StatusOK)
 		return
 	}
@@ -75,6 +78,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	if s.Kind != "" {
 		err := s.makeRoom()
 		if err != nil {
+			s.record(id, "could not make room for upload")
 			log.Printf("GoHost deploy: make room for %s release %s: %v", s.App, id, err)
 			fail(w, 500, "storage", "could not remove the previous release")
 			return
@@ -82,10 +86,12 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	}
 	err = s.publishRelease(id, dir, files)
 	if err != nil {
+		s.record(id, "could not publish upload")
 		log.Printf("GoHost deploy: publish %s release %s: %v", app, id, err)
 		fail(w, 500, "storage", "could not stage release")
 		return
 	}
+	s.record(id, "upload verified and stored")
 	w.WriteHeader(http.StatusCreated)
 }
 

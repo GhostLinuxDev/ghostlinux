@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/logbuffer"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 )
 
@@ -21,7 +22,7 @@ func helperNode(t *testing.T) (*Server, http.Handler, *int) {
 	ring := testKeyring(t, testPublic)
 	changed := new(int)
 	services := &Services{Root: filepath.Join(t.TempDir(), "services"), Keyring: ring}
-	services.New = func(name, kind string) Service {
+	services.New = func(name, kind string, _ *logbuffer.Buffer) Service {
 		if kind != KindHelper {
 			return &fakeService{}
 		}
@@ -135,12 +136,11 @@ func TestHelperDeployAndRemove(t *testing.T) {
 	if status.Current != id || *changed != 1 {
 		t.Fatalf("after activation: %+v, changed %d times", status, *changed)
 	}
-	// A helper is no process: its status has no restarts and no output.
-	w = call(t, handler, http.MethodGet, base+"/status", "")
-	body := w.Body.String()
-	if !strings.Contains(body, `"kind":"helper"`) || strings.Contains(body, `"restarts"`) || strings.Contains(body, `"logs"`) {
-		t.Fatalf("helper status: %s", body)
+	// A helper reports release history without a supervised process.
+	if status.Kind != KindHelper || status.Restarts != nil {
+		t.Fatalf("helper status: %+v", status)
 	}
+	assertHistory(t, status.Logs, "upload rejected", "GoHost helper git "+id[:12]+": upload verified and stored", "activation started", "activation succeeded")
 	w = call(t, handler, http.MethodGet, "/v1/status", "")
 	if !strings.Contains(w.Body.String(), `"helpers":{"git":"`+id+`"}`) || !strings.Contains(w.Body.String(), `"services":{}`) {
 		t.Fatalf("node status does not list the helper: %s", w.Body)
@@ -149,6 +149,7 @@ func TestHelperDeployAndRemove(t *testing.T) {
 	// After a restart the store is a helper's again, from what is on the disk.
 	rebooted := &Services{Root: node.Services.Root, Keyring: node.Keyring, New: node.Services.New}
 	rebooted.Boot()
+	assertHistory(t, rebooted.stores["git"].server.Logs.Lines(), "verified at boot")
 	servicesRunning, helpersRunning := rebooted.current()
 	if helpersRunning["git"] != id || len(servicesRunning) != 0 || *changed != 1 {
 		t.Fatalf("after a restart: helpers %v, services %v, changed %d times",
@@ -237,4 +238,50 @@ func TestHelperActivationChecksTheRelease(t *testing.T) {
 	if err == nil {
 		t.Fatal("a changed release passed its check at boot")
 	}
+}
+
+func TestHelperRollbackHistory(t *testing.T) {
+	node, handler, _ := helperNode(t)
+	const base = "/v1/services/git"
+	status := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.URL.Path = base + "/status"
+		handler.ServeHTTP(w, r)
+	})
+	selectRelease := func(path, id string) reply {
+		t.Helper()
+		body := helperIntent(t, handler, "git", intent.Intent{App: "git", Kind: KindHelper, Release: id, HealthTimeout: "1s"})
+		w := call(t, handler, http.MethodPost, base+path, body)
+		if w.Code != http.StatusAccepted {
+			t.Fatalf("select: %d %s", w.Code, w.Body)
+		}
+		return settled(t, status)
+	}
+	deploy := func(binary []byte) string {
+		t.Helper()
+		manifest, id := manifestFor("git", KindHelper, binary)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, uploadRequest(t, base+"/releases/"+id+"?kind=helper", binary, manifest))
+		if w.Code != http.StatusCreated {
+			t.Fatalf("upload: %d %s", w.Code, w.Body)
+		}
+		if got := selectRelease("/releases/"+id+"/activate", id); got.Current != id {
+			t.Fatalf("activate: %+v", got)
+		}
+		return id
+	}
+	first := deploy([]byte("first"))
+	second := deploy([]byte("second"))
+	rolled := selectRelease("/rollback", first)
+	if rolled.Current != first || rolled.Previous != second {
+		t.Fatalf("rollback: %+v", rolled)
+	}
+	assertHistory(t, rolled.Logs, second[:12]+": activation succeeded", first[:12]+": rollback started", first[:12]+": rollback succeeded")
+
+	// Reverify even a previously selected helper. A corrupt target must stay inactive.
+	write(t, filepath.Join(node.Services.Root, "git", "releases", second, "app"), []byte("changed"))
+	failed := selectRelease("/rollback", second)
+	if failed.Current != first || failed.Activation.State != "rolled_back" {
+		t.Fatalf("failed rollback: %+v", failed)
+	}
+	assertHistory(t, failed.Logs, second[:12]+": rollback started", second[:12]+": rollback failed: verify release")
 }

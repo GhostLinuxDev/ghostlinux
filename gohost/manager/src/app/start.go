@@ -14,8 +14,8 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/gohost/manager/src/crashloop"
 	"github.com/ghostlinuxdev/ghostlinux/gohost/manager/src/live"
-	"github.com/ghostlinuxdev/ghostlinux/gohost/manager/src/logbuffer"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/deploy"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/logbuffer"
 	ipc "github.com/ghostlinuxdev/ghostlinux/src/lib/initcontact"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )

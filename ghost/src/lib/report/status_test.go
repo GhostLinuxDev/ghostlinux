@@ -131,6 +131,18 @@ func TestPrintStatus(t *testing.T) {
 	}
 }
 
+func TestHelperStatusShowsSelectionAndHistory(t *testing.T) {
+	const line = "GoHost helper git aaaaaaaaaaaa: activation succeeded"
+	status := nodeclient.Status{App: "git", Kind: "helper", Current: strings.Repeat("a", 64), Logs: []string{line}}
+	status.Activation.State = "active"
+	var out strings.Builder
+	PrintStatus(&out, View{Host: "production", Status: status})
+	got := out.String()
+	if !strings.Contains(got, "Selected:  aaaaaaaaaaaa") || !strings.Contains(got, "Recent logs:\n  "+line) || strings.Contains(got, "Running:") || strings.Contains(got, "restarts") {
+		t.Fatalf("helper status:\n%s", got)
+	}
+}
+
 // Problems must appear even without -v.
 func TestPrintStatusShowsProblems(t *testing.T) {
 	view := statusFixture()

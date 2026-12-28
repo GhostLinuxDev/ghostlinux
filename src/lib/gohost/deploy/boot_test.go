@@ -48,6 +48,9 @@ func brokenStore(t *testing.T, selection string) string {
 }
 
 type reply struct {
+	Logs         []string          `json:"logs"`
+	Restarts     *uint64           `json:"restarts"`
+	Kind         string            `json:"kind"`
 	KeyLists     map[string]uint64 `json:"key_lists"`
 	Trust        nodeTrust         `json:"trust"`
 	Current      string            `json:"current"`

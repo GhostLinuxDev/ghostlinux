@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/gohost/manager/src/crashloop"
-	"github.com/ghostlinuxdev/ghostlinux/gohost/manager/src/logbuffer"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/logbuffer"
 )
 
 // Supervisor runs one background service.

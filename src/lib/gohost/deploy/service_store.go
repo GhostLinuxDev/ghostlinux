@@ -3,11 +3,14 @@ package deploy
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"time"
+
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/logbuffer"
 )
 
 type serviceStore struct {
@@ -45,31 +48,39 @@ func storedKind(root, id string) string {
 }
 
 // add makes the store for a background service or a helper. The caller holds mu.
-func (s *Services) add(name, kind string, run Service, id string, bootErr error) *serviceStore {
+func (s *Services) add(name, kind string) *serviceStore {
 	if s.stores == nil {
 		s.stores = map[string]*serviceStore{}
 	}
+	logs := logbuffer.New(20) // One history per name, including service output.
+	run := s.New(name, kind, logs)
 	server := &Server{
-		owner: s,
-		Root:  filepath.Join(s.Root, name), App: name, Kind: kind, Keyring: s.Keyring,
+		owner: s, Root: filepath.Join(s.Root, name),
+		App: name, Kind: kind, Keyring: s.Keyring, Logs: logs,
 		Activate: func(id, _ string, settle time.Duration, _ Signer, persist func() error) error {
 			return run.Activate(id, settle, persist)
 		},
-
 		VolumeSpace: s.VolumeSpace,
 	}
-	// A helper is no process, so its status has no restarts and no output.
+	// Only a supervised process has a restart count.
 	if kind != KindHelper {
-		server.Restarts, server.Logs = run.Restarts, run.Logs
+		server.Restarts = run.Restarts
 	}
-	server.prepare(id, bootErr)
 	s.added++
 	store := &serviceStore{server: server, run: run, added: s.added}
 	s.stores[name] = store
 	return store
 }
 
-// Forgetting an empty store loses only its nonce.
+// record adds release events to the named store only. The app has its own log.
+func (s *Server) record(id, message string) {
+	if s.owner == nil {
+		return
+	}
+	fmt.Fprintf(s.Logs.Writer(""), "GoHost %s %s %.12s: %s\n", s.Kind, s.App, id, message)
+}
+
+// Forgetting an empty store discards its nonce and recent logs.
 func (s *Server) empty() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -125,7 +136,8 @@ func (s *Services) acquire(name, kind string) (*serviceStore, error) {
 		}
 		s.forgetEmpty()
 		id, err := Selected(filepath.Join(s.Root, name))
-		store = s.add(name, kind, s.New(name, kind), id, err)
+		store = s.add(name, kind)
+		store.server.prepare(id, err)
 	}
 	store.requests++
 	return store, nil

@@ -24,6 +24,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/deploykey"
 	hostapi "github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/deploy"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/logbuffer"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/identity"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
@@ -130,8 +131,6 @@ func (f *fakeService) Stop() { f.stopped = true }
 
 func (f *fakeService) Restarts() uint64 { return 0 }
 
-func (f *fakeService) Logs() []string { return nil }
-
 func served(t *testing.T, node *identity.Node) *x509.Certificate {
 	t.Helper()
 	certificate, err := node.GetCertificate(nil)
@@ -197,7 +196,7 @@ func enrolledNode(t *testing.T) *testNode {
 		// The app's releases start at once and stay healthy.
 		Activate: func(_, _ string, _ time.Duration, _ hostapi.Signer, persist func() error) error { return persist() },
 		Services: &hostapi.Services{Root: filepath.Join(store, "services"), Keyring: keyring,
-			New: func(string, string) hostapi.Service { return agent }}}
+			New: func(string, string, *logbuffer.Buffer) hostapi.Service { return agent }}}
 	serveNode(t, node, api, keyring.Client)
 
 	app := config.App{Name: "demo", Secrets: credentials,

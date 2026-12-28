@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/logbuffer"
 )
 
 func TestPruneOnlyAfterVerifiedActivation(t *testing.T) {
@@ -36,7 +38,8 @@ func TestPruneOnlyAfterVerifiedActivation(t *testing.T) {
 			return persist()
 		},
 	}
-	s.Logs = func() []string { return []string{"recent line"} }
+	s.Logs = logbuffer.New(1)
+	s.Logs.Writer("").Write([]byte("recent line\n"))
 	h := s.Handler()
 	status := httptest.NewRecorder()
 	h.ServeHTTP(status, httptest.NewRequest(http.MethodGet, "/v1/status", nil))

@@ -27,7 +27,11 @@ func (s *Server) activate(w http.ResponseWriter, r *http.Request) {
 		fail(w, 403, "intent", "deploy intent names another release")
 		return
 	}
-	s.beginActivation(w, signed)
+	action := "activation"
+	if id == "" {
+		action = "rollback"
+	}
+	s.beginActivation(w, signed, action)
 }
 
 // Caller holds mu. Hash the config a new activation would use.
@@ -49,7 +53,7 @@ func validHealth(path string, timeout time.Duration) bool {
 }
 
 // Accept each verified intent once and only for the pending config.
-func (s *Server) beginActivation(w http.ResponseWriter, signed verifiedIntent) {
+func (s *Server) beginActivation(w http.ResponseWriter, signed verifiedIntent, action string) {
 	id, healthPath := signed.Release, signed.HealthPath
 	// checkActivation has checked the timeout.
 	timeout, _ := time.ParseDuration(signed.HealthTimeout)
@@ -113,6 +117,7 @@ func (s *Server) beginActivation(w http.ResponseWriter, signed verifiedIntent) {
 	started := time.Now().UTC()
 	result := activation{SHA256: id, State: "activating", HealthPath: healthPath, StartedAt: &started}
 	s.result = result
+	s.record(id, action+" started")
 	go func() {
 		durable := false
 		err := s.Activate(id, healthPath, timeout, signed.signer, func() error {
@@ -140,6 +145,7 @@ func (s *Server) beginActivation(w http.ResponseWriter, signed verifiedIntent) {
 		finished := time.Now().UTC()
 		result.FinishedAt = &finished
 		if err != nil {
+			s.record(id, action+" failed: "+err.Error())
 			result.State, result.Error = "rolled_back", err.Error()
 			s.result = result
 			dropErr := s.dropStaged(stagedVolumeFile)
@@ -150,6 +156,7 @@ func (s *Server) beginActivation(w http.ResponseWriter, signed verifiedIntent) {
 		}
 		s.running, s.startupError = id, ""
 		result.State = "active"
+		s.record(id, action+" succeeded")
 		if durable {
 			if err := s.pruneReleases(keep); err != nil {
 				log.Printf("GoHost deploy: prune releases: %v", err)

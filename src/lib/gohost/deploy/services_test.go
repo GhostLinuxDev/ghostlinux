@@ -18,11 +18,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/logbuffer"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 )
 
 // fakeService records what the deploy API asks of a service.
 type fakeService struct {
+	logs    *logbuffer.Buffer
 	mu      sync.Mutex
 	started []string
 	stopped bool
@@ -40,6 +42,9 @@ func (f *fakeService) Start(id string) error {
 func (f *fakeService) Activate(id string, _ time.Duration, persist func() error) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.logs != nil {
+		fmt.Fprintln(f.logs.Writer("agent: "), "service line")
+	}
 	if f.fail != nil {
 		return f.fail
 	}
@@ -54,7 +59,6 @@ func (f *fakeService) Stop() {
 }
 
 func (f *fakeService) Restarts() uint64 { return 0 }
-func (f *fakeService) Logs() []string   { return []string{"service line"} }
 
 // manifestFor returns a release's manifest and ID.
 func manifestFor(app, kind string, binary []byte) ([]byte, string) {
@@ -95,8 +99,8 @@ func serviceNode(t *testing.T) (*Server, http.Handler, map[string]*fakeService) 
 	services := &Services{
 		Root:    filepath.Join(t.TempDir(), "services"),
 		Keyring: testKeyring(t, testPublic),
-		New: func(name, _ string) Service {
-			fake := &fakeService{}
+		New: func(name, _ string, logs *logbuffer.Buffer) Service {
+			fake := &fakeService{logs: logs}
 			fakes[name] = fake
 			return fake
 		},
@@ -193,7 +197,8 @@ func TestServiceDeployAndRemove(t *testing.T) {
 		handler.ServeHTTP(w, r)
 	})
 	status := settled(t, serviceStatus)
-	if status.Current != id || len(fakes["agent"].started) != 1 {
+	assertHistory(t, status.Logs, "GoHost service agent "+id[:12]+": upload verified and stored", "activation started", "agent: service line", "activation succeeded")
+	if status.Restarts == nil || status.Current != id || len(fakes["agent"].started) != 1 {
 		t.Fatalf("after activation: %+v, started %q", status, fakes["agent"].started)
 	}
 	w = call(t, handler, http.MethodGet, "/v1/status", "")
@@ -241,6 +246,7 @@ func TestFailedServiceActivationKeepsSelection(t *testing.T) {
 		r.URL.Path = base + "/status"
 		handler.ServeHTTP(w, r)
 	}))
+	assertHistory(t, status.Logs, "activation started", "activation failed: exited after 1s")
 	if status.Current != "" || status.Activation.State != "rolled_back" || !strings.Contains(status.Activation.Error, "exited") {
 		t.Fatalf("after a failed activation: %+v", status)
 	}
@@ -251,7 +257,7 @@ func TestFailedServiceActivationKeepsSelection(t *testing.T) {
 }
 
 func TestServicesNeedSettings(t *testing.T) {
-	services := &Services{Root: t.TempDir(), Keyring: testKeyring(t), New: func(string, string) Service { return &fakeService{} }}
+	services := &Services{Root: t.TempDir(), Keyring: testKeyring(t), New: func(string, string, *logbuffer.Buffer) Service { return &fakeService{} }}
 	node := &Server{Root: brokenStore(t, goodRelease+"\n\n"), Keyring: services.Keyring, Services: services}
 	w := call(t, node.Handler(), http.MethodGet, "/v1/services/agent/status", "")
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "not_set_up") {
@@ -270,7 +276,7 @@ func TestServicesBoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	fakes := map[string]*fakeService{}
-	services := &Services{Root: root, Keyring: testKeyring(t, testPublic), New: func(name, _ string) Service {
+	services := &Services{Root: root, Keyring: testKeyring(t, testPublic), New: func(name, _ string, _ *logbuffer.Buffer) Service {
 		fakes[name] = &fakeService{}
 		return fakes[name]
 	}}
@@ -501,7 +507,7 @@ func TestRemoveDoesNotBlockRegistry(t *testing.T) {
 	b := &blockingService{stopping: make(chan struct{}), resume: make(chan struct{})}
 	unblock := sync.OnceFunc(func() { close(b.resume) })
 	defer unblock()
-	node.Services.New = func(name, kind string) Service { return b }
+	node.Services.New = func(name, kind string, _ *logbuffer.Buffer) Service { return b }
 	body := serviceIntent(t, handler, "agent", intent.Intent{App: "agent", Kind: KindService, Remove: true})
 	done := make(chan *httptest.ResponseRecorder, 1)
 	req := asClient(httptest.NewRequest("DELETE", "/v1/services/agent", strings.NewReader(body)), testKey)
@@ -553,5 +559,18 @@ func TestVolumeSpaceOutsideStoreLock(t *testing.T) {
 	w := call(t, handler, "GET", "/v1/status", "")
 	if !called || w.Code != 200 || !strings.Contains(w.Body.String(), `"free":80`) {
 		t.Fatal(w.Body)
+	}
+}
+
+// Match lifecycle messages in order, allowing process output between them.
+func assertHistory(t *testing.T, lines []string, want ...string) {
+	t.Helper()
+	for _, line := range lines {
+		if len(want) > 0 && strings.Contains(line, want[0]) {
+			want = want[1:]
+		}
+	}
+	if len(want) > 0 {
+		t.Fatalf("missing %q in %q", want[0], lines)
 	}
 }

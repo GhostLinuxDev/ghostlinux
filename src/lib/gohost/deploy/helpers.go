@@ -83,4 +83,3 @@ func (h *helper) Activate(id string, _ time.Duration, persist func() error) erro
 
 func (h *helper) Stop()            {}
 func (h *helper) Restarts() uint64 { return 0 }
-func (h *helper) Logs() []string   { return nil }

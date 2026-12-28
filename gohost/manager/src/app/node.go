@@ -14,10 +14,10 @@ import (
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/gohost/manager/src/live"
-	"github.com/ghostlinuxdev/ghostlinux/gohost/manager/src/logbuffer"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/confinement"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/events"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/logbuffer"
 	ipc "github.com/ghostlinuxdev/ghostlinux/src/lib/initcontact"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
@@ -96,7 +96,7 @@ func newStore(ctx context.Context, apps *live.Apps, keyring *keys.Keyring, clock
 		Configure:     applySettings,
 		Activate:      apps.Activate,
 		Restarts:      apps.Restarts,
-		Logs:          recentLogs.Lines,
+		Logs:          recentLogs,
 		Relaxed:       relaxedLimits,
 		VolumeSpace:   volumeSpace,
 		Boot:          &clock.times,
@@ -107,7 +107,7 @@ func newStore(ctx context.Context, apps *live.Apps, keyring *keys.Keyring, clock
 		KernelRelease: kernelRelease(),
 	}
 	store.Services = &deploy.Services{Root: releaseMount + "/services", Keyring: keyring, VolumeSpace: volumeSpace}
-	store.Services.New = func(name, kind string) deploy.Service {
+	store.Services.New = func(name, kind string, logs *logbuffer.Buffer) deploy.Service {
 		// A helper is kept among the services and never run.
 		if kind == deploy.KindHelper {
 			trust := deploy.Trust{App: name, Kind: deploy.KindHelper, Keyring: keyring}
@@ -115,7 +115,7 @@ func newStore(ctx context.Context, apps *live.Apps, keyring *keys.Keyring, clock
 				return apps.ActivateHelper(name, id, persist)
 			})
 		}
-		return NewService(ctx, name, keyring)
+		return NewService(ctx, name, keyring, logs)
 	}
 	return store
 }

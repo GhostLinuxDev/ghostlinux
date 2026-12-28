@@ -10,14 +10,11 @@ import (
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/gohost/manager/src/agent"
-	"github.com/ghostlinuxdev/ghostlinux/gohost/manager/src/logbuffer"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/deploy"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/logbuffer"
 	ipc "github.com/ghostlinuxdev/ghostlinux/src/lib/initcontact"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
-
-// serviceLogLines is how many of a service's lines ghost status shows.
-const serviceLogLines = 20
 
 // Services have their own UID, mount namespace and empty environment but share the
 // host's /proc. They have no port or health path and restart with backoff.
@@ -36,9 +33,9 @@ type service struct {
 	done   chan struct{}
 }
 
-func NewService(ctx context.Context, name string, keyring *keys.Keyring) *service {
+func NewService(ctx context.Context, name string, keyring *keys.Keyring, logs *logbuffer.Buffer) *service {
 	return &service{
-		name: name, ctx: ctx, tail: logbuffer.New(serviceLogLines),
+		name: name, ctx: ctx, tail: logs,
 		trust: deploy.Trust{App: name, Kind: deploy.KindService, Keyring: keyring},
 	}
 }
@@ -109,8 +106,6 @@ func (s *service) Stop() {
 }
 
 func (s *service) Restarts() uint64 { return s.restarts.Load() }
-
-func (s *service) Logs() []string { return s.tail.Lines() }
 
 // The caller holds mu with no service running.
 func (s *service) run(id string, launch chan<- error) {

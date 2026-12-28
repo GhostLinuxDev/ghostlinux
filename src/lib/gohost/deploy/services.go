@@ -10,22 +10,20 @@ import (
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/logbuffer"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
-// Service runs one background service's releases. GoHost implements it.
+// Service manages the selection of a background service or an app-invoked helper.
 type Service interface {
-	// Start verifies and supervises id without waiting for it to settle.
+	// Start verifies id at boot. Only background services start a process.
 	Start(id string) error
-	// Activate restores the previous release unless id survives settle and
-	// persist succeeds.
+	// Activate checks the replacement before committing the selection.
 	Activate(id string, settle time.Duration, persist func() error) error
 	// Stop stops the service and waits for it to exit.
 	Stop()
 	// Restarts counts restarts of the running release since it started.
 	Restarts() uint64
-	// Logs returns the service's last lines of output.
-	Logs() []string
 }
 
 // Services manages stores under /v1/services/{name} for background services and
@@ -36,8 +34,8 @@ type Services struct {
 	Root string
 	// Keyring is the node's keyring, shared by every store.
 	Keyring *keys.Keyring
-	// New returns an idle service or helper.
-	New func(name, kind string) Service
+	// New receives the store log so process output and release events share one history.
+	New func(name, kind string, logs *logbuffer.Buffer) Service
 	// VolumeSpace is each background service's store's, for status.
 	VolumeSpace func(name string) (size, free int64, ok bool)
 
@@ -70,7 +68,7 @@ func (s *Services) Boot() {
 		root := filepath.Join(s.Root, name)
 		id, bootErr := Selected(root)
 		kind := storedKind(root, id)
-		run := s.New(name, kind)
+		store := s.add(name, kind)
 		if bootErr == nil {
 			if kind == KindHelper {
 				// A helper never starts: Start only checks its release.
@@ -78,12 +76,16 @@ func (s *Services) Boot() {
 			} else {
 				log.Printf("GoHost services: starting %s %s release %s", kind, name, id)
 			}
-			bootErr = run.Start(id)
+			bootErr = store.run.Start(id)
+			if bootErr == nil {
+				store.server.record(id, "verified at boot")
+			}
 		}
 		if bootErr != nil && !errors.Is(bootErr, ErrNoRelease) {
+			store.server.record(id, "unavailable at boot: "+bootErr.Error())
 			log.Printf("GoHost services: %s %s unavailable: %v", kind, name, bootErr)
 		}
-		s.add(name, kind, run, id, bootErr)
+		store.server.prepare(id, bootErr)
 	}
 }
 

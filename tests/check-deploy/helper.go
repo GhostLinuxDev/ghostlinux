@@ -28,9 +28,10 @@ func (c *checker) expectHelperStored() error {
 	if err != nil {
 		return err
 	}
-	if state.Kind != "helper" || state.Current != c.helperRelease || state.Activation.State != "active" || len(state.Logs) != 0 {
-		return fmt.Errorf("helper status: kind %q, current %q, state %q, %d lines of output; want a helper with %q active and no output",
-			state.Kind, state.Current, state.Activation.State, len(state.Logs), c.helperRelease)
+	want := fmt.Sprintf("GoHost helper %s %.12s: activation succeeded", helperName, c.helperRelease)
+	if state.Kind != "helper" || state.Current != c.helperRelease || state.Activation.State != "active" || !slicesContain(state.Logs, want) {
+		return fmt.Errorf("helper status: kind %q, current %q, state %q, logs %q; want a helper with %q active and its activation logged",
+			state.Kind, state.Current, state.Activation.State, state.Logs, c.helperRelease)
 	}
 	node, err := c.status()
 	if err != nil {
