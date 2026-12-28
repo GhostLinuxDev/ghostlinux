@@ -1,8 +1,13 @@
 package nodeclient
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 )
 
 func TestReleasePrefix(t *testing.T) {
@@ -45,4 +50,36 @@ func TestReleasePrefix(t *testing.T) {
 			t.Errorf("a prefix of no release gave %v", err)
 		}
 	})
+}
+
+func TestActivateNamedRelease(t *testing.T) {
+	const activate = "/v1/services/git/releases/bootstrap/activate?kind=helper"
+	const rollback = "/v1/services/git/rollback?kind=helper"
+	for _, test := range []struct {
+		code    string
+		want    []string
+		wantErr bool
+	}{
+		{"", []string{activate}, false},
+		{"invalid_release", []string{activate, rollback}, false},
+		{"invalid_health", []string{activate}, true},
+	} {
+		var paths []string
+		transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			paths = append(paths, r.URL.RequestURI())
+			w := httptest.NewRecorder()
+			if test.code != "" && len(paths) == 1 {
+				w.WriteHeader(http.StatusBadRequest)
+				w.WriteString(`{"code":"` + test.code + `","error":"rejected"}`)
+			} else {
+				w.WriteHeader(http.StatusAccepted)
+			}
+			return w.Result(), nil
+		})
+		client := Client{baseURL: "https://node.test", app: "git", kind: "helper", http: &http.Client{Transport: transport}}
+		err := client.Activate(t.Context(), "bootstrap", intent.Signed{})
+		if (err != nil) != test.wantErr || !slices.Equal(paths, test.want) {
+			t.Errorf("%q: paths %v, error %v", test.code, paths, err)
+		}
+	}
 }

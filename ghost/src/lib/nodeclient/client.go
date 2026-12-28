@@ -202,9 +202,9 @@ func (client *Client) Request(ctx context.Context, method, path, contentType str
 			Code  string `json:"code"`
 		}
 		if json.Unmarshal(data, &failure) == nil && failure.Error != "" {
-			return StatusError{resp.StatusCode, fmt.Sprintf("%s %s: %s: %s", method, path, resp.Status, strings.TrimSpace(failure.Error))}
+			return StatusError{Status: resp.StatusCode, code: failure.Code, message: fmt.Sprintf("%s %s: %s: %s", method, path, resp.Status, strings.TrimSpace(failure.Error))}
 		}
-		return StatusError{resp.StatusCode, fmt.Sprintf("%s %s: %s", method, path, resp.Status)}
+		return StatusError{Status: resp.StatusCode, message: fmt.Sprintf("%s %s: %s", method, path, resp.Status)}
 	}
 	if result == nil {
 		return nil
@@ -218,6 +218,7 @@ func (client *Client) Request(ctx context.Context, method, path, contentType str
 // StatusError preserves the host's HTTP status and error response.
 type StatusError struct {
 	Status  int
+	code    string
 	message string
 }
 

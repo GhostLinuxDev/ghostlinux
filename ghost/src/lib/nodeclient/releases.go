@@ -2,11 +2,15 @@ package nodeclient
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 )
 
 // Release identifies a stored release. Named bootstrap releases have no SHA256.
@@ -93,6 +97,24 @@ func (client *Client) Inspect(ctx context.Context) (Status, error) {
 		status.CertificateExpires = &client.Peer.NotAfter
 	}
 	return status, nil
+}
+
+// Activate selects a stored release for both deploy and rollback.
+func (client *Client) Activate(ctx context.Context, id string, signed intent.Signed) error {
+	if !apprelease.ValidName(id) {
+		return fmt.Errorf("invalid release ID %q", id)
+	}
+	err := client.RequestJSON(ctx, http.MethodPost, "/v1/releases/"+id+"/activate", signed, nil)
+	// Older managers reject named bootstrap IDs before consuming the nonce.
+	failure, ok := errors.AsType[StatusError](err)
+	if ok && failure.Status == http.StatusBadRequest && failure.code == "invalid_release" && !isDigest(id) {
+		return client.RequestJSON(ctx, http.MethodPost, "/v1/rollback", signed, nil)
+	}
+	return err
+}
+
+func isDigest(id string) bool {
+	return len(id) == 64 && strings.TrimLeft(id, "0123456789abcdef") == ""
 }
 
 // ActivationPoll sets the regular interval. Probe immediately for failures, then

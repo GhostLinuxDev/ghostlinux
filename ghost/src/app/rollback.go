@@ -2,7 +2,6 @@ package app
 
 import (
 	"fmt"
-	"net/http"
 	"os"
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/appbuild"
@@ -74,7 +73,7 @@ func rollbackHost(dir string, app config.App, host string, options hosts.Options
 	if err != nil {
 		return none, err
 	}
-	err = client.RequestJSON(ctx, http.MethodPost, "/v1/rollback", request, nil)
+	err = client.Activate(ctx, target, request)
 	if err != nil {
 		return none, err
 	}

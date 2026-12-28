@@ -126,7 +126,7 @@ func TestDeploy(t *testing.T) {
 				}
 				activated.Store(true)
 				w.WriteHeader(http.StatusAccepted)
-			case "POST /v1/rollback":
+			case "POST /v1/releases/v1/activate":
 				if !authorized(r, "v1") {
 					http.Error(w, "invalid rollback target", http.StatusBadRequest)
 					return
