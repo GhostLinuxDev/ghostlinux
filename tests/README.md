@@ -25,7 +25,7 @@ Run `make image` first. The deploy and multi-node checks need a private image bu
 | `make check-recovery` | Runs the deploy checks plus rejected releases, rollback, crash recovery, interrupted uploads and power loss. |
 | `make check-claim` | Claims a fresh node with its console code and checks that missing and incorrect codes fail. |
 | `make check-nodes` | Deploys one app to two nodes and checks that one keeps serving while the other restarts. |
-| `make check-rotate` | Rotates root, deploy and node keys on two nodes. Checks that retired keys and old lists are rejected, including after rollback and restart. |
+| `make check-rotate` | Rotates root and deploy keys on two nodes and checks that both retain their node keys. Checks that retired keys and old lists are rejected, including after rollback and restart. |
 | `make check-git` | Deploys GhostGit and its Git helper with a volume, then checks pushes, clones and access permissions over HTTPS. |
 
 ## Run a group

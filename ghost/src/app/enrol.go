@@ -40,9 +40,6 @@ func runEnrol(dir string, app config.App, options hosts.Options, enrolment enrol
 	if options.Timeout <= 0 {
 		return exit.Usage(fmt.Errorf("--timeout must be positive"))
 	}
-	if enrolment.rekey && (enrolment.code != "" || enrolment.fingerprint != "") {
-		return exit.Usage(errors.New("--rekey is for a host already enrolled, so it takes no --code or --fingerprint"))
-	}
 	if enrolment.code != "" {
 		_, _, err := claim.Split(enrolment.code)
 		if err != nil {
@@ -73,9 +70,6 @@ func runEnrol(dir string, app config.App, options hosts.Options, enrolment enrol
 	status, err := client.Status(ctx)
 	pinned := ""
 	if unverified, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
-		if enrolment.rekey {
-			return fmt.Errorf("%s cannot be verified, so it cannot be rekeyed: run ghost enrol without --rekey first: %w", host, err)
-		}
 		pinned, err = presentedFingerprint(unverified, enrolment.fingerprint)
 		if err != nil {
 			return err
@@ -96,13 +90,9 @@ func runEnrol(dir string, app config.App, options hosts.Options, enrolment enrol
 		return fmt.Errorf("target serves app %q; expected %q", status.App, app.Name)
 	}
 
-	previous := ""
-	if client.Peer != nil {
-		previous = identity.Fingerprint(client.Peer.PublicKey)
-	}
 	installed, err := issuer.Install(ctx, client, nodecert.InstallOptions{
 		App: app.Name, Address: target.Address, Nonce: status.Nonce,
-		ExtraNames: enrolment.names, Pinned: pinned, Rekey: enrolment.rekey,
+		ExtraNames: enrolment.names, Pinned: pinned,
 		Force: enrolment.force, Settings: node,
 	})
 	if err != nil {
@@ -131,19 +121,12 @@ func runEnrol(dir string, app config.App, options hosts.Options, enrolment enrol
 		result := map[string]any{
 			"host": host, "fingerprint": installed.Fingerprint, "names": installed.Names, "expires": installed.Certificate.NotAfter, "settings": installed.Settings,
 		}
-		if enrolment.rekey {
-			result["previous_fingerprint"] = previous
-		}
 		if given != nil {
 			result["key_list"] = given
 		}
 		return json.NewEncoder(os.Stdout).Encode(result)
 	}
-	if enrolment.rekey {
-		fmt.Printf("%s switched from node key %s to %s, and deleted the old key\n", host, previous, installed.Fingerprint)
-	} else {
-		fmt.Printf("%s is enrolled: node key %s\n", host, installed.Fingerprint)
-	}
+	fmt.Printf("%s is enrolled: node key %s\n", host, installed.Fingerprint)
 	if given != nil {
 		fmt.Printf("It holds version %d of the %s key list, and trusts only the keys in it.\n", given.Version, given.Name)
 	}
@@ -164,8 +147,6 @@ type enrolOptions struct {
 	fingerprint string
 	// code comes from the console of a node without roots.
 	code string
-	// rekey rotates an enrolled node's key and certificate.
-	rekey bool
 	// force allows deploy_from to exclude the caller.
 	force bool
 }

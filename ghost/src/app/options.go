@@ -74,7 +74,6 @@ func readOptions(command string, args []string) (commandLine, error) {
 		hostFlags(flags, &line.hosts, time.Minute)
 		flags.StringVar(&line.enrol.names, "names", "", "more names or addresses for the certificate, separated by commas")
 		flags.StringVar(&line.enrol.fingerprint, "fingerprint", "", "the node key fingerprint from the host's console, for a host not yet enrolled")
-		flags.BoolVar(&line.enrol.rekey, "rekey", false, "have an enrolled host make a new node key and switch to it")
 		flags.BoolVar(&line.enrol.force, "force", false, "send settings whose deploy_from leaves out the address ghost connects from")
 		flags.StringVar(&line.enrol.code, "code", "", "the claim code from the console of a node that holds no roots, to claim it")
 	case "root", "keys":

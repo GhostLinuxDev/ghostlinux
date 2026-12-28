@@ -1,5 +1,5 @@
 // Command check-rotate claims two QEMU nodes with temporary credentials and
-// rotates deploy keys, roots and node keys. It checks revocation, rejects stale
+// rotates deploy keys and roots. It checks revocation, rejects stale
 // lists and verifies trust across rollback and restart. Run from the repository
 // root.
 package main
@@ -227,35 +227,34 @@ func (c *checker) overlap() error {
 	return nil
 }
 
-// Use B to certify fresh node keys.
+// Deploy with B to renew the certificates without changing either node key.
 func (c *checker) switchKeys() error {
+	before := make(map[*node]string)
+	for _, n := range c.nodes() {
+		status, err := c.status(n)
+		if err != nil {
+			return err
+		}
+		before[n] = status.Trust.NodeKey
+	}
 	err := c.useDeployKey(c.keyB)
 	if err != nil {
 		return err
 	}
-	for _, n := range c.nodes() {
-		before, err := c.status(n)
-		if err != nil {
-			return err
-		}
-		_, err = c.run(c.app, "enrol", "--host", n.name, "--rekey", "--json")
-		if err != nil {
-			return err
-		}
-		after, err := c.expectTrust(n, 3, []string{c.root1, c.root2}, c.keyB)
-		if err != nil {
-			return err
-		}
-		if after.Trust.NodeKey == "" || after.Trust.NodeKey == before.Trust.NodeKey {
-			return fmt.Errorf("%s kept node key %s through a rekey", n.name, before.Trust.NodeKey)
-		}
-	}
-	c.step("ok  switch: ghost uses deploy key B, and each node made a new key, with a certificate B signed")
 	_, err = c.deploy()
 	if err != nil {
 		return err
 	}
-	c.step("ok  deployed with deploy key B")
+	for _, n := range c.nodes() {
+		after, err := c.expectTrust(n, 3, []string{c.root1, c.root2}, c.keyB)
+		if err != nil {
+			return err
+		}
+		if after.Trust.NodeKey == "" || after.Trust.NodeKey != before[n] {
+			return fmt.Errorf("%s did not retain its node key after deploy key rotation", n.name)
+		}
+	}
+	c.step("ok  deployed with B. Both nodes kept their keys and now serve certificates signed by B")
 	return nil
 }
 
@@ -298,7 +297,7 @@ func (c *checker) refusals() error {
 			return err
 		}
 	}
-	c.step("ok  both nodes refuse deploy key A for status, rekey, restart, settings and key lists")
+	c.step("ok  both nodes refuse deploy key A for status, identity, restart, settings and key lists")
 
 	// Replay the list to confirm access without changing state.
 	for _, n := range c.nodes() {

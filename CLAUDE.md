@@ -20,7 +20,7 @@
 - After changing gohost code `make image` and `make check-deploy`
 - On a change to gohost boot, GRUB, upgrades or the update client, also recommend `make check-upgrade`; to activation or uploads `make check-recovery`; to claiming `make check-claim`. Recommend `make check-deploy-extended`, which also runs `make check-nodes` and `make check-rotate`, only for a large change across these.
 - If node settings change also recommend `make check-nodes`
-- On a change to keys, key lists, roots, node certificates or `ghost enrol --rekey`, also recommend `make check-rotate`.
+- On a change to keys, key lists, roots or node certificates, also recommend `make check-rotate`.
 - On a change to early boot or networking, also recommend `make check` and `make check-dhcp`, which boot the initramfs with no disk.
 - `make check-all` runs every check above in turn and is slow: recommend it only when asked or before a release.
 - After code changes run tests with `go test ./...`

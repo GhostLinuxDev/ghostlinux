@@ -27,7 +27,6 @@ Commands:
               then points the testing channel at it.
               ghost release promote <channel> <version> points a channel at a published release.
   enrol       Sign a certificate for a host's own key, or renew it. It needs --host.
-              With --rekey the host makes a new key and switches to it.
   build       Run make ghost-build, which must write a static Linux executable to bin/app,
               and sign its release manifest.
   deploy      Upload a signed release and activate it on GoHost.

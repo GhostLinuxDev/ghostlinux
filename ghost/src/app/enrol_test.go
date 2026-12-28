@@ -125,25 +125,8 @@ func TestEnrol(t *testing.T) {
 			t.Fatalf("asked for a passphrase %d times with the variable set and a plain deploy key", *asked)
 		}
 
-		// --rekey is only for a host already enrolled, and takes no code.
-		err = runEnrol(dir, app, options, enrolOptions{rekey: true, fingerprint: node.Fingerprint()})
-		if exit.Code(err) != exit.CodeUsage {
-			t.Fatalf("rekey with a fingerprint: %v", err)
-		}
-		oldKey := node.Fingerprint()
-		err = runEnrol(dir, app, options, enrolOptions{rekey: true})
-		if err != nil {
-			t.Fatalf("rekey: %v", err)
-		}
-		served, err = node.GetCertificate(nil)
-		testutil.NoError(t, err)
-		if node.Fingerprint() == oldKey || identity.Fingerprint(served.Leaf.PublicKey) != node.Fingerprint() ||
-			len(served.Leaf.DNSNames) != 1 || served.Leaf.DNSNames[0] != "node.example.com" || len(configured) != 1 {
-			t.Fatalf("after a rekey: key %s was %s, names %v, configured %d", node.Fingerprint(), oldKey, served.Leaf.DNSNames, len(configured))
-		}
-		err = runStatus(dir, app, options)
-		if err != nil {
-			t.Fatalf("status after a rekey: %v", err)
+		if identity.Fingerprint(served.Leaf.PublicKey) != identity.Fingerprint(first.PublicKey) {
+			t.Fatal("renewal changed the node key")
 		}
 
 		// A deploy leaves a certificate in the first half of its life alone.
@@ -338,6 +321,8 @@ func TestEnrol(t *testing.T) {
 		})
 		testutil.NoError(t, err)
 		api := &hostapi.Server{Root: store, Keyring: keyring, Identity: node, Updates: noUpdates,
+			// This test sends several key lists in one minute.
+			Relaxed:   func() bool { return true },
 			Configure: func(settings.Node) error { return nil },
 			Services: &hostapi.Services{Root: filepath.Join(store, "services"), Keyring: keyring,
 				New: func(string, string, *logbuffer.Buffer) hostapi.Service { return &fakeService{} }}}
@@ -396,6 +381,28 @@ func TestEnrol(t *testing.T) {
 		_, err = client.PutKeyList(ctx, nodeclient.KeyListRequest{List: mustEnvelope(t, secrets), Roots: []keys.PublicKey{ci}, Scopes: keys.OperatorScopes})
 		if err == nil {
 			t.Fatal("the node took roots twice")
+		}
+
+		// Authorize a second deploy key while the original signer is still trusted.
+		replacement := filepath.Join(dir, "replacement")
+		next, _ := testkeys.DeployKey(t, replacement)
+		testutil.NoError(t, addKey(secrets, keys.Ed25519Key(next).String(), keysOptions{label: "replacement"}, &strings.Builder{}))
+		testutil.NoError(t, os.MkdirAll(filepath.Dir(keylist.Path(replacement)), 0700))
+		testutil.NoError(t, os.Link(keylist.Path(secrets), keylist.Path(replacement)))
+		client.UpdateKeyList(ctx, secrets, "test", status, true)
+
+		// A deploy reissues even a fresh certificate when its signer changes.
+		app.Secrets = replacement
+		rotated, err := nodeclient.New(app, "test", false)
+		testutil.NoError(t, err)
+		defer rotated.Close()
+		before, err := rotated.AppStatus(ctx)
+		testutil.NoError(t, err)
+		fingerprint := node.Fingerprint()
+		_, err = nodecert.Renew(ctx, rotated, app, "test", before, true)
+		testutil.NoError(t, err)
+		if node.Fingerprint() != fingerprint || !deploykey.SignedBy(rotated.Peer, next) {
+			t.Fatal("rotation must change the certificate signer and preserve the node key")
 		}
 	})
 }

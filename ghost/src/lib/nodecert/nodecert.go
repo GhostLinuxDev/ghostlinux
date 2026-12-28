@@ -111,7 +111,6 @@ type InstallOptions struct {
 	ExtraNames          string
 	// Pinned is the fingerprint presented during first enrolment.
 	Pinned   string
-	Rekey    bool
 	Force    bool
 	Settings []byte // nil leaves existing settings alone
 }
@@ -124,21 +123,12 @@ type InstallResult struct {
 	Settings    string
 }
 
-// Install uses a host nonce to issue a certificate. Rekey rotates the key too.
+// Install uses a host nonce to issue a certificate.
 func (issuer Issuer) Install(ctx context.Context, client *nodeclient.Client, opts InstallOptions) (InstallResult, error) {
 	var node Identity
 	err := client.Request(ctx, http.MethodGet, "/v1/identity", "", nil, &node)
 	if err != nil {
 		return InstallResult{}, err
-	}
-	if opts.Rekey {
-		if !node.Enrolled {
-			return InstallResult{}, errors.New("the host is not enrolled, so it cannot be rekeyed")
-		}
-		err = client.Request(ctx, http.MethodPost, "/v1/identity/rekey", "", nil, &node)
-		if err != nil {
-			return InstallResult{}, fmt.Errorf("have the host make a new key: %w", err)
-		}
 	}
 	request, err := ParseRequest(node.Request)
 	if err != nil {

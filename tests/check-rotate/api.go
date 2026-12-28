@@ -54,7 +54,7 @@ func (c *checker) call(n *node, key *deployKey, method, path string, body []byte
 func (c *checker) expectRefused(n *node, key *deployKey) error {
 	requests := []struct{ method, path string }{
 		{http.MethodGet, "/v1/status"},
-		{http.MethodPost, "/v1/identity/rekey"},
+		{http.MethodGet, "/v1/identity"},
 		{http.MethodPost, "/v1/system/restart"},
 		{http.MethodPut, "/v1/config"},
 		{http.MethodPut, "/v1/keys"},
