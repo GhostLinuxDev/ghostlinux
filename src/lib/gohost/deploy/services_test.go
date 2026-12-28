@@ -134,6 +134,10 @@ func TestServiceDeployAndRemove(t *testing.T) {
 	node, handler, fakes := serviceNode(t)
 	binary := []byte("the agent")
 	base := "/v1/services/agent"
+	empty := call(t, handler, http.MethodGet, base+"/status", "")
+	if empty.Code != http.StatusOK || !strings.Contains(empty.Body.String(), `"releases":[]`) {
+		t.Fatalf("empty service status: %d %s", empty.Code, empty.Body)
+	}
 
 	// An app release cannot be uploaded as a service.
 	appManifest, id := manifestFor("agent", "", binary)
@@ -153,6 +157,10 @@ func TestServiceDeployAndRemove(t *testing.T) {
 	handler.ServeHTTP(w, uploadRequest(t, base+"/releases/"+id, binary, manifest))
 	if w.Code != http.StatusCreated {
 		t.Fatalf("upload: %d %s", w.Code, w.Body)
+	}
+	w = call(t, handler, http.MethodGet, base+"/status", "")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"releases":["`+id+`"]`) {
+		t.Fatalf("uploaded service missing from status: %d %s", w.Code, w.Body)
 	}
 	w = call(t, handler, http.MethodGet, base+"/releases", "")
 	if !strings.Contains(w.Body.String(), id) {

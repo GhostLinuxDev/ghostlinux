@@ -48,6 +48,7 @@ func brokenStore(t *testing.T, selection string) string {
 }
 
 type reply struct {
+	Releases     []string          `json:"releases"`
 	Logs         []string          `json:"logs"`
 	Restarts     *uint64           `json:"restarts"`
 	Kind         string            `json:"kind"`
@@ -154,6 +155,25 @@ func TestDeployRecoversBadSelection(t *testing.T) {
 				t.Fatalf("staging was pruned: %v", err)
 			}
 		})
+	}
+}
+
+func TestStatusListsStoredReleases(t *testing.T) {
+	root := brokenStore(t, goodRelease+"\n\n")
+	if err := os.Rename(filepath.Join(root, "releases", newRelease), filepath.Join(root, "releases", "bootstrap")); err != nil {
+		t.Fatal(err)
+	}
+	node := &Server{Root: root, App: "demo", Keyring: testKeyring(t)}
+	handler := node.Handler()
+	// Exclude the damaged release. Keep named bootstrap releases and full digests.
+	got := readStatus(t, handler).Releases
+	if len(got) != 2 || got[0] != goodRelease || got[1] != "bootstrap" {
+		t.Fatalf("status releases: %v", got)
+	}
+	w := call(t, handler, http.MethodGet, "/v1/releases", "")
+	want := `{"releases":[{"id":"` + goodRelease + `","sha256":"` + goodRelease + `"},{"id":"bootstrap"}]}`
+	if w.Code != 200 || strings.TrimSpace(w.Body.String()) != want {
+		t.Fatalf("legacy list: %d %s", w.Code, w.Body)
 	}
 }
 

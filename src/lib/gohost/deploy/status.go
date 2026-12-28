@@ -1,7 +1,11 @@
 package deploy
 
 import (
+	"errors"
+	"io/fs"
 	"net/http"
+	"os"
+	"path/filepath"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 )
@@ -15,6 +19,7 @@ type statusResponse struct {
 	Selected      string             `json:"selected"`
 	Activation    activation         `json:"activation"`
 	Nonce         string             `json:"nonce"`
+	Releases      []string           `json:"releases"`
 	ReleaseIDs    string             `json:"release_ids"`
 	MaxReleaseMB  int64              `json:"max_release_mb"`
 	KeyLists      map[string]uint64  `json:"key_lists,omitempty"`
@@ -60,6 +65,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 
 	// Disk scans, other stores and a slow reader must not block activation.
+	result.Releases = s.storedReleases()
 	if v := result.Volume; v != nil && s.VolumeSpace != nil {
 		size, free, ok := s.VolumeSpace(v.Name)
 		if ok {
@@ -94,4 +100,20 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		result.Disk = &space
 	}
 	writeJSON(w, 200, result)
+}
+
+// ReadDir returns sorted names. A missing directory means no releases yet.
+// A read error leaves status usable and lets the legacy list report the error.
+func (s *Server) storedReleases() []string {
+	entries, err := os.ReadDir(filepath.Join(s.Root, "releases"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	ids := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() && s.checkReleaseLayout(entry.Name()) == nil {
+			ids = append(ids, entry.Name())
+		}
+	}
+	return ids
 }

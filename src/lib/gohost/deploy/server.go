@@ -7,8 +7,6 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
-	"os"
-	"path/filepath"
 	"regexp"
 	"sync"
 	"time"
@@ -218,12 +216,12 @@ func fail(w http.ResponseWriter, status int, code, message string) {
 	writeJSON(w, status, map[string]string{"code": code, "error": message})
 }
 
+// Older clients expect a separate list of objects with an optional digest.
 func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
-	entries, err := os.ReadDir(filepath.Join(s.Root, "releases"))
-	// A service that has never been deployed has no store yet.
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		s.mu.Unlock()
+	ids := s.storedReleases()
+	s.mu.Unlock()
+	if ids == nil {
 		fail(w, 500, "storage", "could not list releases")
 		return
 	}
@@ -231,16 +229,12 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 		ID     string `json:"id"`
 		SHA256 string `json:"sha256,omitempty"`
 	}
-	releases := []release{}
-	for _, entry := range entries {
-		if entry.IsDir() && s.checkReleaseLayout(entry.Name()) == nil {
-			item := release{ID: entry.Name()}
-			if digest.MatchString(item.ID) {
-				item.SHA256 = item.ID
-			}
-			releases = append(releases, item)
+	releases := make([]release, len(ids))
+	for i, id := range ids {
+		releases[i].ID = id
+		if digest.MatchString(id) {
+			releases[i].SHA256 = id
 		}
 	}
-	s.mu.Unlock()
 	writeJSON(w, 200, map[string]any{"releases": releases})
 }
