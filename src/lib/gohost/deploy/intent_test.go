@@ -88,8 +88,7 @@ func TestActivationRequiresIntent(t *testing.T) {
 		want             int
 	}{
 		{"no intent", activatePath, `{"path":"/health","timeout":"1s"}`, http.StatusForbidden},
-		{"no body", "/v1/rollback", "", http.StatusForbidden},
-		{"rollback without intent", "/v1/rollback", `{"to":"` + newRelease + `"}`, http.StatusForbidden},
+		{"no body", activatePath, "", http.StatusForbidden},
 		{"another key", activatePath, signedBody(t, other, valid()), http.StatusForbidden},
 		{"another app", activatePath, signedBody(t, testKey, wrongApp), http.StatusForbidden},
 		{"another release", activatePath, signedBody(t, testKey, wrongRelease), http.StatusForbidden},
@@ -131,18 +130,9 @@ func TestActivationRequiresIntent(t *testing.T) {
 		t.Fatalf("after a valid intent: %+v, activated %q", status, activated)
 	}
 
-	// The same intent cannot be used again, here to go back to this release.
-	request = intent.Intent{App: "demo", Release: goodRelease, Config: request.Config, Nonce: statusNonce(t, s),
-		HealthPath: "/health", HealthTimeout: "1s"}
-	w = call(t, handler, http.MethodPost, "/v1/rollback", signedBody(t, testKey, request))
-	if w.Code != http.StatusAccepted {
-		t.Fatalf("rollback: %d %s", w.Code, w.Body)
-	}
-	if settled(t, handler).Current != goodRelease {
-		t.Fatal("rollback did not switch release")
-	}
+	// Replaying the accepted intent must fail even for the running release.
 	w = call(t, handler, http.MethodPost, activatePath, body)
-	if w.Code != http.StatusForbidden || len(activated) != 2 {
+	if w.Code != http.StatusForbidden || len(activated) != 1 {
 		t.Fatalf("replayed intent: %d %s, activated %q", w.Code, w.Body, activated)
 	}
 }

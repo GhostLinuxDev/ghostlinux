@@ -196,8 +196,7 @@ type checker struct {
 	feedCA   string
 	updates  bool
 
-	service, helper deployFixture
-	// Keep the previous service release for rollback.
+	service, helper                               deployFixture
 	serviceRelease, serviceLabel, servicePrevious string
 
 	// Track dependencies separately from the selected helper and its label.
@@ -419,10 +418,10 @@ func (c *checker) scenario() (err error) {
 	c.step("ok  app read its config at startup, the config was then removed, and its root has no /proc or GoHost files")
 	if c.groups[groupRecovery] {
 		current, err = c.checkRejectionAndRollback(vm, second, first)
-		previous = second
 		if err != nil {
 			return err
 		}
+		previous = second
 	}
 
 	// The proxy reports how it runs on the console, so this costs no time.

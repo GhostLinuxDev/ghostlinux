@@ -9,14 +9,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 )
 
 func (s *Server) activate(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	// Legacy rollback requests carry the ID only in the signed intent.
-	if id != "" && !apprelease.ValidName(id) {
+	id := r.PathValue("sha256")
+	if !digest.MatchString(id) {
 		fail(w, 400, "invalid_release", "invalid release ID")
 		return
 	}
@@ -28,15 +26,11 @@ func (s *Server) activate(w http.ResponseWriter, r *http.Request) {
 	if timeout == 0 {
 		return
 	}
-	if id != "" && signed.Release != id {
+	if signed.Release != id {
 		fail(w, 403, "intent", "deploy intent names another release")
 		return
 	}
-	action := "activation"
-	if id == "" {
-		action = "rollback"
-	}
-	s.beginActivation(w, signed, timeout, action)
+	s.beginActivation(w, signed, timeout)
 }
 
 // Caller holds mu. Hash the config a new activation would use.
@@ -58,7 +52,7 @@ func validHealth(path string, timeout time.Duration) bool {
 }
 
 // Accept each verified intent once and only for the pending config.
-func (s *Server) beginActivation(w http.ResponseWriter, signed verifiedIntent, timeout time.Duration, action string) {
+func (s *Server) beginActivation(w http.ResponseWriter, signed verifiedIntent, timeout time.Duration) {
 	id, healthPath := signed.Release, signed.HealthPath
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -116,13 +110,9 @@ func (s *Server) beginActivation(w http.ResponseWriter, signed verifiedIntent, t
 	if s.checkReleaseLayout(previous) != nil {
 		previous = ""
 	}
-	// Selecting the retained predecessor is a rollback, regardless of the client.
-	if id == previous {
-		action = "rollback"
-	}
 	keep := retainedReleases(id, s.running, previous)
 	s.startActivation(id, healthPath)
-	s.record(id, action+" started")
+	s.record(id, "activation started")
 	go func() {
 		durable := false
 		err := s.Activate(id, healthPath, timeout, signed.signer, func() error {
@@ -148,7 +138,7 @@ func (s *Server) beginActivation(w http.ResponseWriter, signed verifiedIntent, t
 		finished := time.Now().UTC()
 		s.result.FinishedAt = &finished
 		if err != nil {
-			s.record(id, action+" failed: "+err.Error())
+			s.record(id, "activation failed: "+err.Error())
 			s.result.State, s.result.Error = "rolled_back", err.Error()
 			dropErr := s.dropStaged(stagedVolumeFile)
 			if dropErr != nil {
@@ -158,7 +148,7 @@ func (s *Server) beginActivation(w http.ResponseWriter, signed verifiedIntent, t
 		}
 		s.running, s.startupError = id, ""
 		s.result.State = "active"
-		s.record(id, action+" succeeded")
+		s.record(id, "activation succeeded")
 		if durable {
 			if err := s.pruneReleases(keep); err != nil {
 				log.Printf("GoHost deploy: prune releases: %v", err)

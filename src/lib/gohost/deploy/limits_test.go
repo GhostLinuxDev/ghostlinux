@@ -50,8 +50,8 @@ func TestRequestLimits(t *testing.T) {
 	if got := send(second, "PUT", "/v1/keys").Code; got == 429 {
 		t.Fatal("another key was refused for the first key's requests")
 	}
-	if got := send(first, "POST", "/v1/rollback").Code; got == 429 {
-		t.Fatal("a rollback was refused for the key's key lists")
+	if got := send(first, "POST", "/v1/releases/"+newRelease+"/activate").Code; got != 403 {
+		t.Fatalf("unsigned activation after key list requests: got %d, want 403", got)
 	}
 	for i := range limitStatus.minute {
 		if got := send(first, "GET", "/v1/status").Code; got != 200 {

@@ -106,19 +106,14 @@ func TestActivationNamesTheSigner(t *testing.T) {
 				return persist()
 			}}
 		handler := s.Handler()
-		for path, release := range map[string]string{"/v1/releases/" + newRelease + "/activate": newRelease, "/v1/rollback": newRelease} {
-			got = nil
-			s.mu.Lock()
-			s.running = goodRelease
-			s.mu.Unlock()
-			w := call(t, handler, http.MethodPost, path, signedIntent(t, s, release))
-			if w.Code != http.StatusAccepted {
-				t.Fatalf("%s, %s: %d %s", test.name, path, w.Code, w.Body)
-			}
-			settled(t, handler)
-			if len(got) != 1 || got[0] != test.want {
-				t.Errorf("%s, %s: signers %+v, want %+v", test.name, path, got, test.want)
-			}
+		path := "/v1/releases/" + newRelease + "/activate"
+		w := call(t, handler, http.MethodPost, path, signedIntent(t, s, newRelease))
+		if w.Code != http.StatusAccepted {
+			t.Fatalf("%s: %d %s", test.name, w.Code, w.Body)
+		}
+		settled(t, handler)
+		if len(got) != 1 || got[0] != test.want {
+			t.Errorf("%s: signers %+v, want %+v", test.name, got, test.want)
 		}
 	}
 }

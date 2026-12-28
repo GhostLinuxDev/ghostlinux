@@ -128,10 +128,10 @@ func (c *checker) checkCrashingRelease(vm *qemu.Machine, previous string) error 
 	return nil
 }
 
-// Start from a stopped image with last active and first retained for recovery.
-func (c *checker) checkRecovery(last, first string) (err error) {
+// Start from a stopped image with the last two releases.
+func (c *checker) checkRecovery(last, previous string) (err error) {
 	// The image is not running, so its selection can be changed safely.
-	err = selectMissingRelease(c.image, last, first)
+	err = selectMissingRelease(c.image, last, previous)
 	if err != nil {
 		return err
 	}
@@ -148,7 +148,7 @@ func (c *checker) checkRecovery(last, first string) (err error) {
 	if err != nil {
 		return err
 	}
-	err = errors.Join(c.expect(replacement, first, "active"), c.expectReleases(replacement, first))
+	err = errors.Join(c.expect(replacement, previous, "active"), c.expectReleases(replacement, previous))
 	if err != nil {
 		return fmt.Errorf("deploy after missing release: %w", err)
 	}
@@ -158,7 +158,7 @@ func (c *checker) checkRecovery(last, first string) (err error) {
 		return err
 	}
 
-	err = damageSelection(c.image, replacement, first)
+	err = damageSelection(c.image, replacement, previous)
 	if err != nil {
 		return err
 	}

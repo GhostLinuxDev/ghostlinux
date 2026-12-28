@@ -49,7 +49,7 @@ type Services struct {
 }
 
 // Boot starts selected services and verifies helpers without running them. Status
-// retains failures until successful deployment or rollback.
+// retains failures until the next successful deployment.
 func (s *Services) Boot() {
 	entries, err := os.ReadDir(s.Root)
 	if err != nil {

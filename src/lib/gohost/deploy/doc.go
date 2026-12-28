@@ -14,7 +14,7 @@
 //
 // # Rollback and recovery
 //
-// Rollback activates a retained release. Revert handles crash loops. Pruning
+// Revert activates the previous release after a crash loop. Pruning
 // keeps one distinct predecessor after a durable switch. Services and helpers
 // also make room before publication. If directory sync fails after rename,
 // the new selection is visible but pruning must wait.
