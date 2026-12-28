@@ -65,7 +65,7 @@ func (c *checker) crashServing(vm *qemu.Machine, release string) error {
 }
 
 // Start with second active and first retained. Return the final healthy release
-// with first still available for rollback.
+// with second retained after automatic rollback.
 func (c *checker) checkRejectionAndRollback(vm *qemu.Machine, second, first string) (string, error) {
 	c.healthTimeout = rejectHealthTimeout
 	bad, err := c.deploy("-X main.signal=reject", "/missing")
@@ -88,18 +88,7 @@ func (c *checker) checkRejectionAndRollback(vm *qemu.Machine, second, first stri
 	}
 	c.step("ok  failing health check was rejected")
 
-	if err := c.configure("", healthPath); err != nil {
-		return "", err
-	}
-	if _, err := c.run("rollback", "--host", hostName); err != nil {
-		return "", err
-	}
-	if err := errors.Join(c.expect(first, second, "active"), c.expectReleases(first, second)); err != nil {
-		return "", fmt.Errorf("rollback: %w", err)
-	}
-	c.step("ok  rollback switched back and removed the rejected release")
-
-	err = c.checkCrashingRelease(vm, first)
+	err = c.checkCrashingRelease(vm, second)
 	if err != nil {
 		return "", err
 	}
@@ -109,7 +98,7 @@ func (c *checker) checkRejectionAndRollback(vm *qemu.Machine, second, first stri
 	if err != nil {
 		return "", err
 	}
-	if err := errors.Join(c.expect(last, first, "active"), c.expectReleases(last, first)); err != nil {
+	if err := errors.Join(c.expect(last, second, "active"), c.expectReleases(last, second)); err != nil {
 		return "", fmt.Errorf("deploy after the rollback: %w", err)
 	}
 	c.step("ok  deploy after the rollback is running and keeps the release it replaced")
@@ -151,17 +140,25 @@ func (c *checker) checkRecovery(last, first string) (err error) {
 		return err
 	}
 	defer func() { vm.Kill() }()
-	err = c.recoverByRollback(first)
+	err = c.expectUnavailable("release directory is unavailable")
 	if err != nil {
-		return fmt.Errorf("recovery by rollback: %w", err)
+		return err
 	}
-	c.step("ok  rollback recovered a missing release without a restart")
+	replacement, err := c.deploy("", healthPath)
+	if err != nil {
+		return err
+	}
+	err = errors.Join(c.expect(replacement, first, "active"), c.expectReleases(replacement, first))
+	if err != nil {
+		return fmt.Errorf("deploy after missing release: %w", err)
+	}
+	c.step("ok  deploy recovered a missing release without a restart")
 	err = vm.Shutdown(stopTimeout)
 	if err != nil {
 		return err
 	}
 
-	err = damageSelection(c.image, first, "")
+	err = damageSelection(c.image, replacement, first)
 	if err != nil {
 		return err
 	}
@@ -241,25 +238,6 @@ func (c *checker) checkRecovery(last, first string) (err error) {
 	}
 	c.step("ok  running release restarted during a slow health check")
 	return vm.Shutdown(stopTimeout)
-}
-
-func (c *checker) recoverByRollback(previous string) error {
-	err := c.expectUnavailable("release directory is unavailable")
-	if err != nil {
-		return err
-	}
-	state, err := c.status()
-	if err != nil {
-		return err
-	}
-	if state.Previous != previous {
-		return fmt.Errorf("previous release is %q, want %q", state.Previous, previous)
-	}
-	_, err = c.run("rollback", "--host", hostName)
-	if err != nil {
-		return err
-	}
-	return errors.Join(c.expect(previous, "", "active"), c.expectReleases(previous))
 }
 
 // The active release must restart and serve while the candidate is still awaiting

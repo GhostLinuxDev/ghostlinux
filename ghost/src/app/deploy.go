@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -205,7 +206,7 @@ func deployTo(dir string, app config.App, host string, files nodeclient.ReleaseF
 	if err != nil {
 		return status, err
 	}
-	err = client.Activate(ctx, release, request)
+	err = client.RequestJSON(ctx, http.MethodPost, path+"/activate", request, nil)
 	if err != nil {
 		return status, err
 	}

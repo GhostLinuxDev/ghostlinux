@@ -53,7 +53,7 @@ func TestDeploy(t *testing.T) {
 		write(filepath.Join(bin, "manifest.json"), manifest)
 		write(filepath.Join(bin, "manifest.sig"), signature)
 
-		var uploaded, activated, rolledBack, configSent atomic.Bool
+		var uploaded, activated, configSent atomic.Bool
 		const nonce = "one-time value"
 		authorized := func(r *http.Request, release string) bool {
 			var request intent.Signed
@@ -82,11 +82,6 @@ func TestDeploy(t *testing.T) {
 					status.Previous = "v1"
 					status.Activation.SHA256 = hash
 					status.Activation.State = "active"
-				}
-				if rolledBack.Load() {
-					status.Selected = "v1"
-					status.Activation.SHA256 = "v1"
-					status.Activation.State = "pending_restart"
 				}
 				json.NewEncoder(w).Encode(status)
 			case "PUT /v1/config":
@@ -126,13 +121,6 @@ func TestDeploy(t *testing.T) {
 				}
 				activated.Store(true)
 				w.WriteHeader(http.StatusAccepted)
-			case "POST /v1/releases/v1/activate":
-				if !authorized(r, "v1") {
-					http.Error(w, "invalid rollback target", http.StatusBadRequest)
-					return
-				}
-				rolledBack.Store(true)
-				w.WriteHeader(http.StatusAccepted)
 			default:
 				http.NotFound(w, r)
 			}
@@ -170,12 +158,7 @@ func TestDeploy(t *testing.T) {
 		if !uploaded.Load() || !activated.Load() {
 			t.Fatal("release was not uploaded and activated")
 		}
-		if err := runRollback(dir, app, hosts.Options{Timeout: 5 * time.Second}, ""); err != nil {
-			t.Fatal(err)
-		}
-		if !rolledBack.Load() {
-			t.Fatal("previous release was not selected")
-		}
+
 	})
 	// A release with max_release_mb goes only to a node that takes that much.
 	t.Run("release limit", func(t *testing.T) {

@@ -37,7 +37,7 @@ func title(v View) string {
 }
 
 // PrintStatus summarizes the app, system and disk, showing warnings only when
-// relevant. Release prefixes work with ghost rollback -to.
+// relevant.
 func PrintStatus(w io.Writer, v View) {
 	status := v.Status
 	fmt.Fprintln(w, title(v))

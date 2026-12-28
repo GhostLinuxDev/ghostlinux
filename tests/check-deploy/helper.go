@@ -120,19 +120,7 @@ func (c *checker) checkHelper() error {
 	}
 	c.step("ok  new helper release restarted the app, which then ran the new helper")
 
-	_, err = c.ghost.Run(c.ctx, c.log, c.helper.dir, "remove", "--host", hostName)
-	if err == nil {
-		return errors.New("a helper that the running app lists was removed")
-	}
-	if !strings.Contains(err.Error(), "lists this helper") {
-		return fmt.Errorf("removing a helper in use failed another way: %w", err)
-	}
-	err = errors.Join(c.expectHelperStored(), c.expectHelper())
-	if err != nil {
-		return fmt.Errorf("after the refused removal: %w", err)
-	}
-	c.step("ok  helper that the running app lists could not be removed")
-	return nil
+	return errors.Join(c.expectHelperStored(), c.expectHelper())
 }
 
 // A helper update must keep serving the same app throughout the handover.

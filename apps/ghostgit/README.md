@@ -25,7 +25,7 @@ ghostgit needs two deploys to a new node, in this order: the git helper, then th
    ghost deploy
    ```
 
-Later, deploy only what has changed: the app on its own, or the helper to update git. A new helper release restarts the app on it. If that breaks ghostgit, `ghost rollback` from `git/` puts the helper back. `ghost status` in either folder shows what the node runs.
+Later, deploy only what has changed: the app on its own, or the helper to update git. A new helper release restarts the app on it. `ghost status` in either folder shows what the node runs.
 
 ### Large pushes and clones
 

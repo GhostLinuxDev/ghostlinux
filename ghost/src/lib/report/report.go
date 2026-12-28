@@ -34,7 +34,7 @@ func Print(status nodeclient.Status) {
 	Logs(os.Stdout, status.Logs, LogLines)
 }
 
-// LogLines is how many log lines deploy, rollback and status show.
+// LogLines is how many log lines deploy and status show.
 const LogLines = 20
 
 // Logs strips untrusted control characters and prints the last limit lines, or all
@@ -60,7 +60,7 @@ func OrNone(release string) string {
 	return release
 }
 
-// ShortRelease trims full IDs to 12 rollback-compatible characters and preserves
+// ShortRelease trims full IDs to 12 characters and preserves
 // other names.
 func ShortRelease(id string) string {
 	if len(id) == 64 {

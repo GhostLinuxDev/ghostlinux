@@ -67,12 +67,10 @@ func run(args []string, log *outputlog.Log) error {
 		return runBuild(dir, app, line.noSign, line.verbose, line.asJSON)
 	case "deploy":
 		return runDeploy(dir, app, line.hosts, line.deploy)
-	case "rollback":
-		return runRollback(dir, app, line.hosts, line.rollbackTo)
+
 	case "status":
 		return runStatus(dir, app, line.hosts)
-	case "remove":
-		return runRemove(app, line.hosts)
+
 	case "upgrade":
 		return runUpgrade(dir, app, line.hosts, line.upgrade)
 	case "restart":

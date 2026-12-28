@@ -1,6 +1,6 @@
 // Command check-rotate claims two QEMU nodes with temporary credentials and
 // rotates deploy keys and roots. It checks revocation, rejects stale
-// lists and verifies trust across rollback and restart. Run from the repository
+// lists and verifies trust across restart. Run from the repository
 // root.
 package main
 
@@ -116,7 +116,7 @@ func (c *checker) scenario() error {
 		{"switch", c.switchKeys},
 		{"retire", c.retire},
 		{"refusals", c.refusals},
-		{"rollback and restart", c.rollbackAndRestart},
+		{"restart", c.restart},
 	}
 	for _, phase := range phases {
 		err := phase.run()
@@ -352,27 +352,8 @@ func (c *checker) refusals() error {
 	return nil
 }
 
-// Trust must survive both rollback and reboot.
-func (c *checker) rollbackAndRestart() error {
-	for _, n := range c.nodes() {
-		before, err := c.status(n)
-		if err != nil {
-			return err
-		}
-		_, err = c.run(c.app, "rollback", "--host", n.name)
-		if err != nil {
-			return err
-		}
-		after, err := c.expectTrust(n, 5, []string{c.root2}, c.keyB)
-		if err != nil {
-			return err
-		}
-		if after.Current != before.Previous {
-			return fmt.Errorf("%s runs %s after a rollback, want %s", n.name, after.Current, before.Previous)
-		}
-	}
-	c.step("ok  rolled back with deploy key B; the nodes still trust only R2 and B")
-
+// Trust must survive a reboot.
+func (c *checker) restart() error {
 	n := c.nodeB
 	before, err := c.status(n)
 	if err != nil {
@@ -397,7 +378,7 @@ func (c *checker) rollbackAndRestart() error {
 	if after.Trust.NodeKey != before.Trust.NodeKey || after.Current != before.Current {
 		return fmt.Errorf("%s came back with node key %s and release %s, want %s and %s", n.name, after.Trust.NodeKey, after.Current, before.Trust.NodeKey, before.Current)
 	}
-	c.step("ok  %s kept its new key, its list and its release through a restart", n.name)
+	c.step("ok  %s kept its node key, its list and its release through a restart", n.name)
 	return nil
 }
 

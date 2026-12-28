@@ -2,15 +2,9 @@ package nodeclient
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"net/http"
 	"slices"
-	"strings"
 	"time"
-
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 )
 
 // Releases uses the status snapshot. Only older managers omit the list.
@@ -34,50 +28,6 @@ func (client *Client) Releases(ctx context.Context, status *Status) ([]string, e
 	return ids, nil
 }
 
-// Require the full ghost status prefix to avoid accidental matches.
-const minReleasePrefix = 12
-
-// ResolveReleasePrefix requires a unique match on the host.
-func (client *Client) ResolveReleasePrefix(ctx context.Context, status *Status, prefix string) (string, error) {
-	err := checkReleasePrefix(prefix)
-	if err != nil {
-		return "", err
-	}
-	releases, err := client.Releases(ctx, status)
-	if err != nil {
-		return "", err
-	}
-	return matchRelease(releases, strings.ToLower(prefix))
-}
-
-func checkReleasePrefix(prefix string) error {
-	notHex := strings.TrimLeft(prefix, "0123456789abcdefABCDEF") != ""
-	if notHex || len(prefix) > 64 {
-		return fmt.Errorf("the release %q is not a release ID: give its ID, or at least its first %d characters, as ghost status shows them", prefix, minReleasePrefix)
-	}
-	if len(prefix) < minReleasePrefix {
-		return fmt.Errorf("the release prefix %q is too short: give at least the first %d characters of the release ID, as ghost status shows them", prefix, minReleasePrefix)
-	}
-	return nil
-}
-
-// matchRelease returns the one digest in releases that begins with prefix.
-func matchRelease(releases []string, prefix string) (string, error) {
-	var match string
-	for _, id := range releases {
-		if isDigest(id) && strings.HasPrefix(id, prefix) {
-			if match != "" {
-				return "", fmt.Errorf("release prefix %q is ambiguous", prefix)
-			}
-			match = id
-		}
-	}
-	if match == "" {
-		return "", fmt.Errorf("no release matches %q", prefix)
-	}
-	return match, nil
-}
-
 // Inspect includes release IDs and certificate expiry even on older nodes.
 func (client *Client) Inspect(ctx context.Context) (Status, error) {
 	status, err := client.readStatus(ctx)
@@ -97,24 +47,6 @@ func (client *Client) Inspect(ctx context.Context) (Status, error) {
 		status.CertificateExpires = &client.Peer.NotAfter
 	}
 	return status, nil
-}
-
-// Activate selects a stored release for both deploy and rollback.
-func (client *Client) Activate(ctx context.Context, id string, signed intent.Signed) error {
-	if !apprelease.ValidName(id) {
-		return fmt.Errorf("invalid release ID %q", id)
-	}
-	err := client.RequestJSON(ctx, http.MethodPost, "/v1/releases/"+id+"/activate", signed, nil)
-	// Older managers reject named bootstrap IDs before consuming the nonce.
-	failure, ok := errors.AsType[StatusError](err)
-	if ok && failure.Status == http.StatusBadRequest && failure.code == "invalid_release" && !isDigest(id) {
-		return client.RequestJSON(ctx, http.MethodPost, "/v1/rollback", signed, nil)
-	}
-	return err
-}
-
-func isDigest(id string) bool {
-	return len(id) == 64 && strings.TrimLeft(id, "0123456789abcdef") == ""
 }
 
 // ActivationPoll sets the regular interval. Probe immediately for failures, then

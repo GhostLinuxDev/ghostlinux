@@ -31,11 +31,8 @@ Commands:
               and sign its release manifest.
   deploy      Upload a signed release and activate it on GoHost.
               ghost deploy deploys to each host in turn, ghost deploy <host> to that one.
-  rollback    Activate an earlier release on GoHost.
-  status      Show the running release, rollback history, activation state, and where
+  status      Show the running release, previous release, activation state, and where
               the local build is.
-  remove      Remove a background service or a helper from a node: stop the service,
-              and delete the releases of either. It needs --host.
   upgrade     Replace the kernel and GoHost on each host together, and restart the node,
               which keeps them only if its app starts again on them. ghost upgrade sends
               the release the hosts' channel names, and --release <version> another, from
@@ -47,7 +44,7 @@ Commands:
   version     Show the Ghost CLI version and build revision.
   help        Show this help.
 
-deploy, rollback, status, upgrade and restart act on every host in ghost.json that is
+deploy, status, upgrade and restart act on every host in ghost.json that is
 not marked manual, in name order, and stop at the first to fail. --host names one.
 
 Run ghost <command> --help for command options.`

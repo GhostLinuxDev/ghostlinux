@@ -65,9 +65,8 @@ func (c *checker) checkService() error {
 	return nil
 }
 
-// Reject an early exit, then roll back a successful deploy to leave the original
-// service running.
-func (c *checker) checkServiceRollback() error {
+// An early exit must restore the running service. A healthy replacement must persist.
+func (c *checker) checkServiceReplacement() error {
 	first, firstLabel := c.serviceRelease, c.serviceLabel
 	exiting, _, err := c.deployFixture(c.service, "-X main.exitEarly=true")
 	if err == nil {
@@ -94,16 +93,8 @@ func (c *checker) checkServiceRollback() error {
 	if err != nil {
 		return fmt.Errorf("second service deploy: %w", err)
 	}
-	_, err = c.ghost.Run(c.ctx, c.log, c.service.dir, "rollback", "--host", hostName)
-	if err != nil {
-		return err
-	}
-	err = c.expectService(first, second, "active", firstLabel)
-	if err != nil {
-		return fmt.Errorf("service rollback: %w", err)
-	}
-	c.serviceLabel, c.serviceRelease, c.servicePrevious = firstLabel, first, second
-	c.step("ok  service deployed again and rolled back")
+	c.serviceLabel, c.serviceRelease, c.servicePrevious = secondLabel, second, first
+	c.step("ok  healthy service replaced the original release")
 	return nil
 }
 
@@ -113,21 +104,5 @@ func (c *checker) checkServiceAfterRestart() error {
 		return fmt.Errorf("service after restart: %w", err)
 	}
 	c.step("ok  service started again after a restart")
-	_, err = c.ghost.Run(c.ctx, c.log, c.service.dir, "remove", "--host", hostName)
-	if err != nil {
-		return err
-	}
-	state, err := c.statusIn(c.service.dir)
-	if err != nil {
-		return err
-	}
-	node, err := c.status()
-	if err != nil {
-		return err
-	}
-	if state.Current != "" || state.Previous != "" || len(node.Services) != 0 {
-		return fmt.Errorf("after removal: service current %q, previous %q, node services %v", state.Current, state.Previous, node.Services)
-	}
-	c.step("ok  service removed")
 	return nil
 }

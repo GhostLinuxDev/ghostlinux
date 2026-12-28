@@ -199,10 +199,9 @@ func (client *Client) Request(ctx context.Context, method, path, contentType str
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var failure struct {
 			Error string `json:"error"`
-			Code  string `json:"code"`
 		}
 		if json.Unmarshal(data, &failure) == nil && failure.Error != "" {
-			return StatusError{Status: resp.StatusCode, code: failure.Code, message: fmt.Sprintf("%s %s: %s: %s", method, path, resp.Status, strings.TrimSpace(failure.Error))}
+			return StatusError{Status: resp.StatusCode, message: fmt.Sprintf("%s %s: %s: %s", method, path, resp.Status, strings.TrimSpace(failure.Error))}
 		}
 		return StatusError{Status: resp.StatusCode, message: fmt.Sprintf("%s %s: %s", method, path, resp.Status)}
 	}
@@ -218,7 +217,6 @@ func (client *Client) Request(ctx context.Context, method, path, contentType str
 // StatusError preserves the host's HTTP status and error response.
 type StatusError struct {
 	Status  int
-	code    string
 	message string
 }
 

@@ -405,7 +405,7 @@ func (c *checker) scenario() (err error) {
 	}
 	current, previous := second, first
 	if c.groups[groupRecovery] {
-		err = c.checkServiceRollback()
+		err = c.checkServiceReplacement()
 		if err != nil {
 			return err
 		}
@@ -419,6 +419,7 @@ func (c *checker) scenario() (err error) {
 	c.step("ok  app read its config at startup, the config was then removed, and its root has no /proc or GoHost files")
 	if c.groups[groupRecovery] {
 		current, err = c.checkRejectionAndRollback(vm, second, first)
+		previous = second
 		if err != nil {
 			return err
 		}

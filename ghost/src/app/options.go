@@ -21,7 +21,6 @@ type commandLine struct {
 	keys             bool
 	noSign           bool
 	removePassphrase bool
-	rollbackTo       string
 	unlockFor        time.Duration
 	hosts            hosts.Options
 	deploy           deployOptions
@@ -54,10 +53,7 @@ func readOptions(command string, args []string) (commandLine, error) {
 		flags.BoolVar(&line.deploy.noBuild, "no-build", false, "use the existing signed artifacts")
 		flags.BoolVar(&line.deploy.allowDirty, "allow-dirty", false, "allow uncommitted changes in the app folder")
 		flags.BoolVar(&line.deploy.dryRun, "dry-run", false, "check release and target without uploading")
-	case "rollback":
-		hostFlags(flags, &line.hosts, time.Minute)
-		flags.StringVar(&line.rollbackTo, "to", "", "release ID, or at least its first 12 characters")
-	case "status", "remove":
+	case "status":
 		hostFlags(flags, &line.hosts, time.Minute)
 	case "restart":
 		hostFlags(flags, &line.hosts, 3*time.Minute)

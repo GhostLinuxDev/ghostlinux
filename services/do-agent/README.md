@@ -41,7 +41,7 @@ You need Go, make, curl and shasum, and a node you have claimed with `ghost enro
 
 The graphs appear on the Droplet's page at DigitalOcean a few minutes later.
 
-To build without deploying, run `make ghost-build`. To take it off a node, run `ghost remove --host production`.
+To build without deploying, run `make ghost-build`.
 
 ## A new version of the agent
 

@@ -114,7 +114,6 @@ func (l *pipeListener) dial(context.Context, string, string) (net.Conn, error) {
 // fakeService stands in for GoHost running a background service.
 type fakeService struct {
 	started []string
-	stopped bool
 }
 
 func (f *fakeService) Start(id string) error {
@@ -127,7 +126,7 @@ func (f *fakeService) Activate(id string, _ time.Duration, persist func() error)
 	return persist()
 }
 
-func (f *fakeService) Stop() { f.stopped = true }
+func (f *fakeService) Stop() {}
 
 func (f *fakeService) Restarts() uint64 { return 0 }
 
@@ -179,7 +178,6 @@ type testNode struct {
 	dir     string
 	app     config.App
 	options hosts.Options
-	agent   *fakeService
 }
 
 // enrolledNode starts a node and enrols it, as ghost enrol does.
@@ -204,7 +202,7 @@ func enrolledNode(t *testing.T) *testNode {
 	options := hosts.Options{Host: "test", Timeout: 10 * time.Second, JSON: true}
 	answers(t)
 	testutil.NoError(t, runEnrol(dir, app, options, enrolOptions{fingerprint: node.Fingerprint()}))
-	return &testNode{dir: dir, app: app, options: options, agent: agent}
+	return &testNode{dir: dir, app: app, options: options}
 }
 
 // serviceFolder builds a test agent by copying a fixture into bin.

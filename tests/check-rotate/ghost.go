@@ -206,7 +206,6 @@ func (c *checker) deploy() (string, error) {
 // nodeStatus is the part of a node's status the check reads.
 type nodeStatus struct {
 	Current  string            `json:"current"`
-	Previous string            `json:"previous"`
 	KeyLists map[string]uint64 `json:"key_lists"`
 	Trust    *struct {
 		Lists []struct {
