@@ -79,7 +79,7 @@ func (s *Server) claimGate(next http.Handler) http.Handler {
 	})
 }
 
-func (s *Server) claimOffer(w http.ResponseWriter, r *http.Request) {
+func (s *Server) claim(w http.ResponseWriter, r *http.Request) {
 	if !s.unclaimed() {
 		writeJSON(w, 200, claim.Offer{Claimed: true})
 		return
@@ -92,7 +92,7 @@ func (s *Server) claimOffer(w http.ResponseWriter, r *http.Request) {
 
 // Accept the first valid proof for this node key. Limit claims to one per second
 // and rotate the code after five failures.
-func (s *Server) takeClaim(w http.ResponseWriter, r *http.Request) {
+func (s *Server) acceptClaim(w http.ResponseWriter, r *http.Request) {
 	var request claim.Request
 	r.Body = http.MaxBytesReader(w, r.Body, maxKeyList)
 	err := json.NewDecoder(r.Body).Decode(&request)

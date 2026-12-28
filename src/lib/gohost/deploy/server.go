@@ -151,15 +151,15 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/releases", s.limited(limitRead, s.list))
 	mux.HandleFunc("PUT /v1/releases/{sha256}", s.limited(limitDeploy, s.upload))
 	mux.HandleFunc("POST /v1/releases/{sha256}/activate", s.limited(limitDeploy, s.activate))
-	mux.HandleFunc("PUT /v1/config", s.limited(limitDeploy, s.putConfig))
-	mux.HandleFunc("PUT /v1/keys", s.limited(limitTrust, s.putKeyList))
-	mux.HandleFunc("GET /v1/claim", s.limited(limitClaim, s.claimOffer))
-	mux.HandleFunc("POST /v1/claim", s.limited(limitClaim, s.takeClaim))
+	mux.HandleFunc("PUT /v1/config", s.limited(limitDeploy, s.updateConfig))
+	mux.HandleFunc("PUT /v1/keys", s.limited(limitTrust, s.updateKeyList))
+	mux.HandleFunc("GET /v1/claim", s.limited(limitClaim, s.claim))
+	mux.HandleFunc("POST /v1/claim", s.limited(limitClaim, s.acceptClaim))
 	mux.HandleFunc("GET /v1/identity", s.limited(limitRead, s.identity))
-	mux.HandleFunc("PUT /v1/identity", s.limited(limitTrust, s.putIdentity))
+	mux.HandleFunc("PUT /v1/identity", s.limited(limitTrust, s.updateIdentity))
 	if s.Restart != nil {
 		if s.Release != nil {
-			mux.HandleFunc("PUT /v1/system/release", s.limited(limitTrust, s.upgradeRelease))
+			mux.HandleFunc("PUT /v1/system/release", s.limited(limitTrust, s.upgrade))
 		}
 		mux.HandleFunc("POST /v1/system/restart", s.limited(limitTrust, s.restart))
 	}

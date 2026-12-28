@@ -39,7 +39,7 @@ func ConfigPath(root string, candidate bool) string {
 }
 
 // Stage until activation so failed starts preserve working settings.
-func (s *Server) putConfig(w http.ResponseWriter, r *http.Request) {
+func (s *Server) updateConfig(w http.ResponseWriter, r *http.Request) {
 	err := s.requireClient(r, keys.ScopeDeploy)
 	if err != nil {
 		fail(w, 403, "key", err.Error())

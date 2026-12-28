@@ -89,7 +89,7 @@ const SettingsFile = "node.json"
 
 // Bind the chain and settings to the host nonce to prevent replay. First settings
 // fix the app name. Later changes apply on restart.
-func (s *Server) putIdentity(w http.ResponseWriter, r *http.Request) {
+func (s *Server) updateIdentity(w http.ResponseWriter, r *http.Request) {
 	if s.Identity == nil {
 		fail(w, 404, "identity", "this host has no identity of its own")
 		return

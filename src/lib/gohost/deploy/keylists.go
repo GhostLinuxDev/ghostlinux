@@ -24,7 +24,7 @@ type keyListRequest struct {
 
 // Initial enrolment must preserve the caller's enrolment rights. Updates require a
 // signature trusted by the current list.
-func (s *Server) putKeyList(w http.ResponseWriter, r *http.Request) {
+func (s *Server) updateKeyList(w http.ResponseWriter, r *http.Request) {
 	var request keyListRequest
 	r.Body = http.MaxBytesReader(w, r.Body, maxKeyList)
 	err := json.NewDecoder(r.Body).Decode(&request)

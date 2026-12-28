@@ -76,7 +76,7 @@ const maxManifestUpload = 256 << 10
 // Upgrade the kernel and initramfs only as a tested pair. A host nonce binds the
 // signed request to this manifest. Release verifies signatures, version and file
 // contents. Keep the current pair for fallback until the trial succeeds.
-func (s *Server) upgradeRelease(w http.ResponseWriter, r *http.Request) {
+func (s *Server) upgrade(w http.ResponseWriter, r *http.Request) {
 	if !uploading.TryLock() {
 		fail(w, 409, "upload_busy", "another upload is in progress; try again when it has finished")
 		return

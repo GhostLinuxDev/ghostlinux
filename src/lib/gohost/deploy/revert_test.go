@@ -96,7 +96,7 @@ func TestRevertIgnoresStagedConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := httptest.NewRecorder()
-	s.putConfig(w, asClient(httptest.NewRequest(http.MethodPut, "/v1/config", strings.NewReader("A=unsigned\n")), testKey))
+	s.updateConfig(w, asClient(httptest.NewRequest(http.MethodPut, "/v1/config", strings.NewReader("A=unsigned\n")), testKey))
 	if w.Code != http.StatusOK || !s.configPending() {
 		t.Fatalf("stage config: %d, pending %v", w.Code, s.configPending())
 	}
@@ -110,7 +110,7 @@ func TestRevertIgnoresStagedConfig(t *testing.T) {
 	}
 	// Nothing can be staged while the switch is running.
 	w = httptest.NewRecorder()
-	s.putConfig(w, asClient(httptest.NewRequest(http.MethodPut, "/v1/config", strings.NewReader("A=unsigned\n")), testKey))
+	s.updateConfig(w, asClient(httptest.NewRequest(http.MethodPut, "/v1/config", strings.NewReader("A=unsigned\n")), testKey))
 	if w.Code != http.StatusConflict {
 		t.Fatalf("config staged during a revert: %d", w.Code)
 	}
