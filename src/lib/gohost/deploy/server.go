@@ -158,7 +158,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/claim", s.limited(limitClaim, s.takeClaim))
 	mux.HandleFunc("GET /v1/identity", s.limited(limitRead, s.identity))
 	mux.HandleFunc("PUT /v1/identity", s.limited(limitTrust, s.putIdentity))
-	mux.HandleFunc("POST /v1/identity/rekey", s.limited(limitTrust, s.rekey))
 	if s.Restart != nil {
 		if s.Release != nil {
 			mux.HandleFunc("PUT /v1/system/release", s.limited(limitTrust, s.upgradeRelease))

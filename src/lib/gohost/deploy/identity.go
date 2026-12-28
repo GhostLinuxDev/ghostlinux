@@ -30,10 +30,7 @@ type Identity interface {
 	Certificate() *x509.Certificate
 	// Request returns a PEM certificate request for the node's key.
 	Request() ([]byte, error)
-	// Rekey returns the pending key's fingerprint and PEM request.
-	// Installation activates it.
-	Rekey() (string, []byte, error)
-	// Install verifies and serves a chain for the current or pending key.
+	// Install verifies and serves a certificate for the node key.
 	Install(chain []byte) error
 }
 
@@ -66,32 +63,6 @@ func (s *Server) trust() nodeTrust {
 		}
 	}
 	return trust
-}
-
-// Require enrolment rights to generate a pending key. Keep serving the old key
-// until a signed identity update installs the new certificate.
-func (s *Server) rekey(w http.ResponseWriter, r *http.Request) {
-	if s.Identity == nil {
-		fail(w, 404, "identity", "this host has no identity of its own")
-		return
-	}
-	err := s.requireClient(r, keys.ScopeEnrol)
-	if err != nil {
-		fail(w, 403, "key", err.Error())
-		return
-	}
-	if !s.Identity.Enrolled() {
-		fail(w, 409, "identity", "this host is not enrolled: run ghost enrol without --rekey")
-		return
-	}
-	fingerprint, request, err := s.Identity.Rekey()
-	if err != nil {
-		log.Printf("GoHost deploy: make the next node key: %v", err)
-		fail(w, 500, "identity", "could not make the next node key")
-		return
-	}
-	log.Printf("GoHost deploy: made the next node key %s, which the node takes once ghost installs a certificate for it", fingerprint)
-	writeJSON(w, 200, map[string]any{"fingerprint": fingerprint, "request": string(request)})
 }
 
 // maxCertificateChain bounds an identity request. A chain is a few kilobytes.
