@@ -130,14 +130,34 @@ func (m *Apps) Activate(id, healthPath string, timeout time.Duration, signer dep
 	return nil
 }
 
+// RemoveHelper keeps the dependency check and deletion together across app switches.
+func (m *Apps) RemoveHelper(name string, remove func() error) error {
+	if !m.activation.TryLock() {
+		return deploy.ErrBusy
+	}
+	defer m.activation.Unlock()
+	if m.usingHelper(name) != nil {
+		return deploy.ErrHelperInUse
+	}
+	return remove()
+}
+
+// Caller holds activation. Restarts keep the same signed helper list.
+func (m *Apps) usingHelper(name string) *app {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.active != nil && slices.Contains(m.active.Helpers, name) {
+		return m.active
+	}
+	return nil
+}
+
 // ActivateHelper tests the new helper with the running app's committed config.
 func (m *Apps) ActivateHelper(name, id string, persist func() error) error {
 	m.activation.Lock()
 	defer m.activation.Unlock()
-	m.mu.Lock()
-	current := m.active
-	m.mu.Unlock()
-	if current == nil || !slices.Contains(current.Helpers, name) {
+	current := m.usingHelper(name)
+	if current == nil {
 		return persist()
 	}
 	launch := Launch{Helper: name, HelperRelease: id}

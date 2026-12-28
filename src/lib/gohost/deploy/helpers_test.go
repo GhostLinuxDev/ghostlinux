@@ -27,7 +27,7 @@ func helperNode(t *testing.T) (*Server, http.Handler, *int) {
 			return &fakeService{}
 		}
 		trust := Trust{App: name, Kind: KindHelper, Keyring: ring}
-		return NewHelper(filepath.Join(services.Root, name), trust, func(_ string, persist func() error) error {
+		return NewHelper(filepath.Join(services.Root, name), trust, func(_, _ string, persist func() error) error {
 			*changed++
 			return persist()
 		})
@@ -165,23 +165,22 @@ func TestHelperDeployAndRemove(t *testing.T) {
 	if err != nil || fmt.Sprint(listed) != "[git]" {
 		t.Fatalf("the release's helpers: %v, %v", listed, err)
 	}
-	if node.ListsHelper("git") {
-		t.Fatal("the running release lists no helper yet")
+	// The live app owns its verified dependencies even if the manifest disappears.
+	if err := os.Remove(filepath.Join(node.Root, "releases", appID, "manifest.json")); err != nil {
+		t.Fatal(err)
 	}
-
-	// While the app's running release lists the helper, it cannot be removed.
-	node.mu.Lock()
-	was := node.running
-	node.running = appID
-	node.mu.Unlock()
+	node.Services.RemoveHelper = func(name string, remove func() error) error {
+		if name == listed[0] {
+			return ErrHelperInUse
+		}
+		return remove()
+	}
 	removal := intent.Intent{App: "git", Kind: KindHelper, Remove: true}
 	w = call(t, handler, http.MethodDelete, base, helperIntent(t, handler, "git", removal))
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "helper_in_use") {
 		t.Fatalf("remove a helper in use: %d %s", w.Code, w.Body)
 	}
-	node.mu.Lock()
-	node.running = was
-	node.mu.Unlock()
+	node.Services.RemoveHelper = func(_ string, remove func() error) error { return remove() }
 	w = call(t, handler, http.MethodDelete, base, helperIntent(t, handler, "git", removal))
 	if w.Code != http.StatusOK {
 		t.Fatalf("remove: %d %s", w.Code, w.Body)
@@ -214,7 +213,7 @@ func TestHelperActivationChecksTheRelease(t *testing.T) {
 		}
 	}
 	saved, changed := 0, 0
-	run := NewHelper(root, Trust{App: "git", Kind: KindHelper, Keyring: ring}, func(_ string, persist func() error) error {
+	run := NewHelper(root, Trust{App: "git", Kind: KindHelper, Keyring: ring}, func(_, _ string, persist func() error) error {
 		changed++
 		return persist()
 	})

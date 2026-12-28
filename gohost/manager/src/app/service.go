@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -13,13 +12,12 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/deploy"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/logbuffer"
 	ipc "github.com/ghostlinuxdev/ghostlinux/src/lib/initcontact"
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
 // Services have their own UID, mount namespace and empty environment but share the
 // host's /proc. They have no port or health path and restart with backoff.
 type service struct {
-	name  string
+	root  string
 	ctx   context.Context
 	trust deploy.Trust
 	tail  *logbuffer.Buffer
@@ -33,23 +31,10 @@ type service struct {
 	done   chan struct{}
 }
 
-func NewService(ctx context.Context, name string, keyring *keys.Keyring, logs *logbuffer.Buffer) *service {
-	return &service{
-		name: name, ctx: ctx, tail: logs,
-		trust: deploy.Trust{App: name, Kind: deploy.KindService, Keyring: keyring},
-	}
-}
-
-// root is the service's release store.
-func (s *service) root() string {
-	return filepath.Join(releaseMount+"/services", s.name)
-}
-
 // Start checks release id and runs it.
 func (s *service) Start(id string) error {
-	err := s.trust.Verify(s.root(), id)
-	if err != nil {
-		return fmt.Errorf("verify release %s: %w", id, err)
+	if err := s.trust.Verify(s.root, id); err != nil {
+		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -114,18 +99,18 @@ func (s *service) run(id string, launch chan<- error) {
 	s.id, s.cancel, s.done = id, cancel, done
 	s.restarts.Store(0)
 	supervisor := agent.Supervisor{
-		Name: s.name,
+		Name: s.trust.App,
 		Logs: s.tail,
 		RunOnce: func(ctx context.Context, output io.Writer) error {
-			if err := s.trust.Verify(s.root(), id); err != nil {
-				return fmt.Errorf("verify release %s: %w", id, err)
+			if err := s.trust.Verify(s.root, id); err != nil {
+				return err
 			}
 			candidate := launch != nil
-			volume, err := deploy.VolumeName(s.root(), candidate)
+			volume, err := deploy.VolumeName(s.root, candidate)
 			if err != nil {
 				return err
 			}
-			c, err := host.start(ipc.Request{Op: ipc.OpStart, Service: s.name, Release: id, Volume: volume}, candidate, output)
+			c, err := host.start(ipc.Request{Op: ipc.OpStart, Service: s.trust.App, Release: id, Volume: volume}, candidate, output)
 			if err != nil {
 				return err
 			}

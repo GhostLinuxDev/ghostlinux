@@ -36,7 +36,9 @@ type Services struct {
 	Keyring *keys.Keyring
 	// New receives the store log so process output and release events share one history.
 	New func(name, kind string, logs *logbuffer.Buffer) Service
-	// VolumeSpace is each background service's store's, for status.
+	// RemoveHelper excludes app switches and checks the running app's dependencies.
+	RemoveHelper func(name string, remove func() error) error
+	// VolumeSpace reports usage for status.
 	VolumeSpace func(name string) (size, free int64, ok bool)
 
 	// node is the app's store, whose settings say whether the node is set up.
@@ -70,12 +72,6 @@ func (s *Services) Boot() {
 		kind := storedKind(root, id)
 		store := s.add(name, kind)
 		if bootErr == nil {
-			if kind == KindHelper {
-				// A helper never starts: Start only checks its release.
-				log.Printf("GoHost services: checking helper %s release %s", name, id)
-			} else {
-				log.Printf("GoHost services: starting %s %s release %s", kind, name, id)
-			}
 			bootErr = store.run.Start(id)
 			if bootErr == nil {
 				store.server.record(id, "verified at boot")

@@ -20,7 +20,11 @@ func (s *Server) activate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	signed, ok := s.readIntent(w, r)
-	if !ok || !s.checkActivation(w, signed.Intent) {
+	if !ok {
+		return
+	}
+	timeout := s.checkActivation(w, signed.Intent)
+	if timeout == 0 {
 		return
 	}
 	if id != "" && signed.Release != id {
@@ -31,7 +35,7 @@ func (s *Server) activate(w http.ResponseWriter, r *http.Request) {
 	if id == "" {
 		action = "rollback"
 	}
-	s.beginActivation(w, signed, action)
+	s.beginActivation(w, signed, timeout, action)
 }
 
 // Caller holds mu. Hash the config a new activation would use.
@@ -53,10 +57,8 @@ func validHealth(path string, timeout time.Duration) bool {
 }
 
 // Accept each verified intent once and only for the pending config.
-func (s *Server) beginActivation(w http.ResponseWriter, signed verifiedIntent, action string) {
+func (s *Server) beginActivation(w http.ResponseWriter, signed verifiedIntent, timeout time.Duration, action string) {
 	id, healthPath := signed.Release, signed.HealthPath
-	// checkActivation has checked the timeout.
-	timeout, _ := time.ParseDuration(signed.HealthTimeout)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.result.State == "activating" {
@@ -72,7 +74,7 @@ func (s *Server) beginActivation(w http.ResponseWriter, signed verifiedIntent, a
 		return
 	}
 	if !s.useNonce(signed.Nonce) {
-		fail(w, 403, "intent", "deploy intent was not signed for this host's current one-time value; read the status and sign again")
+		fail(w, 403, "intent", errNonce.Error())
 		return
 	}
 	config, err := s.candidateConfigHash()
@@ -114,18 +116,15 @@ func (s *Server) beginActivation(w http.ResponseWriter, signed verifiedIntent, a
 		previous = ""
 	}
 	keep := retainedReleases(id, s.running, previous)
-	started := time.Now().UTC()
-	result := activation{SHA256: id, State: "activating", HealthPath: healthPath, StartedAt: &started}
-	s.result = result
+	s.startActivation(id, healthPath)
 	s.record(id, action+" started")
 	go func() {
 		durable := false
 		err := s.Activate(id, healthPath, timeout, signed.signer, func() error {
 			var saveErr error
 			if healthPath != "" {
-				saveErr = saveHealth(s.Root, id, Health{Path: healthPath, Timeout: timeout})
-				if saveErr != nil {
-					return saveErr
+				if err := saveHealth(s.Root, id, Health{Path: healthPath, Timeout: timeout}); err != nil {
+					return err
 				}
 			}
 			durable, saveErr = s.saveSelection(keep)
@@ -133,9 +132,8 @@ func (s *Server) beginActivation(w http.ResponseWriter, signed verifiedIntent, a
 				return saveErr
 			}
 			if s.configPending() {
-				saveErr = s.keepStaged(stagedConfigFile, configFile)
-				if saveErr != nil {
-					return saveErr
+				if err := s.keepStaged(stagedConfigFile, configFile); err != nil {
+					return err
 				}
 			}
 			return s.keepStaged(stagedVolumeFile, volumeFile)
@@ -143,11 +141,10 @@ func (s *Server) beginActivation(w http.ResponseWriter, signed verifiedIntent, a
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		finished := time.Now().UTC()
-		result.FinishedAt = &finished
+		s.result.FinishedAt = &finished
 		if err != nil {
 			s.record(id, action+" failed: "+err.Error())
-			result.State, result.Error = "rolled_back", err.Error()
-			s.result = result
+			s.result.State, s.result.Error = "rolled_back", err.Error()
 			dropErr := s.dropStaged(stagedVolumeFile)
 			if dropErr != nil {
 				log.Printf("GoHost deploy: drop the staged volume: %v", dropErr)
@@ -155,19 +152,24 @@ func (s *Server) beginActivation(w http.ResponseWriter, signed verifiedIntent, a
 			return
 		}
 		s.running, s.startupError = id, ""
-		result.State = "active"
+		s.result.State = "active"
 		s.record(id, action+" succeeded")
 		if durable {
 			if err := s.pruneReleases(keep); err != nil {
 				log.Printf("GoHost deploy: prune releases: %v", err)
-				result.Error = "activation succeeded, but some old releases could not be removed"
+				s.result.Error = "activation succeeded, but some old releases could not be removed"
 			}
 		} else {
-			result.Error = "activation succeeded, but releases were kept because the selection could not be synced"
+			s.result.Error = "activation succeeded, but releases were kept because the selection could not be synced"
 		}
-		s.result = result
 	}()
 	w.WriteHeader(http.StatusAccepted)
+}
+
+// Caller holds mu. Publish the pending state before starting the activation.
+func (s *Server) startActivation(id, path string) {
+	now := time.Now().UTC()
+	s.result = activation{SHA256: id, State: "activating", HealthPath: path, StartedAt: &now}
 }
 
 // ErrBusy means another activation is in progress.
@@ -204,9 +206,7 @@ func (s *Server) Revert(failed, reason string) error {
 		return err
 	}
 	health := HealthFor(s.Root, previous)
-	started := time.Now().UTC()
-	result := activation{SHA256: previous, State: "activating", HealthPath: health.Path, StartedAt: &started}
-	s.result = result
+	s.startActivation(previous, health.Path)
 	go func() {
 		err := s.Activate(previous, health.Path, health.Timeout, Signer{}, func() error {
 			_, saveErr := s.saveSelection([2]string{previous})
@@ -215,17 +215,16 @@ func (s *Server) Revert(failed, reason string) error {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		finished := time.Now().UTC()
-		result.SHA256, result.FinishedAt = failed, &finished
+		s.result.SHA256, s.result.FinishedAt = failed, &finished
 		if err != nil {
-			result.State = "active"
-			result.Error = fmt.Sprintf("release %s; switching back to %s failed: %v", reason, previous, err)
+			s.result.State = "active"
+			s.result.Error = fmt.Sprintf("release %s; switching back to %s failed: %v", reason, previous, err)
 		} else {
 			s.running = previous
-			result.State = "rolled_back"
-			result.Error = fmt.Sprintf("release %s; switched back to %s", reason, previous)
+			s.result.State = "rolled_back"
+			s.result.Error = fmt.Sprintf("release %s; switched back to %s", reason, previous)
 		}
-		s.result = result
-		log.Printf("GoHost deploy: %s", result.Error)
+		log.Printf("GoHost deploy: %s", s.result.Error)
 	}()
 	return nil
 }

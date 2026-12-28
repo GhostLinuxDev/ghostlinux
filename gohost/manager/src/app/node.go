@@ -106,16 +106,17 @@ func newStore(ctx context.Context, apps *live.Apps, keyring *keys.Keyring, clock
 		Kernel:        host.boot.Kernel,
 		KernelRelease: kernelRelease(),
 	}
-	store.Services = &deploy.Services{Root: releaseMount + "/services", Keyring: keyring, VolumeSpace: volumeSpace}
+	store.Services = &deploy.Services{
+		Root: releaseMount + "/services", Keyring: keyring,
+		VolumeSpace: volumeSpace, RemoveHelper: apps.RemoveHelper,
+	}
 	store.Services.New = func(name, kind string, logs *logbuffer.Buffer) deploy.Service {
-		// A helper is kept among the services and never run.
+		root := filepath.Join(store.Services.Root, name)
+		trust := deploy.Trust{App: name, Kind: kind, Keyring: keyring}
 		if kind == deploy.KindHelper {
-			trust := deploy.Trust{App: name, Kind: deploy.KindHelper, Keyring: keyring}
-			return deploy.NewHelper(filepath.Join(store.Services.Root, name), trust, func(id string, persist func() error) error {
-				return apps.ActivateHelper(name, id, persist)
-			})
+			return deploy.NewHelper(root, trust, apps.ActivateHelper)
 		}
-		return NewService(ctx, name, keyring, logs)
+		return &service{root: root, trust: trust, ctx: ctx, tail: logs}
 	}
 	return store
 }

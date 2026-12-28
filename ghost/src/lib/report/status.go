@@ -1,6 +1,7 @@
 package report
 
 import (
+	"cmp"
 	"crypto/x509"
 	"fmt"
 	"io"
@@ -138,19 +139,20 @@ func printReleases(w io.Writer, v View, full bool) {
 	if full {
 		format = OrNone
 	}
-	running := format(status.Current)
-	if !full && v.Local != "" && v.Local == status.Current {
-		running += " (local build)"
-	}
+	label, id := "Running:", status.Current
 	if status.Kind == config.KindHelper {
-		fmt.Fprintf(w, "  Selected:  %s\n", running)
-	} else {
-		fmt.Fprintf(w, "  Running:   %s\n", running)
+		label = "Selected:"
+		id = cmp.Or(status.Selected, status.Current)
 	}
+	release := format(id)
+	if !full && v.Local != "" && v.Local == id {
+		release += " (local build)"
+	}
+	fmt.Fprintf(w, "  %-11s%s\n", label, release)
 	if full && status.StartupError != "" {
 		fmt.Fprintf(w, "  Startup:   %s\n", terminal.Clean(status.StartupError))
 	}
-	if status.Selected != "" && status.Selected != status.Current {
+	if status.Selected != "" && status.Selected != id {
 		if status.Activation.State == "pending_restart" {
 			fmt.Fprintf(w, "  Pending reboot: %s\n", format(status.Selected))
 		} else {

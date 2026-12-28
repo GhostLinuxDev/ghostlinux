@@ -52,28 +52,28 @@ func (s *Server) readIntent(w http.ResponseWriter, r *http.Request) (verifiedInt
 }
 
 // Services use the timeout as a settling period without a path. Helpers use the
-// same intent format but never run.
-func (s *Server) checkActivation(w http.ResponseWriter, signed intent.Intent) bool {
+// same intent format. A zero duration means the request was rejected.
+func (s *Server) checkActivation(w http.ResponseWriter, signed intent.Intent) time.Duration {
 	if signed.Remove {
 		fail(w, 403, "intent", "deploy intent asks for a removal")
-		return false
+		return 0
 	}
 	duration, err := time.ParseDuration(signed.HealthTimeout)
 	if s.Kind != "" {
 		if signed.HealthPath != "" || err != nil || duration <= 0 || duration > time.Minute {
 			fail(w, 400, "invalid_health", "a background service or a helper has no health path, and a timeout of at most 60s")
-			return false
+			return 0
 		}
 	} else if err != nil || !validHealth(signed.HealthPath, duration) {
 		fail(w, 400, "invalid_health", "expected a local health path and timeout of at most 60s")
-		return false
+		return 0
 	}
 	err = apprelease.CheckVolume(s.Kind, signed.Volume)
 	if err != nil {
 		fail(w, 400, "volume", err.Error())
-		return false
+		return 0
 	}
-	return true
+	return duration
 }
 
 func (s *Server) verifyIntent(request intent.Signed) (verifiedIntent, error) {
@@ -96,6 +96,8 @@ func newNonce() string {
 	rand.Read(value[:])
 	return hex.EncodeToString(value[:])
 }
+
+var errNonce = errors.New("deploy intent was not signed for this host's current one-time value; read the status and sign again")
 
 // Consume the current nonce on a match. Caller holds mu.
 func (s *Server) useNonce(nonce string) bool {

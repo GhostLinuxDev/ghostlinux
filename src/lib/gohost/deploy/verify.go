@@ -28,8 +28,10 @@ type Trust struct {
 // Verify checks the authorized signature, app identity and executable against the
 // stored manifest.
 func (t Trust) Verify(root, id string) error {
-	_, err := t.Release(root, id)
-	return err
+	if _, err := t.Release(root, id); err != nil {
+		return fmt.Errorf("verify release %s: %w", id, err)
+	}
+	return nil
 }
 
 // Release is what a release's signed manifest asks of the node.

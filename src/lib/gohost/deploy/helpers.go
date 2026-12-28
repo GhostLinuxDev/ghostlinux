@@ -1,68 +1,35 @@
 package deploy
 
-import (
-	"encoding/json"
-	"fmt"
-	"os"
-	"path/filepath"
-	"slices"
-	"time"
-)
-
-func (s *Services) hasHelper(name string) bool {
-	s.mu.Lock()
-	store := s.stores[name]
-	if store == nil || store.removing || store.server.Kind != KindHelper {
-		s.mu.Unlock()
-		return false
-	}
-	s.mu.Unlock()
-	store.server.mu.Lock()
-	defer store.server.mu.Unlock()
-	return store.server.running != ""
-}
+import "time"
 
 // Return the first unavailable helper or "".
 func (s *Server) missingHelper(helpers []string) string {
+	if len(helpers) == 0 {
+		return ""
+	}
+	if s.Services == nil {
+		return helpers[0]
+	}
+	s.Services.mu.Lock()
+	defer s.Services.mu.Unlock()
 	for _, name := range helpers {
-		if s.Services == nil || !s.Services.hasHelper(name) {
+		store := s.Services.stores[name]
+		if store == nil || store.server.Kind != KindHelper || store.current() == "" {
 			return name
 		}
 	}
 	return ""
 }
 
-// ListsHelper checks the running release's verified manifest.
-func (s *Server) ListsHelper(name string) bool {
-	s.mu.Lock()
-	running := s.running
-	s.mu.Unlock()
-	if running == "" {
-		return false
-	}
-	data, err := os.ReadFile(filepath.Join(s.Root, "releases", running, "manifest.json"))
-	if err != nil {
-		return false
-	}
-	var manifest struct {
-		Helpers []string `json:"helpers"`
-	}
-	err = json.Unmarshal(data, &manifest)
-	if err != nil {
-		return false
-	}
-	return slices.Contains(manifest.Helpers, name)
-}
-
-// helper is the Service of a helper, which is stored and never run.
+// A helper shares the service lifecycle but the app launches it on demand.
 type helper struct {
 	root     string
 	trust    Trust
-	activate func(string, func() error) error
+	activate func(string, string, func() error) error
 }
 
 // The dependent app must pass its health check before selecting a new helper.
-func NewHelper(root string, trust Trust, activate func(string, func() error) error) Service {
+func NewHelper(root string, trust Trust, activate func(string, string, func() error) error) Service {
 	return &helper{root: root, trust: trust, activate: activate}
 }
 
@@ -71,14 +38,13 @@ func (h *helper) Start(id string) error {
 }
 
 func (h *helper) Activate(id string, _ time.Duration, persist func() error) error {
-	err := h.trust.Verify(h.root, id)
-	if err != nil {
-		return fmt.Errorf("verify release %s: %w", id, err)
+	if err := h.Start(id); err != nil {
+		return err
 	}
 	if h.activate == nil {
 		return persist()
 	}
-	return h.activate(id, persist)
+	return h.activate(h.trust.App, id, persist)
 }
 
 func (h *helper) Stop()            {}

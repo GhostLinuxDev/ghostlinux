@@ -34,17 +34,13 @@ func storedKind(root, id string) string {
 		return KindService
 	}
 	data, err := os.ReadFile(filepath.Join(root, "releases", id, "manifest.json"))
-	if err != nil {
-		return KindService
-	}
 	var manifest struct {
 		Kind string `json:"kind"`
 	}
-	err = json.Unmarshal(data, &manifest)
-	if err != nil || manifest.Kind != KindHelper {
-		return KindService
+	if err == nil && json.Unmarshal(data, &manifest) == nil && manifest.Kind == KindHelper {
+		return KindHelper
 	}
-	return KindHelper
+	return KindService
 }
 
 // add makes the store for a background service or a helper. The caller holds mu.
@@ -89,10 +85,7 @@ func (s *Server) empty() bool {
 	}
 	// An upload makes this folder, and nothing else does.
 	entries, err := os.ReadDir(filepath.Join(s.Root, "releases"))
-	if err != nil {
-		return errors.Is(err, fs.ErrNotExist)
-	}
-	return len(entries) == 0
+	return errors.Is(err, fs.ErrNotExist) || err == nil && len(entries) == 0
 }
 
 // Caller holds mu. Evict oldest empty stores first. Stale nonces require retry.
@@ -116,30 +109,33 @@ var errStoreBusy = errors.New("service store is busy")
 
 // Empty stores adopt the requested kind. A blank kind accepts the existing one,
 // but explicit mismatches fail.
-func (s *Services) acquire(name, kind string) (*serviceStore, error) {
+func (s *Services) acquire(name, kind string, create bool) (*serviceStore, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	store := s.stores[name]
-	if store != nil && store.removing {
-		return nil, errStoreBusy
-	}
-	if store != nil && kind != "" && store.server.Kind != kind {
+	if store := s.stores[name]; store != nil {
+		if store.removing {
+			return nil, errStoreBusy
+		}
+		if kind == "" || kind == store.server.Kind {
+			store.requests++
+			return store, nil
+		}
 		if store.requests != 0 || !store.server.empty() {
 			return nil, errOtherKind
 		}
-		delete(s.stores, name)
-		store = nil
 	}
-	if store == nil {
-		if kind == "" {
-			kind = KindService
-		}
-		s.forgetEmpty()
-		id, err := Selected(filepath.Join(s.Root, name))
-		store = s.add(name, kind)
-		store.server.prepare(id, err)
+	// Listing releases needs neither a nonce nor an empty store.
+	if !create {
+		return nil, nil
 	}
-	store.requests++
+	if kind == "" {
+		kind = KindService
+	}
+	delete(s.stores, name) // Replace an empty store of the other kind.
+	s.forgetEmpty()
+	store := s.add(name, kind)
+	store.server.prepare(Selected(store.server.Root))
+	store.requests = 1
 	return store, nil
 }
 
@@ -164,10 +160,20 @@ func (s *Services) reserveRemoval(server *Server, nonce string) (*serviceStore, 
 		return nil, ErrBusy
 	}
 	if !server.useNonce(nonce) {
-		return nil, errors.New("deploy intent was not signed for this host's current one-time value; read the status and sign again")
+		return nil, errNonce
 	}
 	store.removing = true
 	return store, nil
+}
+
+// A store being removed is unavailable. Caller holds Services.mu.
+func (store *serviceStore) current() string {
+	if store.removing {
+		return ""
+	}
+	store.server.mu.Lock()
+	defer store.server.mu.Unlock()
+	return store.server.running
 }
 
 // current snapshots services and helpers in a single pass.
@@ -176,17 +182,11 @@ func (s *Services) current() (services, helpers map[string]string) {
 	defer s.mu.Unlock()
 	services, helpers = map[string]string{}, map[string]string{}
 	for name, store := range s.stores {
-		if store.removing {
-			continue
-		}
-		server := store.server
-		server.mu.Lock()
-		id := server.running
-		server.mu.Unlock()
+		id := store.current()
 		if id == "" {
 			continue
 		}
-		if server.Kind == KindHelper {
+		if store.server.Kind == KindHelper {
 			helpers[name] = id
 		} else {
 			services[name] = id

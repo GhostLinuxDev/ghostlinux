@@ -141,6 +141,14 @@ func TestHelperStatusShowsSelectionAndHistory(t *testing.T) {
 	if !strings.Contains(got, "Selected:  aaaaaaaaaaaa") || !strings.Contains(got, "Recent logs:\n  "+line) || strings.Contains(got, "Running:") || strings.Contains(got, "restarts") {
 		t.Fatalf("helper status:\n%s", got)
 	}
+	status.Selected, status.Current = status.Current, ""
+	status.Activation.State = "unavailable"
+	status.StartupError = "verification failed"
+	out.Reset()
+	PrintStatus(&out, View{Host: "production", Status: status})
+	if strings.Count(out.String(), "Selected:") != 1 || !strings.Contains(out.String(), "Selected:  aaaaaaaaaaaa") || !strings.Contains(out.String(), status.StartupError) {
+		t.Fatalf("unavailable helper:\n%s", out.String())
+	}
 }
 
 // Problems must appear even without -v.
