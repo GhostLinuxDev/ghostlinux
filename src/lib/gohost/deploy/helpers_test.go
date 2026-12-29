@@ -36,7 +36,7 @@ func helperNode(t *testing.T) (*Server, http.Handler, *int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	node := &Server{Root: brokenStore(t, goodRelease+"\n\n"), App: "demo", Keyring: ring, Activate: succeed, Services: services}
+	node := &Server{Store: Store{Root: brokenStore(t, goodRelease+"\n\n"), App: "demo", Keyring: ring, Activate: succeed, Services: services}}
 	return node, node.Handler(), changed
 }
 
@@ -149,7 +149,7 @@ func TestHelperDeploy(t *testing.T) {
 	// After a restart the store is a helper's again, from what is on the disk.
 	rebooted := &Services{Root: node.Services.Root, Keyring: node.Keyring, New: node.Services.New}
 	rebooted.Boot()
-	assertHistory(t, rebooted.stores["git"].server.Logs.Lines(), "verified at boot")
+	assertHistory(t, rebooted.stores["git"].Logs.Lines(), "verified at boot")
 	servicesRunning, helpersRunning := rebooted.current()
 	if helpersRunning["git"] != id || len(servicesRunning) != 0 || *changed != 1 {
 		t.Fatalf("after a restart: helpers %v, services %v, changed %d times",

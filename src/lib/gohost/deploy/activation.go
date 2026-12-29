@@ -12,7 +12,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 )
 
-func (s *Server) activate(w http.ResponseWriter, r *http.Request) {
+func (s *Store) activate(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("sha256")
 	if !digest.MatchString(id) {
 		fail(w, 400, "invalid_release", "invalid release ID")
@@ -34,7 +34,7 @@ func (s *Server) activate(w http.ResponseWriter, r *http.Request) {
 }
 
 // Caller holds mu. Hash the config a new activation would use.
-func (s *Server) candidateConfigHash() (string, error) {
+func (s *Store) candidateConfigHash() (string, error) {
 	var data []byte
 	path := ConfigPath(s.Root, true)
 	if path != "" {
@@ -52,7 +52,7 @@ func validHealth(path string, timeout time.Duration) bool {
 }
 
 // Accept each verified intent once and only for the pending config.
-func (s *Server) beginActivation(w http.ResponseWriter, signed verifiedIntent, timeout time.Duration) {
+func (s *Store) beginActivation(w http.ResponseWriter, signed verifiedIntent, timeout time.Duration) {
 	id, healthPath := signed.Release, signed.HealthPath
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -162,7 +162,7 @@ func (s *Server) beginActivation(w http.ResponseWriter, signed verifiedIntent, t
 }
 
 // Caller holds mu. Publish the pending state before starting the activation.
-func (s *Server) startActivation(id, path string) {
+func (s *Store) startActivation(id, path string) {
 	now := time.Now().UTC()
 	s.result = activation{SHA256: id, State: "activating", HealthPath: path, StartedAt: &now}
 }
@@ -173,7 +173,7 @@ var ErrBusy = errors.New("another release is being activated")
 // Revert rechecks the previous release and returns once rollback starts. The
 // failed release stays on disk but loses rollback eligibility. Without a signed
 // intent, discard staged config and use the stored one.
-func (s *Server) Revert(failed, reason string) error {
+func (s *Store) Revert(failed, reason string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.result.State == "activating" {

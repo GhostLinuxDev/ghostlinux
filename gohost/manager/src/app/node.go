@@ -90,15 +90,13 @@ func runNode(ctx context.Context, stop context.CancelFunc) {
 
 func newStore(ctx context.Context, apps *live.Apps, keyring *keys.Keyring, clock *bootClock) *deploy.Server {
 	store := &deploy.Server{
-		Root:          releaseMount,
+		Store: deploy.Store{
+			Root: releaseMount, Keyring: keyring, Logs: recentLogs,
+			Activate: apps.Activate, Restarts: apps.Restarts, VolumeSpace: volumeSpace,
+		},
 		Identity:      node,
-		Keyring:       keyring,
 		Configure:     applySettings,
-		Activate:      apps.Activate,
-		Restarts:      apps.Restarts,
-		Logs:          recentLogs,
 		Relaxed:       relaxedLimits,
-		VolumeSpace:   volumeSpace,
 		Boot:          &clock.times,
 		Uptime:        ipc.Uptime,
 		GoHost:        host.boot.GoHost,

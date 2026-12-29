@@ -74,7 +74,7 @@ func TestCutUploadIsRejected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store := &deploy.Server{Root: root, App: "demo", Keyring: ring}
+	store := &deploy.Server{Store: deploy.Store{Root: root, App: "demo", Keyring: ring}}
 	server := &http.Server{Handler: store.Handler()}
 	// A session ticket would block the pipe, which has no buffer.
 	config := &tls.Config{

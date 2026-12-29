@@ -27,7 +27,7 @@ type verifiedIntent struct {
 }
 
 // Verify the signature, app and kind independently of host state.
-func (s *Server) readIntent(w http.ResponseWriter, r *http.Request) (verifiedIntent, bool) {
+func (s *Store) readIntent(w http.ResponseWriter, r *http.Request) (verifiedIntent, bool) {
 	var request intent.Signed
 	if !readSigned(w, r, &request) {
 		fail(w, 400, "intent", "expected a signed deploy intent")
@@ -56,7 +56,7 @@ func (s *Server) readIntent(w http.ResponseWriter, r *http.Request) (verifiedInt
 
 // Services use the timeout as a settling period without a path. Helpers use the
 // same intent format. A zero duration means the request was rejected.
-func (s *Server) checkActivation(w http.ResponseWriter, signed intent.Intent) time.Duration {
+func (s *Store) checkActivation(w http.ResponseWriter, signed intent.Intent) time.Duration {
 	duration, err := time.ParseDuration(signed.HealthTimeout)
 	if s.Kind != "" {
 		if signed.HealthPath != "" || err != nil || duration <= 0 || duration > time.Minute {
@@ -75,7 +75,7 @@ func (s *Server) checkActivation(w http.ResponseWriter, signed intent.Intent) ti
 	return duration
 }
 
-func (s *Server) verifyIntent(request intent.Signed) (verifiedIntent, error) {
+func (s *Store) verifyIntent(request intent.Signed) (verifiedIntent, error) {
 	err := errors.New("this host has no deploy public key")
 	for _, key := range s.Keyring.Keys(keys.ScopeDeploy, s.appName()) {
 		var signed intent.Intent
@@ -99,7 +99,7 @@ func newNonce() string {
 var errNonce = errors.New("deploy intent was not signed for this host's current one-time value; read the status and sign again")
 
 // Consume the current nonce on a match. Caller holds mu.
-func (s *Server) useNonce(nonce string) bool {
+func (s *Store) useNonce(nonce string) bool {
 	if s.nonce == "" || subtle.ConstantTimeCompare([]byte(nonce), []byte(s.nonce)) != 1 {
 		return false
 	}

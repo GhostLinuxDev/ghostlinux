@@ -74,7 +74,7 @@ func (s *Server) updateConfig(w http.ResponseWriter, r *http.Request) {
 }
 
 // Restaging the active config cancels any pending change.
-func (s *Server) stageConfig(data []byte) error {
+func (s *Store) stageConfig(data []byte) error {
 	current, err := os.ReadFile(filepath.Join(s.Root, configFile))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -87,12 +87,12 @@ func (s *Server) stageConfig(data []byte) error {
 }
 
 // configPending reports whether a staged config is waiting for an activation.
-func (s *Server) configPending() bool {
+func (s *Store) configPending() bool {
 	return ConfigPath(s.Root, true) == filepath.Join(s.Root, stagedConfigFile)
 }
 
 // keepStaged promotes a pending config or volume after a successful start.
-func (s *Server) keepStaged(staged, current string) error {
+func (s *Store) keepStaged(staged, current string) error {
 	err := os.Rename(filepath.Join(s.Root, staged), filepath.Join(s.Root, current))
 	if staged == stagedVolumeFile && errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -104,7 +104,7 @@ func (s *Server) keepStaged(staged, current string) error {
 }
 
 // dropStaged clears a pending change before reverting a release.
-func (s *Server) dropStaged(name string) error {
+func (s *Store) dropStaged(name string) error {
 	err := os.Remove(filepath.Join(s.Root, name))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil

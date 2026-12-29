@@ -40,7 +40,7 @@ type statusResponse struct {
 	Volume        *volumeReport      `json:"volume,omitempty"`
 }
 
-func (s *Server) status(w http.ResponseWriter, r *http.Request) {
+func (node *Server) status(s *Store, w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	// With nothing running, an unreadable selection is part of what to report.
 	current, previous, err := s.selection()
@@ -50,8 +50,8 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.nonce == "" {
-		if s.Challenge != nil {
-			s.nonce = s.Challenge()
+		if s == &node.Store && node.Challenge != nil {
+			s.nonce = node.Challenge()
 		} else {
 			s.nonce = newNonce()
 		}
@@ -60,7 +60,6 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		App: s.App, Kind: s.Kind, Current: s.running, Previous: previous, Selected: current,
 		Activation: s.result, Nonce: s.nonce, StartupError: s.startupError,
 		ReleaseIDs: apprelease.IDs, MaxReleaseMB: apprelease.MaxReleaseMB, Volume: s.volume(),
-		GoHost: s.GoHost, Initramfs: s.Initramfs, Kernel: s.Kernel, KernelRelease: s.KernelRelease, Boot: s.Boot,
 	}
 	s.mu.Unlock()
 
@@ -72,7 +71,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 			v.Size, v.Free = size, free
 		}
 	}
-	result.KeyLists, result.Trust = s.Keyring.Versions(), s.trust()
+	result.KeyLists, result.Trust.Lists = s.Keyring.Versions(), s.Keyring.Roots()
 	if s.Restarts != nil {
 		n := s.Restarts()
 		result.Restarts = &n
@@ -80,6 +79,22 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	if s.Logs != nil {
 		lines := s.Logs.Lines()
 		result.Logs = &lines
+	}
+	if space, err := diskSpace(s.Root); err == nil {
+		result.Disk = &space
+	}
+	if s == &node.Store {
+		node.addNodeStatus(&result)
+	}
+	writeJSON(w, 200, result)
+}
+
+func (s *Server) addNodeStatus(result *statusResponse) {
+	result.GoHost, result.Initramfs, result.Kernel = s.GoHost, s.Initramfs, s.Kernel
+	result.KernelRelease, result.Boot = s.KernelRelease, s.Boot
+	s.addIdentity(&result.Trust)
+	if result.Disk != nil {
+		result.Disk.Used = s.usage.read(s.Root)
 	}
 	if s.Updates != nil {
 		result.Updates = s.Updates()
@@ -92,19 +107,11 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		services, helpers := s.Services.current()
 		result.Services, result.Helpers = &services, helpers
 	}
-	space, err := diskSpace(s.Root)
-	if err == nil {
-		if s.Kind == "" {
-			space.Used = s.usage.read(s.Root)
-		}
-		result.Disk = &space
-	}
-	writeJSON(w, 200, result)
 }
 
 // ReadDir returns sorted names. A missing directory means no releases yet.
 // A read error leaves status usable and lets the legacy list report the error.
-func (s *Server) storedReleases() []string {
+func (s *Store) storedReleases() []string {
 	entries, err := os.ReadDir(filepath.Join(s.Root, "releases"))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil

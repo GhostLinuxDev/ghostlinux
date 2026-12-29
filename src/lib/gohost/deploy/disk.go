@@ -37,11 +37,10 @@ func (c *usageCache) read(root string) []diskPart {
 	return used
 }
 
-func (s *Server) diskChanged() {
-	if s.owner != nil && s.owner.node != nil {
-		s = s.owner.node
+func (s *Store) diskChanged() {
+	if s.usage != nil {
+		s.usage.dirty.Store(true)
 	}
-	s.usage.dirty.Store(true)
 }
 
 // Free counts bytes available to root.

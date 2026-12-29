@@ -42,7 +42,7 @@ func tryLockUpload(w http.ResponseWriter) bool {
 	return false
 }
 
-func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
+func (s *Store) upload(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("sha256")
 	if !digest.MatchString(id) {
 		fail(w, 400, "invalid_release", "expected a SHA-256 release ID")
@@ -103,7 +103,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 }
 
 // Stream to dir, check the signed metadata and write HTTP errors on failure.
-func (s *Server) readRelease(w http.ResponseWriter, r *http.Request, dir, app, id string) (map[string][]byte, bool) {
+func (s *Store) readRelease(w http.ResponseWriter, r *http.Request, dir, app, id string) (map[string][]byte, bool) {
 	executable := &diskField{path: filepath.Join(dir, "app"), mode: 0755}
 	sizes := map[string]int64{"app": maxUpload, "manifest": 64 << 10, "signature": ed25519.SignatureSize}
 	limits := &fieldLimits{sizes: sizes, timeout: uploadWaitFor(maxUpload), disk: map[string]*diskField{"app": executable}}
@@ -147,7 +147,7 @@ func (s *Server) readRelease(w http.ResponseWriter, r *http.Request, dir, app, i
 
 // Only an authenticated manifest sent first can raise the limit. Older clients
 // send binaries first. Recheck the complete release after the last part.
-func (s *Server) applyUploadLimit(w http.ResponseWriter, limits *fieldLimits, files map[string][]byte) error {
+func (s *Store) applyUploadLimit(w http.ResponseWriter, limits *fieldLimits, files map[string][]byte) error {
 	if !s.signedBy(files["manifest"], files["signature"]) {
 		return nil
 	}

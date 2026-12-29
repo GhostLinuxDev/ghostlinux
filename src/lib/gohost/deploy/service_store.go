@@ -17,8 +17,8 @@ type serviceStore struct {
 	// Under Services.mu, keep the store registered while a handler uses it,
 	// even before first upload.
 	requests int
-	server   *Server
-	run      Service
+	Store
+	run Service
 	// added orders the stores by when each was made.
 	added uint64
 }
@@ -49,8 +49,10 @@ func (s *Services) add(name, kind string) *serviceStore {
 	}
 	logs := logbuffer.New(20) // One history per name, including service output.
 	run := s.New(name, kind, logs)
-	server := &Server{
-		owner: s, Root: filepath.Join(s.Root, name),
+	s.added++
+	store := &serviceStore{run: run, added: s.added}
+	store.Store = Store{
+		usage: &s.usage, Root: filepath.Join(s.Root, name),
 		App: name, Kind: kind, Keyring: s.Keyring, Logs: logs,
 		Activate: func(id, _ string, settle time.Duration, _ Signer, persist func() error) error {
 			return run.Activate(id, settle, persist)
@@ -59,24 +61,22 @@ func (s *Services) add(name, kind string) *serviceStore {
 	}
 	// Only a supervised process has a restart count.
 	if kind != KindHelper {
-		server.Restarts = run.Restarts
+		store.Restarts = run.Restarts
 	}
-	s.added++
-	store := &serviceStore{server: server, run: run, added: s.added}
 	s.stores[name] = store
 	return store
 }
 
 // record adds release events to the named store only. The app has its own log.
-func (s *Server) record(id, message string) {
-	if s.owner == nil {
+func (s *Store) record(id, message string) {
+	if s.Kind == "" {
 		return
 	}
 	fmt.Fprintf(s.Logs.Writer(""), "GoHost %s %s %.12s: %s\n", s.Kind, s.App, id, message)
 }
 
 // Forgetting an empty store discards its nonce and recent logs.
-func (s *Server) empty() bool {
+func (s *Store) empty() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.running != "" || s.result.State == "activating" {
@@ -91,13 +91,13 @@ func (s *Server) empty() bool {
 func (s *Services) forgetEmpty() {
 	var empty []*serviceStore
 	for _, store := range s.stores {
-		if store.requests == 0 && store.server.empty() {
+		if store.requests == 0 && store.empty() {
 			empty = append(empty, store)
 		}
 	}
 	sort.Slice(empty, func(i, j int) bool { return empty[i].added < empty[j].added })
 	for len(empty) >= maxEmptyStores {
-		delete(s.stores, empty[0].server.App)
+		delete(s.stores, empty[0].App)
 		empty = empty[1:]
 	}
 }
@@ -110,11 +110,11 @@ func (s *Services) acquire(name, kind string, create bool) (*serviceStore, error
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if store := s.stores[name]; store != nil {
-		if kind == "" || kind == store.server.Kind {
+		if kind == "" || kind == store.Kind {
 			store.requests++
 			return store, nil
 		}
-		if store.requests != 0 || !store.server.empty() {
+		if store.requests != 0 || !store.empty() {
 			return nil, errOtherKind
 		}
 	}
@@ -128,7 +128,7 @@ func (s *Services) acquire(name, kind string, create bool) (*serviceStore, error
 	delete(s.stores, name) // Replace an empty store of the other kind.
 	s.forgetEmpty()
 	store := s.add(name, kind)
-	store.server.prepare(Selected(store.server.Root))
+	store.prepare(Selected(store.Root))
 	store.requests = 1
 	return store, nil
 }
@@ -141,9 +141,9 @@ func (s *Services) release(store *serviceStore) {
 
 // Caller holds Services.mu.
 func (store *serviceStore) current() string {
-	store.server.mu.Lock()
-	defer store.server.mu.Unlock()
-	return store.server.running
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	return store.running
 }
 
 // current snapshots services and helpers in a single pass.
@@ -156,7 +156,7 @@ func (s *Services) current() (services, helpers map[string]string) {
 		if id == "" {
 			continue
 		}
-		if store.server.Kind == KindHelper {
+		if store.Kind == KindHelper {
 			helpers[name] = id
 		} else {
 			services[name] = id

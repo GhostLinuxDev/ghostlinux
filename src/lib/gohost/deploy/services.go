@@ -40,7 +40,8 @@ type Services struct {
 	VolumeSpace func(name string) (size, free int64, ok bool)
 
 	// node is the app's store, whose settings say whether the node is set up.
-	node *Server
+	node  *Server
+	usage usageCache
 	// mu guards stores and added. Take it before a store's own lock.
 	mu     sync.Mutex
 	stores map[string]*serviceStore
@@ -72,14 +73,14 @@ func (s *Services) Boot() {
 		if bootErr == nil {
 			bootErr = store.run.Start(id)
 			if bootErr == nil {
-				store.server.record(id, "verified at boot")
+				store.record(id, "verified at boot")
 			}
 		}
 		if bootErr != nil && !errors.Is(bootErr, ErrNoRelease) {
-			store.server.record(id, "unavailable at boot: "+bootErr.Error())
+			store.record(id, "unavailable at boot: "+bootErr.Error())
 			log.Printf("GoHost services: %s %s unavailable: %v", kind, name, bootErr)
 		}
-		store.server.prepare(id, bootErr)
+		store.prepare(id, bootErr)
 	}
 }
 

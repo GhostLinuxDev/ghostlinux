@@ -4,41 +4,20 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
-	"io/fs"
-	"log"
 	"net/http"
 	"regexp"
 	"sync"
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/logbuffer"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
 )
 
-// Signer identifies the requesting key. Automatic switches use the zero value.
-type Signer struct {
-	// Key is the key's fingerprint.
-	Key string
-	// Label is what the node's key list calls it, if anything.
-	Label string
-}
-
-// An Activator calls persist after the candidate passes its health check.
-type Activator func(id, healthPath string, timeout time.Duration, signer Signer, persist func() error) error
-
-type activation struct {
-	SHA256     string     `json:"sha256"`
-	State      string     `json:"state"`
-	Error      string     `json:"error,omitempty"`
-	HealthPath string     `json:"health_path,omitempty"`
-	StartedAt  *time.Time `json:"started_at,omitempty"`
-	FinishedAt *time.Time `json:"finished_at,omitempty"`
-}
-
+// Server owns the node API and embeds the app's release store.
 type Server struct {
+	Store
 	// Install sends init the boot pair. Scheduled updates use the staged
 	// channel manifest for authorization.
 	Install func(kernel, initramfs, manifest []byte, proof intent.Signed) error
@@ -47,24 +26,10 @@ type Server struct {
 	AddRoots  func([]byte, []byte) error
 	Rotate    func(keys.Envelope) error
 
-	Root string
-	// App is empty before enrolment or names the service in a service store.
-	// Read through appName or under mu.
-	App string
-	// Kind is empty for the HTTP app, KindService or KindHelper otherwise.
-	Kind string
-	// Only the app store has Services. Without it, service routes and helper
-	// dependencies are unavailable.
-	Services *Services
 	// Configure applies a node's first settings, which arrive after boot.
 	Configure func(settings.Node) error
-	// Keyring is required and holds the node's trusted keys and their scopes.
-	Keyring *keys.Keyring
 	// Claim restricts rootless nodes to the claim API, open to any client.
-	Claim    *Claim
-	Activate Activator
-	Restarts func() uint64
-	Logs     *logbuffer.Buffer
+	Claim *Claim
 	// A missing Identity disables the identity API.
 	Identity Identity
 	// BootError says why the selected release did not start at boot.
@@ -85,26 +50,6 @@ type Server struct {
 	Uptime func() time.Duration
 	// Relaxed lifts per-key request limits on the node store.
 	Relaxed func() bool
-	// VolumeSpace reports mounted capacity and free bytes.
-	VolumeSpace func(name string) (size, free int64, ok bool)
-
-	usage usageCache
-	owner *Services // service stores invalidate the node's disk report
-
-	mu sync.Mutex
-	// running is empty when no release has started.
-	running string
-	// startupError explains an empty running. A successful activation clears it.
-	startupError string
-	result       activation
-	// Block new starts once a restart is pending.
-	restarting bool
-	// Status issues the nonce. The next accepted intent consumes it.
-	nonce string
-}
-
-func (s *Server) signedBy(data, signature []byte) bool {
-	return signedBy(s.Keyring.Keys(keys.ScopeDeploy, s.appName()), data, signature)
 }
 
 // TLS proves key possession. Check scope here, including the app for deploys.
@@ -133,8 +78,8 @@ const KindService = apprelease.KindService
 const KindHelper = apprelease.KindHelper
 
 // Serialize uploads and system changes node-wide. Lock in order of
-// uploading, Services.mu, then Server.mu. Never look up another store while
-// holding Server.mu.
+// uploading, Services.mu, then Store.mu. Never look up another store while
+// holding Store.mu.
 var uploading sync.Mutex
 
 // Handler initializes the store once before serving. Keep the API available for
@@ -145,10 +90,17 @@ func (s *Server) Handler() http.Handler {
 			fail(w, http.StatusServiceUnavailable, "keyring", "missing deploy keyring")
 		})
 	}
-	s.prepare(Selected(s.Root))
+	current, err := Selected(s.Root)
+	if s.BootError != nil {
+		err = s.BootError
+	}
+	s.prepare(current, err)
 	mux := http.NewServeMux()
 	if s.Services != nil {
 		s.Services.node = s
+		s.usage = &s.Services.usage
+	} else {
+		s.usage = new(usageCache)
 	}
 	s.storeRoutes(mux)
 	mux.HandleFunc("PUT /v1/config", s.limited(limitDeploy, s.updateConfig))
@@ -164,34 +116,6 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("POST /v1/system/restart", s.limited(limitTrust, s.restart))
 	}
 	return s.claimGate(mux)
-}
-
-// prepare reads the store's state before it serves requests.
-func (s *Server) prepare(current string, err error) {
-	// Leftover staging only costs space, so it must not stop the API.
-	if cleanupErr := s.removeAbandonedUploads(); cleanupErr != nil && !errors.Is(cleanupErr, fs.ErrNotExist) {
-		log.Printf("GoHost deploy: remove abandoned uploads: %v", cleanupErr)
-	}
-	if s.BootError != nil {
-		err = s.BootError
-	}
-	if s.App == "" {
-		err = settings.ErrNone
-	}
-	if err != nil {
-		s.startupError = err.Error()
-		s.result = activation{SHA256: current, State: "unavailable", Error: s.startupError}
-	} else {
-		s.running = current
-		s.result = activation{SHA256: current, State: "active"}
-	}
-}
-
-// appName returns the app the node runs, or "" before it has settings.
-func (s *Server) appName() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.App
 }
 
 // failNotSetUp answers a request that needs the node's settings.
@@ -215,7 +139,7 @@ func fail(w http.ResponseWriter, status int, code, message string) {
 }
 
 // Older clients expect a separate list of objects with an optional digest.
-func (s *Server) list(w http.ResponseWriter, r *http.Request) {
+func (s *Store) list(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	ids := s.storedReleases()
 	s.mu.Unlock()

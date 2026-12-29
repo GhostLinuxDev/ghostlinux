@@ -28,7 +28,7 @@ func revertServer(t *testing.T, selection string) (*Server, chan error) {
 		t.Fatal(err)
 	}
 	results := make(chan error)
-	s := &Server{Keyring: testKeyring(t, testPublic),
+	s := &Server{Store: Store{Keyring: testKeyring(t, testPublic),
 		Root: root, App: "demo",
 		Activate: func(id, path string, timeout time.Duration, _ Signer, persist func() error) error {
 			if id != "good" || path != "/ready" || timeout != 3*time.Second {
@@ -38,7 +38,7 @@ func revertServer(t *testing.T, selection string) (*Server, chan error) {
 				return err
 			}
 			return persist()
-		},
+		}},
 	}
 	s.Handler()
 	if err := saveHealth(root, "good", Health{Path: "/ready", Timeout: 3 * time.Second}); err != nil {

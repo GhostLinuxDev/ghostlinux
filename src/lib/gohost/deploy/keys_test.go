@@ -26,7 +26,7 @@ func testKeyring(t testing.TB, public ...ed25519.PublicKey) *keys.Keyring {
 func TestEitherKeySigns(t *testing.T) {
 	next := ed25519.NewKeyFromSeed([]byte(strings.Repeat("n", ed25519.SeedSize)))
 	stranger := ed25519.NewKeyFromSeed([]byte(strings.Repeat("s", ed25519.SeedSize)))
-	s := &Server{Keyring: testKeyring(t, testPublic, next.Public().(ed25519.PublicKey))}
+	s := &Store{Keyring: testKeyring(t, testPublic, next.Public().(ed25519.PublicKey))}
 	manifest := []byte("{}")
 	for name, key := range map[string]ed25519.PrivateKey{"current": testKey, "next": next} {
 		signed, err := intent.Sign(key, intent.Intent{App: "demo"})
@@ -46,18 +46,18 @@ func TestEitherKeySigns(t *testing.T) {
 	if err == nil || s.signedBy(manifest, ed25519.Sign(stranger, manifest)) {
 		t.Error("a key the host does not carry was accepted")
 	}
-	_, err = (&Server{Keyring: testKeyring(t)}).verifyIntent(signed)
+	_, err = (&Store{Keyring: testKeyring(t)}).verifyIntent(signed)
 	if err == nil {
 		t.Error("a host with no keys accepted an intent")
 	}
 }
 
 func TestMissingKeyring(t *testing.T) {
-	s := &Server{Root: t.TempDir()}
+	s := &Server{Store: Store{Root: t.TempDir()}}
 	if s.AllowClient(testPublic) == nil {
 		t.Fatal("accepted a client without a keyring")
 	}
-	for _, node := range []*Server{s, {Keyring: testKeyring(t, testPublic), Services: &Services{}}} {
+	for _, node := range []*Server{s, {Store: Store{Keyring: testKeyring(t, testPublic), Services: &Services{}}}} {
 		w := call(t, node.Handler(), http.MethodGet, "/v1/status", "")
 		if w.Code != http.StatusServiceUnavailable {
 			t.Fatalf("status without a keyring: %d", w.Code)
@@ -66,7 +66,7 @@ func TestMissingKeyring(t *testing.T) {
 }
 
 func TestOneUploadAtATime(t *testing.T) {
-	s := &Server{Root: brokenStore(t, goodRelease+"\n\n"), App: "demo", Keyring: testKeyring(t)}
+	s := &Server{Store: Store{Root: brokenStore(t, goodRelease+"\n\n"), App: "demo", Keyring: testKeyring(t)}}
 	handler := s.Handler()
 	uploading.Lock()
 	w := call(t, handler, http.MethodPut, "/v1/releases/"+newRelease, "")
@@ -100,11 +100,11 @@ func TestActivationNamesTheSigner(t *testing.T) {
 		{"a key the image carries", testKeyring(t, testPublic), Signer{Key: key.Fingerprint()}},
 	} {
 		var got []Signer
-		s := &Server{Root: brokenStore(t, goodRelease+"\n\n"), App: "demo", Keyring: test.keyring,
+		s := &Server{Store: Store{Root: brokenStore(t, goodRelease+"\n\n"), App: "demo", Keyring: test.keyring,
 			Activate: func(_, _ string, _ time.Duration, signer Signer, persist func() error) error {
 				got = append(got, signer)
 				return persist()
-			}}
+			}}}
 		handler := s.Handler()
 		path := "/v1/releases/" + newRelease + "/activate"
 		w := call(t, handler, http.MethodPost, path, signedIntent(t, s, newRelease))

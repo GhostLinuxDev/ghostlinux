@@ -104,8 +104,8 @@ func serviceNode(t *testing.T) (*Server, http.Handler, map[string]*fakeService) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	node := &Server{Root: brokenStore(t, goodRelease+"\n\n"), App: "demo", Keyring: services.Keyring,
-		Activate: succeed, Services: services}
+	node := &Server{Store: Store{Root: brokenStore(t, goodRelease+"\n\n"), App: "demo", Keyring: services.Keyring,
+		Activate: succeed, Services: services}}
 	return node, node.Handler(), fakes
 }
 
@@ -241,7 +241,7 @@ func TestFailedServiceActivationKeepsSelection(t *testing.T) {
 
 func TestServicesNeedSettings(t *testing.T) {
 	services := &Services{Root: t.TempDir(), Keyring: testKeyring(t), New: func(string, string, *logbuffer.Buffer) Service { return &fakeService{} }}
-	node := &Server{Root: brokenStore(t, goodRelease+"\n\n"), Keyring: services.Keyring, Services: services}
+	node := &Server{Store: Store{Root: brokenStore(t, goodRelease+"\n\n"), Keyring: services.Keyring, Services: services}}
 	w := call(t, node.Handler(), http.MethodGet, "/v1/services/agent/status", "")
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "not_set_up") {
 		t.Fatalf("service on a node with no settings: %d %s", w.Code, w.Body)

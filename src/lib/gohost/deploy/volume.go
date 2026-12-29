@@ -43,7 +43,7 @@ func VolumeName(root string, candidate bool) (string, error) {
 }
 
 // Caller holds mu. Stage "" to detach the volume.
-func (s *Server) stageVolume(volume string) error {
+func (s *Store) stageVolume(volume string) error {
 	return WriteFileSynced(s.Root, stagedVolumeFile, []byte(volume))
 }
 
@@ -55,7 +55,7 @@ type volumeReport struct {
 }
 
 // volume returns the store's volume for status, or nil for none.
-func (s *Server) volume() *volumeReport {
+func (s *Store) volume() *volumeReport {
 	name, err := VolumeName(s.Root, false)
 	if err != nil {
 		log.Printf("GoHost deploy: read the volume of %s: %v", s.App, err)

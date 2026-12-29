@@ -50,7 +50,7 @@ func TestKeyLists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Server{Root: t.TempDir(), App: "demo", Keyring: keyring}
+	s := &Server{Store: Store{Root: t.TempDir(), App: "demo", Keyring: keyring}}
 	handler := s.Handler()
 	rootEntry := keys.Entry{Key: root.Public(), Label: "root", Scopes: []string{keys.ScopeRoot}}
 	ciEntry := keys.Entry{Key: keys.Ed25519Key(ci.Public().(ed25519.PublicKey)), Label: "ci", Scopes: []string{keys.ScopeDeploy}, Apps: []string{"demo"}}

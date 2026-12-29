@@ -172,7 +172,7 @@ func TestReleaseOneByteOverLimit(t *testing.T) {
 	if w.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("upload: %d %s", w.Code, w.Body)
 	}
-	publish(t, node, id, map[string][]byte{"app": binary, "manifest": data, "signature": ed25519.Sign(testKey, data)})
+	publish(t, &node.Store, id, map[string][]byte{"app": binary, "manifest": data, "signature": ed25519.Sign(testKey, data)})
 	trust := Trust{App: "demo", Keyring: node.Keyring}
 	if err := trust.Verify(node.Root, id); !errors.Is(err, errReleaseTooLarge) {
 		t.Fatalf("startup: %v", err)

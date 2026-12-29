@@ -15,7 +15,7 @@ const stagingPrefix = ".upload-"
 
 // Caller holds mu. Keep at most two service or helper releases by dropping
 // everything except the live release before upload.
-func (s *Server) makeRoom() error {
+func (s *Store) makeRoom() error {
 	current, previous, err := s.selection()
 	if errors.Is(err, fs.ErrNotExist) {
 		current, previous, err = "", "", nil
@@ -43,7 +43,7 @@ func (s *Server) makeRoom() error {
 }
 
 // Remove interrupted uploads only before accepting new ones.
-func (s *Server) removeAbandonedUploads() error {
+func (s *Store) removeAbandonedUploads() error {
 	releases := filepath.Join(s.Root, "releases")
 	entries, err := os.ReadDir(releases)
 	if err != nil {
@@ -60,7 +60,7 @@ func (s *Server) removeAbandonedUploads() error {
 	return errors.Join(failures...)
 }
 
-func (s *Server) stageRelease() (string, error) {
+func (s *Store) stageRelease() (string, error) {
 	releases := filepath.Join(s.Root, "releases")
 	// A service's store is made with its first release.
 	err := os.MkdirAll(releases, 0755)
@@ -80,7 +80,7 @@ func (s *Server) stageRelease() (string, error) {
 }
 
 // Publish the executable, manifest and signature together by directory rename.
-func (s *Server) publishRelease(id, dir string, files map[string][]byte) error {
+func (s *Store) publishRelease(id, dir string, files map[string][]byte) error {
 	defer s.diskChanged()
 	releases := filepath.Join(s.Root, "releases")
 	for field, name := range map[string]string{"manifest": "manifest.json", "signature": "manifest.sig"} {

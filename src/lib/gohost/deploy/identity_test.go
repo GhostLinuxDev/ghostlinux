@@ -37,8 +37,10 @@ func (f *fakeIdentity) Install(chain []byte) error {
 
 func TestIdentityAPI(t *testing.T) {
 	node := &fakeIdentity{}
-	s := &Server{Root: brokenStore(t, goodRelease+"\n\n"), App: "demo", Identity: node,
-		Keyring: testKeyring(t, testPublic)}
+	s := &Server{
+		Store:    Store{Root: brokenStore(t, goodRelease+"\n\n"), App: "demo", Keyring: testKeyring(t, testPublic)},
+		Identity: node,
+	}
 	handler := s.Handler()
 
 	w := call(t, handler, http.MethodGet, "/v1/identity", "")
@@ -122,7 +124,7 @@ func TestIdentityAPI(t *testing.T) {
 	}
 
 	// A host with no identity of its own has no identity API.
-	plain := (&Server{Root: brokenStore(t, goodRelease+"\n\n"), Keyring: testKeyring(t)}).Handler()
+	plain := (&Server{Store: Store{Root: brokenStore(t, goodRelease+"\n\n"), Keyring: testKeyring(t)}}).Handler()
 	for _, method := range []string{http.MethodGet, http.MethodPut} {
 		w = call(t, plain, method, "/v1/identity", "{}")
 		if w.Code != http.StatusNotFound {
@@ -140,7 +142,7 @@ func TestNodeSettings(t *testing.T) {
 	}
 	node := &fakeIdentity{}
 	var configured []settings.Node
-	s := &Server{Root: root, Identity: node, Keyring: testKeyring(t, testPublic),
+	s := &Server{Store: Store{Root: root, Keyring: testKeyring(t, testPublic)}, Identity: node,
 		Configure: func(node settings.Node) error {
 			configured = append(configured, node)
 			return nil
@@ -270,8 +272,10 @@ func TestNodeSettings(t *testing.T) {
 
 func TestNodeIdentityStatus(t *testing.T) {
 	node := &fakeIdentity{installed: []string{"a chain"}}
-	s := &Server{Root: brokenStore(t, goodRelease+"\n\n"), App: "demo", Identity: node,
-		Keyring: testKeyring(t, testPublic)}
+	s := &Server{
+		Store:    Store{Root: brokenStore(t, goodRelease+"\n\n"), App: "demo", Keyring: testKeyring(t, testPublic)},
+		Identity: node,
+	}
 	handler := s.Handler()
 
 	w := call(t, handler, http.MethodGet, "/v1/status", "")

@@ -21,12 +21,12 @@ func storedRelease(t *testing.T, root, app string, key ed25519.PrivateKey, binar
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Server{Root: root, App: "demo"}
+	s := &Store{Root: root, App: "demo"}
 	publish(t, s, id, map[string][]byte{"app": binary, "manifest": manifest, "signature": ed25519.Sign(key, manifest)})
 	return id
 }
 
-func publish(t *testing.T, s *Server, id string, files map[string][]byte) {
+func publish(t *testing.T, s *Store, id string, files map[string][]byte) {
 	t.Helper()
 	dir, err := s.stageRelease()
 	if err != nil {

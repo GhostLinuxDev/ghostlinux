@@ -43,15 +43,14 @@ type nodeTrust struct {
 	CertificateSigner string `json:"certificate_signer,omitempty"`
 }
 
-// trust returns what the node's status says it trusts.
-func (s *Server) trust() nodeTrust {
-	trust := nodeTrust{Lists: s.Keyring.Roots()}
+// Add the node identity to the trust information shared by all stores.
+func (s *Server) addIdentity(trust *nodeTrust) {
 	if s.Identity == nil {
-		return trust
+		return
 	}
 	trust.NodeKey, trust.NodeKeyKind = s.Identity.Fingerprint(), s.Identity.Kind()
 	if !s.Identity.Enrolled() {
-		return trust
+		return
 	}
 	trust.CertificateSigner = "unknown"
 	certificate := s.Identity.Certificate()
@@ -61,7 +60,6 @@ func (s *Server) trust() nodeTrust {
 			break
 		}
 	}
-	return trust
 }
 
 // maxCertificateChain bounds an identity request. A chain is a few kilobytes.

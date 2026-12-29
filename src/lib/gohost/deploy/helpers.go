@@ -3,7 +3,7 @@ package deploy
 import "time"
 
 // Return the first unavailable helper or "".
-func (s *Server) missingHelper(helpers []string) string {
+func (s *Store) missingHelper(helpers []string) string {
 	if len(helpers) == 0 {
 		return ""
 	}
@@ -14,7 +14,7 @@ func (s *Server) missingHelper(helpers []string) string {
 	defer s.Services.mu.Unlock()
 	for _, name := range helpers {
 		store := s.Services.stores[name]
-		if store == nil || store.server.Kind != KindHelper || store.current() == "" {
+		if store == nil || store.Kind != KindHelper || store.current() == "" {
 			return name
 		}
 	}

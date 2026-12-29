@@ -18,7 +18,7 @@ var ErrNoRelease = errors.New("no release has been deployed")
 
 // Selected returns the boot release ID even on validation failure if known.
 func Selected(root string) (string, error) {
-	store := &Server{Root: root}
+	store := &Store{Root: root}
 	current, _, err := store.selection()
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", ErrNoRelease
@@ -33,7 +33,7 @@ func Selected(root string) (string, error) {
 	return current, nil
 }
 
-func (s *Server) selection() (string, string, error) {
+func (s *Store) selection() (string, string, error) {
 	data, err := os.ReadFile(filepath.Join(s.Root, "selection"))
 	if err != nil {
 		return "", "", err
@@ -46,7 +46,7 @@ func (s *Server) selection() (string, string, error) {
 }
 
 // Check layout and mode here. Trust.Release verifies contents before execution.
-func (s *Server) checkReleaseLayout(id string) error {
+func (s *Store) checkReleaseLayout(id string) error {
 	if !apprelease.ValidName(id) {
 		return errors.New("invalid release ID")
 	}
@@ -74,7 +74,7 @@ func retainedReleases(active string, history ...string) [2]string {
 	return keep
 }
 
-func (s *Server) pruneReleases(keep [2]string) error {
+func (s *Store) pruneReleases(keep [2]string) error {
 	defer s.diskChanged()
 	root := filepath.Join(s.Root, "releases")
 	entries, err := os.ReadDir(root)
@@ -93,7 +93,7 @@ func (s *Server) pruneReleases(keep [2]string) error {
 	return errors.Join(append(failures, storage.SyncDir(root))...)
 }
 
-func (s *Server) saveSelection(keep [2]string) (bool, error) {
+func (s *Store) saveSelection(keep [2]string) (bool, error) {
 	data := []byte(keep[0] + "\n" + keep[1] + "\n")
 	err := storage.Replace(filepath.Join(s.Root, "selection"), ".selection-*", data)
 	if err != nil {

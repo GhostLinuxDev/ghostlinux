@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -17,7 +18,8 @@ var testKey = ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
 // statusNonce returns the one-time value in the host's status.
 func statusNonce(t *testing.T, s *Server) string {
 	t.Helper()
-	w := call(t, s.testHandler(), http.MethodGet, "/v1/status", "")
+	w := httptest.NewRecorder()
+	s.status(&s.Store, w, nil)
 	var status struct {
 		Nonce string `json:"nonce"`
 	}
@@ -26,11 +28,6 @@ func statusNonce(t *testing.T, s *Server) string {
 		t.Fatalf("status has no one-time value: %d %s", w.Code, w.Body)
 	}
 	return status.Nonce
-}
-
-// testHandler serves status without preparing the store again.
-func (s *Server) testHandler() http.Handler {
-	return http.HandlerFunc(s.status)
 }
 
 // signedBody returns a request body carrying the intent, signed by key.
@@ -63,11 +60,11 @@ func signedIntent(t *testing.T, s *Server, release string) string {
 func TestActivationRequiresIntent(t *testing.T) {
 	root := brokenStore(t, goodRelease+"\n\n")
 	var activated []string
-	s := &Server{Root: root, App: "demo", Keyring: testKeyring(t, testPublic),
+	s := &Server{Store: Store{Root: root, App: "demo", Keyring: testKeyring(t, testPublic),
 		Activate: func(id, path string, _ time.Duration, _ Signer, persist func() error) error {
 			activated = append(activated, id+" "+path)
 			return persist()
-		}}
+		}}}
 	handler := s.Handler()
 	activatePath := "/v1/releases/" + newRelease + "/activate"
 	empty := intent.ConfigHash(nil)
