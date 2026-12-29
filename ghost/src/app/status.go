@@ -32,7 +32,7 @@ func hostStatusOf(dir string, app config.App, host string, options hosts.Options
 		return status, err
 	}
 	now := time.Now()
-	local, err := appbuild.LocalBuild(dir, status)
+	local, err := appbuild.LocalBuild(dir)
 	if err != nil {
 		return status, err
 	}

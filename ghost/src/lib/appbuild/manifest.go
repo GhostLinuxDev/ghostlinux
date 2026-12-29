@@ -4,7 +4,6 @@ package appbuild
 import (
 	"time"
 
-	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 )
 
@@ -22,12 +21,4 @@ type Manifest struct {
 // ID hashes the executable identity, helpers and node requirements.
 func (m Manifest) ID() string {
 	return apprelease.ID(m.Manifest)
-}
-
-// IDOn falls back to the executable hash for older nodes.
-func (m Manifest) IDOn(status nodeclient.Status) string {
-	if status.ReleaseIDs == apprelease.IDs {
-		return m.ID()
-	}
-	return m.SHA256
 }

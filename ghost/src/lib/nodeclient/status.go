@@ -35,8 +35,6 @@ type Status struct {
 	// Services omit boot timings and kernel uptime.
 	Boot     BootTimes `json:"boot,omitzero"`
 	UptimeMS int64     `json:"uptime_ms,omitempty"`
-	// ReleaseIDs is "manifest" or empty for legacy executable hashes.
-	ReleaseIDs string `json:"release_ids,omitempty"`
 	// MaxReleaseMB caps max_release_mb in MiB on supported nodes.
 	MaxReleaseMB int64 `json:"max_release_mb,omitempty"`
 	// Nonce is the host's one-time value for a deploy intent.

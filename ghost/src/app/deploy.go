@@ -54,7 +54,7 @@ func runDeploy(dir string, app config.App, options hosts.Options, choice deployO
 	live := !choice.dryRun && !app.Background() && manifest.VCSRevision != "" && !appbuild.OnThisMachine(app, names)
 	for _, name := range names {
 		status, err := deployTo(dir, app, name, files, manifest, options, choice)
-		if status.Current != manifest.IDOn(status) {
+		if status.Current != manifest.ID() {
 			live = false
 		}
 		if status.App == app.Name {
@@ -158,8 +158,7 @@ func deployTo(dir string, app config.App, host string, files nodeclient.ReleaseF
 			return status, err
 		}
 	}
-	// Older nodes identify releases by executable hash.
-	release := manifest.IDOn(status)
+	release := manifest.ID()
 	running := status.Current == release
 	volume := app.Hosts[host].Volume
 	volumeChanged := status.VolumeName() != volume

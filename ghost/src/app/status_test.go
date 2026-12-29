@@ -9,7 +9,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/internal/testutil"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/appbuild"
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/exit"
-	"github.com/ghostlinuxdev/ghostlinux/ghost/src/lib/nodeclient"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 )
 
 func TestStatus(t *testing.T) {
@@ -43,17 +43,17 @@ func TestStatus(t *testing.T) {
 	})
 	t.Run("local build", func(t *testing.T) {
 		dir := t.TempDir()
-		local, err := appbuild.LocalBuild(dir, nodeclient.Status{})
+		local, err := appbuild.LocalBuild(dir)
 		testutil.NoError(t, err)
 		if local != "" {
 			t.Fatalf("no manifest gave %q", local)
 		}
 		testutil.NoError(t, os.MkdirAll(filepath.Join(dir, "bin"), 0755))
 		testutil.NoError(t, os.WriteFile(filepath.Join(dir, "bin", "manifest.json"), []byte(`{"sha256":"abc"}`), 0644))
-		local, err = appbuild.LocalBuild(dir, nodeclient.Status{})
+		local, err = appbuild.LocalBuild(dir)
 		testutil.NoError(t, err)
-		if local != "abc" {
-			t.Fatalf("got %q, want abc", local)
+		if want := apprelease.ID(apprelease.Manifest{SHA256: "abc"}); local != want {
+			t.Fatalf("got %q, want %q", local, want)
 		}
 	})
 }

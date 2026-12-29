@@ -45,8 +45,9 @@ func TestDeploy(t *testing.T) {
 		testkeys.GiveKeyList(t, secrets)
 		binary := []byte("test app")
 		sum := sha256.Sum256(binary)
-		hash := hex.EncodeToString(sum[:])
-		manifest, err := json.Marshal(apprelease.Manifest{Schema: 1, App: "demo", SHA256: hash, Size: int64(len(binary))})
+		release := apprelease.Manifest{Schema: 1, App: "demo", SHA256: hex.EncodeToString(sum[:]), Size: int64(len(binary))}
+		id := apprelease.ID(release)
+		manifest, err := json.Marshal(release)
 		testutil.NoError(t, err)
 		signature := ed25519.Sign(privateKey, manifest)
 		write(filepath.Join(bin, "app"), binary)
@@ -65,7 +66,7 @@ func TestDeploy(t *testing.T) {
 				Config: intent.ConfigHash(nil), Nonce: nonce, HealthPath: "/health", HealthTimeout: "15s"})
 		}
 		var statusRequests atomic.Int32
-		path := "/v1/releases/" + hash
+		path := "/v1/releases/" + id
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if len(r.TLS.PeerCertificates) == 0 {
 				http.Error(w, "missing client identity", http.StatusUnauthorized)
@@ -80,10 +81,10 @@ func TestDeploy(t *testing.T) {
 					status.Releases = nil
 				}
 				if activated.Load() {
-					status.Current = hash
-					status.Selected = hash
+					status.Current = id
+					status.Selected = id
 					status.Previous = "v1"
-					status.Activation.SHA256 = hash
+					status.Activation.SHA256 = id
 					status.Activation.State = "active"
 				}
 				json.NewEncoder(w).Encode(status)
@@ -116,7 +117,7 @@ func TestDeploy(t *testing.T) {
 				uploaded.Store(true)
 				w.WriteHeader(http.StatusCreated)
 			case "POST " + path + "/activate":
-				if !uploaded.Load() || !authorized(r, hash) {
+				if !uploaded.Load() || !authorized(r, id) {
 					http.Error(w, "activation prerequisites missing", http.StatusBadRequest)
 					return
 				}
