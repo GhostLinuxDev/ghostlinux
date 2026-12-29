@@ -181,10 +181,17 @@ func TestStatusListsStoredReleases(t *testing.T) {
 	if len(got) != 2 || got[0] != goodRelease || got[1] != "bootstrap" {
 		t.Fatalf("status releases: %v", got)
 	}
-	w := call(t, handler, http.MethodGet, "/v1/releases", "")
-	want := `{"releases":[{"id":"` + goodRelease + `","sha256":"` + goodRelease + `"},{"id":"bootstrap"}]}`
-	if w.Code != 200 || strings.TrimSpace(w.Body.String()) != want {
-		t.Fatalf("legacy list: %d %s", w.Code, w.Body)
+}
+
+func TestStatusDistinguishesUnavailableReleases(t *testing.T) {
+	node := &Server{Root: t.TempDir(), App: "demo", Keyring: testKeyring(t)}
+	handler := node.Handler()
+	if ids := readStatus(t, handler).Releases; ids == nil || len(ids) != 0 {
+		t.Fatalf("expected an empty release list, got %#v", ids)
+	}
+	write(t, filepath.Join(node.Root, "releases"), []byte("not a directory"))
+	if ids := readStatus(t, handler).Releases; ids != nil {
+		t.Fatalf("expected unavailable releases, got %#v", ids)
 	}
 }
 

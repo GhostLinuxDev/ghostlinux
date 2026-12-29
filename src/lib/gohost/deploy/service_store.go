@@ -107,7 +107,7 @@ var errOtherKind = errors.New("the name belongs to a store of another kind")
 
 // Empty stores adopt the requested kind. A blank kind accepts the existing one,
 // but explicit mismatches fail.
-func (node *Server) acquireService(name, kind string, create bool) (*serviceStore, error) {
+func (node *Server) acquireService(name, kind string) (*serviceStore, error) {
 	s := node.Services
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -119,10 +119,6 @@ func (node *Server) acquireService(name, kind string, create bool) (*serviceStor
 		if store.requests != 0 || !store.empty() {
 			return nil, errOtherKind
 		}
-	}
-	// Listing releases needs neither a nonce nor an empty store.
-	if !create {
-		return nil, nil
 	}
 	if kind == "" {
 		kind = KindService

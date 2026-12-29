@@ -152,10 +152,6 @@ func TestServiceDeploy(t *testing.T) {
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"releases":["`+id+`"]`) {
 		t.Fatalf("uploaded service missing from status: %d %s", w.Code, w.Body)
 	}
-	w = call(t, handler, http.MethodGet, base+"/releases", "")
-	if !strings.Contains(w.Body.String(), id) {
-		t.Fatalf("releases: %d %s", w.Code, w.Body)
-	}
 
 	activate := base + "/releases/" + id + "/activate"
 	valid := intent.Intent{App: "agent", Kind: KindService, Release: id, HealthTimeout: "1s"}
@@ -236,15 +232,6 @@ func TestServicesNeedSettings(t *testing.T) {
 	w := call(t, node.Handler(), http.MethodGet, "/v1/services/agent/status", "")
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "not_set_up") {
 		t.Fatalf("service on a node with no settings: %d %s", w.Code, w.Body)
-	}
-}
-
-func TestServiceListBeforeBoot(t *testing.T) {
-	node, handler, _ := serviceNode(t)
-	id := storedRelease(t, filepath.Join(node.Services.Root, "agent"), "agent", testKey, []byte("agent"))
-	w := call(t, handler, http.MethodGet, "/v1/services/agent/releases", "")
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), id) || len(node.Services.stores) != 0 {
-		t.Fatalf("list before boot: %d %s, stores %d", w.Code, w.Body, len(node.Services.stores))
 	}
 }
 
@@ -371,10 +358,6 @@ func TestEmptyServiceStoresAreLimited(t *testing.T) {
 		}
 	}
 
-	w := call(t, handler, http.MethodGet, "/v1/services/unknown/releases?kind=helper", "")
-	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != `{"releases":[]}` || count() != 0 {
-		t.Fatalf("listing unknown helper: %d %s, %d stores", w.Code, w.Body, count())
-	}
 	_, code := upload("agent")
 	if code != http.StatusCreated {
 		t.Fatalf("upload: %d", code)
@@ -432,7 +415,7 @@ func TestEmptyServiceStoresAreLimited(t *testing.T) {
 func TestInFlightServiceCannotBeReplaced(t *testing.T) {
 	node, handler, _ := serviceNode(t)
 	s := node.Services
-	store, err := node.acquireService("worker", KindService, true)
+	store, err := node.acquireService("worker", KindService)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -446,7 +429,7 @@ func TestInFlightServiceCannotBeReplaced(t *testing.T) {
 	if s.stores["worker"] != store {
 		t.Fatal("forgot a store with a request in progress")
 	}
-	if _, err := node.acquireService("worker", KindHelper, true); !errors.Is(err, errOtherKind) {
+	if _, err := node.acquireService("worker", KindHelper); !errors.Is(err, errOtherKind) {
 		t.Fatalf("changed kind while in use: %v", err)
 	}
 }

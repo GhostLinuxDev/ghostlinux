@@ -128,7 +128,7 @@ func TestClaim(t *testing.T) {
 	if node.server.AllowClient(stranger.Public().(ed25519.PublicKey)) != nil {
 		t.Fatal("an unclaimed node refused a client")
 	}
-	for _, path := range []string{"/v1/status", "/v1/releases", "/v1/identity"} {
+	for _, path := range []string{"/v1/status", "/v1/identity"} {
 		w := call(t, node.handler, http.MethodGet, path, "")
 		if w.Code != 403 || !strings.Contains(w.Body.String(), "not_claimed") {
 			t.Fatalf("%s on an unclaimed node: %d %s", path, w.Code, w.Body)

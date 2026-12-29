@@ -110,7 +110,7 @@ func (s *Server) addNodeStatus(result *statusResponse) {
 }
 
 // ReadDir returns sorted names. A missing directory means no releases yet.
-// A read error leaves status usable and lets the legacy list report the error.
+// Return nil on read errors so clients can distinguish them from an empty store.
 func (s *Store) storedReleases() []string {
 	entries, err := os.ReadDir(filepath.Join(s.Root, "releases"))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -123,27 +123,4 @@ func (s *Store) storedReleases() []string {
 		}
 	}
 	return ids
-}
-
-// Older clients expect a separate list of objects with an optional digest.
-func (s *Store) list(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	ids := s.storedReleases()
-	s.mu.Unlock()
-	if ids == nil {
-		fail(w, 500, "storage", "could not list releases")
-		return
-	}
-	type release struct {
-		ID     string `json:"id"`
-		SHA256 string `json:"sha256,omitempty"`
-	}
-	releases := make([]release, len(ids))
-	for i, id := range ids {
-		releases[i].ID = id
-		if digest.MatchString(id) {
-			releases[i].SHA256 = id
-		}
-	}
-	writeJSON(w, 200, map[string]any{"releases": releases})
 }
