@@ -167,9 +167,6 @@ func upgradeHost(app config.App, host string, pair systemrelease.Pair, options h
 	// Measure from the request because the node may reboot immediately.
 	sent := time.Now()
 	err = client.Request(ctx, http.MethodPut, "/v1/system/release", contentType, body, nil)
-	if err != nil && strings.Contains(err.Error(), "has no version") {
-		return result, fmt.Errorf("the node's GoHost is too old to take a local build: upgrade it to a release first, with ghost upgrade or ghost upgrade --release: %w", err)
-	}
 	if err != nil {
 		return result, err
 	}
