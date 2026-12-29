@@ -47,7 +47,7 @@ h1 {
 	letter-spacing: -0.02em;
 }
 
-.home::before {
+body::before {
 	content: "";
 	position: fixed;
 	inset: 0;
