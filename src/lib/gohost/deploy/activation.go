@@ -65,7 +65,7 @@ func (s *Server) beginActivation(w http.ResponseWriter, signed verifiedIntent, t
 		return
 	}
 	if s.restarting {
-		failRestarting(w)
+		fail(w, 409, "restarting", restartingMessage)
 		return
 	}
 	if !s.useNonce(signed.Nonce) {

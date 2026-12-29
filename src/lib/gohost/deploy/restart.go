@@ -34,6 +34,32 @@ type BootTimes struct {
 	API int64 `json:"api_ms"`
 }
 
+const restartingMessage = "the node is restarting"
+
+// Scheduled and manual restarts share the same checks. Caller holds uploading and s.mu.
+func (s *Server) restartConflict() (code string, err error) {
+	if s.restarting {
+		return "restarting", errors.New(restartingMessage)
+	}
+	if s.result.State == "activating" {
+		return "activation_busy", errors.New("wait for the current activation before restarting the node")
+	}
+	return "", nil
+}
+
+// Consume the nonce only when the node can restart. Caller holds uploading and s.mu.
+func (s *Server) checkRestart(w http.ResponseWriter, nonce string) bool {
+	if code, err := s.restartConflict(); err != nil {
+		fail(w, 409, code, err.Error())
+		return false
+	}
+	if !s.useNonce(nonce) {
+		fail(w, 403, "statement", "statement was not signed for this host's current one-time value; read the status and sign again")
+		return false
+	}
+	return true
+}
+
 // Verify the signed host nonce and respond before stopping.
 func (s *Server) restart(w http.ResponseWriter, r *http.Request) {
 	var request intent.Signed
@@ -47,23 +73,13 @@ func (s *Server) restart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// An upload in progress would be lost.
-	if !uploading.TryLock() {
-		fail(w, 409, "upload_busy", "an upload is in progress; try again when it has finished")
+	if !tryLockUpload(w) {
 		return
 	}
 	defer uploading.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.restarting {
-		failRestarting(w)
-		return
-	}
-	if s.result.State == "activating" {
-		fail(w, 409, "activation_busy", "wait for the current activation before restarting the node")
-		return
-	}
-	if !s.useNonce(statement.Nonce) {
-		fail(w, 403, "statement", "restart statement was not signed for this host's current one-time value; read the status and sign again")
+	if !s.checkRestart(w, statement.Nonce) {
 		return
 	}
 	s.restarting = true

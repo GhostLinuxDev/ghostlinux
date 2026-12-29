@@ -20,25 +20,7 @@ const maxSystemUpload = 32 << 20
 // RestartDelay lets the response reach ghost before shutdown.
 var RestartDelay = 250 * time.Millisecond
 
-var (
-	errNotSystemPair = errors.New("expected a Linux bzImage and a gzip-compressed initramfs")
-	errRestarting    = errors.New("the node is restarting")
-	errActivating    = errors.New("an activation is in progress")
-)
-
-// Caller holds uploading and s.mu.
-func (s *Server) canTry(kernel, initramfs []byte) error {
-	if !bootfiles.IsSystemPair(kernel, initramfs) {
-		return errNotSystemPair
-	}
-	if s.restarting {
-		return errRestarting
-	}
-	if s.result.State == "activating" {
-		return errActivating
-	}
-	return nil
-}
+var errNotSystemPair = errors.New("expected a Linux bzImage and a gzip-compressed initramfs")
 
 // tryPair asks PID 1 to check and commit the exact bytes the manager checked.
 func (s *Server) tryPair(name string, kernel, initramfs, manifest []byte, proof intent.Signed) error {
@@ -63,8 +45,10 @@ func (s *Server) TryRelease(kernel, initramfs []byte) error {
 	defer uploading.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	err := s.canTry(kernel, initramfs)
-	if err != nil {
+	if !bootfiles.IsSystemPair(kernel, initramfs) {
+		return errNotSystemPair
+	}
+	if _, err := s.restartConflict(); err != nil {
 		return err
 	}
 	return s.tryPair("a release's kernel and initramfs", kernel, initramfs, nil, intent.Signed{})
@@ -77,8 +61,7 @@ const maxManifestUpload = 256 << 10
 // signed request to this manifest. Release verifies signatures, version and file
 // contents. Keep the current pair for fallback until the trial succeeds.
 func (s *Server) upgrade(w http.ResponseWriter, r *http.Request) {
-	if !uploading.TryLock() {
-		fail(w, 409, "upload_busy", "another upload is in progress; try again when it has finished")
+	if !tryLockUpload(w) {
 		return
 	}
 	defer uploading.Unlock()
@@ -110,20 +93,11 @@ func (s *Server) upgrade(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	err = s.canTry(kernel, initramfs)
-	switch {
-	case errors.Is(err, errNotSystemPair):
-		fail(w, 400, "file", err.Error())
-		return
-	case errors.Is(err, errRestarting):
-		failRestarting(w)
-		return
-	case err != nil:
-		fail(w, 409, "activation_busy", "wait for the current activation before replacing the node's system")
+	if !bootfiles.IsSystemPair(kernel, initramfs) {
+		fail(w, 400, "file", errNotSystemPair.Error())
 		return
 	}
-	if !s.useNonce(statement.Nonce) {
-		fail(w, 403, "statement", "system update statement was not signed for this host's current one-time value; read the status and sign again")
+	if !s.checkRestart(w, statement.Nonce) {
 		return
 	}
 	name, err := s.Release(manifest, kernel, initramfs)
@@ -142,8 +116,4 @@ func (s *Server) upgrade(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]string{"component": intent.ComponentRelease, "release": name})
-}
-
-func failRestarting(w http.ResponseWriter) {
-	fail(w, 409, "restarting", "the node is restarting")
 }

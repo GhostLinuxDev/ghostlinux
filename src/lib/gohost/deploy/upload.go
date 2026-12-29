@@ -34,6 +34,14 @@ func uploadWaitFor(size int64) time.Duration {
 	return time.Duration(float64(uploadTimeout) * float64(size) / uploadUnit)
 }
 
+func tryLockUpload(w http.ResponseWriter) bool {
+	if uploading.TryLock() {
+		return true
+	}
+	fail(w, 409, "upload_busy", "an upload is in progress; try again when it has finished")
+	return false
+}
+
 func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("sha256")
 	if !digest.MatchString(id) {
@@ -45,8 +53,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		failNotSetUp(w)
 		return
 	}
-	if !uploading.TryLock() {
-		fail(w, 409, "upload_busy", "another release is being uploaded; try again when it has finished")
+	if !tryLockUpload(w) {
 		return
 	}
 	defer uploading.Unlock()

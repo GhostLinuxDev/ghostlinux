@@ -94,18 +94,26 @@ func TestRestart(t *testing.T) {
 	}
 }
 
-// A restart waits for an upload, which it would lose.
-func TestRestartWaitsForUpload(t *testing.T) {
+// Busy responses must leave the signed request usable for a retry.
+func TestRestartWaitsForUploadAndActivation(t *testing.T) {
 	s, handler, restarts := systemNode(t)
-	uploading.Lock()
-	w := call(t, handler, http.MethodPost, "/v1/system/restart", restartStatement(t, s, testKey, ""))
-	uploading.Unlock()
-	if w.Code != 409 || len(restarts) != 0 {
-		t.Fatalf("a restart during an upload: %d %s", w.Code, w.Body)
+	statement := restartStatement(t, s, testKey, "")
+	restart := func() int {
+		return call(t, handler, http.MethodPost, "/v1/system/restart", statement).Code
 	}
-	w = call(t, handler, http.MethodPost, "/v1/system/restart", restartStatement(t, s, testKey, ""))
-	if w.Code != http.StatusAccepted {
-		t.Fatalf("a restart after the upload: %d %s", w.Code, w.Body)
+	uploading.Lock()
+	code := restart()
+	uploading.Unlock()
+	if code != 409 || len(restarts) != 0 {
+		t.Fatalf("restart during upload: %d", code)
+	}
+	s.result.State = "activating"
+	if code := restart(); code != 409 || len(restarts) != 0 {
+		t.Fatalf("restart during activation: %d", code)
+	}
+	s.result.State = "active"
+	if code := restart(); code != http.StatusAccepted {
+		t.Fatalf("retry after activation: %d", code)
 	}
 }
 
