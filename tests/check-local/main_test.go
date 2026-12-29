@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"testing"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/testenv"
@@ -13,20 +12,6 @@ import (
 
 func TestMain(m *testing.M) {
 	testenv.Main(m)
-}
-
-func TestLocalEnv(t *testing.T) {
-	parent := []string{
-		"PATH=/bin", "XDG_CONFIG_HOME=/operator", "GHOST_PASSPHRASE=personal",
-		"GHOST_ROOT_PASSPHRASE=personal", "GHOST_NEW_ROOT_PASSPHRASE=personal",
-		"MAKEFLAGS=NODE_LIST=/operator/list", "MAKEOVERRIDES=images", "GOWORK=/other/go.work",
-	}
-	before := slices.Clone(parent)
-	got := localEnv(parent, "/check/config")
-	want := []string{"PATH=/bin", "XDG_CONFIG_HOME=/check/config", "GOWORK=off"}
-	if !slices.Equal(got, want) || !slices.Equal(parent, before) {
-		t.Fatalf("local environment %q, parent %q", got, parent)
-	}
 }
 
 func initRepo(t *testing.T) (git func(...string), write func(string, string)) {
@@ -66,7 +51,7 @@ func TestCopyInputs(t *testing.T) {
 		"tests/check-deploy/main.go", "tests/internal/fixture/files.go", "tests/qemu/images.sh",
 		"tests/check-deploy/testdata/echoer/main.go", "tests/check-deploy/testdata/sleeper/main.go",
 	}
-	excluded := []string{"src/lib/ignored.go", "tests/README.md", "apps/canary/ghost.json", "output/node.img", "images/test.img"}
+	excluded := []string{"keys/operator.json", "config/ghost/deploy/key", "src/lib/ignored.go", "tests/README.md", "apps/canary/ghost.json", "output/node.img", "images/test.img"}
 	for _, path := range append(inputs, excluded...) {
 		write(path, "working copy")
 	}

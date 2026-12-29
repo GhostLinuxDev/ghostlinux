@@ -4,13 +4,13 @@ GOHOST := $(abspath $(patsubst %/,%,$(dir $(lastword $(MAKEFILE_LIST)))))
 GOHOST_TOP := $(firstword $(MAKEFILE_LIST))
 
 # Local build overrides stay out of images. Enrolment supplies node settings.
-ifeq ($(filter test check-local check-manager check-previous sign-unpushed,$(MAKECMDGOALS)),)
--include $(GOHOST)/.env
+ifneq ($(filter test check check-%,$(MAKECMDGOALS)),)
+export TEST_BUILD := 1
 endif
-
-# Let unattended checks unlock the deploy key.
-ifdef GHOST_PASSPHRASE
-export GHOST_PASSPHRASE
+ifeq ($(TEST_BUILD)$(filter sign-unpushed,$(MAKECMDGOALS)),)
+-include $(GOHOST)/.env
+else
+unexport GHOST_PASSPHRASE GHOST_ROOT_PASSPHRASE GHOST_NEW_ROOT_PASSPHRASE
 endif
 
 # Pin the Go toolchain for reproducible local and CI builds.
@@ -38,7 +38,7 @@ LINUX_SHA256 ?= 59e4a4492710120c2bbbb4308a230137d40e5c3addfda656ef443153f02c5db6
 export LINUX_VERSION LINUX_SHA256
 export UPGRADE_MAKE = $(MAKE)
 
-.PHONY: build build-go build-app ghost image image-build release-hashes check-reproducible builders qemu-images start-image stop-image check check-dhcp check-deploy check-upgrade check-recovery check-claim check-git check-deploy-extended check-nodes check-rotate check-all upgrade-kernel upgrade-git
+.PHONY: build build-go build-app ghost image image-build release-hashes check-reproducible builders qemu-images start-image stop-image check check-dhcp upgrade-kernel upgrade-git
 
 # Only diskless boot checks embed the canary.
 build-app:
@@ -142,7 +142,7 @@ image-build: build-go
 	@if [ -f "$(IMAGE_KEYS)" ]; then chmod 600 "$(IMAGE_KEYS)"; fi
 
 # Compare release hashes across local and CI builds of the same commit. This target
-# omits the private image. Rerun make image before checks that require it.
+# omits the private image.
 RELEASE_DIR = $(GOHOST)/output/release
 RELEASE_HASHES = $(GOHOST)/output/log/release-hashes.log
 RELEASE_GHOST = darwin/arm64 linux/amd64
@@ -276,75 +276,15 @@ stop-image:
 	else echo "GoHost image shut down."; fi; \
 	rm -f "$(QEMU_IMAGE_PID)" "$(QEMU_IMAGE_MONITOR)"
 
-# Most checks use private image copies. Claim and rotation start with keyless
-# release images. check-deploy-extended combines deployment, upgrade, recovery and
-# claim checks, then runs node and rotation checks.
-CHECK_DEPLOY = cd "$(GOHOST)" && go run ./tests/check-deploy -keys "$(abspath $(NODE_LIST))" -unclaimed "output/qemu/node.img" -volume "$(CHECK_VOLUME)"
-CHECK_IMAGE = "output/qemu/node-keys.img"
-# CHECK_VOLUME is the empty ext4 disk make image writes for the volume checks.
-CHECK_VOLUME = output/check-volume.img
-
-# Temporary keys and images avoid requiring a prior build or installed CLI.
-.PHONY: check-local
-check-local:
-	cd "$(GOHOST)" && go run ./tests/check-local
-
-.PHONY: check-manager
-check-manager:
-	cd "$(GOHOST)" && go run ./tests/check-local -manager
-
-# Upgrade from PREVIOUS_RELEASE or the newest reachable tag to the working tree's
-# boot pair.
-.PHONY: check-previous
-check-previous:
-	cd "$(GOHOST)" && go run ./tests/check-local -previous
-
-check-deploy: qemu-images
-	$(CHECK_DEPLOY) $(CHECK_IMAGE)
-
-check-upgrade: qemu-images
-	$(CHECK_DEPLOY) -check upgrade $(CHECK_IMAGE)
-
-check-recovery: qemu-images
-	$(CHECK_DEPLOY) -check recovery $(CHECK_IMAGE)
-
-check-claim: qemu-images
-	$(CHECK_DEPLOY) -check claim $(CHECK_IMAGE)
-
-# check-git uses a fresh copy of the same empty volume as check-deploy.
-check-git: qemu-images
-	$(MAKE) --no-print-directory -C "$(GOHOST)/apps/ghostgit/git" ghost-build
-	$(CHECK_DEPLOY) -check git $(CHECK_IMAGE)
-
-check-deploy-extended: qemu-images
-	$(CHECK_DEPLOY) -check all $(CHECK_IMAGE)
-	$(MAKE) --no-print-directory check-nodes
-	$(MAKE) --no-print-directory check-rotate
-
-# check-nodes boots two copies of the private image as nodes of one app.
-check-nodes: qemu-images
-	cd "$(GOHOST)" && go run ./tests/check-nodes -keys "$(abspath $(NODE_LIST))" $(CHECK_IMAGE)
-
-# Rotate test credentials on two freshly claimed nodes without operator keys.
-check-rotate: qemu-images
-	cd "$(GOHOST)" && go run ./tests/check-rotate "output/qemu/node.img"
+# Only check-local creates the disposable operator and matching test images.
+IMAGE_CHECKS := check-local check-manager check-previous check-deploy check-upgrade \
+	check-recovery check-claim check-git check-deploy-extended check-nodes check-rotate check-all
+.PHONY: $(IMAGE_CHECKS)
+$(IMAGE_CHECKS):
+	cd "$(GOHOST)" && go run ./tests/check-local -target $@
 
 check:
 	$(CHECK_BOOT) $(CHECK_HTTP_PORT) $(QEMU_BOOT) $(QEMU_STATIC),hostfwd=tcp:127.0.0.1:$(CHECK_HTTP_PORT)-10.0.2.15:8080
 
 check-dhcp:
 	$(CHECK_BOOT) -require-dhcp $(CHECK_HTTP_PORT) $(QEMU_BOOT) $(QEMU_DHCP),hostfwd=tcp:127.0.0.1:$(CHECK_HTTP_PORT)-10.0.2.15:8080
-
-# check-deploy-extended already covers check-deploy.
-CHECK_ALL = $(MAKE) --silent --no-print-directory
-
-check-all:
-	@echo "== check: boot"
-	@$(CHECK_ALL) check
-	@echo "== check-dhcp: boot with DHCP"
-	@$(CHECK_ALL) check-dhcp
-	@echo "== check-deploy-extended, with check-nodes and check-rotate"
-	@$(CHECK_ALL) check-deploy-extended
-	@echo "== check-git: push, clone and permissions"
-	@$(CHECK_ALL) check-git
-	@echo "All checks passed."

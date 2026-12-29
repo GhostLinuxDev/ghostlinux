@@ -80,28 +80,52 @@ func TestCopyDiskIsPrivateAndNeverOverwrites(t *testing.T) {
 	}
 }
 
-func TestCopyCredentialsUsesOnlyDeployKeyAndSelectedList(t *testing.T) {
-	config, to := t.TempDir(), t.TempDir()
+func TestDisposableOperator(t *testing.T) {
+	t.Chdir(t.TempDir())
+	work, err := NewWorkspace("output/log/check-deploy.log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { work.Close() })
+	t.Chdir(work.Dir)
+	config := filepath.Join(work.Dir, "config")
+	dir := filepath.Join(config, "ghost")
+	reject := func() {
+		t.Helper()
+		if got, err := TestOperator(); err == nil {
+			t.Fatalf("accepted %s", got)
+		}
+	}
 	t.Setenv("XDG_CONFIG_HOME", config)
-	for _, name := range []string{"ghost/deploy/key", "ghost/roots/private", "ghost/keys/operator.json", "selected.json"} {
-		path := filepath.Join(config, name)
+	reject()
+	for name, data := range map[string][]byte{"deploy/key": make([]byte, 32), "keys/operator.json": []byte("{}")} {
+		path := filepath.Join(dir, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(path, []byte(name), 0600); err != nil {
+		if err := os.WriteFile(path, data, 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := CopyCredentials(to, filepath.Join(config, "selected.json")); err != nil {
+	if got, err := TestOperator(); err != nil || got != dir {
+		t.Fatalf("operator %s: %v", got, err)
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	reject()
+	t.Setenv("XDG_CONFIG_HOME", config)
+	key := filepath.Join(dir, "deploy", "key")
+	if err := os.WriteFile(key, []byte("sealed"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	for name, want := range map[string]string{"deploy/key": "ghost/deploy/key", "keys/operator.json": "selected.json"} {
-		data, err := os.ReadFile(filepath.Join(to, name))
-		if err != nil || string(data) != want {
-			t.Fatalf("%s: %q, %v", name, data, err)
-		}
+	reject()
+	if err := os.WriteFile(key+".other", make([]byte, 32), 0600); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(to, "roots")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("unexpected roots: %v", err)
+	if err := os.Remove(key); err != nil {
+		t.Fatal(err)
 	}
+	if err := os.Symlink(key+".other", key); err != nil {
+		t.Fatal(err)
+	}
+	reject()
 }

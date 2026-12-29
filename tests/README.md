@@ -7,14 +7,15 @@ Run these commands from the repository root. Start with `make test` for Go tests
 | Command | What it checks |
 | --- | --- |
 | `make test` | Runs Go tests without Docker, QEMU or access to the top-level `keys/` directory. This includes the web packages and `src/lib/keys`. |
-| `go test ./...` | Runs the full suite used by CI, including the web command's check of the signed key list embedded from `keys/`. |
 | `make check-local` | Builds disposable images with temporary keys and runs `check` and `check-deploy`. No existing image or operator setup is needed. |
 | `make check-manager` | Kills the manager after the first app crash in a disposable image. Checks that the third crash still triggers rollback and HTTPS serves the previous release. |
 | `make check-previous` | Boots the newest reachable release tag, deploys twice, then upgrades to the working tree and checks the app, rollback release and node identity. Set `PREVIOUS_RELEASE` to test a specific tag. |
 
-## Check an image
+## Run image checks
 
-Run `make image` first. The deploy and multi-node checks need a private image built with a signed key list that includes your deploy key. If you use your own list, pass the same `NODE_LIST=/path/to/operator.json` to both commands. The checks run on copies of the disks.
+**Never use live operator keys or passphrases in tests.** The [test runner](check-local/main.go) generates disposable keys in an isolated configuration directory and builds matching images. It ignores your `NODE_LIST` and removes the workspace on exit. Use the Make targets below. The deploy and node drivers fail without the disposable operator.
+
+Only the standalone diskless checks (`make check` and `make check-dhcp`) need a prior `make build NODE_LIST=`.
 
 | Command | What it checks |
 | --- | --- |
@@ -37,4 +38,4 @@ Run `check-local`, `check-manager`, `check-previous`, Go tests and `make check-r
 
 ## Find a failure
 
-The diskless [boot checks](check-boot) print the console on failure. Other checks write logs under `output/log/`. Start with the log named for the failing command. The [deploy checks](check-deploy) share `check-deploy.log` and `check-deploy-boot*.log`.
+The diskless [boot checks](check-boot) print the console on failure. Other checks write logs under `output/log/`. Start with the log named for the failing command.

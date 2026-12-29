@@ -110,5 +110,5 @@ func checkPrevious(ctx context.Context, work *fixture.Workspace, env []string, l
 	if err := fixture.CopyFile(cert, filepath.Join(old, qemu.Certificate)); err != nil {
 		return err
 	}
-	return run(work.Dir, "go", "run", "./tests/check-deploy", "-keys", list, "-check", "previous", "previous/output/qemu/node-keys.img")
+	return run(work.Dir, "go", "run", "./tests/check-deploy", "-check", "previous", "previous/output/qemu/node-keys.img")
 }

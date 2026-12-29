@@ -139,7 +139,7 @@ func deployTLS(dir string) (*tls.Config, error) {
 		return nil, err
 	}
 	if len(seed) != ed25519.SeedSize {
-		return nil, errors.New("the check needs a deploy key with no passphrase; run ghost passphrase --remove")
+		return nil, errors.New("invalid disposable deploy key")
 	}
 	identity, err := deploykey.ClientCertificate(ed25519.NewKeyFromSeed(seed))
 	if err != nil {

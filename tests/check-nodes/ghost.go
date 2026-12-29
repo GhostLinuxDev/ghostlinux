@@ -13,11 +13,7 @@ import (
 )
 
 func (c *checker) prepare(temp, image string) error {
-	err := fixture.CopyCredentials(c.secrets, c.keyList)
-	if err != nil {
-		return err
-	}
-	err = fixture.CopySource(c.appDir, "apps/canary")
+	err := fixture.CopySource(c.appDir, "apps/canary")
 	if err != nil {
 		return err
 	}

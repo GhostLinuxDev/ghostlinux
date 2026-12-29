@@ -4,14 +4,12 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
-	"strings"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 	"github.com/ghostlinuxdev/ghostlinux/tests/internal/fixture"
@@ -24,7 +22,6 @@ const passphrase = "check-rotate roots are thrown away"
 // Keep test keys outside ghost's active secrets folder.
 type deployKey struct {
 	label  string
-	dir    string
 	public ed25519.PublicKey
 	seed   []byte
 }
@@ -37,42 +34,25 @@ func (k *deployKey) encoded() string {
 	return keys.Ed25519Key(k.public).String()
 }
 
-func newDeployKey(dir, label string) (*deployKey, error) {
+// Always generate disposable keys for rotation. Never import a live operator key.
+func newDeployKey(label string) (*deployKey, error) {
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		return nil, err
 	}
-	key := &deployKey{label: label, dir: filepath.Join(dir, label), public: public, seed: private.Seed()}
-	err = os.MkdirAll(key.dir, 0700)
-	if err != nil {
-		return nil, err
-	}
-	err = os.WriteFile(filepath.Join(key.dir, "key"), key.seed, 0600)
-	if err != nil {
-		return nil, err
-	}
-	err = os.WriteFile(filepath.Join(key.dir, "key.pub"), []byte(key.encoded()+"\n"), 0644)
-	if err != nil {
-		return nil, err
-	}
-	return key, nil
+	return &deployKey{label: label, public: public, seed: private.Seed()}, nil
 }
 
 func (c *checker) useDeployKey(key *deployKey) error {
 	dir := filepath.Join(c.secrets, "deploy")
-	err := os.MkdirAll(dir, 0700)
-	if err != nil {
+	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
-	for _, file := range []string{"key", "key.pub"} {
-		err = os.Remove(filepath.Join(dir, file))
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		err = fixture.CopyFile(filepath.Join(dir, file), filepath.Join(key.dir, file))
-		if err != nil {
-			return err
-		}
+	if err := os.WriteFile(filepath.Join(dir, "key"), key.seed, 0600); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "key.pub"), []byte(key.encoded()+"\n"), 0644); err != nil {
+		return err
 	}
 	c.using = key
 	return nil
@@ -80,7 +60,7 @@ func (c *checker) useDeployKey(key *deployKey) error {
 
 func (c *checker) prepare(temp, image string) error {
 	// Only the disposable roots' passphrase belongs in this CLI's environment.
-	c.ghost.Env = append(withoutGhostVariables(os.Environ()),
+	c.ghost.Env = append(fixture.IsolatedEnv(os.Environ(), filepath.Join(temp, "config")),
 		"GHOST_ROOT_PASSPHRASE="+passphrase, "GHOST_NEW_ROOT_PASSPHRASE="+passphrase)
 	if err := c.ghost.Build(c.ctx, c.log); err != nil {
 		return err
@@ -147,16 +127,6 @@ func (c *checker) configure(dir, secrets string) error {
 // run runs ghost in dir and returns its standard output.
 func (c *checker) run(dir string, args ...string) ([]byte, error) {
 	return c.ghost.Run(c.ctx, c.log, dir, args...)
-}
-
-func withoutGhostVariables(environment []string) []string {
-	var kept []string
-	for _, variable := range environment {
-		if !strings.HasPrefix(variable, "GHOST_") {
-			kept = append(kept, variable)
-		}
-	}
-	return kept
 }
 
 // madeRoot matches the line on which ghost names a root it made.
@@ -272,30 +242,4 @@ func sameSet(a, b []string) bool {
 		}
 	}
 	return true
-}
-
-// copyDir copies a folder of regular files, keeping their modes.
-func copyDir(to, from string) error {
-	return filepath.WalkDir(from, func(path string, entry os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		relative, err := filepath.Rel(from, path)
-		if err != nil {
-			return err
-		}
-		target := filepath.Join(to, relative)
-		info, err := entry.Info()
-		if err != nil {
-			return err
-		}
-		if entry.IsDir() {
-			return os.MkdirAll(target, info.Mode().Perm())
-		}
-		err = fixture.CopyFile(target, path)
-		if err != nil {
-			return err
-		}
-		return os.Chmod(target, info.Mode().Perm())
-	})
 }

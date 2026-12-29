@@ -70,7 +70,7 @@ type checker struct {
 func run(ctx context.Context, image string) (err error) {
 	info, err := os.Stat(image)
 	if err != nil {
-		return fmt.Errorf("open the image with no key list (run make image first): %w", err)
+		return fmt.Errorf("open the image with no key list: %w", err)
 	}
 	work, err := fixture.NewWorkspace(ghostLog)
 	if err != nil {
@@ -136,11 +136,11 @@ func (c *checker) scenario() error {
 
 func (c *checker) claim() error {
 	var err error
-	c.keyA, err = newDeployKey(filepath.Join(c.temp, "keys"), "deploy-a")
+	c.keyA, err = newDeployKey("deploy-a")
 	if err != nil {
 		return err
 	}
-	c.keyB, err = newDeployKey(filepath.Join(c.temp, "keys"), "deploy-b")
+	c.keyB, err = newDeployKey("deploy-b")
 	if err != nil {
 		return err
 	}
@@ -214,12 +214,12 @@ func (c *checker) overlap() error {
 			return err
 		}
 	}
-	// Save the last state R1 could sign for later rejection tests.
-	err = fixture.CopyFile(filepath.Join(c.temp, "list-v3.json"), filepath.Join(c.secrets, "keys", "operator.json"))
-	if err != nil {
+	// Keep only the signed public list. R1 stays in its disposable key store.
+	stale := filepath.Join(c.temp, "stale-secrets", "keys")
+	if err := os.MkdirAll(stale, 0700); err != nil {
 		return err
 	}
-	err = copyDir(filepath.Join(c.temp, "stale-secrets"), c.secrets)
+	err = fixture.CopyFile(filepath.Join(stale, "operator.json"), filepath.Join(c.secrets, "keys", "operator.json"))
 	if err != nil {
 		return err
 	}
@@ -299,6 +299,8 @@ func (c *checker) refusals() error {
 	}
 	c.step("ok  both nodes refuse deploy key A for status, identity, restart, settings and key lists")
 
+	staleDir := filepath.Join(c.temp, "stale-secrets")
+	staleList := filepath.Join(staleDir, "keys", "operator.json")
 	// Replay the list to confirm access without changing state.
 	for _, n := range c.nodes() {
 		status, _, err := c.putKeyList(n, filepath.Join(c.secrets, "keys", "operator.json"))
@@ -308,7 +310,7 @@ func (c *checker) refusals() error {
 		if status != http.StatusOK {
 			return fmt.Errorf("%s answered the list it holds with HTTP %d", n.name, status)
 		}
-		status, _, err = c.putKeyList(n, filepath.Join(c.temp, "list-v3.json"))
+		status, _, err = c.putKeyList(n, staleList)
 		if err != nil {
 			return err
 		}
@@ -321,7 +323,7 @@ func (c *checker) refusals() error {
 	// Advance the saved R1 state past the nodes' version to isolate signer
 	// rejection from version checks.
 	stale := filepath.Join(c.temp, "stale")
-	err := c.configure(stale, filepath.Join(c.temp, "stale-secrets"))
+	err := c.configure(stale, staleDir)
 	if err != nil {
 		return err
 	}
@@ -330,13 +332,13 @@ func (c *checker) refusals() error {
 		if err != nil {
 			return err
 		}
-		_, err = c.keys(stale, "keys", "add", "--label", fmt.Sprintf("stale-%d", i), "--root", "r1", keys.Ed25519Key(public).String())
+		_, err = c.keys(stale, "keys", "add", "--label", fmt.Sprintf("stale-%d", i), "--root-file", filepath.Join(c.secrets, "roots", "r1", "key"), keys.Ed25519Key(public).String())
 		if err != nil {
 			return err
 		}
 	}
 	for _, n := range c.nodes() {
-		status, _, err := c.putKeyList(n, filepath.Join(c.temp, "stale-secrets", "keys", "operator.json"))
+		status, _, err := c.putKeyList(n, staleList)
 		if err != nil {
 			return err
 		}

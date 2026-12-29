@@ -1,5 +1,5 @@
-// Command check-deploy exercises a QEMU image through ghost. Run from the
-// repository root. Essential checks cover enrolment, deployment, networking,
+// Command check-deploy exercises a QEMU image through ghost. Use make
+// check-deploy to create its disposable operator. Essential checks cover enrolment, deployment, networking,
 // service and proxy isolation, settings, restart persistence and shutdown.
 //
 // Select additional groups with -check.
@@ -41,9 +41,7 @@ const (
 	appName  = "app"
 	logDir   = "output/log"
 	ghostLog = logDir + "/check-deploy.log"
-	// NODE_LIST overrides the private image's default key list.
-	defaultKeyList = "keys/operator.json"
-	hostName       = "check"
+	hostName = "check"
 	// QEMU isolates the second interface on its own network.
 	privateNetwork = "10.99.0.0/24"
 	privateAddress = "10.99.0.15"
@@ -101,7 +99,6 @@ func parseGroups(text string) (map[string]bool, error) {
 
 func main() {
 	check := flag.String("check", "", "groups of checks to run beside the essential ones, separated by commas: "+strings.Join(allGroups, ", ")+", git, previous, manager, or all")
-	keyList := flag.String("keys", defaultKeyList, "the signed key list the image was built with")
 	unclaimed := flag.String("unclaimed", "", "an image that carries no key list, which the claim group claims with the code on its console")
 	volume := flag.String("volume", "", "an empty ext4 disk image, which the node gets a copy of as an attached volume; without it the volume checks are skipped")
 	flag.Parse()
@@ -111,7 +108,7 @@ func main() {
 		os.Exit(1)
 	}
 	if flag.NArg() != 1 || groups[groupClaim] && *unclaimed == "" {
-		fmt.Fprintln(os.Stderr, "Usage: check-deploy [-check GROUPS] [-keys LIST] [-unclaimed IMAGE] IMAGE\n       The claim group needs -unclaimed.")
+		fmt.Fprintln(os.Stderr, "Usage: check-deploy [-check GROUPS] [-unclaimed IMAGE] IMAGE\n       The claim group needs -unclaimed.")
 		os.Exit(1)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -120,7 +117,7 @@ func main() {
 	if *check != "" {
 		name += " -check " + *check
 	}
-	err = run(ctx, flag.Arg(0), *keyList, *unclaimed, *volume, groups)
+	err = run(ctx, flag.Arg(0), *unclaimed, *volume, groups)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%s failed: %v\nSee %s and %s/check-deploy-boot*.log\n", name, err, ghostLog, logDir)
 		os.Exit(1)
@@ -172,7 +169,6 @@ type checker struct {
 	log        io.Writer
 	appDir     string // temporary app that ghost builds and deploys
 	secrets    string // temporary credentials folder ghost uses
-	keyList    string // the signed key list the image was built with
 	ghost      fixture.Ghost
 	image      string // copy of the image under test
 	httpsPort  int
@@ -216,10 +212,14 @@ type checker struct {
 	claim     bool
 }
 
-func run(ctx context.Context, image, keyList, unclaimed, volume string, groups map[string]bool) (err error) {
+func run(ctx context.Context, image, unclaimed, volume string, groups map[string]bool) (err error) {
+	secrets, err := fixture.TestOperator()
+	if err != nil {
+		return err
+	}
 	info, err := os.Stat(image)
 	if err != nil {
-		return fmt.Errorf("open image (run make image first): %w", err)
+		return fmt.Errorf("open image: %w", err)
 	}
 	work, err := fixture.NewWorkspace(ghostLog)
 	if err != nil {
@@ -232,9 +232,8 @@ func run(ctx context.Context, image, keyList, unclaimed, volume string, groups m
 		ctx:          ctx,
 		log:          work.Log,
 		appDir:       filepath.Join(temp, "app"),
-		secrets:      filepath.Join(temp, "secrets"),
-		keyList:      keyList,
-		ghost:        fixture.Ghost{Path: filepath.Join(temp, "ghost")},
+		secrets:      secrets,
+		ghost:        fixture.Ghost{Path: filepath.Join(temp, "ghost"), Env: fixture.IsolatedEnv(os.Environ(), filepath.Dir(secrets))},
 		image:        filepath.Join(temp, "disk.img"),
 		service:      deployFixture{dir: filepath.Join(temp, serviceName), kind: "service"},
 		helper:       deployFixture{dir: filepath.Join(temp, helperName), kind: "helper"},
@@ -263,7 +262,7 @@ func (c *checker) prepare(image string) error {
 	if c.volumeSource != "" {
 		err := fixture.CopyFile(c.volumeImage, c.volumeSource)
 		if err != nil {
-			return fmt.Errorf("copy the volume (run make image first): %w", err)
+			return fmt.Errorf("copy the volume: %w", err)
 		}
 		// Simulate provider resizing to test filesystem growth at mount.
 		info, err := os.Stat(c.volumeImage)
@@ -284,10 +283,6 @@ func (c *checker) prepare(image string) error {
 	}
 	// Leave room for first-boot partition growth.
 	err := os.Truncate(c.image, fixture.DiskSize)
-	if err != nil {
-		return err
-	}
-	err = fixture.CopyCredentials(c.secrets, c.keyList)
 	if err != nil {
 		return err
 	}

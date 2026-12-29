@@ -36,7 +36,7 @@ Only the current branch moves, and only after every signature succeeds. The comm
 
 This section is for the project's own releases of the kernel and GoHost, which nodes upgrade to. A release is named by its month and its number in it, such as 2026.12.9, and tagged with an `r`, as `r2026.12.9`. From 2027 the number has two digits, as in 2027.01.01, so that releases sort in order by name. Nodes older than 2026.12.11 cannot read those names, so upgrade them to 2026.12.11 first. The `v` tags are ghost's own, for `go install`, and build no image.
 
-1. Run `make image` and `make check-deploy` on `main`. Run any other checks the change calls for, such as `make check-upgrade`.
+1. Run `make check-deploy` on `main`. Run any other checks the change calls for, such as `make check-upgrade`.
 2. Tag the commit and push the tag with `main`. The push starts CI's `release-hashes` workflow, which builds the release's files at the tag and records their SHA-256.
 
    ```
@@ -72,7 +72,7 @@ This section is for the project's own releases of the kernel and GoHost, which n
 
 Nodes on a channel find its release within a day and install it in their update window. `ghost upgrade --release 2026.12.9` sends it to a node sooner.
 
-A release holds the image with no keys, `gohost-linux-<version>.img`, and its boot file `initramfs-node.cpio.gz`. A new node booted from it shows a claim code on its console and is claimed with `ghost enrol`. `make image` also builds a private image, `gohost-linux-<version>-keys.img`, which carries the signed key list `NODE_LIST` names, so that its nodes trust your roots at boot. It is for your own nodes and `make start-image` and the checks, and is never released. Because `make release-hashes` builds with no key list, run `make image` again after it before running the checks.
+A release holds the image with no keys, `gohost-linux-<version>.img`, and its boot file `initramfs-node.cpio.gz`. A new node booted from it shows a claim code on its console and is claimed with `ghost enrol`. `make image` also builds a private image, `gohost-linux-<version>-keys.img`, which carries the signed key list `NODE_LIST` names, so that its nodes trust your roots at boot. It is for your own nodes and `make start-image` and is never released. The integration checks build their own images with disposable keys.
 
 A build at exactly an `r` tag, with no changes to tracked files, stamps GoHost with the tag, as a release's build here and in CI does. A node booted from that release's image then knows which release it runs, and never takes an older one from its channel. Any other build is unstamped, and its node takes whatever release its channel names.
 

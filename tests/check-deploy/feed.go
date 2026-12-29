@@ -187,7 +187,7 @@ func (c *checker) deploySigner() (keys.Signer, error) {
 		return nil, err
 	}
 	if len(seed) != ed25519.SeedSize {
-		return nil, errors.New("the check needs a deploy key with no passphrase; run ghost passphrase --remove")
+		return nil, errors.New("invalid disposable deploy key")
 	}
 	return keys.Ed25519Signer(ed25519.NewKeyFromSeed(seed)), nil
 }

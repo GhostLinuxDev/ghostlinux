@@ -54,7 +54,7 @@ func (c *checker) waitReady(vm *qemu.Machine, serving bool) error {
 	if err := vm.Wait(c.ctx, timeout, vm.Listening); err != nil {
 		return err
 	}
-	// Enrol only once. Retrying could prompt for a passphrase each time.
+	// Enrol only once.
 	if !c.enrolled {
 		if err := c.enrol(vm); err != nil {
 			return fmt.Errorf("enrol the node: %w", err)

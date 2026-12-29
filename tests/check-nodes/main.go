@@ -1,5 +1,5 @@
 // Command check-nodes tests enrolment, deployment and availability during one
-// node's restart using two QEMU guests. Run from the repository root.
+// node's restart using two QEMU guests. Run via make check-nodes.
 package main
 
 import (
@@ -18,27 +18,24 @@ import (
 )
 
 const (
-	appName  = "app"
-	logDir   = "output/log"
-	ghostLog = logDir + "/check-nodes.log"
-	// NODE_LIST overrides the private image's default key list.
-	defaultKeyList = "keys/operator.json"
-	bootTimeout    = 2 * time.Minute
+	appName     = "app"
+	logDir      = "output/log"
+	ghostLog    = logDir + "/check-nodes.log"
+	bootTimeout = 2 * time.Minute
 	// healthTimeout is how long a release has to pass its health check.
 	healthTimeout = "15s"
 	stopTimeout   = 15 * time.Second
 )
 
 func main() {
-	keyList := flag.String("keys", defaultKeyList, "the signed key list the image was built with")
 	flag.Parse()
 	if flag.NArg() != 1 {
-		fmt.Fprintln(os.Stderr, "Usage: check-nodes [-keys LIST] IMAGE")
+		fmt.Fprintln(os.Stderr, "Usage: check-nodes IMAGE")
 		os.Exit(1)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	err := run(ctx, flag.Arg(0), *keyList)
+	err := run(ctx, flag.Arg(0))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "check-nodes failed: %v\nSee %s and %s/check-nodes-*.log\n", err, ghostLog, logDir)
 		os.Exit(1)
@@ -50,7 +47,6 @@ type checker struct {
 	ctx        context.Context
 	log        io.Writer
 	secrets    string // temporary credentials folder ghost uses
-	keyList    string // the signed key list the image was built with
 	ghost      fixture.Ghost
 	appDir     string
 	build      int
@@ -58,10 +54,14 @@ type checker struct {
 	nonce      string
 }
 
-func run(ctx context.Context, image, keyList string) (err error) {
+func run(ctx context.Context, image string) (err error) {
+	secrets, err := fixture.TestOperator()
+	if err != nil {
+		return err
+	}
 	info, err := os.Stat(image)
 	if err != nil {
-		return fmt.Errorf("open image (run make image first): %w", err)
+		return fmt.Errorf("open image: %w", err)
 	}
 	work, err := fixture.NewWorkspace(ghostLog)
 	if err != nil {
@@ -72,9 +72,8 @@ func run(ctx context.Context, image, keyList string) (err error) {
 	c := &checker{
 		ctx:     ctx,
 		log:     work.Log,
-		secrets: filepath.Join(temp, "secrets"),
-		keyList: keyList,
-		ghost:   fixture.Ghost{Path: filepath.Join(temp, "ghost")},
+		secrets: secrets,
+		ghost:   fixture.Ghost{Path: filepath.Join(temp, "ghost"), Env: fixture.IsolatedEnv(os.Environ(), filepath.Dir(secrets))},
 		appDir:  filepath.Join(temp, appName),
 		nonce:   strconv.FormatInt(time.Now().UnixNano(), 36),
 	}

@@ -13,7 +13,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"strings"
 	"syscall"
 
 	"github.com/ghostlinuxdev/ghostlinux/tests/internal/fixture"
@@ -21,6 +20,7 @@ import (
 )
 
 func main() {
+	target := flag.String("target", "check-local", "Make check target")
 	previous := flag.Bool("previous", false, "upgrade from a previous release in QEMU")
 	manager := flag.Bool("manager", false, "test crash rollback across a manager restart")
 	flag.Parse()
@@ -30,26 +30,40 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, *previous, *manager); err != nil {
-		name := "check-local"
-		if *manager {
-			name = "check-manager"
-		} else if *previous {
-			name = "check-previous"
-		}
-		fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
+	if *manager {
+		*target = "check-manager"
+	}
+	if *previous {
+		*target = "check-previous"
+	}
+	if err := run(ctx, *target); err != nil {
+		fmt.Fprintf(os.Stderr, "%s: %v\n", *target, err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, previous, manager bool) (err error) {
-	logPath := "output/log/check-local.log"
-	if manager {
-		logPath = "output/log/check-manager.log"
+var suites = map[string][]string{
+	"check-local":           {"boot", ""},
+	"check-deploy":          {""},
+	"check-upgrade":         {"upgrade"},
+	"check-recovery":        {"recovery"},
+	"check-claim":           {"claim"},
+	"check-manager":         {"manager"},
+	"check-git":             {"git"},
+	"check-nodes":           {"nodes"},
+	"check-rotate":          {"rotate"},
+	"check-deploy-extended": {"all", "nodes", "rotate"},
+	"check-all":             {"boot", "dhcp", "all", "nodes", "rotate", "git"},
+}
+
+func run(ctx context.Context, target string) (err error) {
+	previous := target == "check-previous"
+	if _, ok := suites[target]; !ok && !previous {
+		return fmt.Errorf("unknown check %q", target)
 	}
+	logPath := "output/log/" + target + ".log"
 	var tag string
 	if previous {
-		logPath = "output/log/check-previous.log"
 		tag, err = previousTag(ctx)
 		if err != nil {
 			return err
@@ -69,9 +83,10 @@ func run(ctx context.Context, previous, manager bool) (err error) {
 		return fmt.Errorf("copy build inputs: %w", err)
 	}
 
-	// Keep credentials out of the directories mounted into Docker.
+	// Never use live operator keys in tests. Generate a fresh operator outside
+	// the Docker mounts and use it in place for both the image and the CLI.
 	config := filepath.Join(work.Dir, "config")
-	env := localEnv(os.Environ(), config)
+	env := fixture.IsolatedEnv(os.Environ(), config)
 	cli := fixture.Ghost{Path: filepath.Join(work.Dir, "bin", "ghost"), Env: env}
 	if err := cli.Build(ctx, work.Log); err != nil {
 		return fmt.Errorf("%w (see %s)", err, logPath)
@@ -91,14 +106,16 @@ func run(ctx context.Context, previous, manager bool) (err error) {
 	list := filepath.Join(config, "ghost", "keys", "operator.json")
 	if previous {
 		err = checkPrevious(ctx, work, env, list, tag)
-	} else if manager {
-		err = checkManager(ctx, work, env, list)
 	} else {
-		err = checkLocal(ctx, work, env, list)
+		err = checkSuite(ctx, work, env, list, target)
 	}
 	if err != nil {
 		// Make's diagnostic paths are inside the disposable build.
-		for _, name := range []string{"output/log/gohost-image.log", "previous/output/log/gohost-image.log", "output/log/check-deploy.log", "output/log/check-deploy-boot1.log"} {
+		for _, name := range []string{
+			"output/log/gohost-image.log", "previous/output/log/gohost-image.log",
+			"output/log/check-deploy.log", "output/log/check-deploy-boot1.log",
+			"output/log/check-nodes.log", "output/log/check-rotate.log",
+		} {
 			data, readErr := os.ReadFile(filepath.Join(work.Dir, name))
 			if readErr == nil {
 				fmt.Fprintf(work.Log, "\n== %s\n%s", name, data)
@@ -109,10 +126,12 @@ func run(ctx context.Context, previous, manager bool) (err error) {
 	return nil
 }
 
-func checkManager(ctx context.Context, work *fixture.Workspace, env []string, list string) error {
-	dest := filepath.Join(work.Dir, "gohost/init/src/app/crash_manager_linux.go")
-	if err := fixture.CopyFile(dest, "tests/check-local/testdata/crash_manager.go"); err != nil {
-		return err
+func checkSuite(ctx context.Context, work *fixture.Workspace, env []string, list, target string) error {
+	if target == "check-manager" {
+		dest := filepath.Join(work.Dir, "gohost/init/src/app/crash_manager_linux.go")
+		if err := fixture.CopyFile(dest, "tests/check-local/testdata/crash_manager.go"); err != nil {
+			return err
+		}
 	}
 	run := func(tool string, args ...string) error {
 		cmd := exec.CommandContext(ctx, tool, args...)
@@ -123,45 +142,47 @@ func checkManager(ctx context.Context, work *fixture.Workspace, env []string, li
 	if err := run("make", "--no-print-directory", "-j1", "NODE_RELEASE=", "NODE_LIST="+list, "image", "qemu-images"); err != nil {
 		return err
 	}
-	return run("go", "run", "./tests/check-deploy", "-keys", list, "-check", "manager", "output/qemu/node-keys.img")
-}
-
-func checkLocal(ctx context.Context, work *fixture.Workspace, env []string, list string) error {
-	ports, err := qemu.FreePorts(1)
-	if err != nil {
-		return err
-	}
-	fmt.Println("Building disposable images and running boot and deploy checks.")
-	cmd := exec.CommandContext(ctx, "make", "--no-print-directory", "-j1",
-		"NODE_RELEASE=", "NODE_LIST="+list, fmt.Sprintf("CHECK_HTTP_PORT=%d", ports[0]),
-		"image", "check", "check-deploy")
-	cmd.Dir, cmd.Env = work.Dir, env
-	cmd.Stdout, cmd.Stderr = io.MultiWriter(os.Stdout, work.Log), io.MultiWriter(os.Stderr, work.Log)
-	return cmd.Run()
-}
-
-// Keep outer NODE_LIST and output overrides out of recursive make.
-func localEnv(parent []string, config string) []string {
-	var env []string
-	for _, entry := range parent {
-		name, _, _ := strings.Cut(entry, "=")
-		if strings.HasPrefix(name, "GHOST_") {
-			continue
+	for _, group := range suites[target] {
+		var err error
+		switch group {
+		case "boot", "dhcp":
+			ports, portErr := qemu.FreePorts(1)
+			if portErr != nil {
+				return portErr
+			}
+			goal := "check"
+			if group == "dhcp" {
+				goal = "check-dhcp"
+			}
+			err = run("make", goal, fmt.Sprintf("CHECK_HTTP_PORT=%d", ports[0]))
+		case "manager":
+			err = run("go", "run", "./tests/check-deploy", "-check", "manager", "output/qemu/node-keys.img")
+		case "nodes":
+			err = run("go", "run", "./tests/check-nodes", "output/qemu/node-keys.img")
+		case "rotate":
+			err = run("go", "run", "./tests/check-rotate", "output/qemu/node.img")
+		default:
+			if group == "git" {
+				if err := run("make", "-C", "apps/ghostgit/git", "ghost-build"); err != nil {
+					return err
+				}
+			}
+			err = run("go", "run", "./tests/check-deploy", "-check", group,
+				"-unclaimed", "output/qemu/node.img", "-volume", "output/check-volume.img",
+				"output/qemu/node-keys.img")
 		}
-		switch name {
-		case "XDG_CONFIG_HOME", "GOWORK", "MAKEFLAGS", "MFLAGS", "MAKEOVERRIDES", "MAKEFILES":
-			continue
+		if err != nil {
+			return err
 		}
-		env = append(env, entry)
 	}
-	return append(env, "XDG_CONFIG_HOME="+config, "GOWORK=off")
+	return nil
 }
 
 // Include uncommitted build inputs while excluding operator lists, app config and
 // binaries.
 func copyInputs(ctx context.Context, dir string) error {
 	cmd := exec.CommandContext(ctx, "git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--",
-		"Makefile", "go.mod", "go.sum", "apps/canary/Makefile", "tests/qemu/images.sh",
+		"Makefile", "go.mod", "go.sum", "apps/canary/Makefile", "apps/ghostgit/git/Makefile", "apps/ghostgit/git/build.sh", "tests/qemu/images.sh",
 		"src/build", "src/*.go", "tests/*.go", "ghost/*.go", "gohost/*.go", "apps/canary/*.go", "apps/ghostgit/*.go")
 	cmd.Stderr = os.Stderr
 	paths, err := cmd.Output()
