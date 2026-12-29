@@ -6,18 +6,12 @@ import (
 	"fmt"
 	"log"
 	"syscall"
-
-	"github.com/ghostlinuxdev/ghostlinux/gohost/init/src/network"
 )
 
-func prepareSystem() error {
+func mountProc() error {
 	err := syscall.Mount("proc", "/proc", "proc", syscall.MS_NOSUID|syscall.MS_NODEV|syscall.MS_NOEXEC, "")
 	if err != nil {
 		return fmt.Errorf("mount proc: %w", err)
-	}
-	err = network.ConfigureDNS()
-	if err != nil {
-		log.Printf("GoHost init: %v", err)
 	}
 	return nil
 }

@@ -172,6 +172,7 @@ func (h *supervisor) handle(q ipc.Request, in io.Reader, m *ipc.Message) error {
 		if err := h.security.confirm(); err != nil {
 			return err
 		}
+		trialTimer.Stop()
 		h.boot.Tried = false
 	default:
 		return h.security.handle(q, in, m)

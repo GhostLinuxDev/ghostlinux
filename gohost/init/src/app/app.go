@@ -64,6 +64,16 @@ func runApp(ctx context.Context, stop context.CancelFunc, output io.Writer) {
 	if err != nil {
 		log.Printf("GoHost network: %v", err)
 	}
+	err = mountProc()
+	if err != nil {
+		log.Printf("GoHost init: %v", err)
+		<-ctx.Done()
+		return
+	}
+	// Start before looking for the disk, which a new kernel might not find.
+	if triedRelease() {
+		limitTrial(stop)
+	}
 	disk, err := bootdisk.Find()
 	if err != nil {
 		log.Printf("GoHost init: release setup failed: %v", err)
@@ -73,6 +83,11 @@ func runApp(ctx context.Context, stop context.CancelFunc, output io.Writer) {
 	if disk != "" {
 		runNode(ctx, stop, output, disk)
 		return
+	}
+	// The built-in app has no root of its own to hide /proc.
+	err = syscall.Unmount("/proc", 0)
+	if err != nil {
+		log.Printf("GoHost init: unmount proc: %v", err)
 	}
 	network.SetAppIPv4()
 	supervise(ctx, output)

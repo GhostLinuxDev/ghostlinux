@@ -68,8 +68,8 @@ func (h *supervisor) prepare(disk string) error {
 		return err
 	}
 	h.boot.Started, h.boot.Mounted = started, ipc.Uptime()
-	if err := prepareSystem(); err != nil {
-		return err
+	if err := network.ConfigureDNS(); err != nil {
+		log.Printf("GoHost init: %v", err)
 	}
 	go reapOrphans(h.ctx)
 	if err := bootdisk.Prepare(); err != nil {
@@ -77,7 +77,7 @@ func (h *supervisor) prepare(disk string) error {
 	}
 	network.SetAppIPv4()
 	b := &h.boot
-	b.Protocol, b.Tried = ipc.Version, triedRelease()
+	b.Protocol, b.Tried = ipc.Version, trialTimer != nil
 	var err error
 	b.GoHost, err = storage.HashFile("/init")
 	if err != nil {
