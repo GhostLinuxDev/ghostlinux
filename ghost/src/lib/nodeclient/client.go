@@ -204,9 +204,9 @@ func (client *Client) Request(ctx context.Context, method, path, contentType str
 			Error string `json:"error"`
 		}
 		if json.Unmarshal(data, &failure) == nil && failure.Error != "" {
-			return StatusError{Status: resp.StatusCode, message: fmt.Sprintf("%s %s: %s: %s", method, path, resp.Status, strings.TrimSpace(failure.Error))}
+			return fmt.Errorf("%s %s: %s: %s", method, path, resp.Status, strings.TrimSpace(failure.Error))
 		}
-		return StatusError{Status: resp.StatusCode, message: fmt.Sprintf("%s %s: %s", method, path, resp.Status)}
+		return fmt.Errorf("%s %s: %s", method, path, resp.Status)
 	}
 	if result == nil {
 		return nil
@@ -216,14 +216,6 @@ func (client *Client) Request(ctx context.Context, method, path, contentType str
 	}
 	return nil
 }
-
-// StatusError preserves the host's HTTP status and error response.
-type StatusError struct {
-	Status  int
-	message string
-}
-
-func (e StatusError) Error() string { return e.message }
 
 // A refused connection may mean the deploy port is closed during restart.
 func restartHint(err error, window string) string {

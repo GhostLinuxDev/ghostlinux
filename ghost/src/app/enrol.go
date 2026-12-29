@@ -190,12 +190,7 @@ func claimOrConfirm(ctx context.Context, client *nodeclient.Client, host, secret
 	var offer claim.Offer
 	err := client.Request(ctx, http.MethodGet, "/v1/claim", "", nil, &offer)
 	if err != nil {
-		// A GoHost from before claims has no such route, and holds roots.
-		failed, ok := errors.AsType[nodeclient.StatusError](err)
-		if !ok || failed.Status != http.StatusNotFound {
-			return err
-		}
-		offer.Claimed = true
+		return err
 	}
 	if offer.Claimed {
 		if enrolment.code != "" {
