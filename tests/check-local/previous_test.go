@@ -1,33 +1,16 @@
 package main
 
 import (
+	"crypto/ed25519"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"testing"
 
-	"github.com/ghostlinuxdev/ghostlinux/tests/internal/fixture"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
 )
-
-func TestPreviousInputs(t *testing.T) {
-	git, write := initRepo(t)
-	write("src/build/grub.cfg", "")
-	write("src/tests/qemu/images.sh", "")
-	git("add", "src")
-	git("commit", "-qm", "Old layout")
-	git("mv", "src/tests", "tests")
-	git("commit", "-qm", "Move tests")
-
-	for ref, wantTests := range map[string]bool{"HEAD^": false, "HEAD": true} {
-		inputs, err := previousInputs(t.Context(), ref)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !slices.Contains(inputs, "src") || slices.Contains(inputs, "tests") != wantTests {
-			t.Errorf("%s inputs: %v", ref, inputs)
-		}
-	}
-}
 
 func TestChooseRelease(t *testing.T) {
 	const tags = "r2026.12.9\nr2026.12.10\nr2026.11.42\nr2026.12.11-rc\n"
@@ -48,36 +31,84 @@ func TestChooseRelease(t *testing.T) {
 	}
 }
 
-func TestPreviousCacheKeepsOnlyKeylessBuild(t *testing.T) {
-	git, write := initRepo(t)
-	for _, name := range []string{"go.mod", "go.sum", "apps/canary/main.go", "gohost/main.go", "ghost/main.go", "src/build/grub.cfg"} {
-		write(name, "fixture")
-	}
-	write("Makefile", `image:
-	test -z "$(NODE_LIST)"
-	mkdir -p images gohost/bin
-	echo disk > images/gohost-linux-7.4.img
-	echo binary > gohost/bin/gohost
-	echo temporary > output/bzImage
-`)
-	git("add", ".")
-	git("commit", "-qm", "Fixture")
-	work, err := fixture.NewWorkspace("output/log/check-previous.log")
+func TestReleaseDisk(t *testing.T) {
+	const tag = "r2026.12.13"
+	const name = "gohost-linux-7.4.img"
+	pub, private, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer work.Close()
-	r := runner{Workspace: work, env: fixture.IsolatedEnv(os.Environ(), filepath.Join(work.Dir, "config"))}
-	old := filepath.Join(work.Dir, "previous")
-	if err := os.Mkdir(old, 0700); err != nil {
+	ring, err := keys.NewKeyring([]ed25519.PublicKey{pub}, nil, nil)
+	if err != nil {
 		t.Fatal(err)
 	}
-	cache := filepath.Join(t.TempDir(), "cached")
-	if err := r.buildPrevious(t.Context(), old, "r2026.12.13", "HEAD", cache); err != nil {
+	disk := []byte("disk")
+	sign := func(key ed25519.PrivateKey, version, filename string) []byte {
+		t.Helper()
+		v, err := release.ParseVersion(version)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := release.SignManifest(release.Manifest{Version: v, Ghost: "v0.4.0", Files: []release.File{
+			{Name: filename, Size: int64(len(disk)), SHA256: release.HashFile(disk)},
+		}}, keys.Ed25519Signer(key))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	_, other, err := ed25519.GenerateKey(nil)
+	if err != nil {
 		t.Fatal(err)
 	}
-	entries, err := os.ReadDir(cache)
-	if err != nil || len(entries) != 2 || entries[0].Name() != "gohost" || entries[1].Name() != "node.img" {
-		t.Fatalf("cached files: %v, %v", entries, err)
+	good := sign(private, "2026.12.13", name)
+	for _, tc := range []struct {
+		label           string
+		manifest, image []byte
+	}{
+		{"valid", good, disk},
+		{"untrusted", sign(other, "2026.12.13", name), disk},
+		{"wrong tag", sign(private, "2026.12.12", name), disk},
+		{"private disk", sign(private, "2026.12.13", "gohost-linux-7.4-keys.img"), disk},
+		{"corrupt disk", good, []byte("bad!")},
+		{"oversized disk", good, []byte("disk!")},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			cache := filepath.Join(t.TempDir(), tag)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/" + tag + "/manifest.json":
+					w.Write(tc.manifest)
+				case "/" + tag + "/" + name:
+					w.Write(tc.image)
+				default:
+					t.Errorf("unexpected request %s", r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			path, err := releaseDisk(t.Context(), server.URL, tag, cache, ring)
+			server.Close()
+			if tc.label != "valid" {
+				if err == nil {
+					t.Fatal("accepted invalid release")
+				}
+				if _, err := os.Stat(cache); !os.IsNotExist(err) {
+					t.Fatal("cached invalid release")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := releaseDisk(t.Context(), server.URL, tag, cache, ring); err != nil || got != path {
+				t.Fatalf("offline cache %q: %v", got, err)
+			}
+			if err := os.WriteFile(path, []byte("bad!"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := releaseDisk(t.Context(), server.URL, tag, cache, ring); err == nil {
+				t.Fatal("accepted modified cache")
+			}
+		})
 	}
 }

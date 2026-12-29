@@ -56,6 +56,7 @@ write initrd /boot/initramfs.cpio.gz
 dump /boot/initramfs.cpio.gz verified
 END
 	cmp initrd verified
+	sha256sum verified | cut -d' ' -f1 > /out/initramfs.sha256
 	dd if="$base.img" of=/out/node-keys.img bs=1M count=1 status=none
 	cat fs >> /out/node-keys.img
 elif [ -s "$base-keys.img" ]; then

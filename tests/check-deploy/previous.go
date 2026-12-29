@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 func fileHash(path string) ([32]byte, error) {
@@ -18,8 +19,7 @@ func fileHash(path string) ([32]byte, error) {
 	return sha256.Sum256(data), nil
 }
 
-// Upgrade the untouched tagged image through the normal API using the working
-// tree's boot files.
+// Upgrade the published disk after adding the disposable public list.
 func (c *checker) checkPrevious() error {
 	vm, err := c.boot(1, false)
 	if err != nil {
@@ -42,12 +42,14 @@ func (c *checker) checkPrevious() error {
 	if err != nil {
 		return err
 	}
-	old, err := fileHash("previous/gohost/bin/gohost")
+	// The release disk was verified before seeding. Check that the guest
+	// actually booted that exact initramfs with our test list appended.
+	expected, err := os.ReadFile("output/qemu/initramfs.sha256")
 	if err != nil {
 		return err
 	}
-	if before.GoHost != hex.EncodeToString(old[:]) {
-		return fmt.Errorf("booted GoHost %s, want release build %x", before.GoHost, old)
+	if before.Initramfs == "" || before.Initramfs != strings.TrimSpace(string(expected)) {
+		return fmt.Errorf("booted initramfs %s, want the seeded release %s", before.Initramfs, expected)
 	}
 	if before.Trust.NodeKey == "" || before.Trust.CertificateSigner == "" || before.KeyLists["operator"] == 0 {
 		return errors.New("old node did not report its identity, certificate signer and operator list")

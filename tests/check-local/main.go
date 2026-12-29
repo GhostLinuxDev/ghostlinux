@@ -122,7 +122,7 @@ func run(ctx context.Context, target string) (err error) {
 	if err != nil {
 		// Make's diagnostic paths are inside the disposable build.
 		for _, name := range []string{
-			"output/log/gohost-image.log", "previous/output/log/gohost-image.log",
+			"output/log/gohost-image.log",
 			"output/log/check-deploy.log", "output/log/check-deploy-boot1.log",
 			"output/log/check-nodes.log", "output/log/check-rotate.log",
 		} {

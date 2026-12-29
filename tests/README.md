@@ -17,7 +17,7 @@ Run these commands from the repository root. Start with `make test` for Go tests
 
 If you just ran `make image`, the runner reuses the keyless disk read-only. It adds the test certificate and public list to disposable copies. Missing or outdated build outputs trigger a keyless build in the temporary workspace. The manager check replaces PID 1 only in its test copy.
 
-`make check-previous` caches the tagged keyless disk and the GoHost binary used to verify it under `ghostlinux/check-previous/` in the user cache directory, by commit. The first run may compile an older kernel. The workspace and kernel build files are removed on exit.
+`make check-previous` downloads the signed manifest and keyless disk from GitHub Releases into `output/check-previous/<tag>/`. It verifies the release signature, tag, disk size and SHA-256 on every run, including offline cache hits. It never builds the previous release. If a cached file is damaged, remove that tag’s cache directory and retry. The public verification key in [previous.go](check-local/previous.go) must be updated when the project rotates its release signer.
 
 Only the standalone diskless checks (`make check` and `make check-dhcp`) need a prior `make build NODE_LIST=`.
 
