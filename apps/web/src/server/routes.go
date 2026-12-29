@@ -2,13 +2,14 @@ package server
 
 import (
 	"fmt"
-	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/apps/web/src/pages"
 	"github.com/ghostlinuxdev/ghostlinux/apps/web/src/updates"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/events"
 )
 
 func routes() http.Handler {
@@ -28,17 +29,42 @@ func HandleHealth(w http.ResponseWriter, r *http.Request) {
 
 func logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/health" {
+		if !shouldLog(r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
 		}
 		start := time.Now()
 		recorder := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(recorder, r)
-		slog.Info("http.request.completed", "method", r.Method, "path", r.URL.Path,
-			"status", recorder.status, "duration_ms", time.Since(start).Milliseconds(),
-			"referrer", referrerHost(r))
+		events.Send(requestEvent(r, recorder.status, time.Since(start)))
 	})
+}
+
+// shouldLog reports whether path should be logged to louderlogs
+// we don't bother logging assets, update files, or health checks.
+func shouldLog(path string) bool {
+	return path == "/" || strings.HasPrefix(path, "/blog")
+}
+
+// requestEvent leaves out the client's address and the query.
+func requestEvent(r *http.Request, status int, taken time.Duration) events.Event {
+	return events.Event{
+		Event:   "http.request.completed",
+		Message: "HTTP request completed",
+		Status:  status,
+		Attributes: events.Attributes(map[string]any{
+			"method":      r.Method,
+			"path":        shorten(r.URL.Path),
+			"duration_ms": taken.Milliseconds(),
+			"referrer":    shorten(referrerHost(r)),
+			"user_agent":  shorten(r.UserAgent()),
+		}),
+	}
+}
+
+// shorten stops a client's long header or path making a batch too big to accept.
+func shorten(s string) string {
+	return strings.ToValidUTF8(s[:min(len(s), 500)], "")
 }
 
 // referrerHost returns only the hostname of the page that linked here, as the

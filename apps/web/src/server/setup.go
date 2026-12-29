@@ -17,6 +17,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/apps/web/src/pages"
 	"github.com/ghostlinuxdev/ghostlinux/apps/web/src/updates"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/config"
+	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/events"
 )
 
 // Server is the website's HTTP server and the feed it serves.
@@ -42,6 +43,10 @@ func Setup(files fs.FS, keyList []byte, root string) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	err = setupEvents()
+	if err != nil {
+		return nil, err
+	}
 	keyring, err := updates.LoadKeyring(keyList, root)
 	if err != nil {
 		return nil, err
@@ -61,6 +66,21 @@ func Setup(files fs.FS, keyList []byte, root string) (*Server, error) {
 		handler = pages.Live(files, handler)
 	}
 	return &Server{http: newHTTPServer(handler), listener: listener, feed: feed}, nil
+}
+
+// setupEvents sends request events to LOGD_URL, or only prints them without one.
+func setupEvents() error {
+	// GoHost sets the hostname to the node's name.
+	node, err := os.Hostname()
+	if err != nil {
+		return err
+	}
+	return events.Setup(events.Options{
+		URL:    config.Get("LOGD_URL"),
+		Key:    config.Get("LOGD_KEY"),
+		Source: "ghostlinux",
+		Node:   node,
+	})
 }
 
 func newHTTPServer(handler http.Handler) *http.Server {
@@ -97,6 +117,8 @@ func Run(srv *Server) error {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		defer cancel()
 		log.Print("web: draining HTTP requests")
-		return srv.http.Shutdown(ctx)
+		err := srv.http.Shutdown(ctx)
+		events.Flush(500 * time.Millisecond)
+		return err
 	}
 }
