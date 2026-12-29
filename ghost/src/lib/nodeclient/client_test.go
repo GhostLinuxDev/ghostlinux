@@ -28,6 +28,15 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+func TestWorkloadPath(t *testing.T) {
+	client := Client{app: "agent", kind: "service"}
+	for _, path := range []string{"/status", "/releases", "/releases/abc", "/releases/abc/activate"} {
+		if got := client.WorkloadPath(path); got != "/v1/services/agent"+path+"?kind=service" {
+			t.Errorf("service path: %s", got)
+		}
+	}
+}
+
 func TestRequestSendsFileBody(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "app")
 	testutil.NoError(t, os.WriteFile(path, []byte("the app"), 0755))

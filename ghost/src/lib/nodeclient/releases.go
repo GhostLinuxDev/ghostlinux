@@ -17,7 +17,7 @@ func (client *Client) Releases(ctx context.Context, status *Status) ([]string, e
 			ID string `json:"id"`
 		} `json:"releases"`
 	}
-	if err := client.Request(ctx, http.MethodGet, "/v1/releases", "", nil, &list); err != nil {
+	if err := client.Request(ctx, http.MethodGet, client.WorkloadPath("/releases"), "", nil, &list); err != nil {
 		return nil, err
 	}
 	ids := make([]string, len(list.Releases))

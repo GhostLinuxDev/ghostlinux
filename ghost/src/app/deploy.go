@@ -193,9 +193,9 @@ func deployTo(dir string, app config.App, host string, files nodeclient.ReleaseF
 		return status, err
 	}
 	hasRelease := slices.Contains(releases, release)
-	path := "/v1/releases/" + release
+	path := "/releases/" + release
 	if !hasRelease {
-		if err := client.Upload(ctx, path, files); err != nil {
+		if err := client.Upload(ctx, client.WorkloadPath(path), files); err != nil {
 			return status, err
 		}
 		if !options.JSON {
@@ -206,7 +206,7 @@ func deployTo(dir string, app config.App, host string, files nodeclient.ReleaseF
 	if err != nil {
 		return status, err
 	}
-	err = client.RequestJSON(ctx, http.MethodPost, path+"/activate", request, nil)
+	err = client.RequestJSON(ctx, http.MethodPost, client.WorkloadPath(path+"/activate"), request, nil)
 	if err != nil {
 		return status, err
 	}

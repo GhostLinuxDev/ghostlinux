@@ -113,7 +113,7 @@ var ErrOldImage = errors.New("the node runs a GoHost from before release 2026.12
 
 func (client *Client) readStatus(ctx context.Context) (Status, error) {
 	var status Status
-	err := client.Request(ctx, http.MethodGet, "/v1/status", "", nil, &status)
+	err := client.Request(ctx, http.MethodGet, client.WorkloadPath("/status"), "", nil, &status)
 	return status, err
 }
 
@@ -159,14 +159,17 @@ func (client *Client) RequestJSON(ctx context.Context, method, path string, valu
 	return client.Request(ctx, method, path, "application/json", bytes.NewReader(body), result)
 }
 
-// Request calls the deploy API and optionally decodes JSON into result. Service
-// routes mirror app routes under /v1/services/{name}.
-func (client *Client) Request(ctx context.Context, method, path, contentType string, body io.Reader, result any) error {
-	if client.kind != "" && path != "/v1/identity" && path != "/v1/keys" && path != "/v1/claim" {
-		// Helpers share service storage. Kind initializes empty stores and
-		// prevents name collisions across kinds.
-		path = "/v1/services/" + client.app + strings.TrimPrefix(path, "/v1") + "?kind=" + client.kind
+// WorkloadPath scopes status and release requests to the configured app,
+// service or helper. The kind distinguishes helpers from background services.
+func (client *Client) WorkloadPath(path string) string {
+	if client.kind == "" {
+		return "/v1" + path
 	}
+	return "/v1/services/" + client.app + path + "?kind=" + client.kind
+}
+
+// Request calls the supplied API path and optionally decodes JSON into result.
+func (client *Client) Request(ctx context.Context, method, path, contentType string, body io.Reader, result any) error {
 	req, err := http.NewRequestWithContext(ctx, method, client.baseURL+path, body)
 	if err != nil {
 		return err
