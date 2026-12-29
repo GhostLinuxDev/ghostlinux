@@ -154,6 +154,9 @@ func deployTo(dir string, app config.App, host string, files nodeclient.ReleaseF
 	if err != nil {
 		return status, err
 	}
+	if status.Releases == nil {
+		return status, fmt.Errorf("%s did not report stored releases in status", host)
+	}
 	configPending := false
 	var serviceConfig []byte
 	if !choice.dryRun && !app.Background() {
@@ -188,13 +191,8 @@ func deployTo(dir string, app config.App, host string, files nodeclient.ReleaseF
 		}
 	}
 
-	releases, err := client.Releases(ctx, &status)
-	if err != nil {
-		return status, err
-	}
-	hasRelease := slices.Contains(releases, release)
 	path := "/releases/" + release
-	if !hasRelease {
+	if !slices.Contains(status.Releases, release) {
 		if err := client.Upload(ctx, client.WorkloadPath(path), files); err != nil {
 			return status, err
 		}

@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -30,7 +29,7 @@ func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { retu
 
 func TestWorkloadPath(t *testing.T) {
 	client := Client{app: "agent", kind: "service"}
-	for _, path := range []string{"/status", "/releases", "/releases/abc", "/releases/abc/activate"} {
+	for _, path := range []string{"/status", "/releases/abc", "/releases/abc/activate"} {
 		if got := client.WorkloadPath(path); got != "/v1/services/agent"+path+"?kind=service" {
 			t.Errorf("service path: %s", got)
 		}
@@ -179,23 +178,17 @@ func TestInspectUsesStatusReleases(t *testing.T) {
 	}
 }
 
-// Old nodes can still be inspected, including releases without a digest.
 func TestInspectOldNode(t *testing.T) {
 	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		var data string
-		switch r.URL.Path {
-		case "/v1/status":
-			data = `{"app":"demo","nonce":"one-time"}`
-		case "/v1/releases":
-			data = `{"releases":[{"id":"bootstrap"},{"id":"abc","sha256":"abc"}]}`
-		default:
+		if r.URL.Path != "/v1/status" {
 			t.Fatalf("unexpected request %s", r.URL)
 		}
+		data := `{"app":"demo","nonce":"one-time"}`
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(data))}, nil
 	})
 	client := Client{baseURL: "https://node.test", app: "demo", http: &http.Client{Transport: transport}}
 	status, err := client.Inspect(t.Context())
-	if err != nil || status.Nonce != "" || !slices.Equal(status.Releases, []string{"abc", "bootstrap"}) {
+	if err != nil || status.Nonce != "" || status.Releases != nil {
 		t.Fatalf("inspect: %+v, %v", status, err)
 	}
 	_, err = client.AppStatus(t.Context())

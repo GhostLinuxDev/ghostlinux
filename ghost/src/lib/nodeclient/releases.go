@@ -2,33 +2,10 @@ package nodeclient
 
 import (
 	"context"
-	"net/http"
-	"slices"
 	"time"
 )
 
-// Releases uses the status snapshot. Only older managers omit the list.
-func (client *Client) Releases(ctx context.Context, status *Status) ([]string, error) {
-	if status.Releases != nil {
-		return status.Releases, nil
-	}
-	var list struct {
-		Releases []struct {
-			ID string `json:"id"`
-		} `json:"releases"`
-	}
-	if err := client.Request(ctx, http.MethodGet, client.WorkloadPath("/releases"), "", nil, &list); err != nil {
-		return nil, err
-	}
-	ids := make([]string, len(list.Releases))
-	for i, release := range list.Releases {
-		ids[i] = release.ID
-	}
-	slices.Sort(ids)
-	return ids, nil
-}
-
-// Inspect includes release IDs and certificate expiry even on older nodes.
+// Inspect returns status without the deploy nonce and includes certificate expiry.
 func (client *Client) Inspect(ctx context.Context) (Status, error) {
 	status, err := client.readStatus(ctx)
 	if err != nil {
@@ -39,10 +16,6 @@ func (client *Client) Inspect(ctx context.Context) (Status, error) {
 		return Status{}, err
 	}
 	status.Nonce = ""
-	status.Releases, err = client.Releases(ctx, &status)
-	if err != nil {
-		return Status{}, err
-	}
 	if client.Peer != nil {
 		status.CertificateExpires = &client.Peer.NotAfter
 	}

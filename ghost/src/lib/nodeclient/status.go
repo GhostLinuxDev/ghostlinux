@@ -51,7 +51,7 @@ type Status struct {
 	Disk *DiskSpace `json:"disk,omitempty"`
 	// Volume is nil if absent or unsupported.
 	Volume *Volume `json:"volume,omitempty"`
-	// Sorted stored release IDs. Older managers omit this field.
+	// Sorted stored release IDs, nil if the list is unavailable.
 	Releases []string `json:"releases,omitempty"`
 	// Services omit Updates.
 	Updates *Updates `json:"updates,omitempty"`

@@ -53,7 +53,7 @@ func TestDeploy(t *testing.T) {
 		write(filepath.Join(bin, "manifest.json"), manifest)
 		write(filepath.Join(bin, "manifest.sig"), signature)
 
-		var uploaded, activated, configSent atomic.Bool
+		var uploaded, activated, configSent, omitReleases atomic.Bool
 		const nonce = "one-time value"
 		authorized := func(r *http.Request, release string) bool {
 			var request intent.Signed
@@ -75,7 +75,10 @@ func TestDeploy(t *testing.T) {
 			switch r.Method + " " + r.URL.Path {
 			case "GET /v1/status":
 				statusRequests.Add(1)
-				status := nodeclient.Status{App: "demo", Current: "v1", Nonce: nonce, Updates: &nodeclient.Updates{}}
+				status := nodeclient.Status{App: "demo", Current: "v1", Releases: []string{"v1"}, Nonce: nonce, Updates: &nodeclient.Updates{}}
+				if omitReleases.Load() {
+					status.Releases = nil
+				}
 				if activated.Load() {
 					status.Current = hash
 					status.Selected = hash
@@ -93,8 +96,6 @@ func TestDeploy(t *testing.T) {
 				}
 				configSent.Store(true)
 				io.WriteString(w, `{"pending":false}`)
-			case "GET /v1/releases":
-				io.WriteString(w, `{"releases":[]}`)
 			case "PUT " + path:
 				for _, file := range []struct {
 					field string
@@ -152,6 +153,12 @@ func TestDeploy(t *testing.T) {
 		if err := runDeploy(dir, app, hosts.Options{Host: "missing", Timeout: 5 * time.Second}, deployOptions{noBuild: true, dryRun: true}); err == nil {
 			t.Fatal("deploy to a host not in the config must fail")
 		}
+		omitReleases.Store(true)
+		err = runDeploy(dir, app, hosts.Options{Host: "test", Timeout: 5 * time.Second}, deployOptions{noBuild: true})
+		if err == nil || !strings.Contains(err.Error(), "did not report stored releases") || configSent.Load() || uploaded.Load() {
+			t.Fatalf("deploy without a release list: %v", err)
+		}
+		omitReleases.Store(false)
 		if err := runDeploy(dir, app, hosts.Options{Timeout: 5 * time.Second}, deployOptions{noBuild: true}); err != nil {
 			t.Fatal(err)
 		}
