@@ -228,14 +228,9 @@ func deployTo(dir string, app config.App, host string, files nodeclient.ReleaseF
 	return status, nil
 }
 
-// Reject unsupported max_release_mb values. Older nodes would compute a different
-// release ID.
 func checkReleaseLimitOn(host string, manifest appbuild.Manifest, status nodeclient.Status) error {
 	if manifest.MaxReleaseMB <= status.MaxReleaseMB {
 		return nil
-	}
-	if status.MaxReleaseMB == 0 {
-		return fmt.Errorf("%s runs a GoHost that does not take max_release_mb from %s; upgrade it first", host, config.FileName)
 	}
 	return fmt.Errorf("%s takes max_release_mb up to %d, less than %s asks for", host, status.MaxReleaseMB, config.FileName)
 }

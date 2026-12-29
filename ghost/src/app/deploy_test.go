@@ -176,10 +176,10 @@ func TestDeploy(t *testing.T) {
 			node    int64
 			wantErr string
 		}{
-			{"none to an older node", 0, 0, ""},
-			{"none to a newer node", 0, 500, ""},
-			{"some to a newer node", 32, 500, ""},
-			{"some to an older node", 32, 0, "upgrade it first"},
+			{"default limit", 0, 500, ""},
+			{"below the limit", 32, 500, ""},
+			{"at the limit", 32, 32, ""},
+			{"no limit reported", 32, 0, "up to 0"},
 			{"more than the node takes", 64, 32, "up to 32"},
 		} {
 			manifest := appbuild.Manifest{Manifest: apprelease.Manifest{MaxReleaseMB: test.asked}}
