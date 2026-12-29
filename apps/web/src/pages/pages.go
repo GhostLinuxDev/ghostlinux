@@ -31,7 +31,7 @@ const (
 	// Only the home and blog pages use listing templates.
 	homeFile = "src/pages/views/app/home.md"
 	blogFile = "src/pages/views/app/blog.md"
-	// Each post also appears in the blog index, sitemap.xml and llms.txt.
+	// Each post also appears in the blog index, feed.xml, sitemap.xml and llms.txt.
 	postsFolder = "src/pages/views/blog"
 	// homePosts is how many posts the home page lists, the newest.
 	homePosts = 10
@@ -47,6 +47,7 @@ type file struct {
 // staticFiles lists the only static assets the site serves.
 var staticFiles = map[string]file{
 	"/sitemap.xml": {name: "src/pages/views/app/sitemap.xml", contentType: "application/xml; charset=utf-8", cache: hour, template: true},
+	"/feed.xml":    {name: "src/pages/views/app/feed.xml", contentType: "application/atom+xml; charset=utf-8", cache: hour, template: true},
 	"/robots.txt":  {name: "public/robots.txt", contentType: "text/plain; charset=utf-8", cache: hour},
 	// llms.txt describes the site for language models, as llmstxt.org sets out.
 	"/llms.txt": {name: "public/llms.txt", contentType: "text/markdown; charset=utf-8", cache: hour, template: true},

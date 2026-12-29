@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/apps/web/src/pages"
 	"github.com/ghostlinuxdev/ghostlinux/apps/web/src/updates"
@@ -50,6 +51,55 @@ func TestRoutes(t *testing.T) {
 	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/channels/stable.json", nil))
 	if w.Code != http.StatusNotFound {
 		t.Errorf("a channel the feed has not checked: %d", w.Code)
+	}
+}
+
+func TestFeed(t *testing.T) {
+	handler := testRoutes(t)
+	var feed struct {
+		XMLName xml.Name  `xml:"http://www.w3.org/2005/Atom feed"`
+		Updated time.Time `xml:"updated"`
+		Entries []struct {
+			Title   string    `xml:"title"`
+			ID      string    `xml:"id"`
+			Updated time.Time `xml:"updated"`
+			Summary string    `xml:"summary"`
+		} `xml:"entry"`
+	}
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/feed.xml", nil))
+	err := xml.Unmarshal(w.Body.Bytes(), &feed)
+	if err != nil {
+		t.Fatalf("feed: %v", err)
+	}
+	if len(feed.Entries) == 0 {
+		t.Fatal("feed lists no posts")
+	}
+	if !feed.Updated.Equal(feed.Entries[0].Updated) {
+		t.Errorf("feed updated %v, newest post %v", feed.Updated, feed.Entries[0].Updated)
+	}
+	for _, e := range feed.Entries {
+		if e.Title == "" || e.Summary == "" || e.Updated.IsZero() || !strings.HasPrefix(e.ID, "https://ghostlinux.dev/blog/") {
+			t.Errorf("incomplete entry: %+v", e)
+		}
+	}
+}
+
+func TestReferrerHost(t *testing.T) {
+	for referrer, want := range map[string]string{
+		"": "",
+		"https://news.example.com/item?id=1&token=private": "news.example.com",
+		"https://user:private@example.com:8443/":           "example.com",
+		"android-app://com.example.reader/":                "com.example.reader",
+		"not a url":                                        "",
+		"https://%zz/":                                     "",
+	} {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.Header.Set("Referer", referrer)
+		got := referrerHost(r)
+		if got != want {
+			t.Errorf("%q: got %q, want %q", referrer, got, want)
+		}
 	}
 }
 

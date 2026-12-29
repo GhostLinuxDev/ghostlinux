@@ -18,6 +18,7 @@ func TestPostsListed(t *testing.T) {
 	}
 	lists := map[string]string{
 		"the blog page": string(served["/blog"].body),
+		"feed.xml":      string(served["/feed.xml"].body),
 		"sitemap.xml":   string(served["/sitemap.xml"].body),
 		"llms.txt":      string(served["/llms.txt"].body),
 	}

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+<title>Ghost Linux</title>
+<id>https://ghostlinux.dev/blog</id>
+<link href="https://ghostlinux.dev/blog"/>
+<link rel="self" type="application/atom+xml" href="https://ghostlinux.dev/feed.xml"/>
+<updated>{{(index .Posts 0).Published.Format "2006-01-02T15:04:05Z07:00"}}</updated>
+<author><name>Ghost Linux</name></author>
+{{range .Posts}}<entry>
+<title>{{html .Title}}</title>
+<id>https://ghostlinux.dev{{.Path}}</id>
+<link href="https://ghostlinux.dev{{.Path}}"/>
+<updated>{{.Published.Format "2006-01-02T15:04:05Z07:00"}}</updated>
+<summary>{{html .Description}}</summary>
+</entry>
+{{end}}</feed>

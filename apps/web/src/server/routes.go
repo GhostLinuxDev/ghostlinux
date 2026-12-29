@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/apps/web/src/pages"
@@ -35,8 +36,19 @@ func logRequests(next http.Handler) http.Handler {
 		recorder := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(recorder, r)
 		slog.Info("http.request.completed", "method", r.Method, "path", r.URL.Path,
-			"status", recorder.status, "duration_ms", time.Since(start).Milliseconds())
+			"status", recorder.status, "duration_ms", time.Since(start).Milliseconds(),
+			"referrer", referrerHost(r))
 	})
+}
+
+// referrerHost returns only the hostname of the page that linked here, as the
+// rest of its address can hold private details. It is empty if there is none.
+func referrerHost(r *http.Request) string {
+	u, err := url.Parse(r.Referer())
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
 }
 
 // statusRecorder keeps the status a handler wrote.

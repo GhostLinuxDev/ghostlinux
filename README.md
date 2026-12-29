@@ -2,7 +2,7 @@
 
 _Reducing Linux to a well-debugged set of device drivers._
 
-Ghost Linux runs your web app on a virtual server from a 32 MB image. You deploy a static Linux executable with the `ghost` CLI. The image contains a [small kernel](src/build/kernel.config) and GoHost, with no shell, SSH server, package manager or systemd.
+Ghost Linux is a locked-down Linux distribution that runs your web app on a virtual server from a 32 MB image. You deploy a static Linux executable with the `ghost` CLI. The image contains a [small kernel](src/build/kernel.config) and GoHost, with no shell, SSH server, package manager or systemd.
 
 ## GoHost
 
