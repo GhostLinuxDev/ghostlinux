@@ -77,11 +77,11 @@ func reportDeployBan(address string, bans uint64) {
 }
 
 // Call listening after binding but before serving requests.
-func startDeployAPI(ctx context.Context, store *deploy.Server, handler http.Handler, listening func()) error {
+func startDeployAPI(ctx context.Context, server *deploy.Server, handler http.Handler, listening func()) error {
 	if node == nil {
 		return errors.New("the node has no identity to serve")
 	}
-	if store.Keyring == nil {
+	if server.Keyring == nil {
 		return errors.New("the node has no keys to check clients with")
 	}
 	api := &http.Server{
@@ -95,7 +95,7 @@ func startDeployAPI(ctx context.Context, store *deploy.Server, handler http.Hand
 		// ghost speaks HTTP/1.1, so the port offers nothing else.
 		TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){},
 	}
-	deploykey.RequireAllowedClient(api.TLSConfig, store.AllowClient)
+	deploykey.RequireAllowedClient(api.TLSConfig, server.AllowClient)
 	port, err := net.Listen("tcp4", ":44678")
 	if err != nil {
 		return err
@@ -110,7 +110,7 @@ func startDeployAPI(ctx context.Context, store *deploy.Server, handler http.Hand
 		port.Close()
 		return err
 	}
-	unlocks := deploy.NewUnlocks(store.Keyring, settingsApp)
+	unlocks := deploy.NewUnlocks(server.Keyring, settingsApp)
 	unlocks.Unlocked = reportUnlock
 	listener.Allowed = deployAllowed(unlocks)
 	go unlocks.Serve(knocks)

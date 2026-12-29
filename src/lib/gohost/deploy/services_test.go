@@ -94,9 +94,9 @@ func serviceNode(t *testing.T) (*Server, http.Handler, map[string]*fakeService) 
 	fakes := map[string]*fakeService{}
 	services := &Services{
 		Root: filepath.Join(t.TempDir(), "services"),
-		New: func(name, _ string, logs *logbuffer.Buffer) Service {
+		New: func(_ string, trust Trust, logs *logbuffer.Buffer) Service {
 			fake := &fakeService{logs: logs}
-			fakes[name] = fake
+			fakes[trust.App] = fake
 			return fake
 		},
 	}
@@ -239,7 +239,7 @@ func TestFailedServiceActivationKeepsSelection(t *testing.T) {
 }
 
 func TestServicesNeedSettings(t *testing.T) {
-	services := &Services{Root: t.TempDir(), New: func(string, string, *logbuffer.Buffer) Service { return &fakeService{} }}
+	services := &Services{Root: t.TempDir(), New: func(string, Trust, *logbuffer.Buffer) Service { return &fakeService{} }}
 	node := &Server{Root: brokenStore(t, goodRelease+"\n\n"), Keyring: testKeyring(t), Services: services}
 	w := call(t, node.Handler(), http.MethodGet, "/v1/services/agent/status", "")
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "not_set_up") {
@@ -267,9 +267,9 @@ func TestServicesBoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	fakes := map[string]*fakeService{}
-	services := &Services{Root: root, New: func(name, _ string, _ *logbuffer.Buffer) Service {
-		fakes[name] = &fakeService{}
-		return fakes[name]
+	services := &Services{Root: root, New: func(_ string, trust Trust, _ *logbuffer.Buffer) Service {
+		fakes[trust.App] = &fakeService{}
+		return fakes[trust.App]
 	}}
 	node := &Server{Keyring: testKeyring(t, testPublic), Services: services}
 	node.BootServices()

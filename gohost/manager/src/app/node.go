@@ -9,7 +9,6 @@ import (
 	"log"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 	"time"
 
@@ -61,35 +60,43 @@ func runNode(ctx context.Context, stop context.CancelFunc) {
 		return startRelease(deploy.Trust{App: settingsApp(), Keyring: keyring}, id, launch)
 	})
 	defer apps.Shutdown()
-	store := newStore(ctx, apps, keyring, clock)
-	defer store.Services.Shutdown()
-	configureTrust(store)
+	server := newServer(ctx, apps, keyring, clock)
+	defer server.Services.Shutdown()
+	configureTrust(server)
 
 	tried := host.boot.Tried
-	store.BootError = bootReleases(store, apps, tried)
+	server.BootError = bootReleases(server, apps, tried)
 	clock.times.App = clock.stage()
 
-	store.Restart = func() {
+	server.Restart = func() {
 		restartRequested.Store(int64(ipc.Uptime()))
 		stop()
 	}
 	clock.times.API = clock.stage()
 	clock.log()
-	listening := setupUpdates(ctx, store, tried)
-	handler := store.Handler()
-	apps.Serve(activate, startFailed, store.Revert)
-	for _, c := range host.unclaimed(store) {
+	listening := setupUpdates(ctx, server, tried)
+	handler := server.Handler()
+	apps.Serve(activate, startFailed, server.Revert)
+	for _, c := range host.unclaimed(server) {
 		c.stop()
 	}
-	err := startDeployAPI(ctx, store, handler, listening)
+	err := startDeployAPI(ctx, server, handler, listening)
 	if err != nil {
 		log.Printf("GoHost deploy: setup failed: %v", err)
 	}
 	<-ctx.Done()
 }
 
-func newStore(ctx context.Context, apps *live.Apps, keyring *keys.Keyring, clock *bootClock) *deploy.Server {
-	store := &deploy.Server{
+func newServer(ctx context.Context, apps *live.Apps, keyring *keys.Keyring, clock *bootClock) *deploy.Server {
+	services := &deploy.Services{Root: releaseMount + "/services"}
+	services.New = func(root string, trust deploy.Trust, logs *logbuffer.Buffer) deploy.Service {
+		if trust.Kind == deploy.KindHelper {
+			return deploy.NewHelper(root, trust, apps.ActivateHelper)
+		}
+		return &service{root: root, trust: trust, ctx: ctx, tail: logs}
+	}
+	return &deploy.Server{
+		Services: services,
 		Store: deploy.Store{
 			Root: releaseMount, Keyring: keyring, Logs: recentLogs,
 			Activate: apps.Activate, Restarts: apps.Restarts,
@@ -105,14 +112,4 @@ func newStore(ctx context.Context, apps *live.Apps, keyring *keys.Keyring, clock
 		Kernel:        host.boot.Kernel,
 		KernelRelease: kernelRelease(),
 	}
-	store.Services = &deploy.Services{Root: releaseMount + "/services"}
-	store.Services.New = func(name, kind string, logs *logbuffer.Buffer) deploy.Service {
-		root := filepath.Join(store.Services.Root, name)
-		trust := deploy.Trust{App: name, Kind: kind, Keyring: keyring}
-		if kind == deploy.KindHelper {
-			return deploy.NewHelper(root, trust, apps.ActivateHelper)
-		}
-		return &service{root: root, trust: trust, ctx: ctx, tail: logs}
-	}
-	return store
 }

@@ -54,7 +54,7 @@ func TestEnrol(t *testing.T) {
 				return nil
 			},
 			Services: &hostapi.Services{Root: filepath.Join(store, "services"),
-				New: func(string, string, *logbuffer.Buffer) hostapi.Service { return agent }}}
+				New: func(string, hostapi.Trust, *logbuffer.Buffer) hostapi.Service { return agent }}}
 		serveNode(t, node, api, keyring.Client)
 		const address = "127.0.0.1:44678"
 
@@ -325,7 +325,7 @@ func TestEnrol(t *testing.T) {
 			Relaxed:   func() bool { return true },
 			Configure: func(settings.Node) error { return nil },
 			Services: &hostapi.Services{Root: filepath.Join(store, "services"),
-				New: func(string, string, *logbuffer.Buffer) hostapi.Service { return &fakeService{} }}}
+				New: func(string, hostapi.Trust, *logbuffer.Buffer) hostapi.Service { return &fakeService{} }}}
 		serveNode(t, node, api, keyring.Client)
 
 		app := config.App{Name: "demo", Secrets: filepath.Join(dir, "credentials"),

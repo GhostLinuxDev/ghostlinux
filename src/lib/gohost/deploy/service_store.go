@@ -49,11 +49,12 @@ func (node *Server) addService(name, kind string) *serviceStore {
 		s.stores = map[string]*serviceStore{}
 	}
 	logs := logbuffer.New(20) // One history per name, including service output.
-	run := s.New(name, kind, logs)
+	root := filepath.Join(s.Root, name)
+	run := s.New(root, Trust{App: name, Kind: kind, Keyring: node.Keyring}, logs)
 	s.added++
 	store := &serviceStore{run: run, added: s.added}
 	store.Store = Store{
-		usage: &node.disk, Root: filepath.Join(s.Root, name),
+		usage: &node.disk, Root: root,
 		App: name, Kind: kind, Keyring: node.Keyring, Logs: logs,
 		Activate: func(id, _ string, settle time.Duration, _ Signer, persist func() error) error {
 			return run.Activate(id, settle, persist)

@@ -22,12 +22,11 @@ func helperNode(t *testing.T) (*Server, http.Handler, *int) {
 	ring := testKeyring(t, testPublic)
 	changed := new(int)
 	services := &Services{Root: filepath.Join(t.TempDir(), "services")}
-	services.New = func(name, kind string, _ *logbuffer.Buffer) Service {
-		if kind != KindHelper {
+	services.New = func(root string, trust Trust, _ *logbuffer.Buffer) Service {
+		if trust.Kind != KindHelper {
 			return &fakeService{}
 		}
-		trust := Trust{App: name, Kind: KindHelper, Keyring: ring}
-		return NewHelper(filepath.Join(services.Root, name), trust, func(_, _ string, persist func() error) error {
+		return NewHelper(root, trust, func(_, _ string, persist func() error) error {
 			*changed++
 			return persist()
 		})

@@ -26,7 +26,7 @@ var nodeSettings atomic.Pointer[settings.Node]
 const updatesDir = "updates"
 
 // bootReleases leaves the API available even if enrolment or boot failed.
-func bootReleases(store *deploy.Server, apps *live.Apps, tried bool) error {
+func bootReleases(server *deploy.Server, apps *live.Apps, tried bool) error {
 	// The booted release changes only on restart.
 	if name := update.BootedRelease(filepath.Join(releaseMount, updatesDir), tried); name != "" {
 		os.Setenv("GOHOST_RELEASE", name)
@@ -41,9 +41,9 @@ func bootReleases(store *deploy.Server, apps *live.Apps, tried bool) error {
 		// The node takes new settings as if it had none.
 		log.Printf("GoHost manager: the stored settings cannot be used, so run ghost enrol: %v", bootErr)
 	default:
-		store.App = node.App
+		server.App = node.App
 		// Without a proxy the deploy API still runs.
-		err := store.Configure(node)
+		err := server.Configure(node)
 		if err != nil {
 			log.Printf("GoHost manager: %v", err)
 		}
@@ -53,7 +53,7 @@ func bootReleases(store *deploy.Server, apps *live.Apps, tried bool) error {
 		} else if bootErr != nil {
 			log.Printf("GoHost manager: no app is running: %v", bootErr)
 		}
-		store.BootServices()
+		server.BootServices()
 	}
 	return bootErr
 }

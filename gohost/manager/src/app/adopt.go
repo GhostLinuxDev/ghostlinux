@@ -41,11 +41,11 @@ func (h *control) adopt(q ipc.Request, candidate bool, out io.Writer) (match, st
 
 // Init retires the previous active app. Service supervisors start asynchronously
 // and may still need to claim their selected releases.
-func (h *control) unclaimed(store *deploy.Server) []*child {
+func (h *control) unclaimed(server *deploy.Server) []*child {
 	var unused []*child
 	for _, p := range h.boot.Processes {
-		if p.Service != "" && store.App != "" {
-			id, err := deploy.Selected(filepath.Join(store.Services.Root, p.Service))
+		if p.Service != "" && server.App != "" {
+			id, err := deploy.Selected(filepath.Join(server.Services.Root, p.Service))
 			if err == nil && id == p.Release {
 				continue
 			}

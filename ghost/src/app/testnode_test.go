@@ -194,7 +194,7 @@ func enrolledNode(t *testing.T) *testNode {
 		// The app's releases start at once and stay healthy.
 		Activate: func(_, _ string, _ time.Duration, _ hostapi.Signer, persist func() error) error { return persist() },
 		Services: &hostapi.Services{Root: filepath.Join(store, "services"),
-			New: func(string, string, *logbuffer.Buffer) hostapi.Service { return agent }}}
+			New: func(string, hostapi.Trust, *logbuffer.Buffer) hostapi.Service { return agent }}}
 	serveNode(t, node, api, keyring.Client)
 
 	app := config.App{Name: "demo", Secrets: credentials,

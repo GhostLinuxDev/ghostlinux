@@ -41,7 +41,7 @@ func kernelRelease() string {
 }
 
 // setupUpdates runs its callback after binding and before the first upload.
-func setupUpdates(ctx context.Context, store *deploy.Server, tried bool) func() {
+func setupUpdates(ctx context.Context, server *deploy.Server, tried bool) func() {
 	built, err := builtRelease(builtTag)
 	if err != nil {
 		log.Printf("GoHost update: %v, so the node takes any release its channel names", err)
@@ -49,7 +49,7 @@ func setupUpdates(ctx context.Context, store *deploy.Server, tried bool) func() 
 	updates := &update.Client{
 		Dir:     filepath.Join(releaseMount, updatesDir),
 		NewHTTP: updateClient,
-		Keyring: store.Keyring,
+		Keyring: server.Keyring,
 		Settings: func() settings.Node {
 			node := nodeSettings.Load()
 			if node == nil {
@@ -58,11 +58,11 @@ func setupUpdates(ctx context.Context, store *deploy.Server, tried bool) func() 
 			}
 			return *node
 		},
-		Booted:        update.Booted{Kernel: store.Kernel, Initramfs: store.Initramfs, Release: built},
-		Try:           store.TryRelease,
+		Booted:        update.Booted{Kernel: server.Kernel, Initramfs: server.Initramfs, Release: built},
+		Try:           server.TryRelease,
 		AcceptChannel: func(data []byte) error { _, err := host.call(ipc.Request{Op: ipc.OpChannel, Data: data}); return err },
 	}
-	store.Install = func(kernel, initramfs, manifest []byte, proof intent.Signed) error {
+	server.Install = func(kernel, initramfs, manifest []byte, proof intent.Signed) error {
 		q := ipc.Request{Op: ipc.OpInstall, Manifest: manifest, Signed: proof, KernelSize: len(kernel), InitramfsSize: len(initramfs)}
 		if manifest == nil {
 			q.Name = updates.Settings().Channel()
@@ -75,13 +75,13 @@ func setupUpdates(ctx context.Context, store *deploy.Server, tried bool) func() 
 		_, err := host.call(q, kernel, initramfs)
 		return err
 	}
-	store.Release = updates.Push
-	store.Updates = func() any { return updates.Status() }
+	server.Release = updates.Push
+	server.Updates = func() any { return updates.Status() }
 	// Commit trial boot files before uploads can replace them. Require API
 	// readiness and, for a release, recovery of the previously running app.
 	// Otherwise the next boot falls back.
 	return func() {
-		bootErr := store.BootError
+		bootErr := server.BootError
 		kept := false
 		appFailed := bootErr != nil && !errors.Is(bootErr, settings.ErrNone) && !errors.Is(bootErr, deploy.ErrNoRelease)
 		switch {
@@ -91,7 +91,7 @@ func setupUpdates(ctx context.Context, store *deploy.Server, tried bool) func() 
 				Message: "The app did not start on the new release, so the node falls back", Attributes: events.ErrorAttributes(bootErr)})
 			go func() {
 				events.Flush(5 * time.Second)
-				store.Restart()
+				server.Restart()
 			}()
 			return
 		case tried:

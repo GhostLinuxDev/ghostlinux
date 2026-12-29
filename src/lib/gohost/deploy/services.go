@@ -31,8 +31,8 @@ type Service interface {
 type Services struct {
 	// Root holds one store per service.
 	Root string
-	// New receives the store log so process output and release events share one history.
-	New func(name, kind string, logs *logbuffer.Buffer) Service
+	// New receives the same directory, trust and log as the release store.
+	New func(root string, trust Trust, logs *logbuffer.Buffer) Service
 	// mu guards stores and added. Take it before a store's own lock.
 	mu     sync.Mutex
 	stores map[string]*serviceStore
@@ -60,8 +60,7 @@ func (node *Server) BootServices() {
 		}
 		root := filepath.Join(s.Root, name)
 		id, bootErr := Selected(root)
-		kind := storedKind(root, id)
-		store := node.addService(name, kind)
+		store := node.addService(name, storedKind(root, id))
 		if bootErr == nil {
 			bootErr = store.run.Start(id)
 			if bootErr == nil {
@@ -70,7 +69,7 @@ func (node *Server) BootServices() {
 		}
 		if bootErr != nil && !errors.Is(bootErr, ErrNoRelease) {
 			store.record(id, "unavailable at boot: "+bootErr.Error())
-			log.Printf("GoHost services: %s %s unavailable: %v", kind, name, bootErr)
+			log.Printf("GoHost services: %s %s unavailable: %v", store.Kind, name, bootErr)
 		}
 		store.prepare(id, bootErr)
 	}

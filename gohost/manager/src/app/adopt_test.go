@@ -79,10 +79,10 @@ func TestAdoptService(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "db", "selection"), []byte("v1\n\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	store := &deploy.Server{App: "web", Services: &deploy.Services{Root: root}}
+	server := &deploy.Server{App: "web", Services: &deploy.Services{Root: root}}
 	q := ipc.Request{Release: "v1", Service: "db"}
 	h := inherited(0, q, ipc.Request{Release: "v1", Service: "removed"})
-	if unused := h.unclaimed(store); len(unused) != 1 || unused[0].Service != "removed" {
+	if unused := h.unclaimed(server); len(unused) != 1 || unused[0].Service != "removed" {
 		t.Fatal("cleanup should leave the selected service for its supervisor")
 	}
 	if match, stale := h.adopt(q, false, io.Discard); match != h.children[1] || stale != nil {
