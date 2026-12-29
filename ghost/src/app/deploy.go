@@ -52,9 +52,9 @@ func runDeploy(dir string, app config.App, options hosts.Options, choice deployO
 	var deployErr error
 	// Tag only after all hosts switch. Local-only deploys are tests.
 	live := !choice.dryRun && !app.Background() && manifest.VCSRevision != "" && !appbuild.OnThisMachine(app, names)
-	for i, name := range names {
+	for _, name := range names {
 		status, err := deployTo(dir, app, name, files, manifest, options, choice)
-		if status.Current != manifest.IDOn(status) || status.Activation.State == "pending_restart" {
+		if status.Current != manifest.IDOn(status) {
 			live = false
 		}
 		if status.App == app.Name {
@@ -62,18 +62,11 @@ func runDeploy(dir string, app config.App, options hosts.Options, choice deployO
 				status.Nonce = ""
 				results = append(results, report.HostStatus{Host: name, Status: status})
 			} else {
-				if status.Activation.State == "pending_restart" {
-					fmt.Printf("%s: release %s staged. Restart GoHost to activate it.\n", name, report.ShortRelease(manifest.SHA256))
-				}
 				report.Print(status)
 			}
 		}
 		if err != nil {
 			deployErr = fmt.Errorf("%s: %w", name, err)
-			break
-		}
-		if !choice.dryRun && status.Activation.State == "pending_restart" && i+1 < len(names) {
-			deployErr = fmt.Errorf("%s: restart and verify this host before deploying to the remaining hosts", name)
 			break
 		}
 	}

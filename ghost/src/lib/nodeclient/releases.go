@@ -38,7 +38,7 @@ func (client *Client) WaitForActivation(ctx context.Context, target string) (Sta
 		}
 		if status.Activation.SHA256 == target {
 			switch status.Activation.State {
-			case "active", "pending_restart", "rolled_back":
+			case "active", "rolled_back":
 				return status, nil
 			}
 		}

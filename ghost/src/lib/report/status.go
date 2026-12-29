@@ -153,11 +153,7 @@ func printReleases(w io.Writer, v View, full bool) {
 		fmt.Fprintf(w, "  Startup:   %s\n", terminal.Clean(status.StartupError))
 	}
 	if status.Selected != "" && status.Selected != id {
-		if status.Activation.State == "pending_restart" {
-			fmt.Fprintf(w, "  Pending reboot: %s\n", format(status.Selected))
-		} else {
-			fmt.Fprintf(w, "  Selected:  %s\n", format(status.Selected))
-		}
+		fmt.Fprintf(w, "  Selected:  %s\n", format(status.Selected))
 	}
 	fmt.Fprintf(w, "  Previous:  %s\n", format(status.Previous))
 }
