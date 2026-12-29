@@ -3,8 +3,6 @@
 package config
 
 import (
-	"encoding/base64"
-	"fmt"
 	"os"
 	"strings"
 	"sync"
@@ -59,17 +57,4 @@ func Parse(text string) map[string]string {
 		parsed[name] = value
 	}
 	return parsed
-}
-
-// Decode single-line base64 PEM values. Missing entries return nil.
-func getPEM(name string) ([]byte, error) {
-	value := Get(name)
-	if value == "" {
-		return nil, nil
-	}
-	data, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(value), ""))
-	if err != nil {
-		return nil, fmt.Errorf("%s is not base64: %w", name, err)
-	}
-	return data, nil
 }
