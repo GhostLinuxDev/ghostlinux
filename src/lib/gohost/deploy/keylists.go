@@ -26,8 +26,7 @@ type keyListRequest struct {
 // signature trusted by the current list.
 func (s *Server) updateKeyList(w http.ResponseWriter, r *http.Request) {
 	var request keyListRequest
-	r.Body = http.MaxBytesReader(w, r.Body, maxKeyList)
-	err := json.NewDecoder(r.Body).Decode(&request)
+	err := readJSON(w, r, maxKeyList, &request)
 	if err != nil {
 		fail(w, 400, "key_list", "expected a signed key list")
 		return

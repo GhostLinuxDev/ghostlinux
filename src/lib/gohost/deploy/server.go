@@ -203,6 +203,10 @@ func failNotSetUp(w http.ResponseWriter) {
 	fail(w, 409, "not_set_up", settings.ErrNone.Error())
 }
 
+func readJSON(w http.ResponseWriter, r *http.Request, limit int64, dst any) error {
+	return json.NewDecoder(http.MaxBytesReader(w, r.Body, limit)).Decode(dst)
+}
+
 func writeJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")

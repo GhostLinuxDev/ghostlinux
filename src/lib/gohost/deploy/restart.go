@@ -1,9 +1,7 @@
 package deploy
 
 import (
-	"encoding/json"
 	"errors"
-	"io"
 	"io/fs"
 	"log"
 	"net/http"
@@ -39,9 +37,7 @@ type BootTimes struct {
 // Verify the signed host nonce and respond before stopping.
 func (s *Server) restart(w http.ResponseWriter, r *http.Request) {
 	var request intent.Signed
-	r.Body = http.MaxBytesReader(w, r.Body, 4096)
-	err := json.NewDecoder(r.Body).Decode(&request)
-	if err != nil && !errors.Is(err, io.EOF) {
+	if !readSigned(w, r, &request) {
 		fail(w, 400, "statement", "expected a signed restart statement")
 		return
 	}

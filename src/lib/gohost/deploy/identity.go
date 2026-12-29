@@ -3,7 +3,6 @@ package deploy
 import (
 	"bytes"
 	"crypto/x509"
-	"encoding/json"
 	"errors"
 	"io/fs"
 	"log"
@@ -102,8 +101,7 @@ func (s *Server) updateIdentity(w http.ResponseWriter, r *http.Request) {
 		Force bool `json:"force,omitempty"`
 		intent.Signed
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxCertificateChain+2*settings.MaxSize)
-	err := json.NewDecoder(r.Body).Decode(&request)
+	err := readJSON(w, r, maxCertificateChain+2*settings.MaxSize, &request)
 	if err != nil {
 		fail(w, 400, "identity", "expected a certificate and a signed statement")
 		return

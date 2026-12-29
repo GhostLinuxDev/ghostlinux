@@ -4,7 +4,6 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -15,6 +14,12 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
+// An empty signed request fails signature verification with 403.
+func readSigned(w http.ResponseWriter, r *http.Request, dst *intent.Signed) bool {
+	err := readJSON(w, r, 4096, dst)
+	return err == nil || errors.Is(err, io.EOF)
+}
+
 // A verifiedIntent is a deploy intent that one of the host's keys signed.
 type verifiedIntent struct {
 	intent.Intent
@@ -24,9 +29,7 @@ type verifiedIntent struct {
 // Verify the signature, app and kind independently of host state.
 func (s *Server) readIntent(w http.ResponseWriter, r *http.Request) (verifiedIntent, bool) {
 	var request intent.Signed
-	r.Body = http.MaxBytesReader(w, r.Body, 4096)
-	err := json.NewDecoder(r.Body).Decode(&request)
-	if err != nil && !errors.Is(err, io.EOF) {
+	if !readSigned(w, r, &request) {
 		fail(w, 400, "intent", "expected a signed deploy intent")
 		return verifiedIntent{}, false
 	}

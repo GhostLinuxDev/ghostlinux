@@ -94,8 +94,7 @@ func (s *Server) claim(w http.ResponseWriter, r *http.Request) {
 // and rotate the code after five failures.
 func (s *Server) acceptClaim(w http.ResponseWriter, r *http.Request) {
 	var request claim.Request
-	r.Body = http.MaxBytesReader(w, r.Body, maxKeyList)
-	err := json.NewDecoder(r.Body).Decode(&request)
+	err := readJSON(w, r, maxKeyList, &request)
 	if err != nil {
 		fail(w, 400, "claim", "expected a claim")
 		return
