@@ -66,21 +66,21 @@ func Load(secrets string) (ed25519.PrivateKey, error) {
 	return key, nil
 }
 
-// readSeed opens the deploy key and reports whether it was sealed.
-func readSeed(secrets string) ([]byte, bool, error) {
+// readSeed opens the deploy key and returns the sealed file too, if encrypted.
+func readSeed(secrets string) ([]byte, []byte, error) {
 	path := Path(secrets)
 	data, err := config.ReadPrivateKey(path, secrets)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, err
 	}
 	if passphrase.IsSealed(data) {
-		seed, err := Passphrase.Open(data)
-		return seed, true, err
+		seed, err := openDeploy(data)
+		return seed, data, err
 	}
 	if len(data) != ed25519.SeedSize {
-		return nil, false, fmt.Errorf("%s is neither an Ed25519 seed nor a deploy key sealed by ghost", path)
+		return nil, nil, fmt.Errorf("%s is neither an Ed25519 seed nor a deploy key sealed by ghost", path)
 	}
-	return data, false, nil
+	return data, nil, nil
 }
 
 // SetPassphrase changes protection without rotating the key and reports whether it
@@ -88,30 +88,36 @@ func readSeed(secrets string) ([]byte, bool, error) {
 func SetPassphrase(secrets string) (bool, error) {
 	seed, sealed, err := readSeed(secrets)
 	if err != nil {
-		return sealed, err
+		return sealed != nil, err
 	}
 	phrase, err := Passphrase.Fresh()
 	if err != nil {
-		return sealed, err
+		return sealed != nil, err
 	}
 	replacement, err := passphrase.Seal(seed, phrase)
 	if err != nil {
-		return sealed, err
+		return sealed != nil, err
 	}
-	return sealed, replace(secrets, replacement)
+	return sealed != nil, replace(secrets, sealed, replacement)
 }
 
 // RemovePassphrase preserves the key and reports whether it was protected.
 func RemovePassphrase(secrets string) (bool, error) {
 	seed, sealed, err := readSeed(secrets)
-	if err != nil || !sealed {
-		return sealed, err
+	if err != nil || sealed == nil {
+		return sealed != nil, err
 	}
-	return true, replace(secrets, seed)
+	return true, replace(secrets, sealed, seed)
 }
 
 // replace puts contents in the deploy key file in one step.
-func replace(secrets string, contents []byte) error {
+func replace(secrets string, sealed, contents []byte) error {
+	// Forget first so a failed deletion can be retried using the old file.
+	if sealed != nil && keychainEnabled() {
+		if err := store.delete(sealed); err != nil {
+			return fmt.Errorf("could not clear the old deploy passphrase: %w", err)
+		}
+	}
 	path := Path(secrets)
 	err := ReplaceFile(path, contents, 0600)
 	if err == nil {

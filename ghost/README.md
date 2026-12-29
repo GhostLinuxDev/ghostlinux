@@ -16,6 +16,30 @@ ghost root new
 
 `ghost init --keys` creates `secrets/ghost.json` and a deploy key. `ghost root new` creates a passphrase-protected root key and signs the list of trusted keys. Operator keys live under `~/.config/ghost/` by default. Back up the sealed root key offline. If you already have keys, run just `ghost init` for a new app.
 
+### Remember a deploy passphrase (macOS only)
+
+Run `ghost passphrase` first if the deploy key is still unencrypted. From the app directory, use either command as needed.
+
+```sh
+ghost passphrase --remember
+ghost passphrase --forget
+```
+
+`--remember` verifies the current deploy passphrase and saves it in macOS Keychain.
+`--forget` deletes the saved copy without changing the encrypted key. Changing or
+removing the passphrase also clears the old entry on this Mac. Run `--remember`
+again after a change. Each entry belongs to one encrypted deploy key file, so
+identical copies share it. Ghost never stores root passphrases in Keychain.
+
+Ghost tries `GHOST_PASSPHRASE` first, then Keychain, then the terminal. An
+incorrect environment value fails immediately. Set `GHOST_NO_KEYCHAIN=1` to
+skip all Keychain access, including cleanup.
+
+Ghost uses `/usr/bin/security`. Other processes running as your macOS user may
+be able to retrieve the saved passphrase through that tool while Keychain is
+unlocked. macOS controls access prompts. Saving or reading a passphrase doesn't
+guarantee a password or Touch ID challenge.
+
 ### Prepare the app
 
 - Add `secrets/` and `bin/` to your app's `.gitignore`.

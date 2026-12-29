@@ -30,3 +30,18 @@ func runPassphrase(secrets string, remove bool) error {
 	}
 	return nil
 }
+
+func runKeychain(secrets string, remember bool) error {
+	if remember {
+		if err := signing.Remember(secrets); err != nil {
+			return exit.Failed(err)
+		}
+		fmt.Println("Saved the deploy key passphrase in macOS Keychain.")
+	} else {
+		if err := signing.Forget(secrets); err != nil {
+			return exit.Failed(err)
+		}
+		fmt.Println("The deploy key passphrase is no longer saved in macOS Keychain.")
+	}
+	return nil
+}

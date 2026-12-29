@@ -3,6 +3,7 @@ package app
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/ghostlinuxdev/ghostlinux/ghost/src/internal/testutil"
@@ -48,5 +49,27 @@ func TestPassphrase(t *testing.T) {
 	err = runPassphrase(secrets, true)
 	if err != nil {
 		t.Fatalf("remove again: %v", err)
+	}
+}
+
+func TestKeychainOptions(t *testing.T) {
+	for _, flag := range []string{"--remember", "--forget"} {
+		line, err := readOptions("passphrase", []string{"passphrase", flag})
+		if runtime.GOOS == "darwin" {
+			if err != nil || line.remember != (flag == "--remember") || line.forget != (flag == "--forget") {
+				t.Fatalf("%s: %v", flag, err)
+			}
+		} else if err == nil {
+			t.Fatalf("accepted %s outside macOS", flag)
+		}
+		if _, err := readOptions("passphrase", []string{"passphrase", flag, "--remove"}); err == nil {
+			t.Fatal("accepted conflicting flags")
+		}
+		if _, err := readOptions("root", []string{"root", flag}); err == nil {
+			t.Fatal("accepted Keychain flag for root")
+		}
+	}
+	if _, err := readOptions("passphrase", []string{"passphrase", "--remember", "--forget"}); err == nil {
+		t.Fatal("accepted conflicting flags")
 	}
 }

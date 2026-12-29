@@ -60,6 +60,9 @@ func run(args []string, log *outputlog.Log) error {
 	log.Start(outputlog.AppFolder(dir), args)
 	switch command {
 	case "passphrase":
+		if line.remember || line.forget {
+			return runKeychain(app.Secrets, line.remember)
+		}
 		return runPassphrase(app.Secrets, line.removePassphrase)
 	case "enrol":
 		return runEnrol(dir, app, line.hosts, line.enrol)

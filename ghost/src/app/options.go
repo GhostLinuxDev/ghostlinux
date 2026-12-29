@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -21,6 +22,7 @@ type commandLine struct {
 	keys             bool
 	noSign           bool
 	removePassphrase bool
+	remember, forget bool
 	unlockFor        time.Duration
 	hosts            hosts.Options
 	deploy           deployOptions
@@ -86,6 +88,10 @@ func readOptions(command string, args []string) (commandLine, error) {
 		flags.StringVar(&line.release.ghost, "ghost", "", "oldest ghost that can upgrade nodes to the release, such as v0.1.0 (default the newest v tag before it)")
 		flags.StringVar(&line.release.channel, "channel", release.Testing, "channel ghost release publish points at the release")
 	case "passphrase":
+		if runtime.GOOS == "darwin" {
+			flags.BoolVar(&line.remember, "remember", false, "save the deploy key passphrase in Keychain (macOS only)")
+			flags.BoolVar(&line.forget, "forget", false, "delete the saved deploy key passphrase from Keychain (macOS only)")
+		}
 		flags.BoolVar(&line.removePassphrase, "remove", false, "store the key without a passphrase")
 	default:
 		return line, exit.Usage(fmt.Errorf("unknown command %q", command))
@@ -96,6 +102,9 @@ func readOptions(command string, args []string) (commandLine, error) {
 	}
 	if err != nil {
 		return line, exit.Usage(err)
+	}
+	if (line.remember && line.forget) || (line.removePassphrase && (line.remember || line.forget)) {
+		return line, exit.Usage(errors.New("choose only one of --remember, --forget and --remove"))
 	}
 	arguments := slices.Concat(first, flags.Args())
 	switch command {

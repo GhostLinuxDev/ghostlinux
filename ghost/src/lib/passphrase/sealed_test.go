@@ -21,11 +21,11 @@ func TestSealSeed(t *testing.T) {
 	if !IsSealed(sealed) || bytes.Contains(sealed, seed) || len(sealed) == ed25519.SeedSize {
 		t.Fatal("sealed file is not sealed")
 	}
-	opened, err := unseal(sealed, "correct horse")
+	opened, err := Unseal(sealed, "correct horse")
 	if err != nil || !bytes.Equal(opened, seed) {
 		t.Fatalf("open: %x, %v", opened, err)
 	}
-	_, err = unseal(sealed, "wrong")
+	_, err = Unseal(sealed, "wrong")
 	if !errors.Is(err, ErrWrong) {
 		t.Fatalf("wrong passphrase: %v", err)
 	}
@@ -45,7 +45,7 @@ func TestSealSeed(t *testing.T) {
 		"fewer rounds": fewer, "changed seed": lastByte, "no rounds": noRounds,
 		"cut short": sealed[:len(sealed)-1], "header only": sealed[:len(sealedMagic)], "plain seed": seed,
 	} {
-		_, err := unseal(data, "correct horse")
+		_, err := Unseal(data, "correct horse")
 		if err == nil {
 			t.Errorf("%s: opened", name)
 		}

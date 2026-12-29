@@ -52,6 +52,7 @@ func Isolate() (string, error) {
 		}
 	}
 	for name, value := range map[string]string{
+		"GHOST_NO_KEYCHAIN":   "1",
 		"XDG_CONFIG_HOME":     filepath.Join(folder, "config"),
 		"GH_CONFIG_DIR":       filepath.Join(folder, "config", "gh"),
 		"GIT_CONFIG_GLOBAL":   git,

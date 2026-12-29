@@ -28,7 +28,7 @@ func IsolatedEnv(parent []string, config string) []string {
 		}
 		env = append(env, entry)
 	}
-	return append(env, "XDG_CONFIG_HOME="+config, "GOWORK=off")
+	return append(env, "XDG_CONFIG_HOME="+config, "GOWORK=off", "GHOST_NO_KEYCHAIN=1")
 }
 
 // Ghost runs a temporary CLI build. Env applies only to the child process.

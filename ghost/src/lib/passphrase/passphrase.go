@@ -72,7 +72,7 @@ func (k Key) Open(sealed []byte) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		seed, err := unseal(sealed, passphrase)
+		seed, err := Unseal(sealed, passphrase)
 		if err == nil {
 			return seed, nil
 		}

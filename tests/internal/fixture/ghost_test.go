@@ -23,7 +23,7 @@ func TestIsolatedEnv(t *testing.T) {
 	}
 	before := slices.Clone(parent)
 	got := IsolatedEnv(parent, "/check/config")
-	want := []string{"PATH=/bin", "XDG_CONFIG_HOME=/check/config", "GOWORK=off"}
+	want := []string{"PATH=/bin", "XDG_CONFIG_HOME=/check/config", "GOWORK=off", "GHOST_NO_KEYCHAIN=1"}
 	if !slices.Equal(got, want) || !slices.Equal(parent, before) {
 		t.Fatalf("local environment %q, parent %q", got, parent)
 	}

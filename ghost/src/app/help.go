@@ -13,6 +13,7 @@ const usage = `Usage: ghost <command> [options]
 Commands:
   init        Create app configuration and optionally generate a deploy key.
   passphrase  Set, change or remove the passphrase on the deploy key.
+              macOS only: --remember saves its passphrase in Keychain, --forget deletes the saved copy.
   root        ghost root new [label] makes a root key, sealed with a passphrase, and signs
               the first version of the key list with it, naming the deploy key.
               ghost root add <label> makes another root and adds it to the list.
