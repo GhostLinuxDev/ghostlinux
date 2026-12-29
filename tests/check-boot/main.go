@@ -17,13 +17,14 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/ghostlinuxdev/ghostlinux/tests/qemu"
 )
 
 const (
 	bootMessage = "GoHost booted (PID 1)"
 	appMessage  = "GoHost app listening on port 8080 (UID 65534, GID 65534)"
 	dhcpAnswer  = "IP-Config: Got DHCP answer"
-	bootTimeout = 30 * time.Second
 )
 
 func main() {
@@ -91,7 +92,7 @@ func check(parent context.Context, port string, args []string, requireDHCP bool)
 			fmt.Fprint(os.Stderr, log.String())
 		}
 	}()
-	timer := time.NewTimer(bootTimeout)
+	timer := time.NewTimer(qemu.BootTimeout)
 	defer timer.Stop()
 	var bootSeen, appSeen bool
 	var lease, network string
@@ -128,7 +129,7 @@ func check(parent context.Context, port string, args []string, requireDHCP bool)
 				return checkHTTP(ctx, port)
 			}
 		case <-timer.C:
-			return fmt.Errorf("GoHost init and the unprivileged app were not ready within %s", bootTimeout)
+			return fmt.Errorf("GoHost init and the unprivileged app were not ready within %s", qemu.BootTimeout)
 		}
 	}
 }

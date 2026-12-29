@@ -48,13 +48,13 @@ const (
 	// The guest sees forwarded connections from this address.
 	qemuHost = "10.0.2.2"
 	// Failure bounds only. QEMU reports readiness as soon as the API is listening.
-	bootTimeout  = 15 * time.Second
+	readyTimeout = 15 * time.Second
 	crashTimeout = 20 * time.Second
 	// GoHost gives the app 5s to stop and its log 2s to flush.
 	stopTimeout = 10 * time.Second
 	healthPath  = "/health"
 	// healthTimeout is how long a release has to pass its health check.
-	healthTimeout       = "3s"
+	healthTimeout       = "15s"
 	rejectHealthTimeout = "1s"
 )
 

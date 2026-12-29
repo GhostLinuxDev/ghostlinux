@@ -13,6 +13,10 @@ import (
 	"time"
 )
 
+// BootTimeout bounds emulated boots on busy hosts. Readiness checks return
+// as soon as the guest responds.
+const BootTimeout = 2 * time.Minute
+
 // Config describes one disposable boot with optional deploy-test devices.
 type Config struct {
 	Image, Console        string

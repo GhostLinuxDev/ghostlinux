@@ -4,14 +4,18 @@ set -eu
 umask 077
 cd "$(mktemp -d)"
 name=app.localhost
-base=gohost-linux-$1
-test -s "/images/$base.img" || { echo "Run make image first." >&2; exit 1; }
+base=/images/gohost-linux-$1
+if [ "$1" = test ]; then
+	# Tests mount just the keyless disk. Never inspect a private image.
+	base=/node
+fi
+test -s "$base.img" || { echo "Run make image first." >&2; exit 1; }
 
 # Keep the same identity until the image changes so QEMU disks retain state.
-if [ /out/web.crt -nt "/images/$base.img" ] && [ /out/web.crt -nt "$0" ] &&
+if [ "$1" != test ] && [ /out/web.crt -nt "$base.img" ] && [ /out/web.crt -nt "$0" ] &&
    [ -s /out/node.img ] && openssl x509 -in /out/web.crt -checkend 2592000 -noout >/dev/null; then
-	if [ -s "/images/$base-keys.img" ]; then
-		[ /out/node-keys.img -nt "/images/$base-keys.img" ] && exit 0
+	if [ -s "$base-keys.img" ]; then
+		[ /out/node-keys.img -nt "$base-keys.img" ] && exit 0
 	elif [ ! -f /out/node-keys.img ]; then
 		exit 0
 	fi
@@ -39,9 +43,23 @@ END
 	cat fs >> "$2.tmp"
 	mv "$2.tmp" "$2"
 }
-seed "/images/$base.img" /out/node.img
-if [ -s "/images/$base-keys.img" ]; then
-	seed "/images/$base-keys.img" /out/node-keys.img
+seed "$base.img" /out/node.img
+if [ "$1" = test ]; then
+	# Reuse the TLS-seeded filesystem. Append the disposable public list and any test override
+	# to its boot archive, keeping the unclaimed copy intact.
+	debugfs -R 'dump /boot/initramfs.cpio.gz initrd' fs
+	test -s initrd
+	cat /out/test.cpio.gz >> initrd
+	debugfs -w -f - fs <<END
+rm /boot/initramfs.cpio.gz
+write initrd /boot/initramfs.cpio.gz
+dump /boot/initramfs.cpio.gz verified
+END
+	cmp initrd verified
+	dd if="$base.img" of=/out/node-keys.img bs=1M count=1 status=none
+	cat fs >> /out/node-keys.img
+elif [ -s "$base-keys.img" ]; then
+	seed "$base-keys.img" /out/node-keys.img
 else
 	rm -f /out/node-keys.img
 fi

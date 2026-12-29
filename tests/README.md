@@ -7,13 +7,17 @@ Run these commands from the repository root. Start with `make test` for Go tests
 | Command | What it checks |
 | --- | --- |
 | `make test` | Runs Go tests without Docker, QEMU or access to the top-level `keys/` directory. This includes the web packages and `src/lib/keys`. |
-| `make check-local` | Builds disposable images with temporary keys and runs `check` and `check-deploy`. No existing image or operator setup is needed. |
+| `make check-local` | Prepares temporary disks with disposable keys and runs `check` and `check-deploy`. No existing image or operator setup is needed. |
 | `make check-manager` | Kills the manager after the first app crash in a disposable image. Checks that the third crash still triggers rollback and HTTPS serves the previous release. |
 | `make check-previous` | Boots the newest reachable release tag, deploys twice, then upgrades to the working tree and checks the app, rollback release and node identity. Set `PREVIOUS_RELEASE` to test a specific tag. |
 
 ## Run image checks
 
-**Never use live operator keys or passphrases in tests.** The [test runner](check-local/main.go) generates disposable keys in an isolated configuration directory and builds matching images. It ignores your `NODE_LIST` and removes the workspace on exit. Use the Make targets below. The deploy and node drivers fail without the disposable operator.
+**Never use live operator keys or passphrases in tests.** The [test runner](check-local/main.go) generates disposable keys in an isolated configuration directory. It ignores your `NODE_LIST` and removes the workspace on exit. Use the Make targets below. The deploy and node drivers fail without the disposable operator.
+
+If you just ran `make image`, the runner reuses the keyless disk read-only. It adds the test certificate and public list to disposable copies. Missing or outdated build outputs trigger a keyless build in the temporary workspace. The manager check replaces PID 1 only in its test copy.
+
+`make check-previous` caches the tagged keyless disk and the GoHost binary used to verify it under `ghostlinux/check-previous/` in the user cache directory, by commit. The first run may compile an older kernel. The workspace and kernel build files are removed on exit.
 
 Only the standalone diskless checks (`make check` and `make check-dhcp`) need a prior `make build NODE_LIST=`.
 

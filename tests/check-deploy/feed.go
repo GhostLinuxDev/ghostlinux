@@ -23,6 +23,7 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
+	"github.com/ghostlinuxdev/ghostlinux/tests/internal/fixture"
 )
 
 const (
@@ -160,7 +161,7 @@ func (c *checker) makeRelease(version string, broken bool) (*testRelease, error)
 	if broken {
 		extra, err = initArchive([]byte("not an executable\n"))
 	} else {
-		extra, err = fileArchive("check-deploy-release", 0100644, []byte(version+"\n"))
+		extra, err = fixture.FileArchive("check-deploy-release", 0100644, []byte(version+"\n"))
 	}
 	if err != nil {
 		return nil, err

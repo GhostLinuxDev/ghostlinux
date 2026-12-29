@@ -62,7 +62,7 @@ func TestCopyInputs(t *testing.T) {
 			}
 		}
 		dir := t.TempDir()
-		if err := copyInputs(t.Context(), dir); err != nil {
+		if _, err := copyInputs(t.Context(), dir); err != nil {
 			t.Fatal(err)
 		}
 		for _, path := range inputs {

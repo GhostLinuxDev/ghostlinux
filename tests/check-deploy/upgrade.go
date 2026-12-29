@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -13,6 +12,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"time"
+
+	"github.com/ghostlinuxdev/ghostlinux/tests/internal/fixture"
+	"github.com/ghostlinuxdev/ghostlinux/tests/qemu"
 )
 
 const (
@@ -21,9 +23,9 @@ const (
 	nodeInitramfs = "output/initramfs-node.cpio.gz"
 	// nodeKernel is the kernel in the image under test.
 	nodeKernel = "output/bzImage"
-	// Include upload, shutdown and boot in the timeout.
-	upgradeTimeout = "30s"
 )
+
+var upgradeTimeout = qemu.BootTimeout.String()
 
 // Verify both boot hashes and app recovery after a local upgrade. Repeating the
 // same pair must do nothing. checkUpdates covers failed boots.
@@ -166,7 +168,7 @@ func (c *checker) expectAfterRestart(current, previous string) error {
 	// The deploy API answers a moment before the app does.
 	quiet := *c
 	quiet.log = io.Discard
-	deadline := time.Now().Add(bootTimeout)
+	deadline := time.Now().Add(readyTimeout)
 	for {
 		_, err := quiet.appVersion()
 		if err == nil || time.Now().After(deadline) {
@@ -190,42 +192,5 @@ func (c *checker) expectAfterRestart(current, previous string) error {
 
 // Package /gohost as a compressed newc archive.
 func initArchive(executable []byte) ([]byte, error) {
-	return fileArchive("gohost", 0100755, executable)
-}
-
-func fileArchive(path string, fileMode uint32, contents []byte) ([]byte, error) {
-	var archive bytes.Buffer
-	entry := func(name string, mode uint32, data []byte) {
-		links := 0
-		if name != "TRAILER!!!" {
-			links = 1
-		}
-		// newc fields are inode, mode, UID, GID, links, time, size, device
-		// and rdev pairs, NUL-inclusive name length and unused checksum.
-		fmt.Fprintf(&archive, "070701%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X",
-			0, mode, 0, 0, links, 0, len(data), 0, 0, 0, 0, len(name)+1, 0)
-		archive.WriteString(name)
-		archive.WriteByte(0)
-		// The header with its name, and the data, each end on 4 bytes.
-		for archive.Len()%4 != 0 {
-			archive.WriteByte(0)
-		}
-		archive.Write(data)
-		for archive.Len()%4 != 0 {
-			archive.WriteByte(0)
-		}
-	}
-	entry(path, fileMode, contents)
-	entry("TRAILER!!!", 0, nil)
-	var compressed bytes.Buffer
-	writer := gzip.NewWriter(&compressed)
-	_, err := writer.Write(archive.Bytes())
-	if err != nil {
-		return nil, err
-	}
-	err = writer.Close()
-	if err != nil {
-		return nil, err
-	}
-	return compressed.Bytes(), nil
+	return fixture.FileArchive("gohost", 0100755, executable)
 }

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"io"
-	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/tests/qemu"
 )
@@ -46,12 +45,9 @@ func (c *checker) boot(number int, serving bool) (*qemu.Machine, error) {
 }
 
 func (c *checker) waitReady(vm *qemu.Machine, serving bool) error {
-	timeout := bootTimeout
-	if c.groups[groupManager] {
-		timeout = 2 * time.Minute
-	}
-	deadline := time.Now().Add(timeout)
-	if err := vm.Wait(c.ctx, timeout, vm.Listening); err != nil {
+	// Emulated firmware and disk growth can be slow on a busy host. Poll the
+	// console throughout boot, then give the API its own readiness deadline.
+	if err := vm.Wait(c.ctx, qemu.BootTimeout, vm.Listening); err != nil {
 		return err
 	}
 	// Enrol only once.
@@ -62,7 +58,7 @@ func (c *checker) waitReady(vm *qemu.Machine, serving bool) error {
 	}
 	ready := *c
 	ready.log = io.Discard
-	return vm.Wait(c.ctx, time.Until(deadline), func() error {
+	return vm.Wait(c.ctx, readyTimeout, func() error {
 		_, err := ready.status()
 		if err == nil && serving {
 			_, err = ready.appVersion()

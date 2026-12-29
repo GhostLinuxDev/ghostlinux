@@ -22,13 +22,12 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 
 	"github.com/ghostlinuxdev/ghostlinux/tests/internal/fixture"
+	"github.com/ghostlinuxdev/ghostlinux/tests/qemu"
 )
 
 const (
 	logDir   = "output/log"
 	ghostLog = logDir + "/check-rotate.log"
-	// bootTimeout is how long a node has to boot under QEMU's emulated CPU.
-	bootTimeout = 2 * time.Minute
 	// healthTimeout is how long a release has to pass its health check.
 	healthTimeout = "15s"
 	stopTimeout   = 15 * time.Second
@@ -162,7 +161,7 @@ func (c *checker) claim() error {
 		}
 	}
 	for _, n := range c.nodes() {
-		err = n.vm.Wait(c.ctx, bootTimeout, n.vm.Listening)
+		err = n.vm.Wait(c.ctx, qemu.BootTimeout, n.vm.Listening)
 		if err != nil {
 			return err
 		}
@@ -369,7 +368,7 @@ func (c *checker) restart() error {
 	if err != nil {
 		return err
 	}
-	err = c.ghost.WaitStatus(c.ctx, n.vm, bootTimeout, c.app, n.name)
+	err = c.ghost.WaitStatus(c.ctx, n.vm, qemu.BootTimeout, c.app, n.name)
 	if err != nil {
 		return err
 	}

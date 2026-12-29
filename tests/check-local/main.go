@@ -13,7 +13,9 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
+	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/tests/internal/fixture"
 	"github.com/ghostlinuxdev/ghostlinux/tests/qemu"
@@ -79,7 +81,8 @@ func run(ctx context.Context, target string) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, work.Close()) }()
-	if err := copyInputs(ctx, work.Dir); err != nil {
+	newest, err := copyInputs(ctx, work.Dir)
+	if err != nil {
 		return fmt.Errorf("copy build inputs: %w", err)
 	}
 
@@ -103,11 +106,18 @@ func run(ctx context.Context, target string) (err error) {
 		return err
 	}
 
-	list := filepath.Join(config, "ghost", "keys", "operator.json")
+	suite := &runner{Workspace: work, env: env, list: filepath.Join(config, "ghost", "keys", "operator.json")}
+	image, err := reuseImage(work.Dir, newest)
+	if err != nil {
+		return err
+	}
+	if image != "" {
+		fmt.Fprintln(io.MultiWriter(os.Stdout, work.Log), "Reusing keyless image", image)
+	}
 	if previous {
-		err = checkPrevious(ctx, work, env, list, tag)
+		err = suite.previous(ctx, tag, image != "")
 	} else {
-		err = checkSuite(ctx, work, env, list, target)
+		err = suite.check(ctx, target, image)
 	}
 	if err != nil {
 		// Make's diagnostic paths are inside the disposable build.
@@ -126,20 +136,58 @@ func run(ctx context.Context, target string) (err error) {
 	return nil
 }
 
-func checkSuite(ctx context.Context, work *fixture.Workspace, env []string, list, target string) error {
+// All commands share the same disposable operator, workspace and log.
+type runner struct {
+	*fixture.Workspace
+	env  []string
+	list string
+}
+
+func (r *runner) run(ctx context.Context, dir, tool string, args ...string) error {
+	cmd := exec.CommandContext(ctx, tool, args...)
+	cmd.Dir, cmd.Env = dir, r.env
+	cmd.Stdout, cmd.Stderr = io.MultiWriter(os.Stdout, r.Log), io.MultiWriter(os.Stderr, r.Log)
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("%s in %s: %w", tool, dir, err)
+	}
+	return nil
+}
+
+func (r *runner) check(ctx context.Context, target, image string) error {
+	run := func(tool string, args ...string) error { return r.run(ctx, r.Dir, tool, args...) }
 	if target == "check-manager" {
-		dest := filepath.Join(work.Dir, "gohost/init/src/app/crash_manager_linux.go")
+		dest := filepath.Join(r.Dir, "gohost/init/src/app/crash_manager_linux.go")
 		if err := fixture.CopyFile(dest, "tests/check-local/testdata/crash_manager.go"); err != nil {
 			return err
 		}
 	}
-	run := func(tool string, args ...string) error {
-		cmd := exec.CommandContext(ctx, tool, args...)
-		cmd.Dir, cmd.Env = work.Dir, env
-		cmd.Stdout, cmd.Stderr = io.MultiWriter(os.Stdout, work.Log), io.MultiWriter(os.Stderr, work.Log)
-		return cmd.Run()
+	var overlay []byte
+	if image != "" && target == "check-manager" {
+		// Only PID 1 changes for this test. Override it in the disposable initramfs.
+		if err := run("env", "GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0",
+			"go", "build", "-trimpath", "-buildvcs=false", "-ldflags=-s -w", "-o", "bin/test-init", "./gohost/init"); err != nil {
+			return err
+		}
+		binary, err := os.ReadFile(filepath.Join(r.Dir, "bin/test-init"))
+		if err != nil {
+			return err
+		}
+		overlay, err = fixture.FileArchive("gohost", 0100755, binary)
+		if err != nil {
+			return err
+		}
 	}
-	if err := run("make", "--no-print-directory", "-j1", "NODE_RELEASE=", "NODE_LIST="+list, "image", "qemu-images"); err != nil {
+	if image == "" {
+		if err := run("make", "--no-print-directory", "NODE_RELEASE=", "NODE_LIST=", "image"); err != nil {
+			return err
+		}
+		var err error
+		image, err = builtImage(r.Dir)
+		if err != nil {
+			return err
+		}
+	}
+	if err := r.seedImage(ctx, image, overlay); err != nil {
 		return err
 	}
 	for _, group := range suites[target] {
@@ -180,14 +228,15 @@ func checkSuite(ctx context.Context, work *fixture.Workspace, env []string, list
 
 // Include uncommitted build inputs while excluding operator lists, app config and
 // binaries.
-func copyInputs(ctx context.Context, dir string) error {
+func copyInputs(ctx context.Context, dir string) (time.Time, error) {
+	var newest time.Time
 	cmd := exec.CommandContext(ctx, "git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--",
 		"Makefile", "go.mod", "go.sum", "apps/canary/Makefile", "apps/ghostgit/git/Makefile", "apps/ghostgit/git/build.sh", "tests/qemu/images.sh",
 		"src/build", "src/*.go", "tests/*.go", "ghost/*.go", "gohost/*.go", "apps/canary/*.go", "apps/ghostgit/*.go")
 	cmd.Stderr = os.Stderr
 	paths, err := cmd.Output()
 	if err != nil {
-		return err
+		return newest, err
 	}
 	for path := range bytes.SplitSeq(paths, []byte{0}) {
 		if len(path) == 0 {
@@ -199,21 +248,26 @@ func copyInputs(ctx context.Context, dir string) error {
 			continue // Deleted from the working tree.
 		}
 		if err != nil {
-			return err
+			return newest, err
 		}
 		if !info.Mode().IsRegular() {
-			return fmt.Errorf("expected a regular file at %s", name)
+			return newest, fmt.Errorf("expected a regular file at %s", name)
+		}
+		if !strings.HasPrefix(name, "tests/") && !strings.HasPrefix(name, "ghost/") &&
+			!strings.HasPrefix(name, "apps/ghostgit/") && !strings.HasSuffix(name, "_test.go") &&
+			info.ModTime().After(newest) {
+			newest = info.ModTime()
 		}
 		target := filepath.Join(dir, name)
 		if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
-			return err
+			return newest, err
 		}
 		if err := fixture.CopyFile(target, name); err != nil {
-			return err
+			return newest, err
 		}
 	}
 
-	return copyKernel(".", dir)
+	return newest, copyKernel(".", dir)
 }
 
 func copyKernel(from, dir string) error {

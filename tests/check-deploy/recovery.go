@@ -247,8 +247,6 @@ func (c *checker) crashDuringSlowCheck(vm *qemu.Machine) error {
 	if err != nil {
 		return err
 	}
-	c.healthTimeout = "15s"
-	defer func() { c.healthTimeout = "" }()
 	slow, err := c.buildRelease("-X main.signal=start", healthPath)
 	if err != nil {
 		return err
@@ -363,7 +361,6 @@ func (c *checker) waitForRevert(id string) error {
 
 // The disposable init kills the manager on the first restart of this release.
 func (c *checker) checkManagerRestart(vm *qemu.Machine) error {
-	c.healthTimeout = "15s"
 	good, err := c.deploy("", healthPath)
 	if err != nil {
 		return err

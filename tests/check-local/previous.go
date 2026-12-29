@@ -13,7 +13,6 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/release"
 	"github.com/ghostlinuxdev/ghostlinux/tests/internal/fixture"
-	"github.com/ghostlinuxdev/ghostlinux/tests/qemu"
 )
 
 // Pick by release number, not by tag date or lexicographic order.
@@ -62,53 +61,86 @@ func previousInputs(ctx context.Context, ref string) ([]string, error) {
 	return inputs, nil
 }
 
-func checkPrevious(ctx context.Context, work *fixture.Workspace, env []string, list, tag string) error {
-	fmt.Fprintf(io.MultiWriter(os.Stdout, work.Log), "Checking the upgrade from %s to the working tree.\n", tag)
-	run := func(dir, tool string, args ...string) error {
-		cmd := exec.CommandContext(ctx, tool, args...)
-		cmd.Dir, cmd.Env = dir, env
-		cmd.Stdout, cmd.Stderr = io.MultiWriter(os.Stdout, work.Log), io.MultiWriter(os.Stderr, work.Log)
-		if err := cmd.Run(); err != nil {
-			return fmt.Errorf("%s in %s: %w", tool, dir, err)
+func (r *runner) previous(ctx context.Context, tag string, currentReady bool) error {
+	fmt.Fprintf(io.MultiWriter(os.Stdout, r.Log), "Checking the upgrade from %s to the working tree.\n", tag)
+	if !currentReady {
+		if err := r.run(ctx, r.Dir, "make", "--silent", "build", "NODE_RELEASE=", "NODE_LIST="); err != nil {
+			return err
 		}
-		return nil
 	}
-	old := filepath.Join(work.Dir, "previous")
-	if err := os.Mkdir(old, 0700); err != nil {
+	old := filepath.Join(r.Dir, "previous")
+	if err := os.MkdirAll(filepath.Join(old, "gohost/bin"), 0755); err != nil {
 		return err
 	}
-	archive := filepath.Join(work.Dir, "previous.tar")
 	ref := "refs/tags/" + tag
+	commit, err := exec.CommandContext(ctx, "git", "rev-parse", "--verify", ref+"^{commit}").Output()
+	if err != nil {
+		return err
+	}
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return err
+	}
+	id := strings.TrimSpace(string(commit))
+	cache = filepath.Join(cache, "ghostlinux", "check-previous", tag+"-"+id)
+	disk := filepath.Join(cache, "node.img")
+	if _, err := os.Stat(disk); errors.Is(err, os.ErrNotExist) {
+		if err := r.buildPrevious(ctx, old, tag, id, cache); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	} else {
+		fmt.Fprintln(io.MultiWriter(os.Stdout, r.Log), "Reusing cached keyless image for", tag)
+		if err := fixture.CopyFile(filepath.Join(old, "gohost/bin/gohost"), filepath.Join(cache, "gohost")); err != nil {
+			return err
+		}
+	}
+	if err := r.seedImage(ctx, disk, nil); err != nil {
+		return err
+	}
+	return r.run(ctx, r.Dir, "go", "run", "./tests/check-deploy", "-check", "previous", "output/qemu/node-keys.img")
+}
+
+// Cache only the immutable keyless disk and the binary used to verify its
+// identity. Kernel build files stay in the disposable workspace.
+func (r *runner) buildPrevious(ctx context.Context, old, tag, ref, cache string) error {
+	archive := filepath.Join(r.Dir, "previous.tar")
 	inputs, err := previousInputs(ctx, ref)
 	if err != nil {
 		return err
 	}
 	args := []string{"archive", "--output=" + archive, ref, "--"}
-	if err := run(".", "git", append(args, inputs...)...); err != nil {
+	if err := r.run(ctx, ".", "git", append(args, inputs...)...); err != nil {
 		return err
 	}
-	if err := run(old, "tar", "-xf", archive); err != nil {
-		return err
-	}
-
-	// The earlier build must verify the cache key before reuse.
-	if err := run(work.Dir, "make", "--silent", "build", "NODE_RELEASE=", "NODE_LIST="+list); err != nil {
-		return err
-	}
-	if err := copyKernel(work.Dir, old); err != nil {
-		return err
-	}
-	if err := run(old, "make", "--silent", "-j1", "image", "qemu-images", "NODE_RELEASE="+tag, "NODE_LIST="+list); err != nil {
+	if err := r.run(ctx, old, "tar", "-xf", archive); err != nil {
 		return err
 	}
 
-	// The HTTPS client checks the identity seeded into the old test disk.
-	cert := filepath.Join(work.Dir, qemu.Certificate)
-	if err := os.MkdirAll(filepath.Dir(cert), 0755); err != nil {
+	if err := copyKernel(r.Dir, old); err != nil {
 		return err
 	}
-	if err := fixture.CopyFile(cert, filepath.Join(old, qemu.Certificate)); err != nil {
+	if err := r.run(ctx, old, "make", "--silent", "image", "NODE_RELEASE="+tag, "NODE_LIST="); err != nil {
 		return err
 	}
-	return run(work.Dir, "go", "run", "./tests/check-deploy", "-check", "previous", "previous/output/qemu/node-keys.img")
+	image, err := builtImage(old)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(cache), 0700); err != nil {
+		return err
+	}
+	staging, err := os.MkdirTemp(filepath.Dir(cache), ".build-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(staging)
+	if err := fixture.CopyFile(filepath.Join(staging, "node.img"), image); err != nil {
+		return err
+	}
+	if err := fixture.CopyFile(filepath.Join(staging, "gohost"), filepath.Join(old, "gohost/bin/gohost")); err != nil {
+		return err
+	}
+	return os.Rename(staging, cache)
 }

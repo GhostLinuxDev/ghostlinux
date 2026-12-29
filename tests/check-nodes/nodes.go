@@ -25,7 +25,7 @@ func (c *checker) bootAll() error {
 		}
 	}
 	for _, n := range c.nodes() {
-		err := n.vm.Wait(c.ctx, bootTimeout, n.vm.Listening)
+		err := n.vm.Wait(c.ctx, qemu.BootTimeout, n.vm.Listening)
 		if err != nil {
 			return err
 		}

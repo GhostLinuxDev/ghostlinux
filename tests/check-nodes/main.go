@@ -15,13 +15,13 @@ import (
 	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/tests/internal/fixture"
+	"github.com/ghostlinuxdev/ghostlinux/tests/qemu"
 )
 
 const (
-	appName     = "app"
-	logDir      = "output/log"
-	ghostLog    = logDir + "/check-nodes.log"
-	bootTimeout = 2 * time.Minute
+	appName  = "app"
+	logDir   = "output/log"
+	ghostLog = logDir + "/check-nodes.log"
 	// healthTimeout is how long a release has to pass its health check.
 	healthTimeout = "15s"
 	stopTimeout   = 15 * time.Second
@@ -167,7 +167,7 @@ func (c *checker) checkRelease(n *node, release string) error {
 
 func (c *checker) expectRelease(release string, nodes ...*node) error {
 	for _, n := range nodes {
-		err := n.vm.Wait(c.ctx, bootTimeout, func() error {
+		err := n.vm.Wait(c.ctx, qemu.BootTimeout, func() error {
 			return c.checkRelease(n, release)
 		})
 		if err != nil {
@@ -209,7 +209,7 @@ func (c *checker) restartAppNode(release string) error {
 	if err != nil {
 		return err
 	}
-	err = c.ghost.WaitStatus(c.ctx, c.appB.vm, bootTimeout, c.appDir, c.appB.name)
+	err = c.ghost.WaitStatus(c.ctx, c.appB.vm, qemu.BootTimeout, c.appDir, c.appB.name)
 	if err != nil {
 		return err
 	}
