@@ -64,7 +64,7 @@ func (node *Server) activate(s *Store, w http.ResponseWriter, r *http.Request) {
 		fail(w, 409, "restarting", restartingMessage)
 		return
 	}
-	s.beginActivation(w, signed, timeout)
+	s.beginActivation(w, id, signed, timeout)
 }
 
 // Caller holds mu. Hash the config a new activation would use.
@@ -86,8 +86,8 @@ func validHealth(path string, timeout time.Duration) bool {
 }
 
 // Caller holds the store lock. Consume the intent only for the pending config.
-func (s *Store) beginActivation(w http.ResponseWriter, signed verifiedIntent, timeout time.Duration) {
-	id, healthPath := signed.Release, signed.HealthPath
+func (s *Store) beginActivation(w http.ResponseWriter, id string, signed verifiedIntent, timeout time.Duration) {
+	healthPath := signed.HealthPath
 	if !s.useNonce(signed.Nonce) {
 		fail(w, 403, "intent", errNonce.Error())
 		return

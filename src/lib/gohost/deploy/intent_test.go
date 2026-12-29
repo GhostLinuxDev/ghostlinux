@@ -77,6 +77,8 @@ func TestActivationRequiresIntent(t *testing.T) {
 	wrongApp, wrongRelease, wrongConfig, wrongNonce, slowCheck := valid(), valid(), valid(), valid(), valid()
 	wrongApp.App = "other"
 	wrongRelease.Release = goodRelease
+	traversal := valid()
+	traversal.Release = "../other"
 	wrongConfig.Config = intent.ConfigHash([]byte("KEY=1\n"))
 	wrongNonce.Nonce = strings.Repeat("0", 32)
 	slowCheck.HealthTimeout = "2m"
@@ -89,6 +91,8 @@ func TestActivationRequiresIntent(t *testing.T) {
 		{"another key", activatePath, signedBody(t, other, valid()), http.StatusForbidden},
 		{"another app", activatePath, signedBody(t, testKey, wrongApp), http.StatusForbidden},
 		{"another release", activatePath, signedBody(t, testKey, wrongRelease), http.StatusForbidden},
+		{"path in intent", activatePath, signedBody(t, testKey, traversal), http.StatusForbidden},
+		{"matching path in URL and intent", "/v1/releases/..%2Fother/activate", signedBody(t, testKey, traversal), http.StatusBadRequest},
 		{"unknown one-time value", activatePath, signedBody(t, testKey, wrongNonce), http.StatusForbidden},
 		{"slow health check", activatePath, signedBody(t, testKey, slowCheck), http.StatusBadRequest},
 		{"another config", activatePath, signedBody(t, testKey, wrongConfig), http.StatusForbidden},
