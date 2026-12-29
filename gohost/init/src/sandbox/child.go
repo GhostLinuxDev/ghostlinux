@@ -130,7 +130,12 @@ func execRelease(src, config string, uid int, helpers map[string]string, data st
 			return err
 		}
 	}
-	err := enterReleaseRoot(src, config, service, helpers, data)
+	// If memory runs out, kill a release before the manager or proxy.
+	err := os.WriteFile("/proc/self/oom_score_adj", []byte("500"), 0)
+	if err != nil {
+		return fmt.Errorf("set OOM score: %w", err)
+	}
+	err = enterReleaseRoot(src, config, service, helpers, data)
 	if err != nil {
 		return err
 	}
