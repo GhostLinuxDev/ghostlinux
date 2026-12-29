@@ -8,17 +8,27 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 )
 
-const listReleases = "GET /v1/services/{name}/releases"
+type storeHandler func(*Server, http.ResponseWriter, *http.Request)
 
-func (s *Services) routes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /v1/services/{name}/status", s.node.limited(limitStatus, s.serve((*Server).status)))
-	mux.HandleFunc(listReleases, s.node.limited(limitRead, s.serve((*Server).list)))
-	mux.HandleFunc("PUT /v1/services/{name}/releases/{sha256}", s.node.limited(limitDeploy, s.serve((*Server).upload)))
-	mux.HandleFunc("POST /v1/services/{name}/releases/{sha256}/activate", s.node.limited(limitDeploy, s.serve((*Server).activate)))
+// The app and named stores share handlers, with separate limits per route.
+func (s *Server) storeRoutes(mux *http.ServeMux) {
+	route := func(method, path string, limit requestLimit, handle storeHandler) {
+		mux.HandleFunc(method+" /v1"+path, s.limited(limit, func(w http.ResponseWriter, r *http.Request) {
+			handle(s, w, r)
+		}))
+		if s.Services != nil {
+			create := method != "GET" || path != "/releases"
+			mux.HandleFunc(method+" /v1/services/{name}"+path, s.limited(limit, s.Services.serve(handle, create)))
+		}
+	}
+	route("GET", "/status", limitStatus, (*Server).status)
+	route("GET", "/releases", limitRead, (*Server).list)
+	route("PUT", "/releases/{sha256}", limitDeploy, (*Server).upload)
+	route("POST", "/releases/{sha256}/activate", limitDeploy, (*Server).activate)
 }
 
 // serve finds the service a request names and passes it to handler.
-func (s *Services) serve(handler func(*Server, http.ResponseWriter, *http.Request)) http.HandlerFunc {
+func (s *Services) serve(handler storeHandler, create bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("name")
 		if !apprelease.ValidName(name) {
@@ -35,7 +45,7 @@ func (s *Services) serve(handler func(*Server, http.ResponseWriter, *http.Reques
 			fail(w, 400, "invalid_kind", "expected the kind service or helper")
 			return
 		}
-		store, err := s.acquire(name, kind, r.Pattern != listReleases)
+		store, err := s.acquire(name, kind, create)
 		if err != nil {
 			fail(w, 409, "other_kind", fmt.Sprintf("%s is not a %s on this node: a background service and a helper cannot share a name", name, kind))
 			return

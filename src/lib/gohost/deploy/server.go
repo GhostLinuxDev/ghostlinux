@@ -147,10 +147,10 @@ func (s *Server) Handler() http.Handler {
 	}
 	s.prepare(Selected(s.Root))
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /v1/status", s.limited(limitStatus, s.status))
-	mux.HandleFunc("GET /v1/releases", s.limited(limitRead, s.list))
-	mux.HandleFunc("PUT /v1/releases/{sha256}", s.limited(limitDeploy, s.upload))
-	mux.HandleFunc("POST /v1/releases/{sha256}/activate", s.limited(limitDeploy, s.activate))
+	if s.Services != nil {
+		s.Services.node = s
+	}
+	s.storeRoutes(mux)
 	mux.HandleFunc("PUT /v1/config", s.limited(limitDeploy, s.updateConfig))
 	mux.HandleFunc("PUT /v1/keys", s.limited(limitTrust, s.updateKeyList))
 	mux.HandleFunc("GET /v1/claim", s.limited(limitClaim, s.claim))
@@ -162,10 +162,6 @@ func (s *Server) Handler() http.Handler {
 			mux.HandleFunc("PUT /v1/system/release", s.limited(limitTrust, s.upgrade))
 		}
 		mux.HandleFunc("POST /v1/system/restart", s.limited(limitTrust, s.restart))
-	}
-	if s.Services != nil {
-		s.Services.node = s
-		s.Services.routes(mux)
 	}
 	return s.claimGate(mux)
 }
