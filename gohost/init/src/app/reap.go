@@ -4,12 +4,14 @@ package app
 
 import (
 	"context"
+	"log"
 	"os"
 	"os/exec"
 	"os/signal"
 	"strconv"
 	"sync"
 	"syscall"
+	"time"
 )
 
 // PID 1 must reap orphans that have no exec.Cmd waiting for them.
@@ -62,4 +64,24 @@ func reapOrphans(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// killOrphans runs once init's own children have stopped. Processes they left
+// behind could keep a volume from unmounting cleanly.
+func killOrphans() {
+	err := syscall.Kill(-1, syscall.SIGKILL)
+	if err != nil {
+		return // None are left.
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		pid, err := syscall.Wait4(-1, nil, syscall.WNOHANG, nil)
+		if err != nil {
+			return // All have been reaped.
+		}
+		if pid == 0 {
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	log.Print("GoHost init: some processes did not exit before the disks were unmounted")
 }

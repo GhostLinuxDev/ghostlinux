@@ -97,6 +97,7 @@ func runApp(ctx context.Context, stop context.CancelFunc, output io.Writer) {
 func halt(what string, command int) {
 	log.Printf("GoHost init: %s", what)
 
+	killOrphans()
 	bootdisk.Close()
 	syscall.Sync()
 	err := syscall.Reboot(command)
