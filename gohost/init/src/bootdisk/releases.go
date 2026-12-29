@@ -100,8 +100,6 @@ func Mount(device string) error {
 // storeMounted is set once the boot disk is mounted at Root.
 var storeMounted bool
 
-func Mounted() bool { return storeMounted }
-
 // Close flushes the boot disk after workloads stop. GRUB cannot replay the ext4
 // journal to find pending boot files.
 func Close() {
