@@ -78,8 +78,7 @@ func BenchmarkNodeStatus(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
-	s := &Server{Store: Store{Root: root, App: "demo", Keyring: testKeyring(b)}}
-	s.Handler()
+	s := &Server{Root: root, App: "demo", Keyring: testKeyring(b)}
 	r := httptest.NewRequest("GET", "/v1/status", nil)
 	for b.Loop() {
 		w := httptest.NewRecorder()
@@ -91,8 +90,7 @@ func BenchmarkNodeStatus(b *testing.B) {
 }
 
 func TestStatusSnapshot(t *testing.T) {
-	s := &Server{Store: Store{Root: t.TempDir(), Keyring: testKeyring(t)}}
-	s.Handler()
+	s := &Server{Root: t.TempDir(), Keyring: testKeyring(t)}
 	s.Restarts = func() uint64 {
 		if !s.mu.TryLock() {
 			t.Fatal("status collected restarts under deployment lock")
@@ -104,19 +102,19 @@ func TestStatusSnapshot(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(s.Root, "services"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if len(s.usage.read(s.Root)) != 0 {
+	if len(s.disk.read(s.Root)) != 0 {
 		t.Fatal("repeated poll rescanned disk")
 	}
-	service := &Store{usage: s.usage}
+	service := &Store{usage: &s.disk}
 	service.diskChanged()
-	if got := s.usage.read(s.Root); len(got) != 1 || got[0].Name != "services" {
+	if got := s.disk.read(s.Root); len(got) != 1 || got[0].Name != "services" {
 		t.Fatalf("service change missed: %v", got)
 	}
-	s.usage.measured = time.Time{}
+	s.disk.measured = time.Time{}
 	if err := os.Remove(filepath.Join(s.Root, "services")); err != nil {
 		t.Fatal(err)
 	}
-	if len(s.usage.read(s.Root)) != 0 {
+	if len(s.disk.read(s.Root)) != 0 {
 		t.Fatal("expired usage was reused")
 	}
 }

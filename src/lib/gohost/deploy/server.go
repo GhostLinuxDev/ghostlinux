@@ -18,6 +18,11 @@ import (
 // Server owns the node API and embeds the app's release store.
 type Server struct {
 	Store
+	Services *Services
+	// VolumeSpace reports mounted capacity and free bytes.
+	VolumeSpace func(name string) (size, free int64, ok bool)
+	disk        usageCache
+	restarting  bool // Guarded by the app store lock.
 	// Install sends init the boot pair. Scheduled updates use the staged
 	// channel manifest for authorization.
 	Install func(kernel, initramfs, manifest []byte, proof intent.Signed) error
@@ -85,7 +90,7 @@ var uploading sync.Mutex
 // Handler initializes the store once before serving. Keep the API available for
 // recovery even if startup failed.
 func (s *Server) Handler() http.Handler {
-	if s.Keyring == nil || (s.Services != nil && s.Services.Keyring == nil) {
+	if s.Keyring == nil {
 		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			fail(w, http.StatusServiceUnavailable, "keyring", "missing deploy keyring")
 		})
@@ -96,12 +101,7 @@ func (s *Server) Handler() http.Handler {
 	}
 	s.prepare(current, err)
 	mux := http.NewServeMux()
-	if s.Services != nil {
-		s.Services.node = s
-		s.usage = &s.Services.usage
-	} else {
-		s.usage = new(usageCache)
-	}
+	s.usage = &s.disk
 	s.storeRoutes(mux)
 	mux.HandleFunc("PUT /v1/config", s.limited(limitDeploy, s.updateConfig))
 	mux.HandleFunc("PUT /v1/keys", s.limited(limitTrust, s.updateKeyList))

@@ -124,7 +124,7 @@ func TestDeployRecoversBadSelection(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			s := &Server{Store: Store{Root: root, App: "demo", Keyring: testKeyring(t, testPublic), Activate: succeed}, BootError: test.bootError}
+			s := &Server{Root: root, App: "demo", Keyring: testKeyring(t, testPublic), BootError: test.bootError, Activate: succeed}
 			handler := s.Handler()
 			// Staging for an upload that arrives after startup.
 			staging := filepath.Join(root, "releases", stagingPrefix+"1")
@@ -163,7 +163,7 @@ func TestStatusListsStoredReleases(t *testing.T) {
 	if err := os.Rename(filepath.Join(root, "releases", newRelease), filepath.Join(root, "releases", "bootstrap")); err != nil {
 		t.Fatal(err)
 	}
-	node := &Server{Store: Store{Root: root, App: "demo", Keyring: testKeyring(t)}}
+	node := &Server{Root: root, App: "demo", Keyring: testKeyring(t)}
 	handler := node.Handler()
 	// Exclude the damaged release. Keep named bootstrap releases and full digests.
 	got := readStatus(t, handler).Releases
@@ -179,9 +179,9 @@ func TestStatusListsStoredReleases(t *testing.T) {
 
 func TestFailedRecoveryKeepsStartupError(t *testing.T) {
 	root := brokenStore(t, brokenRelease+"\n"+goodRelease+"\n")
-	s := &Server{Store: Store{Root: root, App: "demo", Keyring: testKeyring(t, testPublic), Activate: func(string, string, time.Duration, Signer, func() error) error {
+	s := &Server{Root: root, App: "demo", Keyring: testKeyring(t, testPublic), Activate: func(string, string, time.Duration, Signer, func() error) error {
 		return errors.New("health check failed")
-	}}}
+	}}
 	handler := s.Handler()
 	call(t, handler, http.MethodPost, "/v1/releases/"+newRelease+"/activate", signedIntent(t, s, newRelease))
 	status := settled(t, handler)
@@ -193,7 +193,7 @@ func TestFailedRecoveryKeepsStartupError(t *testing.T) {
 // A running host still reports a selection it can no longer read.
 func TestRunningHostReportsUnreadableSelection(t *testing.T) {
 	root := brokenStore(t, goodRelease+"\n\n")
-	handler := (&Server{Store: Store{Root: root, App: "demo", Keyring: testKeyring(t)}}).Handler()
+	handler := (&Server{Root: root, App: "demo", Keyring: testKeyring(t)}).Handler()
 	err := os.WriteFile(filepath.Join(root, "selection"), []byte("!!\n"), 0644)
 	if err != nil {
 		t.Fatal(err)

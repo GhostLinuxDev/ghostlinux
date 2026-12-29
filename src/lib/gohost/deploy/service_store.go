@@ -42,8 +42,9 @@ func storedKind(root, id string) string {
 	return KindService
 }
 
-// add makes the store for a background service or a helper. The caller holds mu.
-func (s *Services) add(name, kind string) *serviceStore {
+// Caller holds Services.mu.
+func (node *Server) addService(name, kind string) *serviceStore {
+	s := node.Services
 	if s.stores == nil {
 		s.stores = map[string]*serviceStore{}
 	}
@@ -52,12 +53,11 @@ func (s *Services) add(name, kind string) *serviceStore {
 	s.added++
 	store := &serviceStore{run: run, added: s.added}
 	store.Store = Store{
-		usage: &s.usage, Root: filepath.Join(s.Root, name),
-		App: name, Kind: kind, Keyring: s.Keyring, Logs: logs,
+		usage: &node.disk, Root: filepath.Join(s.Root, name),
+		App: name, Kind: kind, Keyring: node.Keyring, Logs: logs,
 		Activate: func(id, _ string, settle time.Duration, _ Signer, persist func() error) error {
 			return run.Activate(id, settle, persist)
 		},
-		VolumeSpace: s.VolumeSpace,
 	}
 	// Only a supervised process has a restart count.
 	if kind != KindHelper {
@@ -106,7 +106,8 @@ var errOtherKind = errors.New("the name belongs to a store of another kind")
 
 // Empty stores adopt the requested kind. A blank kind accepts the existing one,
 // but explicit mismatches fail.
-func (s *Services) acquire(name, kind string, create bool) (*serviceStore, error) {
+func (node *Server) acquireService(name, kind string, create bool) (*serviceStore, error) {
+	s := node.Services
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if store := s.stores[name]; store != nil {
@@ -127,7 +128,7 @@ func (s *Services) acquire(name, kind string, create bool) (*serviceStore, error
 	}
 	delete(s.stores, name) // Replace an empty store of the other kind.
 	s.forgetEmpty()
-	store := s.add(name, kind)
+	store := node.addService(name, kind)
 	store.prepare(Selected(store.Root))
 	store.requests = 1
 	return store, nil

@@ -42,7 +42,7 @@ func tryLockUpload(w http.ResponseWriter) bool {
 	return false
 }
 
-func (s *Store) upload(w http.ResponseWriter, r *http.Request) {
+func (node *Server) upload(s *Store, w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("sha256")
 	if !digest.MatchString(id) {
 		fail(w, 400, "invalid_release", "expected a SHA-256 release ID")
@@ -66,7 +66,7 @@ func (s *Store) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer os.RemoveAll(dir)
-	files, ok := s.readRelease(w, r, dir, app, id)
+	files, ok := node.readRelease(s, w, r, dir, app, id)
 	if !ok {
 		s.record(id, "upload rejected")
 		return
@@ -103,7 +103,7 @@ func (s *Store) upload(w http.ResponseWriter, r *http.Request) {
 }
 
 // Stream to dir, check the signed metadata and write HTTP errors on failure.
-func (s *Store) readRelease(w http.ResponseWriter, r *http.Request, dir, app, id string) (map[string][]byte, bool) {
+func (node *Server) readRelease(s *Store, w http.ResponseWriter, r *http.Request, dir, app, id string) (map[string][]byte, bool) {
 	executable := &diskField{path: filepath.Join(dir, "app"), mode: 0755}
 	sizes := map[string]int64{"app": maxUpload, "manifest": 64 << 10, "signature": ed25519.SignatureSize}
 	limits := &fieldLimits{sizes: sizes, timeout: uploadWaitFor(maxUpload), disk: map[string]*diskField{"app": executable}}
@@ -137,7 +137,7 @@ func (s *Store) readRelease(w http.ResponseWriter, r *http.Request, dir, app, id
 		return nil, false
 	}
 	// Refused here, with the helper's name, and not when the release starts.
-	missing := s.missingHelper(manifest.Helpers)
+	missing := node.missingHelper(manifest.Helpers)
 	if missing != "" {
 		fail(w, 409, "helper_missing", fmt.Sprintf("the release lists the helper %s, which this node does not have: deploy the helper first", missing))
 		return nil, false

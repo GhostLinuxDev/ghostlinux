@@ -92,8 +92,9 @@ func newStore(ctx context.Context, apps *live.Apps, keyring *keys.Keyring, clock
 	store := &deploy.Server{
 		Store: deploy.Store{
 			Root: releaseMount, Keyring: keyring, Logs: recentLogs,
-			Activate: apps.Activate, Restarts: apps.Restarts, VolumeSpace: volumeSpace,
+			Activate: apps.Activate, Restarts: apps.Restarts,
 		},
+		VolumeSpace:   volumeSpace,
 		Identity:      node,
 		Configure:     applySettings,
 		Relaxed:       relaxedLimits,
@@ -104,10 +105,7 @@ func newStore(ctx context.Context, apps *live.Apps, keyring *keys.Keyring, clock
 		Kernel:        host.boot.Kernel,
 		KernelRelease: kernelRelease(),
 	}
-	store.Services = &deploy.Services{
-		Root: releaseMount + "/services", Keyring: keyring,
-		VolumeSpace: volumeSpace,
-	}
+	store.Services = &deploy.Services{Root: releaseMount + "/services"}
 	store.Services.New = func(name, kind string, logs *logbuffer.Buffer) deploy.Service {
 		root := filepath.Join(store.Services.Root, name)
 		trust := deploy.Trust{App: name, Kind: kind, Keyring: keyring}

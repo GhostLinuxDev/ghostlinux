@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -92,8 +93,7 @@ func serviceNode(t *testing.T) (*Server, http.Handler, map[string]*fakeService) 
 	t.Helper()
 	fakes := map[string]*fakeService{}
 	services := &Services{
-		Root:    filepath.Join(t.TempDir(), "services"),
-		Keyring: testKeyring(t, testPublic),
+		Root: filepath.Join(t.TempDir(), "services"),
 		New: func(name, _ string, logs *logbuffer.Buffer) Service {
 			fake := &fakeService{logs: logs}
 			fakes[name] = fake
@@ -104,8 +104,7 @@ func serviceNode(t *testing.T) (*Server, http.Handler, map[string]*fakeService) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	node := &Server{Store: Store{Root: brokenStore(t, goodRelease+"\n\n"), App: "demo", Keyring: services.Keyring,
-		Activate: succeed, Services: services}}
+	node := &Server{Root: brokenStore(t, goodRelease+"\n\n"), App: "demo", Keyring: testKeyring(t, testPublic), Activate: succeed, Services: services}
 	return node, node.Handler(), fakes
 }
 
@@ -240,8 +239,8 @@ func TestFailedServiceActivationKeepsSelection(t *testing.T) {
 }
 
 func TestServicesNeedSettings(t *testing.T) {
-	services := &Services{Root: t.TempDir(), Keyring: testKeyring(t), New: func(string, string, *logbuffer.Buffer) Service { return &fakeService{} }}
-	node := &Server{Store: Store{Root: brokenStore(t, goodRelease+"\n\n"), Keyring: services.Keyring, Services: services}}
+	services := &Services{Root: t.TempDir(), New: func(string, string, *logbuffer.Buffer) Service { return &fakeService{} }}
+	node := &Server{Root: brokenStore(t, goodRelease+"\n\n"), Keyring: testKeyring(t), Services: services}
 	w := call(t, node.Handler(), http.MethodGet, "/v1/services/agent/status", "")
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "not_set_up") {
 		t.Fatalf("service on a node with no settings: %d %s", w.Code, w.Body)
@@ -268,11 +267,12 @@ func TestServicesBoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	fakes := map[string]*fakeService{}
-	services := &Services{Root: root, Keyring: testKeyring(t, testPublic), New: func(name, _ string, _ *logbuffer.Buffer) Service {
+	services := &Services{Root: root, New: func(name, _ string, _ *logbuffer.Buffer) Service {
 		fakes[name] = &fakeService{}
 		return fakes[name]
 	}}
-	services.Boot()
+	node := &Server{Keyring: testKeyring(t, testPublic), Services: services}
+	node.BootServices()
 	if len(fakes) != 2 || len(fakes["agent"].started) != 1 || fakes["agent"].started[0] != id || len(fakes["idle"].started) != 0 {
 		t.Fatalf("boot started %+v", fakes)
 	}
@@ -342,22 +342,13 @@ func TestServiceKeepsTwoReleases(t *testing.T) {
 		t.Fatalf("third upload: %d %s", w.Code, w.Body)
 	}
 	got := stored()
-	if len(got) != 2 || !slicesHave(got, second) || !slicesHave(got, third) {
+	if len(got) != 2 || !slices.Contains(got, second) || !slices.Contains(got, third) {
 		t.Fatalf("after a third upload: %q, want the live release and the upload", got)
 	}
 	selection, err := os.ReadFile(filepath.Join(node.Services.Root, "agent", "selection"))
 	if err != nil || string(selection) != second+"\n\n" {
 		t.Fatalf("selection names a deleted release: %q %v", selection, err)
 	}
-}
-
-func slicesHave(list []string, want string) bool {
-	for _, item := range list {
-		if item == want {
-			return true
-		}
-	}
-	return false
 }
 
 func TestEmptyServiceStoresAreLimited(t *testing.T) {
@@ -467,7 +458,7 @@ func TestEmptyServiceStoresAreLimited(t *testing.T) {
 func TestInFlightServiceCannotBeReplaced(t *testing.T) {
 	node, handler, _ := serviceNode(t)
 	s := node.Services
-	store, err := s.acquire("worker", KindService, true)
+	store, err := node.acquireService("worker", KindService, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -481,7 +472,7 @@ func TestInFlightServiceCannotBeReplaced(t *testing.T) {
 	if s.stores["worker"] != store {
 		t.Fatal("forgot a store with a request in progress")
 	}
-	if _, err := s.acquire("worker", KindHelper, true); !errors.Is(err, errOtherKind) {
+	if _, err := node.acquireService("worker", KindHelper, true); !errors.Is(err, errOtherKind) {
 		t.Fatalf("changed kind while in use: %v", err)
 	}
 }

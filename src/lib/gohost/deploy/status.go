@@ -65,8 +65,8 @@ func (node *Server) status(s *Store, w http.ResponseWriter, r *http.Request) {
 
 	// Disk scans, other stores and a slow reader must not block activation.
 	result.Releases = s.storedReleases()
-	if v := result.Volume; v != nil && s.VolumeSpace != nil {
-		size, free, ok := s.VolumeSpace(v.Name)
+	if v := result.Volume; v != nil && node.VolumeSpace != nil {
+		size, free, ok := node.VolumeSpace(v.Name)
 		if ok {
 			v.Size, v.Free = size, free
 		}
@@ -94,7 +94,7 @@ func (s *Server) addNodeStatus(result *statusResponse) {
 	result.KernelRelease, result.Boot = s.KernelRelease, s.Boot
 	s.addIdentity(&result.Trust)
 	if result.Disk != nil {
-		result.Disk.Used = s.usage.read(s.Root)
+		result.Disk.Used = s.disk.read(s.Root)
 	}
 	if s.Updates != nil {
 		result.Updates = s.Updates()

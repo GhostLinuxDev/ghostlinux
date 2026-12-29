@@ -40,26 +40,18 @@ type Store struct {
 	App string
 	// Kind is empty for the HTTP app, KindService or KindHelper otherwise.
 	Kind string
-	// Only the app store has Services. Without it, service routes and helper
-	// dependencies are unavailable.
-	Services *Services
 	// Keyring is required and holds the node's trusted keys and their scopes.
 	Keyring  *keys.Keyring
 	Activate Activator
 	Restarts func() uint64
 	Logs     *logbuffer.Buffer
-	// VolumeSpace reports mounted capacity and free bytes.
-	VolumeSpace func(name string) (size, free int64, ok bool)
-
-	usage *usageCache
-	mu    sync.Mutex
+	usage    *usageCache
+	mu       sync.Mutex
 	// running is empty when no release has started.
 	running string
 	// startupError explains an empty running. A successful activation clears it.
 	startupError string
 	result       activation
-	// Block new starts once a restart is pending.
-	restarting bool
 	// Status issues the nonce. The next accepted intent consumes it.
 	nonce string
 }

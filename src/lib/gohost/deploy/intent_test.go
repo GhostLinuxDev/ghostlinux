@@ -60,11 +60,11 @@ func signedIntent(t *testing.T, s *Server, release string) string {
 func TestActivationRequiresIntent(t *testing.T) {
 	root := brokenStore(t, goodRelease+"\n\n")
 	var activated []string
-	s := &Server{Store: Store{Root: root, App: "demo", Keyring: testKeyring(t, testPublic),
+	s := &Server{Root: root, App: "demo", Keyring: testKeyring(t, testPublic),
 		Activate: func(id, path string, _ time.Duration, _ Signer, persist func() error) error {
 			activated = append(activated, id+" "+path)
 			return persist()
-		}}}
+		}}
 	handler := s.Handler()
 	activatePath := "/v1/releases/" + newRelease + "/activate"
 	empty := intent.ConfigHash(nil)

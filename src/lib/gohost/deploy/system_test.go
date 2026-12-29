@@ -57,10 +57,8 @@ func systemNode(t *testing.T) (*Server, http.Handler, chan struct{}) {
 		t.Fatal(err)
 	}
 	restarts := make(chan struct{}, 4)
-	s := &Server{
-		Store:  Store{Root: root, App: "demo", Keyring: testKeyring(t, testPublic), Activate: succeed},
-		GoHost: "running", KernelRelease: "7.3.7", Restart: func() { restarts <- struct{}{} },
-	}
+	s := &Server{Root: root, App: "demo", Keyring: testKeyring(t, testPublic), Activate: succeed,
+		GoHost: "running", KernelRelease: "7.3.7", Restart: func() { restarts <- struct{}{} }}
 	files := bootfiles.Store{Root: root}
 	if err := files.Cleanup(); err != nil {
 		t.Fatal(err)

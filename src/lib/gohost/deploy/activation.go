@@ -12,7 +12,7 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 )
 
-func (s *Store) activate(w http.ResponseWriter, r *http.Request) {
+func (node *Server) activate(s *Store, w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("sha256")
 	if !digest.MatchString(id) {
 		fail(w, 400, "invalid_release", "invalid release ID")
@@ -28,6 +28,20 @@ func (s *Store) activate(w http.ResponseWriter, r *http.Request) {
 	}
 	if signed.Release != id {
 		fail(w, 403, "intent", "deploy intent names another release")
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.result.State == "activating" {
+		if s.result.SHA256 == id {
+			w.WriteHeader(http.StatusAccepted)
+		} else {
+			fail(w, 409, "activation_busy", "another release is being activated")
+		}
+		return
+	}
+	if s == &node.Store && node.restarting {
+		fail(w, 409, "restarting", restartingMessage)
 		return
 	}
 	s.beginActivation(w, signed, timeout)
@@ -51,23 +65,9 @@ func validHealth(path string, timeout time.Duration) bool {
 	return timeout > 0 && timeout <= time.Minute && strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "//")
 }
 
-// Accept each verified intent once and only for the pending config.
+// Caller holds the store lock. Consume the intent only for the pending config.
 func (s *Store) beginActivation(w http.ResponseWriter, signed verifiedIntent, timeout time.Duration) {
 	id, healthPath := signed.Release, signed.HealthPath
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.result.State == "activating" {
-		if s.result.SHA256 == id {
-			w.WriteHeader(http.StatusAccepted)
-		} else {
-			fail(w, 409, "activation_busy", "another release is being activated")
-		}
-		return
-	}
-	if s.restarting {
-		fail(w, 409, "restarting", restartingMessage)
-		return
-	}
 	if !s.useNonce(signed.Nonce) {
 		fail(w, 403, "intent", errNonce.Error())
 		return

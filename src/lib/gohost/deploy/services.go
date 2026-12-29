@@ -11,7 +11,6 @@ import (
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/apprelease"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/logbuffer"
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
 )
 
 // Service manages the selection of a background service or an app-invoked helper.
@@ -32,16 +31,8 @@ type Service interface {
 type Services struct {
 	// Root holds one store per service.
 	Root string
-	// Keyring is the node's keyring, shared by every store.
-	Keyring *keys.Keyring
 	// New receives the store log so process output and release events share one history.
 	New func(name, kind string, logs *logbuffer.Buffer) Service
-	// VolumeSpace reports usage for status.
-	VolumeSpace func(name string) (size, free int64, ok bool)
-
-	// node is the app's store, whose settings say whether the node is set up.
-	node  *Server
-	usage usageCache
 	// mu guards stores and added. Take it before a store's own lock.
 	mu     sync.Mutex
 	stores map[string]*serviceStore
@@ -49,9 +40,10 @@ type Services struct {
 	added uint64
 }
 
-// Boot starts selected services and verifies helpers without running them. Status
+// BootServices starts selected services and verifies helpers without running them. Status
 // retains failures until the next successful deployment.
-func (s *Services) Boot() {
+func (node *Server) BootServices() {
+	s := node.Services
 	entries, err := os.ReadDir(s.Root)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
@@ -69,7 +61,7 @@ func (s *Services) Boot() {
 		root := filepath.Join(s.Root, name)
 		id, bootErr := Selected(root)
 		kind := storedKind(root, id)
-		store := s.add(name, kind)
+		store := node.addService(name, kind)
 		if bootErr == nil {
 			bootErr = store.run.Start(id)
 			if bootErr == nil {

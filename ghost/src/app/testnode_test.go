@@ -193,7 +193,7 @@ func enrolledNode(t *testing.T) *testNode {
 		Configure: func(settings.Node) error { return nil },
 		// The app's releases start at once and stay healthy.
 		Activate: func(_, _ string, _ time.Duration, _ hostapi.Signer, persist func() error) error { return persist() },
-		Services: &hostapi.Services{Root: filepath.Join(store, "services"), Keyring: keyring,
+		Services: &hostapi.Services{Root: filepath.Join(store, "services"),
 			New: func(string, string, *logbuffer.Buffer) hostapi.Service { return agent }}}
 	serveNode(t, node, api, keyring.Client)
 

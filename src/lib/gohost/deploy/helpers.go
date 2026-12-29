@@ -3,7 +3,7 @@ package deploy
 import "time"
 
 // Return the first unavailable helper or "".
-func (s *Store) missingHelper(helpers []string) string {
+func (s *Server) missingHelper(helpers []string) string {
 	if len(helpers) == 0 {
 		return ""
 	}

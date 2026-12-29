@@ -14,7 +14,7 @@ func TestConfigAppliesWithActivation(t *testing.T) {
 	root := brokenStore(t, goodRelease+"\n\n")
 	var activated []string
 	var activateErr error
-	s := &Server{Store: Store{Root: root, App: "demo", Keyring: testKeyring(t, testPublic), Activate: func(id, _ string, _ time.Duration, _ Signer, persist func() error) error {
+	s := &Server{Root: root, App: "demo", Keyring: testKeyring(t, testPublic), Activate: func(id, _ string, _ time.Duration, _ Signer, persist func() error) error {
 		// A candidate sees the staged config. A restart does not.
 		candidate, err := os.ReadFile(ConfigPath(root, true))
 		if err != nil {
@@ -25,7 +25,7 @@ func TestConfigAppliesWithActivation(t *testing.T) {
 			return activateErr
 		}
 		return persist()
-	}}}
+	}}
 	handler := s.Handler()
 	activate := func(id string) {
 		t.Helper()

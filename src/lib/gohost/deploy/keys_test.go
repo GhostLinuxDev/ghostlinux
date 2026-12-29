@@ -53,20 +53,18 @@ func TestEitherKeySigns(t *testing.T) {
 }
 
 func TestMissingKeyring(t *testing.T) {
-	s := &Server{Store: Store{Root: t.TempDir()}}
+	s := &Server{Root: t.TempDir()}
 	if s.AllowClient(testPublic) == nil {
 		t.Fatal("accepted a client without a keyring")
 	}
-	for _, node := range []*Server{s, {Store: Store{Keyring: testKeyring(t, testPublic), Services: &Services{}}}} {
-		w := call(t, node.Handler(), http.MethodGet, "/v1/status", "")
-		if w.Code != http.StatusServiceUnavailable {
-			t.Fatalf("status without a keyring: %d", w.Code)
-		}
+	w := call(t, s.Handler(), http.MethodGet, "/v1/status", "")
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status without a keyring: %d", w.Code)
 	}
 }
 
 func TestOneUploadAtATime(t *testing.T) {
-	s := &Server{Store: Store{Root: brokenStore(t, goodRelease+"\n\n"), App: "demo", Keyring: testKeyring(t)}}
+	s := &Server{Root: brokenStore(t, goodRelease+"\n\n"), App: "demo", Keyring: testKeyring(t)}
 	handler := s.Handler()
 	uploading.Lock()
 	w := call(t, handler, http.MethodPut, "/v1/releases/"+newRelease, "")
@@ -100,11 +98,11 @@ func TestActivationNamesTheSigner(t *testing.T) {
 		{"a key the image carries", testKeyring(t, testPublic), Signer{Key: key.Fingerprint()}},
 	} {
 		var got []Signer
-		s := &Server{Store: Store{Root: brokenStore(t, goodRelease+"\n\n"), App: "demo", Keyring: test.keyring,
+		s := &Server{Root: brokenStore(t, goodRelease+"\n\n"), App: "demo", Keyring: test.keyring,
 			Activate: func(_, _ string, _ time.Duration, signer Signer, persist func() error) error {
 				got = append(got, signer)
 				return persist()
-			}}}
+			}}
 		handler := s.Handler()
 		path := "/v1/releases/" + newRelease + "/activate"
 		w := call(t, handler, http.MethodPost, path, signedIntent(t, s, newRelease))

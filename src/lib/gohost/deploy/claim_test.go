@@ -31,7 +31,7 @@ func newClaimNode(t *testing.T) *claimNode {
 		t.Fatal(err)
 	}
 	node := &claimNode{now: time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)}
-	node.server = &Server{Store: Store{Root: t.TempDir(), Keyring: keyring}, Identity: &fakeIdentity{}}
+	node.server = &Server{Root: t.TempDir(), Keyring: keyring, Identity: &fakeIdentity{}}
 	authority := &node.authority
 	authority.Fingerprint = "SHA256:test"
 	node.server.Claim, err = DelegatedClaim(authority.Fingerprint, authority.Offer, authority.Take)
@@ -217,7 +217,7 @@ func TestClaim(t *testing.T) {
 
 func TestNodeWithRootsTakesNoClaim(t *testing.T) {
 	keyring := testKeyring(t, testPublic)
-	s := &Server{Store: Store{Root: t.TempDir(), Keyring: keyring}}
+	s := &Server{Root: t.TempDir(), Keyring: keyring}
 	handler := s.Handler()
 	w := call(t, handler, http.MethodGet, "/v1/claim", "")
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"claimed":true`) {

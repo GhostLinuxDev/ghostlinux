@@ -29,13 +29,14 @@ func TestPruneOnlyAfterVerifiedActivation(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "selection"), []byte("v3\nv2\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	s := &Server{Store: Store{Root: root, App: "demo", Keyring: testKeyring(t, testPublic),
+	s := &Server{
+		Root: root, App: "demo", Keyring: testKeyring(t, testPublic),
 		Activate: func(id, path string, timeout time.Duration, _ Signer, persist func() error) error {
 			if id == bad {
 				return errors.New("health check failed")
 			}
 			return persist()
-		}},
+		},
 	}
 	s.Logs = logbuffer.New(1)
 	s.Logs.Writer("").Write([]byte("recent line\n"))

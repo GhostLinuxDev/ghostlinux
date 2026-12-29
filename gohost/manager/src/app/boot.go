@@ -53,7 +53,7 @@ func bootReleases(store *deploy.Server, apps *live.Apps, tried bool) error {
 		} else if bootErr != nil {
 			log.Printf("GoHost manager: no app is running: %v", bootErr)
 		}
-		store.Services.Boot()
+		store.BootServices()
 	}
 	return bootErr
 }

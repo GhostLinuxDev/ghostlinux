@@ -18,17 +18,16 @@ func (s *Server) storeRoutes(mux *http.ServeMux) {
 		}))
 		if s.Services != nil {
 			create := method != "GET" || path != "/releases"
-			mux.HandleFunc(method+" /v1/services/{name}"+path, s.limited(limit, s.Services.serve(handle, create)))
+			mux.HandleFunc(method+" /v1/services/{name}"+path, s.limited(limit, s.serveService(handle, create)))
 		}
 	}
 	route("GET", "/status", limitStatus, s.status)
 	route("GET", "/releases", limitRead, (*Store).list)
-	route("PUT", "/releases/{sha256}", limitDeploy, (*Store).upload)
-	route("POST", "/releases/{sha256}/activate", limitDeploy, (*Store).activate)
+	route("PUT", "/releases/{sha256}", limitDeploy, s.upload)
+	route("POST", "/releases/{sha256}/activate", limitDeploy, s.activate)
 }
 
-// serve finds the service a request names and passes it to handler.
-func (s *Services) serve(handler storeHandler, create bool) http.HandlerFunc {
+func (s *Server) serveService(handler storeHandler, create bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("name")
 		if !apprelease.ValidName(name) {
@@ -36,7 +35,7 @@ func (s *Services) serve(handler storeHandler, create bool) http.HandlerFunc {
 			return
 		}
 		// A service needs a node that ghost enrol has set up.
-		if s.node.appName() == "" {
+		if s.appName() == "" {
 			failNotSetUp(w)
 			return
 		}
@@ -45,17 +44,17 @@ func (s *Services) serve(handler storeHandler, create bool) http.HandlerFunc {
 			fail(w, 400, "invalid_kind", "expected the kind service or helper")
 			return
 		}
-		store, err := s.acquire(name, kind, create)
+		store, err := s.acquireService(name, kind, create)
 		if err != nil {
 			fail(w, 409, "other_kind", fmt.Sprintf("%s is not a %s on this node: a background service and a helper cannot share a name", name, kind))
 			return
 		}
 		if store == nil {
 			// Settings restored after boot can leave releases outside the registry.
-			handler(&Store{Root: filepath.Join(s.Root, name)}, w, r)
+			handler(&Store{Root: filepath.Join(s.Services.Root, name)}, w, r)
 			return
 		}
-		defer s.release(store)
+		defer s.Services.release(store)
 		handler(&store.Store, w, r)
 	}
 }
