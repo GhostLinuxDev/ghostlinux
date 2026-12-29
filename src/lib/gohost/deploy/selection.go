@@ -53,11 +53,11 @@ func (s *Store) checkReleaseLayout(id string) error {
 	dir := filepath.Join(s.Root, "releases", id)
 	info, err := os.Lstat(dir)
 	if err != nil || !info.IsDir() {
-		return fmt.Errorf("release directory is unavailable at %s. Upload the release again or roll back", dir)
+		return fmt.Errorf("release directory is unavailable at %s. Deploy the release again", dir)
 	}
 	info, err = os.Lstat(filepath.Join(dir, "app"))
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
-		return fmt.Errorf("release executable is unavailable at %s. Upload the release again or roll back", filepath.Join(dir, "app"))
+		return fmt.Errorf("release executable is unavailable at %s. Deploy the release again", filepath.Join(dir, "app"))
 	}
 	return nil
 }

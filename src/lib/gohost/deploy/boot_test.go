@@ -247,7 +247,7 @@ func TestSelectedReportsHowToRecover(t *testing.T) {
 	root := brokenStore(t, brokenRelease+"\n\n")
 	_, err := Selected(root)
 	path := filepath.Join(root, "releases", brokenRelease, "app")
-	if err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "roll back") {
+	if err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "Deploy the release again") {
 		t.Fatalf("missing executable: %v", err)
 	}
 }
