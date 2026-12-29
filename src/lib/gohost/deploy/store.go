@@ -5,38 +5,15 @@ import (
 	"io/fs"
 	"log"
 	"sync"
-	"time"
 
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/gohost/logbuffer"
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/keys"
-	"github.com/ghostlinuxdev/ghostlinux/src/lib/settings"
 )
-
-// Signer identifies the requesting key. Automatic switches use the zero value.
-type Signer struct {
-	// Key is the key's fingerprint.
-	Key string
-	// Label is what the node's key list calls it, if anything.
-	Label string
-}
-
-// An Activator calls persist after the candidate passes its health check.
-type Activator func(id, healthPath string, timeout time.Duration, signer Signer, persist func() error) error
-
-type activation struct {
-	SHA256     string     `json:"sha256"`
-	State      string     `json:"state"`
-	Error      string     `json:"error,omitempty"`
-	HealthPath string     `json:"health_path,omitempty"`
-	StartedAt  *time.Time `json:"started_at,omitempty"`
-	FinishedAt *time.Time `json:"finished_at,omitempty"`
-}
 
 // Store manages releases for one app, service or helper.
 type Store struct {
 	Root string
-	// App is empty before enrolment or names the service in a service store.
-	// Read through appName or under mu.
+	// App names this workload. Before enrolment the app store has no name.
 	App string
 	// Kind is empty for the HTTP app, KindService or KindHelper otherwise.
 	Kind string
@@ -45,8 +22,9 @@ type Store struct {
 	Activate Activator
 	Restarts func() uint64
 	Logs     *logbuffer.Buffer
-	usage    *usageCache
-	mu       sync.Mutex
+	usage    *usageCache // Shared across stores for disk usage invalidation.
+
+	mu sync.Mutex // Guards App and the fields below.
 	// running is empty when no release has started.
 	running string
 	// startupError explains an empty running. A successful activation clears it.
@@ -65,9 +43,6 @@ func (s *Store) prepare(current string, err error) {
 	// Leftover staging only costs space, so it must not stop the API.
 	if cleanupErr := s.removeAbandonedUploads(); cleanupErr != nil && !errors.Is(cleanupErr, fs.ErrNotExist) {
 		log.Printf("GoHost deploy: remove abandoned uploads: %v", cleanupErr)
-	}
-	if s.App == "" {
-		err = settings.ErrNone
 	}
 	if err != nil {
 		s.startupError = err.Error()

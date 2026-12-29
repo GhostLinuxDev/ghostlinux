@@ -124,3 +124,26 @@ func (s *Store) storedReleases() []string {
 	}
 	return ids
 }
+
+// Older clients expect a separate list of objects with an optional digest.
+func (s *Store) list(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	ids := s.storedReleases()
+	s.mu.Unlock()
+	if ids == nil {
+		fail(w, 500, "storage", "could not list releases")
+		return
+	}
+	type release struct {
+		ID     string `json:"id"`
+		SHA256 string `json:"sha256,omitempty"`
+	}
+	releases := make([]release, len(ids))
+	for i, id := range ids {
+		releases[i].ID = id
+		if digest.MatchString(id) {
+			releases[i].SHA256 = id
+		}
+	}
+	writeJSON(w, 200, map[string]any{"releases": releases})
+}

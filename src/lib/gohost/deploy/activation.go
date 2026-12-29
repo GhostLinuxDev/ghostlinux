@@ -12,6 +12,26 @@ import (
 	"github.com/ghostlinuxdev/ghostlinux/src/lib/intent"
 )
 
+// Signer identifies the requesting key. Automatic switches use the zero value.
+type Signer struct {
+	// Key is the key's fingerprint.
+	Key string
+	// Label is what the node's key list calls it, if anything.
+	Label string
+}
+
+// An Activator calls persist after the candidate passes its health check.
+type Activator func(id, healthPath string, timeout time.Duration, signer Signer, persist func() error) error
+
+type activation struct {
+	SHA256     string     `json:"sha256"`
+	State      string     `json:"state"`
+	Error      string     `json:"error,omitempty"`
+	HealthPath string     `json:"health_path,omitempty"`
+	StartedAt  *time.Time `json:"started_at,omitempty"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
+}
+
 func (node *Server) activate(s *Store, w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("sha256")
 	if !digest.MatchString(id) {

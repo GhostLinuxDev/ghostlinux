@@ -4,7 +4,9 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"path/filepath"
 	"regexp"
 	"sync"
 	"time"
@@ -19,10 +21,12 @@ import (
 type Server struct {
 	Store
 	Services *Services
+
 	// VolumeSpace reports mounted capacity and free bytes.
 	VolumeSpace func(name string) (size, free int64, ok bool)
 	disk        usageCache
 	restarting  bool // Guarded by the app store lock.
+
 	// Install sends init the boot pair. Scheduled updates use the staged
 	// channel manifest for authorization.
 	Install func(kernel, initramfs, manifest []byte, proof intent.Signed) error
@@ -87,6 +91,8 @@ const KindHelper = apprelease.KindHelper
 // holding Store.mu.
 var uploading sync.Mutex
 
+type storeHandler func(*Store, http.ResponseWriter, *http.Request)
+
 // Handler initializes the store once before serving. Keep the API available for
 // recovery even if startup failed.
 func (s *Server) Handler() http.Handler {
@@ -96,13 +102,30 @@ func (s *Server) Handler() http.Handler {
 		})
 	}
 	current, err := Selected(s.Root)
-	if s.BootError != nil {
+	if s.App == "" {
+		err = settings.ErrNone
+	} else if s.BootError != nil {
 		err = s.BootError
 	}
-	s.prepare(current, err)
-	mux := http.NewServeMux()
 	s.usage = &s.disk
-	s.storeRoutes(mux)
+	s.prepare(current, err)
+
+	// Shared operations have separate rate limits for app and service routes.
+	mux := http.NewServeMux()
+	route := func(method, path string, limit requestLimit, handle storeHandler) {
+		mux.HandleFunc(method+" /v1"+path, s.limited(limit, func(w http.ResponseWriter, r *http.Request) {
+			handle(&s.Store, w, r)
+		}))
+		if s.Services != nil {
+			create := method != "GET" || path != "/releases"
+			mux.HandleFunc(method+" /v1/services/{name}"+path, s.limited(limit, s.serveService(handle, create)))
+		}
+	}
+	route("GET", "/status", limitStatus, s.status)
+	route("GET", "/releases", limitRead, (*Store).list)
+	route("PUT", "/releases/{sha256}", limitDeploy, s.upload)
+	route("POST", "/releases/{sha256}/activate", limitDeploy, s.activate)
+
 	mux.HandleFunc("PUT /v1/config", s.limited(limitDeploy, s.updateConfig))
 	mux.HandleFunc("PUT /v1/keys", s.limited(limitTrust, s.updateKeyList))
 	mux.HandleFunc("GET /v1/claim", s.limited(limitClaim, s.claim))
@@ -116,6 +139,38 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("POST /v1/system/restart", s.limited(limitTrust, s.restart))
 	}
 	return s.claimGate(mux)
+}
+
+func (s *Server) serveService(handler storeHandler, create bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		name := r.PathValue("name")
+		if !apprelease.ValidName(name) {
+			fail(w, 400, "invalid_service", "expected a service name")
+			return
+		}
+		// A service needs a node that ghost enrol has set up.
+		if s.appName() == "" {
+			failNotSetUp(w)
+			return
+		}
+		kind := r.URL.Query().Get("kind")
+		if kind != "" && kind != KindService && kind != KindHelper {
+			fail(w, 400, "invalid_kind", "expected the kind service or helper")
+			return
+		}
+		store, err := s.acquireService(name, kind, create)
+		if err != nil {
+			fail(w, 409, "other_kind", fmt.Sprintf("%s is not a %s on this node: a background service and a helper cannot share a name", name, kind))
+			return
+		}
+		if store == nil {
+			// Settings restored after boot can leave releases outside the registry.
+			handler(&Store{Root: filepath.Join(s.Services.Root, name)}, w, r)
+			return
+		}
+		defer s.Services.release(store)
+		handler(&store.Store, w, r)
+	}
 }
 
 // failNotSetUp answers a request that needs the node's settings.
@@ -136,27 +191,4 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 
 func fail(w http.ResponseWriter, status int, code, message string) {
 	writeJSON(w, status, map[string]string{"code": code, "error": message})
-}
-
-// Older clients expect a separate list of objects with an optional digest.
-func (s *Store) list(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	ids := s.storedReleases()
-	s.mu.Unlock()
-	if ids == nil {
-		fail(w, 500, "storage", "could not list releases")
-		return
-	}
-	type release struct {
-		ID     string `json:"id"`
-		SHA256 string `json:"sha256,omitempty"`
-	}
-	releases := make([]release, len(ids))
-	for i, id := range ids {
-		releases[i].ID = id
-		if digest.MatchString(id) {
-			releases[i].SHA256 = id
-		}
-	}
-	writeJSON(w, 200, map[string]any{"releases": releases})
 }
