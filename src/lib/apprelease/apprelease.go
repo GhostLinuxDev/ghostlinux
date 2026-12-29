@@ -35,9 +35,6 @@ func ID(m Manifest) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// IDs marks manifest-based release_ids. Older nodes use the executable hash.
-const IDs = "manifest"
-
 // ValidName accepts 1–64 ASCII characters, starting with a letter or digit.
 func ValidName(name string) bool {
 	if len(name) == 0 || len(name) > 64 {

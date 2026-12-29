@@ -20,7 +20,6 @@ type statusResponse struct {
 	Activation    activation         `json:"activation"`
 	Nonce         string             `json:"nonce"`
 	Releases      []string           `json:"releases"`
-	ReleaseIDs    string             `json:"release_ids"`
 	MaxReleaseMB  int64              `json:"max_release_mb"`
 	KeyLists      map[string]uint64  `json:"key_lists,omitempty"`
 	Trust         nodeTrust          `json:"trust"`
@@ -59,7 +58,7 @@ func (node *Server) status(s *Store, w http.ResponseWriter, r *http.Request) {
 	result := statusResponse{
 		App: s.App, Kind: s.Kind, Current: s.running, Previous: previous, Selected: current,
 		Activation: s.result, Nonce: s.nonce, StartupError: s.startupError,
-		ReleaseIDs: apprelease.IDs, MaxReleaseMB: apprelease.MaxReleaseMB, Volume: s.volume(),
+		MaxReleaseMB: apprelease.MaxReleaseMB, Volume: s.volume(),
 	}
 	s.mu.Unlock()
 
