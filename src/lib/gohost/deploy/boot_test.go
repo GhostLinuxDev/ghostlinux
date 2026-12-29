@@ -48,6 +48,7 @@ func brokenStore(t *testing.T, selection string) string {
 }
 
 type reply struct {
+	Nonce        string            `json:"nonce"`
 	Releases     []string          `json:"releases"`
 	Logs         []string          `json:"logs"`
 	Restarts     *uint64           `json:"restarts"`
@@ -75,7 +76,12 @@ func asClient(r *http.Request, key ed25519.PrivateKey) *http.Request {
 
 func readStatus(t *testing.T, handler http.Handler) reply {
 	t.Helper()
-	w := call(t, handler, http.MethodGet, "/v1/status", "")
+	return statusAt(t, handler, "/v1/status")
+}
+
+func statusAt(t *testing.T, handler http.Handler, path string) reply {
+	t.Helper()
+	w := call(t, handler, http.MethodGet, path, "")
 	if w.Code != http.StatusOK {
 		t.Fatalf("status: %d %s", w.Code, w.Body)
 	}
@@ -90,15 +96,20 @@ func readStatus(t *testing.T, handler http.Handler) reply {
 // settled waits for an activation to finish and returns the status.
 func settled(t *testing.T, handler http.Handler) reply {
 	t.Helper()
+	return settledAt(t, handler, "/v1/status")
+}
+
+func settledAt(t *testing.T, handler http.Handler, path string) reply {
+	t.Helper()
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
-		status := readStatus(t, handler)
+		status := statusAt(t, handler, path)
 		if status.Activation.State != "activating" {
 			return status
 		}
 		time.Sleep(time.Millisecond)
 	}
-	t.Fatal("activation did not finish")
+	t.Fatalf("activation did not finish at %s", path)
 	return reply{}
 }
 

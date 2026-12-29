@@ -51,22 +51,6 @@ func manifestWithHelpers(app, kind string, binary []byte, helpers ...string) ([]
 	return data, id
 }
 
-// helperIntent returns a signed intent for the helper's current one-time value.
-func helperIntent(t *testing.T, handler http.Handler, name string, request intent.Intent) string {
-	t.Helper()
-	w := call(t, handler, http.MethodGet, "/v1/services/"+name+"/status?kind=helper", "")
-	var status struct {
-		Nonce string `json:"nonce"`
-	}
-	err := json.Unmarshal(w.Body.Bytes(), &status)
-	if err != nil || status.Nonce == "" {
-		t.Fatalf("helper status has no one-time value: %d %s", w.Code, w.Body)
-	}
-	request.Nonce = status.Nonce
-	request.Config = intent.ConfigHash(nil)
-	return signedBody(t, testKey, request)
-}
-
 func TestHelperDeploy(t *testing.T) {
 	node, handler, changed := helperNode(t)
 	upload := func(path string, binary, manifest []byte) *httptest.ResponseRecorder {
@@ -119,19 +103,15 @@ func TestHelperDeploy(t *testing.T) {
 	valid := intent.Intent{App: "git", Kind: KindHelper, Release: id, HealthTimeout: "1s"}
 	asService := valid
 	asService.Kind = KindService
-	w = call(t, handler, http.MethodPost, activate, helperIntent(t, handler, "git", asService))
+	w = call(t, handler, http.MethodPost, activate, serviceIntent(t, handler, base+"/status"+asHelper, asService))
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("service intent for a helper: %d %s", w.Code, w.Body)
 	}
-	w = call(t, handler, http.MethodPost, activate, helperIntent(t, handler, "git", valid))
+	w = call(t, handler, http.MethodPost, activate, serviceIntent(t, handler, base+"/status"+asHelper, valid))
 	if w.Code != http.StatusAccepted {
 		t.Fatalf("activate: %d %s", w.Code, w.Body)
 	}
-	helperStatus := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.URL.Path = base + "/status"
-		handler.ServeHTTP(w, r)
-	})
-	status := settled(t, helperStatus)
+	status := settledAt(t, handler, base+"/status")
 	if status.Current != id || *changed != 1 {
 		t.Fatalf("after activation: %+v, changed %d times", status, *changed)
 	}

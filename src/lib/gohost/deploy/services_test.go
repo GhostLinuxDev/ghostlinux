@@ -5,7 +5,6 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"mime/multipart"
@@ -108,24 +107,21 @@ func serviceNode(t *testing.T) (*Server, http.Handler, map[string]*fakeService) 
 	return node, node.Handler(), fakes
 }
 
-// serviceIntent returns a signed intent for the service's current one-time value.
-func serviceIntent(t *testing.T, handler http.Handler, name string, request intent.Intent) string {
+// Sign for the named store even when testing a mismatched intent kind.
+func serviceIntent(t *testing.T, handler http.Handler, path string, request intent.Intent) string {
 	t.Helper()
-	w := call(t, handler, http.MethodGet, "/v1/services/"+name+"/status", "")
-	var status struct {
-		Nonce string `json:"nonce"`
+	request.Nonce = statusAt(t, handler, path).Nonce
+	if request.Nonce == "" {
+		t.Fatalf("missing nonce at %s", path)
 	}
-	err := json.Unmarshal(w.Body.Bytes(), &status)
-	if err != nil || status.Nonce == "" {
-		t.Fatalf("service status has no one-time value: %d %s", w.Code, w.Body)
-	}
-	request.Nonce = status.Nonce
 	request.Config = intent.ConfigHash(nil)
 	return signedBody(t, testKey, request)
 }
 
 func TestServiceDeploy(t *testing.T) {
 	node, handler, fakes := serviceNode(t)
+	node.Challenge = func() string { return "node-challenge" }
+	node.Identity = &fakeIdentity{}
 	binary := []byte("the agent")
 	base := "/v1/services/agent"
 	empty := call(t, handler, http.MethodGet, base+"/status", "")
@@ -176,7 +172,7 @@ func TestServiceDeploy(t *testing.T) {
 		{"health path", withHealth, http.StatusBadRequest},
 		{"long settle", longSettle, http.StatusBadRequest},
 	} {
-		w = call(t, handler, http.MethodPost, activate, serviceIntent(t, handler, "agent", test.request))
+		w = call(t, handler, http.MethodPost, activate, serviceIntent(t, handler, base+"/status", test.request))
 		if w.Code != test.want {
 			t.Errorf("%s: %d %s, want %d", test.name, w.Code, w.Body, test.want)
 		}
@@ -188,15 +184,15 @@ func TestServiceDeploy(t *testing.T) {
 		t.Fatalf("service intent for the app: %d %s", w.Code, w.Body)
 	}
 
-	w = call(t, handler, http.MethodPost, activate, serviceIntent(t, handler, "agent", valid))
+	w = call(t, handler, http.MethodPost, activate, serviceIntent(t, handler, base+"/status", valid))
 	if w.Code != http.StatusAccepted {
 		t.Fatalf("activate: %d %s", w.Code, w.Body)
 	}
-	serviceStatus := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.URL.Path = base + "/status"
-		handler.ServeHTTP(w, r)
-	})
-	status := settled(t, serviceStatus)
+	status := settledAt(t, handler, base+"/status")
+	app := readStatus(t, handler)
+	if app.Nonce != "node-challenge" || app.Trust.NodeKey == "" || status.Nonce == app.Nonce || status.Trust.NodeKey != "" {
+		t.Fatal("node and service status must keep challenges and node identity separate")
+	}
 	assertHistory(t, status.Logs, "GoHost service agent "+id[:12]+": upload verified and stored", "activation started", "agent: service line", "activation succeeded")
 	if status.Restarts == nil || status.Current != id || len(fakes["agent"].started) != 1 {
 		t.Fatalf("after activation: %+v, started %q", status, fakes["agent"].started)
@@ -205,7 +201,6 @@ func TestServiceDeploy(t *testing.T) {
 	if !strings.Contains(w.Body.String(), `"services":{"agent":"`+id+`"}`) {
 		t.Fatalf("node status does not name the service: %s", w.Body)
 	}
-
 }
 
 func TestFailedServiceActivationKeepsSelection(t *testing.T) {
@@ -220,14 +215,11 @@ func TestFailedServiceActivationKeepsSelection(t *testing.T) {
 	}
 	fakes["agent"].fail = errors.New("exited after 1s")
 	w = call(t, handler, http.MethodPost, base+"/releases/"+id+"/activate",
-		serviceIntent(t, handler, "agent", intent.Intent{App: "agent", Kind: KindService, Release: id, HealthTimeout: "1s"}))
+		serviceIntent(t, handler, base+"/status", intent.Intent{App: "agent", Kind: KindService, Release: id, HealthTimeout: "1s"}))
 	if w.Code != http.StatusAccepted {
 		t.Fatalf("activate: %d %s", w.Code, w.Body)
 	}
-	status := settled(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.URL.Path = base + "/status"
-		handler.ServeHTTP(w, r)
-	}))
+	status := settledAt(t, handler, base+"/status")
 	assertHistory(t, status.Logs, "activation started", "activation failed: exited after 1s")
 	if status.Current != "" || status.Activation.State != "rolled_back" || !strings.Contains(status.Activation.Error, "exited") {
 		t.Fatalf("after a failed activation: %+v", status)
@@ -306,14 +298,11 @@ func TestServiceKeepsTwoReleases(t *testing.T) {
 			t.Fatalf("upload %s: %d %s", binary, w.Code, w.Body)
 		}
 		w = call(t, handler, http.MethodPost, base+"/releases/"+id+"/activate",
-			serviceIntent(t, handler, "agent", intent.Intent{App: "agent", Kind: KindService, Release: id, HealthTimeout: "1s"}))
+			serviceIntent(t, handler, base+"/status", intent.Intent{App: "agent", Kind: KindService, Release: id, HealthTimeout: "1s"}))
 		if w.Code != http.StatusAccepted {
 			t.Fatalf("activate %s: %d %s", binary, w.Code, w.Body)
 		}
-		settled(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			r.URL.Path = base + "/status"
-			handler.ServeHTTP(w, r)
-		}))
+		settledAt(t, handler, base+"/status")
 		return id
 	}
 	stored := func() []string {
@@ -406,7 +395,7 @@ func TestEmptyServiceStoresAreLimited(t *testing.T) {
 	request := intent.Intent{App: "first", Kind: KindService, HealthTimeout: "1s"}
 	binary := []byte("the first")
 	_, request.Release = manifestFor("first", KindService, binary)
-	signed := serviceIntent(t, handler, "first", request)
+	signed := serviceIntent(t, handler, "/v1/services/first/status", request)
 	madeUp(100, 100+maxEmptyStores-1)
 	id, code := upload("first")
 	if code != http.StatusCreated {
@@ -419,7 +408,7 @@ func TestEmptyServiceStoresAreLimited(t *testing.T) {
 	// Eviction invalidates the pending deploy's nonce.
 	request.App = "second"
 	_, request.Release = manifestFor("second", KindService, []byte("the second"))
-	signed = serviceIntent(t, handler, "second", request)
+	signed = serviceIntent(t, handler, "/v1/services/second/status", request)
 	madeUp(200, 200+maxEmptyStores)
 	id, code = upload("second")
 	if code != http.StatusCreated {
@@ -428,7 +417,7 @@ func TestEmptyServiceStoresAreLimited(t *testing.T) {
 	if got := activate("second", id, signed); got != http.StatusForbidden {
 		t.Fatalf("activation with a forgotten one-time value: %d", got)
 	}
-	if got := activate("second", id, serviceIntent(t, handler, "second", request)); got != http.StatusAccepted {
+	if got := activate("second", id, serviceIntent(t, handler, "/v1/services/second/status", request)); got != http.StatusAccepted {
 		t.Fatalf("activation run again: %d", got)
 	}
 	if !remembered("agent") || !remembered("first") || !remembered("second") || count() > 3+maxEmptyStores {
@@ -436,22 +425,7 @@ func TestEmptyServiceStoresAreLimited(t *testing.T) {
 	}
 	// Wait for activation before test cleanup removes the store.
 	for _, name := range []string{"first", "second"} {
-		deadline := time.Now().Add(time.Second)
-		for {
-			var status reply
-			w := call(t, handler, http.MethodGet, "/v1/services/"+name+"/status", "")
-			err := json.Unmarshal(w.Body.Bytes(), &status)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if status.Activation.State != "activating" {
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("activation of %s did not finish", name)
-			}
-			time.Sleep(time.Millisecond)
-		}
+		settledAt(t, handler, "/v1/services/"+name+"/status")
 	}
 }
 
